@@ -72,25 +72,15 @@ class Evaluator {
         return Constant{};
     }
 
-public:
-    explicit Evaluator(const Compctx& store) : ctx(store) {}
-
-    Result<Constant> eval(EntRef use, Frame& frame) {
-        if (remaining_steps == 0)
-            return error(use.span, "compile-time evaluation step limit exceeded");
-        --remaining_steps;
-
-        const auto& entity = ctx[use.id];
-        if (auto truth = std::get_if<bool>(&entity))
-            return Constant{*truth};
-        if (auto branch = std::get_if<Conditional>(&entity)) {
+    Result<Constant> eval_expr(const ExprAs& as, Span span, Frame& frame) {
+        if (auto branch = std::get_if<Conditional>(&as)) {
             auto condition = eval(branch->condition, frame);
             if (!condition)
                 return condition.error();
             return eval(std::get<bool>(*condition) ? branch->consequent : branch->alternative,
                         frame);
         }
-        if (auto comparison = std::get_if<Comparison>(&entity)) {
+        if (auto comparison = std::get_if<Comparison>(&as)) {
             auto lhs = eval(comparison->lhs, frame);
             if (!lhs)
                 return lhs.error();
@@ -102,19 +92,15 @@ public:
             return Constant{compare(comparison->relation, std::get<std::int32_t>(*lhs),
                                     std::get<std::int32_t>(*rhs))};
         }
-        if (auto n = std::get_if<std::int32_t>(&entity))
-            return Constant{*n};
-        if (std::holds_alternative<Unit>(entity))
-            return Constant{};
-        if (auto read = std::get_if<Read>(&entity)) {
+        if (auto read = std::get_if<Read>(&as)) {
             auto slot = frame.slot(read->region);
             if (!slot)
-                return error(use.span, "expected a compile-time constant");
+                return error(span, "expected a compile-time constant");
             if (!*slot)
-                return error(use.span, "read of uninitialized region");
+                return error(span, "read of uninitialized region");
             return Constant{**slot};
         }
-        if (auto expr = std::get_if<BinaryExpr>(&entity)) {
+        if (auto expr = std::get_if<BinaryExpr>(&as)) {
             auto lhs = integer(expr->lhs, frame);
             if (!lhs)
                 return lhs.error();
@@ -126,12 +112,10 @@ public:
                 return error(expr->location, *message);
             return Constant{std::get<std::int32_t>(result)};
         }
-        if (auto scope = std::get_if<Scope>(&entity))
-            return block(scope->body, frame);
-        if (auto call = std::get_if<FnCall>(&entity)) {
-            const auto& fn = std::get<Fn>(ctx[call->function]);
+        if (auto call = std::get_if<FnCall>(&as)) {
+            const auto& fn = std::get<Fn>(ctx[call->fn]);
             if (!fn.body)
-                return error(use.span, "compile-time call requires a completed function body");
+                return error(span, "compile-time call requires a completed fn body");
 
             Frame invocation;
             for (std::size_t i = 0; i < call->arguments.size(); ++i) {
@@ -141,13 +125,33 @@ public:
                 invocation.slots.emplace(fn.parameters[i], *value);
             }
             if (call_depth >= max_call_depth)
-                return error(use.span, "compile-time call depth limit exceeded");
+                return error(span, "compile-time call depth limit exceeded");
 
             ++call_depth;
             auto result = eval(*fn.body, invocation);
             --call_depth;
             return result;
         }
+        return error(span, "expected a compile-time expression");
+    }
+
+public:
+    explicit Evaluator(const Compctx& store) : ctx(store) {}
+
+    Result<Constant> eval(EntRef use, Frame& frame) {
+        if (remaining_steps == 0)
+            return error(use.span, "compile-time evaluation step limit exceeded");
+        --remaining_steps;
+
+        const auto& entity = ctx[use.id];
+        if (auto literal = std::get_if<Literal>(&entity))
+            return std::visit([](auto value) { return Constant{value}; }, literal->value);
+        if (std::holds_alternative<Unit>(entity))
+            return Constant{};
+        if (auto scope = std::get_if<Scope>(&entity))
+            return block(scope->body, frame);
+        if (auto expr = std::get_if<Expr>(&entity))
+            return eval_expr(expr->as, use.span, frame);
         return error(use.span, "expected a compile-time constant");
     }
 };

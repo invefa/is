@@ -25,7 +25,20 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
 
     if (ctx.value_type(consequent->id) != ctx.value_type(alternative.id))
         return Diag{DiagId::invalid_operation, span, "conditional branch type mismatch"};
-    return ctx.add(Conditional{*condition, *consequent, alternative});
+    return ctx.add(Expr{*ctx.type_of_value(consequent->id),
+                        Conditional{*condition, *consequent, alternative}});
+}
+
+Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& form,
+                                           const semantic::Scope& env, Span span) {
+    auto operand = runtime_value(form.operand, env);
+    if (!operand)
+        return operand.error();
+    if (ctx.value_type(operand->id) != ValueType::boolean)
+        return Diag{DiagId::invalid_operation, span, "logical not requires bool"};
+
+    EntRef falsity{Compctx::boolean(false), span};
+    return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::equal, *operand, falsity}});
 }
 
 Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
@@ -46,7 +59,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
             !(kind == ValueType::i32 || (kind == ValueType::boolean && equality)))
             return Diag{DiagId::invalid_operation, form.location,
                         "incompatible comparison operands"};
-        return ctx.add(Comparison{it->second, *lhs, *rhs});
+        return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
     }
 
     auto lhs = integer_operand(form.lhs, env);
@@ -75,6 +88,6 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
         default:
             return Diag{DiagId::invalid_operation, form.location, "unsupported operator"};
     }
-    return ctx.add(BinaryExpr{op, form.location, *lhs, *rhs});
+    return ctx.add(Expr{Compctx::i32_type, BinaryExpr{op, form.location, *lhs, *rhs}});
 }
 } // namespace islang

@@ -38,6 +38,21 @@ bool block_shape() {
            path->names.front().span.begin == 14 && path->names.front().span.end == 24;
 }
 
+bool compent_shape() {
+    auto parsed = parse("use flag = true; use n = !flag; n");
+    if (!parsed)
+        return false;
+    auto module = elaborate(*parsed);
+    if (!module || module->bindings.size() != 2 || !module->entry.tail)
+        return false;
+
+    const auto& ctx     = module->ctx;
+    auto        literal = std::get_if<Literal>(&ctx[module->bindings.front().second]);
+    auto        expr    = std::get_if<Expr>(&ctx[module->entry.tail->id]);
+    return literal && std::holds_alternative<bool>(literal->value) && expr &&
+           expr->type == Compctx::bool_type && std::holds_alternative<Comparison>(expr->as);
+}
+
 bool project_and_codegen() {
     auto parsed = parse("if(true) 40 + 2 else 0");
     if (!parsed)
@@ -69,6 +84,10 @@ bool project_and_codegen() {
 }
 
 int main() {
+    if (!compent_shape()) {
+        std::cerr << "Unexpected literal or expr compent\n";
+        return 1;
+    }
     if (!project_and_codegen()) {
         std::cerr << "Unexpected LIR jump or ISVM encoding\n";
         return 1;

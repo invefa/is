@@ -5,15 +5,15 @@
 namespace islang {
 using Instream = std::vector<Instruction>;
 
-struct VmFunction {
+struct VmFn {
     std::size_t slots{};
     Instream    instream;
     std::size_t parameters{};
 };
 
 struct Artifact {
-    VmFunction              entry;
-    std::vector<VmFunction> functions;
+    VmFn              entry;
+    std::vector<VmFn> fns;
 };
 
 } // namespace islang

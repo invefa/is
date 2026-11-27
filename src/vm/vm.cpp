@@ -46,7 +46,7 @@ std::string_view mnemonic(Opcode op) {
     return "invalid";
 }
 
-void disassemble_routine(const VmFunction& routine, std::ostream& output) {
+void disassemble_routine(const VmFn& routine, std::ostream& output) {
     output << "slots " << routine.slots << '\n';
     for (const auto& ins : routine.instream) {
         output << mnemonic(ins.opcode);
@@ -60,12 +60,12 @@ void disassemble_routine(const VmFunction& routine, std::ostream& output) {
 }
 
 struct Frame {
-    const VmFunction&                        routine;
+    const VmFn&                              routine;
     std::size_t                              pc{};
     std::vector<std::optional<std::int32_t>> slots;
     std::vector<std::int32_t>                stack;
 
-    explicit Frame(const VmFunction& routine) : routine(routine), slots(routine.slots) {}
+    explicit Frame(const VmFn& routine) : routine(routine), slots(routine.slots) {}
 };
 
 constexpr std::size_t max_call_frames = 4096;
@@ -73,10 +73,10 @@ constexpr std::size_t max_call_frames = 4096;
 
 void disassemble(const Artifact& artifact, std::ostream& output) {
     disassemble_routine(artifact.entry, output);
-    for (std::size_t i = 0; i < artifact.functions.size(); ++i) {
-        const auto& function = artifact.functions[i];
-        output << "function " << i << " params " << function.parameters << '\n';
-        disassemble_routine(function, output);
+    for (std::size_t i = 0; i < artifact.fns.size(); ++i) {
+        const auto& fn = artifact.fns[i];
+        output << "fn " << i << " params " << fn.parameters << '\n';
+        disassemble_routine(fn, output);
     }
 }
 
@@ -161,10 +161,9 @@ RunResult execute(const Artifact& artifact) {
                 break;
             }
             case Opcode::call: {
-                if (ins.operand < 0 ||
-                    static_cast<std::size_t>(ins.operand) >= artifact.functions.size())
-                    return trap(ins.span, "invalid function index");
-                const auto& callee = artifact.functions[ins.operand];
+                if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= artifact.fns.size())
+                    return trap(ins.span, "invalid fn index");
+                const auto& callee = artifact.fns[ins.operand];
                 if (callee.parameters > callee.slots || callee.parameters > stack.size())
                     return trap(ins.span, "invalid call arguments");
                 if (frames.size() >= max_call_frames)

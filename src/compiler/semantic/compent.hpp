@@ -1,5 +1,6 @@
 #pragma once
-#include "base/arithmetic.hpp"
+#include "expr.hpp"
+#include "base/value.hpp"
 #include "semnode.hpp"
 #include "scope.hpp"
 #include "compiler/parser/astnode.hpp"
@@ -11,27 +12,12 @@
 #include <vector>
 
 namespace islang {
-struct BinaryExpr {
-    BinaryOp op;
-    Span     location;
-    EntRef   lhs, rhs;
+struct Basetype {
+    ValueType type;
 };
 
-struct Read {
-    CompentRef region;
-};
-
-struct I32Type {};
-
-struct BoolType {};
-
-struct Comparison {
-    Relation relation;
-    EntRef   lhs, rhs;
-};
-
-struct Conditional {
-    EntRef condition, consequent, alternative;
+struct Literal {
+    std::variant<std::int32_t, bool> value;
 };
 
 struct Unit {};
@@ -59,15 +45,15 @@ struct Space {
     Bindings exports;
 };
 
-struct TupleType {
+struct Tuple {
     std::vector<CompentRef> parts;
-    bool                    operator==(const TupleType&) const = default;
+    bool                    operator==(const Tuple&) const = default;
 };
 
-struct ArrayType {
+struct Array {
     CompentRef                element;
     std::vector<std::int32_t> shape;
-    bool                      operator==(const ArrayType&) const = default;
+    bool                      operator==(const Array&) const = default;
 };
 
 struct FnType {
@@ -87,12 +73,7 @@ struct Fn {
     std::optional<EntRef>   body;
 };
 
-struct FnCall {
-    CompentRef          function;
-    std::vector<EntRef> arguments;
-};
-
-struct NominalType {
+struct Type {
     CompentRef underlying;
 };
 
@@ -105,8 +86,6 @@ struct Scope {
     SemTree body;
 };
 
-using Compent = std::variant<BoolType, bool, Comparison, Conditional, I32Type, Unit, std::int32_t,
-                             Region, Read, BinaryExpr, Struct, Scope, Name, ConstScope, Space,
-                             TupleType, ArrayType, NominalType, FnType, FnProto, Fn, FnCall>;
-
+using Compent = std::variant<Basetype, Literal, Unit, Region, Expr, Struct, Scope, Name, ConstScope,
+                             Space, Tuple, Array, Type, FnType, FnProto, Fn>;
 } // namespace islang

@@ -32,7 +32,8 @@ class Parser {
         if (token.kind != TokenKind::word || token.text == "let" || token.text == "mut" ||
             token.text == "use" || token.text == "struct" || token.text == "const" ||
             token.text == "space" || token.text == "pub" || token.text == "type" ||
-            token.text == "fn" || token.text == "if" || token.text == "else")
+            token.text == "fn" || token.text == "if" || token.text == "else" ||
+            token.text == "true" || token.text == "false")
             return Diag{DiagId::expected_name, token.span, "expected identifier"};
         Name result{std::string(token.text), token.span};
         advance();
@@ -59,6 +60,17 @@ class Parser {
 
     Result<ParsentRef> primary() {
         auto begin = token.span.begin;
+        if (take("!")) {
+            // Postfix calls, indexing and solving bind before the prefix operation.
+            auto operand = postfix();
+            if (!operand)
+                return operand.error();
+            return node(begin, LogicalNot{*operand});
+        }
+        if (take("true"))
+            return node(begin, Literal{true});
+        if (take("false"))
+            return node(begin, Literal{false});
         if (take("if")) {
             if (!take("("))
                 return expected("expected '(' after if");
@@ -80,12 +92,12 @@ class Parser {
             return node(begin, branch);
         }
         if (take("fn"))
-            return function(begin);
+            return parse_fn(begin);
         if (take("type")) {
             auto underlying = postfix();
             if (!underlying)
                 return underlying.error();
-            return node(begin, Nominal{*underlying});
+            return node(begin, Type{*underlying});
         }
         if (take("@")) {
             bool resolve = take(":");
@@ -127,7 +139,7 @@ class Parser {
             auto operand = primary();
             if (!operand)
                 return operand.error();
-            return node(begin, Solve{*operand});
+            return node(begin, ConstExpr{*operand});
         }
         bool space     = !constant && take("space");
         bool structure = !constant && !space && take("struct");
@@ -159,7 +171,7 @@ class Parser {
         return path();
     }
 
-    Result<ParsentRef> function(std::size_t begin) {
+    Result<ParsentRef> parse_fn(std::size_t begin) {
         if (!take("("))
             return expected("expected parameter list");
         std::vector<Parameter> parameters;
@@ -180,7 +192,7 @@ class Parser {
             } while (take(","));
         }
         if (!take(")") || !take(":"))
-            return expected("expected function result type");
+            return expected("expected fn result type");
         auto result = postfix();
         if (!result)
             return result.error();

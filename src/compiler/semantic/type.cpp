@@ -3,12 +3,12 @@
 
 namespace islang {
 
-Result<CompentRef> Elaborator::array_type(const parser::Subscript& form,
-                                          const semantic::Scope&   env) {
+Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
+                                               const semantic::Scope&   env) {
     auto base = elaborate_type(form.base, env);
     if (!base)
         return base.error();
-    ArrayType type{*base, {}};
+    Array type{*base, {}};
     for (auto index : form.indices) {
         auto size = use(index, env);
         if (!size)
@@ -16,7 +16,8 @@ Result<CompentRef> Elaborator::array_type(const parser::Subscript& form,
         auto bound = evaluate(*size, ctx);
         if (!bound)
             return bound.error();
-        auto integer = std::get_if<std::int32_t>(&ctx[*bound]);
+        auto literal = std::get_if<Literal>(&ctx[*bound]);
+        auto integer = literal ? std::get_if<std::int32_t>(&literal->value) : nullptr;
         if (!integer || *integer < 0)
             return Diag{DiagId::invalid_operation, parsent[index].span,
                         "expected nonnegative array extent"};
@@ -25,8 +26,9 @@ Result<CompentRef> Elaborator::array_type(const parser::Subscript& form,
     return ctx.intern_type(std::move(type));
 }
 
-Result<CompentRef> Elaborator::tuple_type(const parser::Tuple& form, const semantic::Scope& env) {
-    TupleType type;
+Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple&   form,
+                                               const semantic::Scope& env) {
+    Tuple type;
     for (auto part : form.parts) {
         auto id = elaborate_type(part, env);
         if (!id)

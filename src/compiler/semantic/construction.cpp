@@ -2,19 +2,19 @@
 #include "eval.hpp"
 
 namespace islang {
-Result<CompentRef> Elaborator::force(CompentRef id, Span span) {
-    const auto& scope = ctx.construction(id);
+Result<CompentRef> Elaborator::evaluate_constscope(CompentRef id, Span span) {
+    const auto& scope = ctx.constscope(id);
     if (scope.result)
         return *scope.result;
     if (scope.active)
         return Diag{DiagId::invalid_operation, span, "cyclic constscope evaluation"};
     semantic::Scope captured{nullptr, scope.captures};
     semantic::Scope local{&captured};
-    const auto&     block = std::get<parser::ConstScope>((*scope.source)[scope.definition].as);
-    ctx.construction(id).active = true;
-    auto result                 = construct(block.body, local, span);
+    const auto&     block     = std::get<parser::ConstScope>((*scope.source)[scope.definition].as);
+    ctx.constscope(id).active = true;
+    auto result               = construct(block.body, local, span);
     // Construction can grow the entity table and invalidate the original reference.
-    auto& completed  = ctx.construction(id);
+    auto& completed  = ctx.constscope(id);
     completed.active = false;
     if (result)
         completed.result = *result;
@@ -96,7 +96,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
             return initial.error();
         auto kind = ctx.value_type(initial->id);
         if ((kind != ValueType::boolean && kind != ValueType::i32) ||
-            (type && Compctx::value_type_of(*type) != kind))
+            (type && ctx.value_type_of(*type) != kind))
             return Diag{DiagId::invalid_initializer, (*initial).span,
                         "incompatible region initializer"};
         type        = kind == ValueType::boolean ? Compctx::bool_type : Compctx::i32_type;

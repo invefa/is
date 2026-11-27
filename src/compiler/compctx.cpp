@@ -11,52 +11,47 @@ CompentRef Compctx::add(Compent value) {
 CompentRef Compctx::integer(std::int32_t value) {
     auto [entry, fresh] = integers.try_emplace(value);
     if (fresh)
-        entry->second = add(value);
+        entry->second = add(Literal{value});
     return entry->second;
 }
 
 bool Compctx::is_type(CompentRef id) const {
     const auto& type = (*this)[id];
-    return id == i32_type || id == bool_type || id == unit ||
-           std::holds_alternative<Struct>(type) || std::holds_alternative<TupleType>(type) ||
-           std::holds_alternative<ArrayType>(type) || std::holds_alternative<NominalType>(type) ||
+    return std::holds_alternative<Basetype>(type) || id == unit ||
+           std::holds_alternative<Struct>(type) || std::holds_alternative<Tuple>(type) ||
+           std::holds_alternative<Array>(type) || std::holds_alternative<Type>(type) ||
            std::holds_alternative<FnType>(type);
 }
 
-ValueType Compctx::value_type_of(CompentRef id) {
-    if (id == i32_type)
-        return ValueType::i32;
-    if (id == bool_type)
-        return ValueType::boolean;
+ValueType Compctx::value_type_of(CompentRef id) const {
     if (id == unit)
         return ValueType::unit;
+    if (auto base = std::get_if<Basetype>(&(*this)[id]))
+        return base->type;
     return ValueType::unavailable;
 }
 
+std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
+    const auto& compent = (*this)[id];
+    if (auto expr = std::get_if<Expr>(&compent))
+        return expr->type;
+    if (auto literal = std::get_if<Literal>(&compent))
+        return std::holds_alternative<bool>(literal->value) ? bool_type : i32_type;
+    if (auto scope = std::get_if<Scope>(&compent)) {
+        if (scope->body.tail)
+            return type_of_value(scope->body.tail->id);
+        return unit;
+    }
+    if (std::holds_alternative<Unit>(compent))
+        return unit;
+    if (auto region = std::get_if<Region>(&compent); region && region->type != unit)
+        return region->type;
+    return {};
+}
+
 ValueType Compctx::value_type(CompentRef id) const {
-    const auto& entity = (*this)[id];
-    if (auto call = std::get_if<FnCall>(&entity)) {
-        auto signature = std::get<Fn>((*this)[call->function]).signature;
-        auto result    = std::get<FnType>((*this)[signature]).result;
-        return value_type_of(result);
-    }
-    if (auto scope = std::get_if<Scope>(&entity))
-        return scope->body.tail ? value_type(scope->body.tail->id) : ValueType::unit;
-    if (std::holds_alternative<Unit>(entity))
-        return ValueType::unit;
-    if (auto region = std::get_if<Region>(&entity)) {
-        auto kind = value_type_of(region->type);
-        return kind == ValueType::unit ? ValueType::unavailable : kind;
-    }
-    if (auto read = std::get_if<Read>(&entity))
-        return value_type(read->region);
-    if (auto branch = std::get_if<Conditional>(&entity))
-        return value_type(branch->consequent.id);
-    if (std::holds_alternative<bool>(entity) || std::holds_alternative<Comparison>(entity))
-        return ValueType::boolean;
-    if (std::holds_alternative<BinaryExpr>(entity) || std::holds_alternative<std::int32_t>(entity))
-        return ValueType::i32;
-    return ValueType::unavailable;
+    auto type = type_of_value(id);
+    return type ? value_type_of(*type) : ValueType::unavailable;
 }
 
 bool Compctx::equivalent(const Struct& left, const Struct& right) const {

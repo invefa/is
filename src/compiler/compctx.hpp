@@ -5,7 +5,8 @@
 
 namespace islang {
 class Compctx {
-    std::vector<Compent>               compents{I32Type{}, Unit{}, BoolType{}, false, true};
+    std::vector<Compent> compents{Basetype{ValueType::i32}, Unit{}, Basetype{ValueType::boolean},
+                                  Literal{false}, Literal{true}};
     std::map<std::int32_t, CompentRef> integers;
     bool                               equivalent(const Struct& left, const Struct& right) const;
 
@@ -18,7 +19,7 @@ public:
         return value ? CompentRef{4} : CompentRef{3};
     }
 
-    static ValueType value_type_of(CompentRef id);
+    ValueType value_type_of(CompentRef id) const;
 
     // CompentRef stays valid when the compent table grows. A borrowed Compent can be invalidated.
     const Compent& operator[](CompentRef id) const {
@@ -31,11 +32,11 @@ public:
         std::get<Name>(compents[static_cast<std::size_t>(id)]).target = target;
     }
 
-    void complete_function(CompentRef id, EntRef body) {
+    void complete_fn(CompentRef id, EntRef body) {
         std::get<Fn>(compents[static_cast<std::size_t>(id)]).body = body;
     }
 
-    ConstScope& construction(CompentRef id) {
+    ConstScope& constscope(CompentRef id) {
         return std::get<ConstScope>(compents[static_cast<std::size_t>(id)]);
     }
 
@@ -49,7 +50,8 @@ public:
         return add(std::move(type));
     }
 
-    CompentRef intern_struct(Struct value);
-    ValueType  value_type(CompentRef id) const;
+    CompentRef                intern_struct(Struct value);
+    std::optional<CompentRef> type_of_value(CompentRef id) const;
+    ValueType                 value_type(CompentRef id) const;
 };
 } // namespace islang

@@ -38,7 +38,7 @@ struct JumpFalse {
 struct Drop {};
 
 struct FnCall {
-    std::size_t function;
+    std::size_t fn;
 };
 
 struct Return {
@@ -52,7 +52,7 @@ struct Lir {
     Span span;
 };
 
-// Jump targets index the operations in this function.
+// Jump targets index the operations in this fn.
 struct Fn {
     std::size_t      slots{};
     std::vector<Lir> code;
@@ -61,6 +61,6 @@ struct Fn {
 
 struct Module {
     Fn              entry;
-    std::vector<Fn> functions;
+    std::vector<Fn> fns;
 };
 } // namespace islang::lir

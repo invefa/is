@@ -21,8 +21,8 @@ Result<EntRef> Elaborator::integer_operand(parser::ParsentRef ref, const semanti
 
 EntRef Elaborator::as_value(EntRef use) {
     // Binding preserves the region identity. Only a value use requests a read.
-    if (std::holds_alternative<Region>(ctx[use.id]))
-        use.id = ctx.add(Read{use.id});
+    if (auto region = std::get_if<Region>(&ctx[use.id]))
+        use.id = ctx.add(Expr{region->type, Read{use.id}});
     return use;
 }
 
@@ -40,8 +40,10 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
                                                  Access access, bool* constructed_region) {
     const auto& node = parsent[ref];
-    if (auto number = std::get_if<parser::Literal>(&node.as)) {
-        auto&        text = number->spelling;
+    if (auto literal = std::get_if<parser::Literal>(&node.as)) {
+        if (auto truth = std::get_if<bool>(&literal->value))
+            return Compctx::boolean(*truth);
+        const auto&  text = std::get<std::string>(literal->value);
         std::int32_t value{};
         auto         parsed = std::from_chars(text.data(), text.data() + text.size(), value);
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
@@ -56,7 +58,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
         if (!resolved)
             return resolved.error();
         if (access == Access::normal && std::holds_alternative<ConstScope>(ctx[*resolved]))
-            return force(*resolved, node.span);
+            return evaluate_constscope(*resolved, node.span);
         return resolved;
     }
     if (auto retain = std::get_if<parser::Retain>(&node.as)) {
@@ -81,31 +83,42 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
         return Compctx::unit;
     }
     if (auto fn = std::get_if<parser::Fn>(&node.as))
-        return function(*fn, env, node.span);
+        return elaborate_fn(*fn, env, node.span);
     if (auto call = std::get_if<parser::FnCall>(&node.as))
-        return call_function(*call, env, node.span);
+        return call_fn(*call, env, node.span);
     if (auto tuple = std::get_if<parser::Tuple>(&node.as))
-        return tuple_type(*tuple, env);
-    if (auto nominal = std::get_if<parser::Nominal>(&node.as)) {
+        return elaborate_tuple(*tuple, env);
+    if (auto nominal = std::get_if<parser::Type>(&node.as)) {
         auto id = elaborate_type(nominal->type, env);
         if (!id)
             return id.error();
-        return ctx.add(NominalType{*id});
+        return ctx.add(Type{*id});
     }
     if (auto suffix = std::get_if<parser::Subscript>(&node.as))
-        return array_type(*suffix, env);
+        return elaborate_array(*suffix, env);
     if (auto branch = std::get_if<parser::Conditional>(&node.as))
         return conditional(*branch, env, node.span);
     if (auto binary = std::get_if<parser::Binary>(&node.as))
         return binary_expression(*binary, env);
     if (auto let = std::get_if<parser::Let>(&node.as))
         return region(*let, env, node.span, constructed_region);
+    if (auto op = std::get_if<parser::LogicalNot>(&node.as))
+        return logical_not(*op, env, node.span);
+    if (auto constant = std::get_if<parser::ConstExpr>(&node.as)) {
+        auto operand = runtime_value(constant->operand, env);
+        if (!operand)
+            return operand.error();
+        return evaluate(*operand, ctx);
+    }
     if (auto solve = std::get_if<parser::Solve>(&node.as)) {
         auto target = elaborate_compent(solve->operand, env, Access::raw);
         if (!target)
             return target.error();
+        // Solving a name ends at the denoted compent, even if it is a constscope.
+        if (std::holds_alternative<Name>(ctx[*target]))
+            return resolve_name(*target, node.span);
         if (std::holds_alternative<ConstScope>(ctx[*target]))
-            return force(*target, node.span);
+            return evaluate_constscope(*target, node.span);
         return evaluate({*target, node.span}, ctx);
     }
     semantic::Scope local{&env};
@@ -116,7 +129,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
         for (auto current = &env; current; current = current->parent)
             captures.insert(captures.end(), current->bindings.begin(), current->bindings.end());
         auto id = ctx.add(ConstScope{source, ref, std::move(captures), {}, false});
-        return access == Access::raw ? Result<CompentRef>{id} : force(id, node.span);
+        return access == Access::raw ? Result<CompentRef>{id} : evaluate_constscope(id, node.span);
     }
     if (auto block = std::get_if<parser::Scope>(&node.as)) {
         auto scope = body(*block, local);
@@ -141,8 +154,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
         if (*effect) {
             auto        id     = (**effect).id;
             const auto& region = std::get<Region>(ctx[id]);
-            if (region.initial && !std::holds_alternative<std::int32_t>(ctx[region.initial->id]) &&
-                !std::holds_alternative<bool>(ctx[region.initial->id]))
+            if (region.initial && !std::holds_alternative<Literal>(ctx[region.initial->id]))
                 return Diag{DiagId::invalid_initializer, region.initial->span,
                             "only scalar constant field initializers are supported"};
             structure.fields.push_back(id);
@@ -205,11 +217,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
 
 Result<Module> elaborate(const parser::Parsent& parsent) {
     Module          module;
-    semantic::Scope builtins{nullptr,
-                             {{"i32", Compctx::i32_type},
-                              {"bool", Compctx::bool_type},
-                              {"true", Compctx::boolean(true)},
-                              {"false", Compctx::boolean(false)}}};
+    semantic::Scope builtins{nullptr, {{"i32", Compctx::i32_type}, {"bool", Compctx::bool_type}}};
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
     auto            entry  = Elaborator(source, module.ctx).body(source->root, root);

@@ -17,15 +17,15 @@ class Elaborator {
 
     std::map<CompentRef, Pending> pending;
 
-    struct FunctionBody {
+    struct FnBody {
         parser::ParsentRef definition;
         semantic::Scope    environment;
     };
 
-    std::map<CompentRef, FunctionBody> pending_functions;
+    std::map<CompentRef, FnBody> pending_fns;
 
-    Status complete_function(CompentRef id);
-    Status elaborate_function_body(CompentRef id, const FunctionBody& body);
+    Status complete_fn(CompentRef id);
+    Status elaborate_fn_body(CompentRef id, const FnBody& body);
 
     Result<CompentRef> space(const parser::Scope& block, semantic::Scope& local, Span span);
 
@@ -44,7 +44,7 @@ class Elaborator {
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
 
-    Result<CompentRef> force(CompentRef id, Span span);
+    Result<CompentRef> evaluate_constscope(CompentRef id, Span span);
 
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::Scope& env);
 
@@ -52,10 +52,12 @@ class Elaborator {
                                          Access access             = Access::normal,
                                          bool*  constructed_region = nullptr);
 
-    Result<CompentRef> call_function(const parser::FnCall& form, const semantic::Scope& env,
-                                     Span span);
+    Result<CompentRef> call_fn(const parser::FnCall& form, const semantic::Scope& env, Span span);
 
     Result<CompentRef> conditional(const parser::Conditional& form, const semantic::Scope& env,
+                                   Span span);
+
+    Result<CompentRef> logical_not(const parser::LogicalNot& form, const semantic::Scope& env,
                                    Span span);
 
     Result<CompentRef> binary_expression(const parser::Binary& form, const semantic::Scope& env);
@@ -63,12 +65,12 @@ class Elaborator {
     Result<CompentRef> region(const parser::Let& form, const semantic::Scope& env, Span span,
                               bool* constructed_region);
 
-    Result<CompentRef> array_type(const parser::Subscript& form, const semantic::Scope& env);
+    Result<CompentRef> elaborate_array(const parser::Subscript& form, const semantic::Scope& env);
 
-    Result<CompentRef> tuple_type(const parser::Tuple& form, const semantic::Scope& env);
+    Result<CompentRef> elaborate_tuple(const parser::Tuple& form, const semantic::Scope& env);
 
-    Result<CompentRef> function(const parser::Fn& form, const semantic::Scope& env, Span span,
-                                bool defer_body = false);
+    Result<CompentRef> elaborate_fn(const parser::Fn& form, const semantic::Scope& env, Span span,
+                                    bool defer_body = false);
 
     Result<CompentRef> construct(const parser::Scope& block, semantic::Scope& local, Span span);
 

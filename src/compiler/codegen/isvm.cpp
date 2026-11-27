@@ -11,7 +11,7 @@ Result<Instruction> encode_index(Opcode opcode, std::size_t index, std::size_t c
 
 class Codegen {
     const lir::Fn& fn;
-    std::size_t    function_count;
+    std::size_t    fn_count;
 
     Result<Instruction> encode(const lir::Push& op, Span span) const {
         auto operand =
@@ -60,7 +60,7 @@ class Codegen {
     }
 
     Result<Instruction> encode(const lir::FnCall& op, Span span) const {
-        return encode_index(Opcode::call, op.function, function_count, span);
+        return encode_index(Opcode::call, op.fn, fn_count, span);
     }
 
     Result<Instruction> encode(const lir::Return& op, Span span) const {
@@ -78,12 +78,11 @@ class Codegen {
     }
 
 public:
-    Codegen(const lir::Fn& fn, std::size_t function_count)
-        : fn(fn), function_count(function_count) {}
+    Codegen(const lir::Fn& fn, std::size_t fn_count) : fn(fn), fn_count(fn_count) {}
 
-    Result<VmFunction> generate() const {
-        VmFunction function{fn.slots, {}, fn.parameters};
-        function.instream.reserve(fn.code.size());
+    Result<VmFn> generate() const {
+        VmFn vm_fn{fn.slots, {}, fn.parameters};
+        vm_fn.instream.reserve(fn.code.size());
 
         // ISVM currently encodes each LIR operation as one instruction.
         // Therefore target indices can be copied without relocations.
@@ -91,26 +90,26 @@ public:
             auto ins = std::visit([&](const auto& op) { return encode(op, lir.span); }, lir.op);
             if (!ins)
                 return ins.error();
-            function.instream.push_back(*ins);
+            vm_fn.instream.push_back(*ins);
         }
-        return function;
+        return vm_fn;
     }
 };
 } // namespace
 
 Result<Artifact> codegen(const lir::Module& module) {
-    auto count = module.functions.size();
+    auto count = module.fns.size();
     auto entry = Codegen(module.entry, count).generate();
     if (!entry)
         return entry.error();
 
     Artifact artifact{std::move(entry).value(), {}};
-    artifact.functions.reserve(count);
-    for (const auto& fn : module.functions) {
-        auto function = Codegen(fn, count).generate();
-        if (!function)
-            return function.error();
-        artifact.functions.push_back(std::move(function).value());
+    artifact.fns.reserve(count);
+    for (const auto& fn : module.fns) {
+        auto vm_fn = Codegen(fn, count).generate();
+        if (!vm_fn)
+            return vm_fn.error();
+        artifact.fns.push_back(std::move(vm_fn).value());
     }
     return artifact;
 }

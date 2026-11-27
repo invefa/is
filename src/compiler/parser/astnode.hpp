@@ -17,7 +17,7 @@ struct Path {
 };
 
 struct Literal {
-    std::string spelling;
+    std::variant<std::string, bool> value;
 };
 
 struct Retain {
@@ -50,8 +50,16 @@ struct FnCall {
     std::vector<ParsentRef> arguments;
 };
 
-struct Nominal {
+struct Type {
     ParsentRef type;
+};
+
+struct LogicalNot {
+    ParsentRef operand;
+};
+
+struct ConstExpr {
+    ParsentRef operand;
 };
 
 struct Solve {
@@ -116,8 +124,9 @@ struct Struct {
     Scope body;
 };
 
-using AstNodeAs = std::variant<Path, Literal, Group, Binary, Conditional, Let, Scope, Struct, Space,
-                               Tuple, Subscript, Nominal, Fn, FnCall, Solve, Retain, ConstScope>;
+using AstNodeAs =
+    std::variant<Path, Literal, Group, Binary, Conditional, Let, Scope, Struct, Space, Tuple,
+                 Subscript, Type, Fn, FnCall, LogicalNot, ConstExpr, Solve, Retain, ConstScope>;
 
 struct AstNode {
     Span      span;

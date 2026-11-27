@@ -28,10 +28,10 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
         if (decl.exported)
             result.exports.emplace_back(decl.label->text, *id);
     }
-    // Finish unused functions too, while the space environment is still available.
+    // Finish unused fns too, while the space environment is still available.
     for (const auto& binding : local.bindings) {
         auto target = std::get<Name>(ctx[binding.second]).target;
-        if (auto status = complete_function(*target); !status)
+        if (auto status = complete_fn(*target); !status)
             return status.error();
     }
     return ctx.add(std::move(result));
@@ -56,7 +56,7 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
     }
 
     auto fn    = std::get_if<parser::Fn>(&node->as);
-    auto value = fn ? function(*fn, env, node->span, true) : elaborate_compent(definition, env);
+    auto value = fn ? elaborate_fn(*fn, env, node->span, true) : elaborate_compent(definition, env);
     if (!value)
         return value.error();
     ctx.bind_name(slot, *value);
@@ -75,7 +75,7 @@ Result<CompentRef> Elaborator::path(const parser::Path& path, const semantic::Sc
         if (!resolved)
             return resolved.error();
         if (std::holds_alternative<ConstScope>(ctx[*resolved])) {
-            resolved = force(*resolved, name.span);
+            resolved = evaluate_constscope(*resolved, name.span);
             if (!resolved)
                 return resolved.error();
         }
