@@ -50,7 +50,8 @@ public:
                 if (c < 0x21 || c > 0x7e)
                     return Diagnostic{DiagnosticCode::invalid_character, {start, offset}, "unrecognized source character"};
                 kind = TokenKind::punctuation;
-                if (current && ((c == U':' && current->value == U':') || (c == U'=' && current->value == U'>'))) advance();
+                if (current && ((c == U':' && current->value == U':') || (c == U'=' && current->value == U'>') ||
+                    ((c == U'=' || c == U'!' || c == U'<' || c == U'>') && current->value == U'='))) advance();
             }
             tokens.push_back({kind, source.substr(start, offset - start), {start, offset}});
         }

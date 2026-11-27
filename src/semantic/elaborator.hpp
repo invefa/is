@@ -29,6 +29,7 @@ class Elaborator {
     ValueUse as_value(ValueUse use);
 
     enum class Access { normal, raw };
+    enum class Admission { unowned, constructed_here };
 
     Result<EntityId> resolve_name(EntityId id, SourceSpan span);
 
@@ -36,7 +37,7 @@ class Elaborator {
 
     Result<EntityId> type_of_form(syntax::Ref ref, const Environment& env);
 
-    Result<EntityId> entity(syntax::Ref ref, const Environment& env, Access access = Access::normal);
+    Result<EntityId> entity(syntax::Ref ref, const Environment& env, Access access = Access::normal, bool* constructed_region = nullptr);
 
     Result<EntityId> function(const syntax::Function& form, const Environment& env, SourceSpan span);
 
@@ -46,7 +47,7 @@ class Elaborator {
 
     static Diagnostic unsupported_member(SourceSpan span);
 
-    Result<std::optional<ValueUse>> declaration(const syntax::Declaration& decl, Environment& env);
+    Result<std::optional<ValueUse>> declaration(const syntax::Declaration& decl, Environment& env, Admission admission = Admission::unowned);
 
 public:
     Elaborator(std::shared_ptr<const syntax::Tree> input, Entities& entities)

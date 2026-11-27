@@ -11,8 +11,8 @@ Result<EntityId> Elaborator::function(const syntax::Function& form, const Enviro
         auto type = type_of_form(parameter.type, env);
         if (!type) return type.error();
         signature.parameters.push_back(*type);
-        if (form.body && *type != Entities::i32_type)
-            return Diagnostic{DiagnosticCode::invalid_operation, span, "function execution requires i32 parameters"};
+        if (form.body && *type != Entities::i32_type && *type != Entities::bool_type)
+            return Diagnostic{DiagnosticCode::invalid_operation, span, "function execution requires scalar parameters"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
         auto slot = entities.add(Region{*type, false, {}});
@@ -32,8 +32,7 @@ Result<EntityId> Elaborator::function(const syntax::Function& form, const Enviro
     auto body = runtime_value(*form.body, local);
     if (!body) return body.error();
     auto kind = entities.value_kind((*body).id);
-    if (!((*result == Entities::i32_type && kind == ValueKind::i32) ||
-          (*result == Entities::unit && kind == ValueKind::unit)))
+    if (Entities::kind_of_type(*result) != kind)
         return Diagnostic{DiagnosticCode::invalid_operation, (*body).span, "function result type mismatch"};
     return entities.add(Function{type, std::move(parameters), *body});
 }

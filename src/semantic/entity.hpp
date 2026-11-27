@@ -16,6 +16,9 @@ struct ValueUse { EntityId id; SourceSpan span; };
 struct BinaryExpr { BinaryOp op; SourceSpan location; ValueUse lhs, rhs; };
 struct Read { EntityId region; };
 struct I32Type {};
+struct BoolType {};
+struct Comparison { Relation relation; ValueUse lhs, rhs; };
+struct Conditional { ValueUse condition, consequent, alternative; };
 struct Unit {};
 struct Region {
     EntityId type;
@@ -64,16 +67,19 @@ struct Scope {
     std::vector<Statement> statements;
     std::optional<ValueUse> tail;
 };
-using Entity = std::variant<I32Type, Unit, std::int32_t, Region, Read, BinaryExpr, Structure, Scope, NameEntity, ConstScope, Space, TupleType, ArrayType, NominalType, FunctionType, Prototype, Function, Call>;
-enum class ValueKind { i32, unit, unavailable };
+using Entity = std::variant<BoolType, bool, Comparison, Conditional, I32Type, Unit, std::int32_t, Region, Read, BinaryExpr, Structure, Scope, NameEntity, ConstScope, Space, TupleType, ArrayType, NominalType, FunctionType, Prototype, Function, Call>;
+enum class ValueKind { i32, boolean, unit, unavailable };
 
 class Entities {
-    std::vector<Entity> entries{I32Type{}, Unit{}};
+    std::vector<Entity> entries{I32Type{}, Unit{}, BoolType{}, false, true};
     std::map<std::int32_t, EntityId> integers;
     bool equivalent(const Structure& a, const Structure& b) const;
 public:
     static constexpr EntityId i32_type{0};
     static constexpr EntityId unit{1};
+    static constexpr EntityId bool_type{2};
+    static constexpr EntityId boolean(bool value) { return value ? EntityId{4} : EntityId{3}; }
+    static ValueKind kind_of_type(EntityId id);
     const Entity& operator[](EntityId id) const { return entries[static_cast<std::size_t>(id)]; }
     EntityId add(Entity value);
     void bind_name(EntityId id, EntityId target) { std::get<NameEntity>(entries[static_cast<std::size_t>(id)]).target = target; }

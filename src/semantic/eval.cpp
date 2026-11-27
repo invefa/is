@@ -2,11 +2,11 @@
 
 namespace islang {
 namespace {
-using Constant = std::variant<std::monostate, std::int32_t>;
+using Constant = std::variant<std::monostate, std::int32_t, bool>;
 struct Frame {
-    std::map<EntityId, std::optional<std::int32_t>> slots;
+    std::map<EntityId, std::optional<Constant>> slots;
     Frame* parent{};
-    std::optional<std::int32_t>* slot(EntityId id) {
+    std::optional<Constant>* slot(EntityId id) {
         for (auto frame = this; frame; frame = frame->parent) {
             auto it = frame->slots.find(id);
             if (it != frame->slots.end()) return &it->second;
@@ -33,7 +33,7 @@ class Evaluator {
                 const auto& region = std::get<Region>(entities[decl->region.id]);
                 auto& slot = local.slots[decl->region.id];
                 if (region.initial) {
-                    auto value = integer(*region.initial, local);
+                    auto value = eval(*region.initial, local);
                     if (!value) return value.error();
                     slot = *value;
                 }
@@ -42,7 +42,7 @@ class Evaluator {
                 if (!slot) return error(assign->target.span, "cannot write runtime region at compile time");
                 if (*slot && !std::get<Region>(entities[assign->target.id]).writable)
                     return error(assign->target.span, "cannot modify immutable region");
-                auto value = integer(assign->source, local);
+                auto value = eval(assign->source, local);
                 if (!value) return value.error();
                 *slot = *value;
             } else {
@@ -57,6 +57,21 @@ public:
     explicit Evaluator(const Entities& store) : entities(store) {}
     Result<Constant> eval(ValueUse use, Frame& frame) {
         const auto& entity = entities[use.id];
+        if (auto truth = std::get_if<bool>(&entity)) return Constant{*truth};
+        if (auto branch = std::get_if<Conditional>(&entity)) {
+            auto condition = eval(branch->condition, frame);
+            if (!condition) return condition.error();
+            return eval(std::get<bool>(*condition) ? branch->consequent : branch->alternative, frame);
+        }
+        if (auto comparison = std::get_if<Comparison>(&entity)) {
+            auto lhs = eval(comparison->lhs, frame);
+            if (!lhs) return lhs.error();
+            auto rhs = eval(comparison->rhs, frame);
+            if (!rhs) return rhs.error();
+            if (auto truth = std::get_if<bool>(&*lhs))
+                return Constant{compare(comparison->relation, *truth, std::get<bool>(*rhs))};
+            return Constant{compare(comparison->relation, std::get<std::int32_t>(*lhs), std::get<std::int32_t>(*rhs))};
+        }
         if (auto n = std::get_if<std::int32_t>(&entity)) return Constant{*n};
         if (std::holds_alternative<Unit>(entity)) return Constant{};
         if (auto read = std::get_if<Read>(&entity)) {
@@ -79,7 +94,7 @@ public:
             const auto& fn = std::get<Function>(entities[call->function]);
             Frame invocation;
             for (std::size_t i = 0; i < call->arguments.size(); ++i) {
-                auto value = integer(call->arguments[i], frame);
+                auto value = eval(call->arguments[i], frame);
                 if (!value) return value.error();
                 invocation.slots.emplace(fn.parameters[i], *value);
             }
@@ -94,6 +109,7 @@ Result<EntityId> evaluate(ValueUse use, Entities& entities) {
     auto value = Evaluator(entities).eval(use, frame);
     if (!value) return value.error();
     if (auto n = std::get_if<std::int32_t>(&*value)) return entities.integer(*n);
+    if (auto truth = std::get_if<bool>(&*value)) return Entities::boolean(*truth);
     return Entities::unit;
 }
 }

@@ -12,6 +12,7 @@ Opcode opcode(BinaryOp op) {
     case BinaryOp::add: return Opcode::add;
     case BinaryOp::subtract: return Opcode::sub;
     case BinaryOp::multiply: return Opcode::mul;
+    case BinaryOp::remainder: return Opcode::rem;
     case BinaryOp::divide: return Opcode::div;
     }
     std::abort();
@@ -19,17 +20,46 @@ Opcode opcode(BinaryOp op) {
 class Projection {
     const Entities& entities;
     Program program;
-    struct Local { std::int32_t slot; bool initialized; };
+    struct Local { std::int32_t slot; bool initialized; bool possibly_initialized; };
     std::map<EntityId, Local> locals;
 
     Status write(ValueUse target) {
         auto it = locals.find(target.id);
         if (it == locals.end()) return invalid(target.span, "assignment requires a local region");
-        if (it->second.initialized && !std::get<Region>(entities[target.id]).writable)
+        if (it->second.possibly_initialized && !std::get<Region>(entities[target.id]).writable)
             return invalid(target.span, "cannot modify immutable region");
         program.code.push_back({Opcode::store, it->second.slot, target.span});
-        it->second.initialized = true;
+        it->second.initialized = it->second.possibly_initialized = true;
         return std::monostate{};
+    }
+
+    Status patch_jump(std::size_t at) {
+        if (program.code.size() > std::numeric_limits<std::int32_t>::max())
+            return invalid(program.code[at].span, "jump target exceeds VM address range");
+        program.code[at].operand = static_cast<std::int32_t>(program.code.size());
+        return std::monostate{};
+    }
+
+    Status conditional(const Conditional& branch) {
+        if (auto status = value(branch.condition); !status) return status;
+        auto entry = locals;
+        auto otherwise = program.code.size();
+        program.code.push_back({Opcode::jump_false, 0, branch.condition.span});
+        if (auto status = value(branch.consequent); !status) return status;
+        auto consequent = std::move(locals);
+        auto join = program.code.size();
+        program.code.push_back({Opcode::jump, 0, branch.consequent.span});
+        if (auto status = patch_jump(otherwise); !status) return status;
+        locals = entry;
+        if (auto status = value(branch.alternative); !status) return status;
+        for (auto& [id, local] : entry) {
+            const auto& a = consequent.at(id);
+            const auto& b = locals.at(id);
+            local.initialized = a.initialized && b.initialized;
+            local.possibly_initialized = a.possibly_initialized || b.possibly_initialized;
+        }
+        locals = std::move(entry);
+        return patch_jump(join);
     }
 
     Status value(ValueUse use) {
@@ -46,7 +76,15 @@ class Projection {
             const auto& entity = entities[operand.id];
             if (auto integer = std::get_if<std::int32_t>(&entity))
                 program.code.push_back({Opcode::constant, *integer, operand.span});
-            else if (auto binary = std::get_if<BinaryExpr>(&entity)) {
+            else if (auto truth = std::get_if<bool>(&entity))
+                program.code.push_back({Opcode::constant, *truth, operand.span});
+            else if (auto branch = std::get_if<Conditional>(&entity)) {
+                if (auto status = conditional(*branch); !status) return status;
+            } else if (auto comparison = std::get_if<Comparison>(&entity)) {
+                pending.emplace_back(Instruction{Opcode::compare, static_cast<int>(comparison->relation), operand.span});
+                pending.emplace_back(comparison->rhs);
+                pending.emplace_back(comparison->lhs);
+            } else if (auto binary = std::get_if<BinaryExpr>(&entity)) {
                 pending.emplace_back(Instruction{opcode(binary->op), 0, binary->location});
                 pending.emplace_back(binary->rhs);
                 pending.emplace_back(binary->lhs);
@@ -60,7 +98,7 @@ class Projection {
                 for (auto it = fn.parameters.rbegin(); it != fn.parameters.rend(); ++it) {
                     if (program.slots > std::numeric_limits<std::int32_t>::max()) return invalid(operand.span, "too many slots");
                     auto slot = static_cast<std::int32_t>(program.slots++);
-                    locals.emplace(*it, Local{slot, true});
+                    locals.emplace(*it, Local{slot, true, true});
                     program.code.push_back({Opcode::store, slot, operand.span});
                 }
                 if (auto status = value(fn.body); !status) return status;
@@ -80,9 +118,9 @@ class Projection {
 
     Status statement(const Declare& op) {
         const auto& region = std::get<Region>(entities[op.region.id]);
-        if (region.type != Entities::i32_type) return invalid(op.region.span, "VM local type must be i32");
+        if (region.type != Entities::i32_type && region.type != Entities::bool_type) return invalid(op.region.span, "VM local type must be scalar");
         if (program.slots > std::numeric_limits<std::int32_t>::max()) return invalid(op.region.span, "too many slots");
-        locals.insert_or_assign(op.region.id, Local{static_cast<std::int32_t>(program.slots++), false});
+        locals.insert_or_assign(op.region.id, Local{static_cast<std::int32_t>(program.slots++), false, false});
         if (!region.initial) return std::monostate{};
         return statement(Assign{op.region, *region.initial});
     }
@@ -92,7 +130,7 @@ class Projection {
     }
     Status statement(const Evaluate& op) {
         if (auto status = value(op.value); !status) return status;
-        if (entities.value_kind(op.value.id) == ValueKind::i32)
+        if (entities.value_kind(op.value.id) != ValueKind::unit)
             program.code.push_back({Opcode::drop, 0, op.value.span});
         return std::monostate{};
     }
@@ -109,8 +147,11 @@ public:
     explicit Projection(const Entities& entities) : entities(entities) {}
     Result<Program> run(const Scope& entry, SourceSpan end) {
         if (auto status = body(entry); !status) return status.error();
-        bool returns_i32 = entry.tail && entities.value_kind(entry.tail->id) == ValueKind::i32;
-        program.code.push_back({returns_i32 ? Opcode::ret_i32 : Opcode::ret_unit, 0, end});
+        auto kind = entry.tail ? entities.value_kind(entry.tail->id) : ValueKind::unit;
+        Opcode result = Opcode::ret_unit;
+        if (kind == ValueKind::i32) result = Opcode::ret_i32;
+        if (kind == ValueKind::boolean) result = Opcode::ret_bool;
+        program.code.push_back({result, 0, end});
         return std::move(program);
     }
 };

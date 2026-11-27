@@ -21,9 +21,9 @@ bool block_shape() {
     auto group = std::get_if<syntax::Group>(&tree[*block->tail].form);
     if (!group || !group->inner) return false;
     auto sum = std::get_if<syntax::Binary>(&tree[*group->inner].form);
-    if (!sum || sum->op != '+') return false;
+    if (!sum || sum->op != "+") return false;
     auto product = std::get_if<syntax::Binary>(&tree[sum->rhs].form);
-    if (!product || product->op != '*') return false;
+    if (!product || product->op != "*") return false;
     auto path = std::get_if<syntax::Path>(&tree[product->rhs].form);
     return path && path->names.front().text == "unresolved" &&
            path->names.front().span.begin == 14 && path->names.front().span.end == 24;

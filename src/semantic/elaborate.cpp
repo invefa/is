@@ -31,7 +31,7 @@ Result<EntityId> Elaborator::type_of_form(syntax::Ref ref, const Environment& en
     return id;
 }
 
-Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Access access) {
+Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Access access, bool* constructed_region) {
     const auto& node = tree[ref];
     if (auto number = std::get_if<syntax::Number>(&node.form)) {
         auto& text = number->spelling;
@@ -66,7 +66,7 @@ Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Acc
         return entity(inner, env, Access::raw);
     }
     if (auto group = std::get_if<syntax::Group>(&node.form)) {
-        if (group->inner) return entity(*group->inner, env, access);
+        if (group->inner) return entity(*group->inner, env, access, constructed_region);
         return Entities::unit;
     }
     if (auto fn = std::get_if<syntax::Function>(&node.form)) return function(*fn, env, node.span);
@@ -80,8 +80,10 @@ Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Acc
             return Diagnostic{DiagnosticCode::invalid_operation, node.span, "wrong argument count"};
         Call invocation{(*callee).id, {}};
         for (auto argument : call->arguments) {
-            auto value = integer_operand(argument, env);
+            auto value = runtime_value(argument, env);
             if (!value) return value.error();
+            if (entities.value_kind(value->id) != Entities::kind_of_type(signature.parameters[invocation.arguments.size()]))
+                return Diagnostic{DiagnosticCode::invalid_operation, value->span, "argument type mismatch"};
             invocation.arguments.push_back(*value);
         }
         return entities.add(std::move(invocation));
@@ -116,16 +118,49 @@ Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Acc
         }
         return entities.intern_type(std::move(type));
     }
+    if (auto branch = std::get_if<syntax::Conditional>(&node.form)) {
+        auto condition = runtime_value(branch->condition, env);
+        if (!condition) return condition.error();
+        if (entities.value_kind(condition->id) != ValueKind::boolean)
+            return Diagnostic{DiagnosticCode::invalid_operation, condition->span, "expected bool condition"};
+        auto consequent = runtime_value(branch->consequent, env);
+        if (!consequent) return consequent.error();
+        ValueUse alternative{Entities::unit, node.span};
+        if (branch->alternative) {
+            auto value = runtime_value(*branch->alternative, env);
+            if (!value) return value.error();
+            alternative = *value;
+        }
+        if (entities.value_kind(consequent->id) != entities.value_kind(alternative.id))
+            return Diagnostic{DiagnosticCode::invalid_operation, node.span, "conditional branch type mismatch"};
+        return entities.add(Conditional{*condition, *consequent, alternative});
+    }
     if (auto binary = std::get_if<syntax::Binary>(&node.form)) {
+        static const std::map<std::string, Relation> relations{
+            {"==", Relation::equal}, {"!=", Relation::unequal}, {"<", Relation::less},
+            {">", Relation::greater}, {"<=", Relation::less_equal}, {">=", Relation::greater_equal}};
+        if (auto it = relations.find(binary->op); it != relations.end()) {
+            auto lhs = runtime_value(binary->lhs, env);
+            if (!lhs) return lhs.error();
+            auto rhs = runtime_value(binary->rhs, env);
+            if (!rhs) return rhs.error();
+            auto kind = entities.value_kind(lhs->id);
+            bool equality = it->second == Relation::equal || it->second == Relation::unequal;
+            if (kind != entities.value_kind(rhs->id) ||
+                !(kind == ValueKind::i32 || (kind == ValueKind::boolean && equality)))
+                return Diagnostic{DiagnosticCode::invalid_operation, binary->location, "incompatible comparison operands"};
+            return entities.add(Comparison{it->second, *lhs, *rhs});
+        }
         auto lhs = integer_operand(binary->lhs, env);
         if (!lhs) return lhs.error();
         auto rhs = integer_operand(binary->rhs, env);
         if (!rhs) return rhs.error();
         BinaryOp op;
-        switch (binary->op) {
+        switch (binary->op.front()) {
         case '+': op = BinaryOp::add; break;
         case '-': op = BinaryOp::subtract; break;
         case '*': op = BinaryOp::multiply; break;
+        case '%': op = BinaryOp::remainder; break;
         case '/': op = BinaryOp::divide; break;
         default: return Diagnostic{DiagnosticCode::invalid_operation, binary->location, "unsupported operator"};
         }
@@ -142,12 +177,14 @@ Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Acc
         if (let->initial) {
             auto initial = use(*let->initial, env);
             if (!initial) return initial.error();
-            if (entities.value_kind((*initial).id) != ValueKind::i32 || (type && *type != Entities::i32_type))
-                return Diagnostic{DiagnosticCode::invalid_initializer, (*initial).span, "expected i32 initializer"};
-            type = Entities::i32_type;
+            auto kind = entities.value_kind(initial->id);
+            if ((kind != ValueKind::boolean && kind != ValueKind::i32) || (type && Entities::kind_of_type(*type) != kind))
+                return Diagnostic{DiagnosticCode::invalid_initializer, (*initial).span, "incompatible region initializer"};
+            type = kind == ValueKind::boolean ? Entities::bool_type : Entities::i32_type;
             initializer = as_value(*initial);
         }
         if (!type) return Diagnostic{DiagnosticCode::expected_type, node.span, "region requires a type or initializer"};
+        if (constructed_region) *constructed_region = true;
         return entities.add(Region{*type, let->mut, initializer});
     }
     if (auto solve = std::get_if<syntax::Solve>(&node.form)) {
@@ -179,13 +216,13 @@ Result<EntityId> Elaborator::entity(syntax::Ref ref, const Environment& env, Acc
         }
         auto decl = std::get_if<syntax::Declaration>(&item);
         if (!decl) return unsupported_member(node.span);
-        auto effect = declaration(*decl, local);
+        auto effect = declaration(*decl, local, Admission::constructed_here);
         if (!effect) return effect.error();
         if (*effect) {
             auto id = (**effect).id;
             const auto& region = std::get<Region>(entities[id]);
-            if (region.initial && !std::holds_alternative<std::int32_t>(entities[region.initial->id]))
-                return Diagnostic{DiagnosticCode::invalid_initializer, region.initial->span, "only i32 constant field initializers are supported"};
+            if (region.initial && !std::holds_alternative<std::int32_t>(entities[region.initial->id]) && !std::holds_alternative<bool>(entities[region.initial->id]))
+                return Diagnostic{DiagnosticCode::invalid_initializer, region.initial->span, "only scalar constant field initializers are supported"};
             structure.fields.push_back(id);
         }
     }
@@ -208,8 +245,10 @@ Result<Scope> Elaborator::body(const syntax::Block& block, Environment& env) {
             if (!lhs) return lhs.error();
             if (!std::holds_alternative<Region>(entities[(*lhs).id]))
                 return Diagnostic{DiagnosticCode::invalid_operation, (*lhs).span, "assignment requires a region"};
-            auto rhs = integer_operand(assign->rhs, env);
+            auto rhs = runtime_value(assign->rhs, env);
             if (!rhs) return rhs.error();
+            if (entities.value_kind(lhs->id) != entities.value_kind(rhs->id))
+                return Diagnostic{DiagnosticCode::invalid_operation, rhs->span, "assignment type mismatch"};
             scope.statements.emplace_back(Assign{*lhs, *rhs});
         } else {
             auto operand = runtime_value(std::get<syntax::ExpressionStatement>(item).value, env);
@@ -236,7 +275,8 @@ Result<ValueUse> Elaborator::runtime_value(syntax::Ref ref, const Environment& e
 
 Result<Module> elaborate(const syntax::Tree& tree) {
     Module module;
-    Environment builtins{nullptr, {{"i32", Entities::i32_type}}};
+    Environment builtins{nullptr, {{"i32", Entities::i32_type}, {"bool", Entities::bool_type},
+                                   {"true", Entities::boolean(true)}, {"false", Entities::boolean(false)}}};
     Environment root{&builtins};
     auto source = std::make_shared<const syntax::Tree>(tree);
     auto entry = Elaborator(source, module.entities).body(source->root, root);

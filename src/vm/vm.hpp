@@ -6,7 +6,7 @@
 #include <vector>
 
 namespace islang {
-enum class Opcode { constant, load, store, add, sub, mul, div, drop, ret_i32, ret_unit };
+enum class Opcode { constant, load, store, add, sub, mul, div, rem, compare, jump_false, jump, drop, ret_bool, ret_i32, ret_unit };
 struct Instruction {
     Opcode opcode;
     std::int32_t operand;
@@ -16,7 +16,7 @@ struct Program {
     std::size_t slots{};
     std::vector<Instruction> code;
 };
-using RunResult = std::variant<std::monostate, std::int32_t, Diagnostic>;
+using RunResult = std::variant<std::monostate, std::int32_t, bool, Diagnostic>;
 [[nodiscard]] RunResult execute(const Program& program);
 void disassemble(const Program& program, std::ostream& output);
 }

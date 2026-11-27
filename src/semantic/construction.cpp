@@ -44,15 +44,17 @@ Result<EntityId> Elaborator::construct(const syntax::Block& block, Environment& 
     return Entities::unit;
 }
 
-Result<std::optional<ValueUse>> Elaborator::declaration(const syntax::Declaration& decl, Environment& env) {
+Result<std::optional<ValueUse>> Elaborator::declaration(const syntax::Declaration& decl, Environment& env, Admission admission) {
     if (decl.label && lookup(env.bindings, decl.label->text))
         return Diagnostic{DiagnosticCode::duplicate_binding, decl.label->span, "duplicate binding '" + decl.label->text + "'"};
-    auto target = use(decl.target, env);
+    bool constructed_region = false;
+    auto target = entity(decl.target, env, Access::normal, &constructed_region);
     if (!target) return target.error();
-    auto id = (*target).id;
+    auto id = *target;
     if (decl.label) env.bindings.emplace_back(decl.label->text, id);
     std::optional<ValueUse> effect;
-    if (std::holds_alternative<Region>(entities[id]) && owned.insert(id).second) effect = *target;
+    if ((constructed_region || admission == Admission::unowned) && std::holds_alternative<Region>(entities[id]) &&
+        owned.insert(id).second) effect = ValueUse{id, tree[decl.target].span};
     return effect;
 }
 

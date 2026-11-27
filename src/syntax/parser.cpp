@@ -22,7 +22,7 @@ class Parser {
     }
     Result<Name> name() {
         if (token.kind != TokenKind::word || token.text == "let" || token.text == "mut" ||
-            token.text == "use" || token.text == "struct" || token.text == "const" || token.text == "space" || token.text == "pub" || token.text == "type" || token.text == "fn")
+            token.text == "use" || token.text == "struct" || token.text == "const" || token.text == "space" || token.text == "pub" || token.text == "type" || token.text == "fn" || token.text == "if" || token.text == "else")
             return Diagnostic{DiagnosticCode::expected_name, token.span, "expected identifier"};
         Name result{std::string(token.text), token.span};
         advance();
@@ -45,6 +45,21 @@ class Parser {
     }
     Result<Ref> primary() {
         auto begin = token.span.begin;
+        if (take("if")) {
+            if (!take("(")) return expected("expected '(' after if");
+            auto condition = expression();
+            if (!condition) return condition.error();
+            if (!take(")")) return expected("expected ')' after condition");
+            auto consequent = expression();
+            if (!consequent) return consequent.error();
+            Conditional branch{*condition, *consequent, {}};
+            if (take("else")) {
+                auto alternative = expression();
+                if (!alternative) return alternative.error();
+                branch.alternative = *alternative;
+            }
+            return node(begin, branch);
+        }
         if (take("fn")) return function(begin);
         if (take("type")) {
             auto underlying = postfix();
@@ -140,8 +155,10 @@ class Parser {
         return node(begin, std::move(form));
     }
     static int precedence(std::string_view op) {
-        if (op == "+" || op == "-") return 1;
-        if (op == "*" || op == "/") return 2;
+        if (op == "==" || op == "!=") return 1;
+        if (op == "<" || op == ">" || op == "<=" || op == ">=") return 2;
+        if (op == "+" || op == "-") return 3;
+        if (op == "*" || op == "/" || op == "%") return 4;
         return 0;
     }
     Result<Ref> postfix() {
@@ -186,7 +203,7 @@ class Parser {
             advance();
             auto rhs = expression(precedence(op.text) + 1);
             if (!rhs) return rhs.error();
-            lhs = node(begin, Binary{op.text.front(), op.span, *lhs, *rhs});
+            lhs = node(begin, Binary{std::string(op.text), op.span, *lhs, *rhs});
         }
         return lhs;
     }

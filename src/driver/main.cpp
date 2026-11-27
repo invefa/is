@@ -69,6 +69,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (auto value = std::get_if<std::int32_t>(&result)) std::cout << *value << '\n';
+        else if (auto truth = std::get_if<bool>(&result)) std::cout << std::boolalpha << *truth << '\n';
         else std::cout << "()\n";
         return 0;
     }

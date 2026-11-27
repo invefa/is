@@ -16,9 +16,16 @@ EntityId Entities::integer(std::int32_t value) {
 
 bool Entities::is_type(EntityId id) const {
     const auto& type = (*this)[id];
-    return id == i32_type || id == unit || std::holds_alternative<Structure>(type) ||
+    return id == i32_type || id == bool_type || id == unit || std::holds_alternative<Structure>(type) ||
            std::holds_alternative<TupleType>(type) || std::holds_alternative<ArrayType>(type) ||
            std::holds_alternative<NominalType>(type) || std::holds_alternative<FunctionType>(type);
+}
+
+ValueKind Entities::kind_of_type(EntityId id) {
+    if (id == i32_type) return ValueKind::i32;
+    if (id == bool_type) return ValueKind::boolean;
+    if (id == unit) return ValueKind::unit;
+    return ValueKind::unavailable;
 }
 
 ValueKind Entities::value_kind(EntityId id) const {
@@ -26,14 +33,18 @@ ValueKind Entities::value_kind(EntityId id) const {
     if (auto call = std::get_if<Call>(&entity)) {
         auto signature = std::get<Function>((*this)[call->function]).signature;
         auto result = std::get<FunctionType>((*this)[signature]).result;
-        return result == i32_type ? ValueKind::i32 : result == unit ? ValueKind::unit : ValueKind::unavailable;
+        return kind_of_type(result);
     }
     if (auto scope = std::get_if<Scope>(&entity))
         return scope->tail ? value_kind(scope->tail->id) : ValueKind::unit;
     if (std::holds_alternative<Unit>(entity)) return ValueKind::unit;
-    if (auto region = std::get_if<Region>(&entity))
-        return region->type == i32_type ? ValueKind::i32 : ValueKind::unavailable;
-    if (std::holds_alternative<Read>(entity)) return ValueKind::i32;
+    if (auto region = std::get_if<Region>(&entity)) {
+        auto kind = kind_of_type(region->type);
+        return kind == ValueKind::unit ? ValueKind::unavailable : kind;
+    }
+    if (auto read = std::get_if<Read>(&entity)) return value_kind(read->region);
+    if (auto branch = std::get_if<Conditional>(&entity)) return value_kind(branch->consequent.id);
+    if (std::holds_alternative<bool>(entity) || std::holds_alternative<Comparison>(entity)) return ValueKind::boolean;
     if (std::holds_alternative<BinaryExpr>(entity) || std::holds_alternative<std::int32_t>(entity))
         return ValueKind::i32;
     return ValueKind::unavailable;

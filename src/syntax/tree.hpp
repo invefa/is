@@ -18,7 +18,8 @@ struct Call { Ref callee; std::vector<Ref> arguments; };
 struct Nominal { Ref type; };
 struct Solve { Ref operand; };
 struct Group { std::optional<Ref> inner; };
-struct Binary { char op; SourceSpan location; Ref lhs, rhs; };
+struct Conditional { Ref condition, consequent; std::optional<Ref> alternative; };
+struct Binary { std::string op; SourceSpan location; Ref lhs, rhs; };
 struct Let { bool mut; std::optional<Ref> type; std::optional<Ref> initial; };
 struct Declaration { std::optional<Name> label; Ref target; bool exported{}; };
 struct Import { Ref space; };
@@ -29,7 +30,7 @@ struct Block { std::vector<Statement> statements; std::optional<Ref> tail; };
 struct ConstBlock { Block body; };
 struct Space { Block body; };
 struct Struct { Block body; };
-using Form = std::variant<Path, Number, Group, Binary, Let, Block, Struct, Space, Tuple, Subscript, Nominal, Function, Call, Solve, Retain, ConstBlock>;
+using Form = std::variant<Path, Number, Group, Binary, Conditional, Let, Block, Struct, Space, Tuple, Subscript, Nominal, Function, Call, Solve, Retain, ConstBlock>;
 struct Node { SourceSpan span; Form form; };
 struct Tree {
     Block root;
