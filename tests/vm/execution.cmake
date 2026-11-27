@@ -37,3 +37,7 @@ check(--run "use x = let mut:i32 = 1; use f = { x = 8; }; f; x" 0 "8")
 check(--run "use f = { 1; }; { f }" 0 "()")
 check(--run "{ 2 } * { { 3 } }" 0 "6")
 check(--run "{} + 1" 1 "expected i32 operand")
+
+check(--run "use 初值 = 20; use 变量 = let mut:=初值 + 1; 变量 = 变量 * 2; 变量" 0 "42")
+check(--run "use 甲 = let:=1; 甲 = 2;" 1 "immutable region")
+check(--run "use 甲 = let:={};" 1 "expected i32 initializer")

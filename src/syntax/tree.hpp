@@ -11,7 +11,7 @@ struct Path { std::vector<Name> names; };
 struct Number { std::string spelling; };
 struct Group { std::optional<Ref> inner; };
 struct Binary { char op; SourceSpan location; Ref lhs, rhs; };
-struct Let { bool mut; Ref type; std::optional<Ref> initial; };
+struct Let { bool mut; std::optional<Ref> type; std::optional<Ref> initial; };
 struct Declaration { std::optional<Name> label; Ref target; };
 struct Assignment { Ref lhs, rhs; };
 struct ExpressionStatement { Ref value; };

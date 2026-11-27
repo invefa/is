@@ -40,3 +40,6 @@ check("use x = let:i32 = 2147483648;" 1 "invalid i32 literal")
 check("use A = struct { let:i32;" 1 "expected '}'")
 check("// eof" 0 "^$")
 check("use S = struct { let:i32; };\nuse x = S::missing;" 1 ":2:12: unknown member")
+
+check("use A = struct { use x = let:=1; }; use B = struct { use x = let:i32 = 1; };" 0
+  "A = @A struct fields=1\nB = @A struct fields=1")

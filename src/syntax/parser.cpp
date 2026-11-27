@@ -5,12 +5,13 @@ namespace islang {
 namespace {
 using namespace syntax;
 class Parser {
-    Lexer lexer;
+    const std::vector<Token>& tokens;
+    std::size_t index{};
     Token token;
     std::size_t end{};
     Tree tree;
 
-    void advance() { end = token.span.end; token = lexer.next(); }
+    void advance() { end = token.span.end; token = tokens[++index]; }
     bool take(std::string_view text) {
         if (token.text != text) return false;
         advance();
@@ -95,9 +96,12 @@ class Parser {
     Result<Ref> region_form(std::size_t begin) {
         bool mut = take("mut");
         if (!take(":")) return expected("expected ':'");
-        auto type = path();
-        if (!type) return type.error();
-        Let let{mut, *type, {}};
+        Let let{mut, {}, {}};
+        if (token.text != "=") {
+            auto type = path();
+            if (!type) return type.error();
+            let.type = *type;
+        }
         if (take("=")) {
             auto initial = expression();
             if (!initial) return initial.error();
@@ -140,7 +144,7 @@ class Parser {
         return body;
     }
 public:
-    explicit Parser(std::string_view source) : lexer(source), token(lexer.next()) {}
+    explicit Parser(const std::vector<Token>& input) : tokens(input), token(input.front()) {}
     Result<Tree> run() {
         auto root = block(false);
         if (!root) return root.error();
@@ -149,5 +153,9 @@ public:
     }
 };
 }
-Result<syntax::Tree> parse(std::string_view source) { return Parser(source).run(); }
+Result<syntax::Tree> parse(std::string_view source) {
+    auto tokens = lex(source);
+    if (!tokens) return tokens.error();
+    return Parser(*tokens).run();
+}
 }

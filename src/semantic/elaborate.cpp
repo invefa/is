@@ -66,20 +66,25 @@ class Elaborator {
             return entities.add(BinaryExpr{op, binary->location, *lhs, *rhs});
         }
         if (auto let = std::get_if<syntax::Let>(&node.form)) {
-            auto type = use(let->type, env);
-            if (!type) return type.error();
-            auto id = (*type).id;
-            if (id != Entities::i32_type && !std::holds_alternative<Structure>(entities[id]))
-                return Diagnostic{DiagnosticCode::expected_type, (*type).span, "expected type"};
-            Region region{id, let->mut, {}};
+            std::optional<EntityId> type;
+            if (let->type) {
+                auto declared = use(*let->type, env);
+                if (!declared) return declared.error();
+                type = (*declared).id;
+                if (*type != Entities::i32_type && !std::holds_alternative<Structure>(entities[*type]))
+                    return Diagnostic{DiagnosticCode::expected_type, (*declared).span, "expected type"};
+            }
+            std::optional<ValueUse> initializer;
             if (let->initial) {
                 auto initial = use(*let->initial, env);
                 if (!initial) return initial.error();
-                if (id != Entities::i32_type || entities.value_kind((*initial).id) != ValueKind::i32)
+                if (entities.value_kind((*initial).id) != ValueKind::i32 || (type && *type != Entities::i32_type))
                     return Diagnostic{DiagnosticCode::invalid_initializer, (*initial).span, "expected i32 initializer"};
-                region.initial = *initial;
+                type = Entities::i32_type;
+                initializer = *initial;
             }
-            return entities.add(std::move(region));
+            if (!type) return Diagnostic{DiagnosticCode::expected_type, node.span, "region requires a type or initializer"};
+            return entities.add(Region{*type, let->mut, initializer});
         }
         Environment local{&env};
         if (auto block = std::get_if<syntax::Block>(&node.form)) {

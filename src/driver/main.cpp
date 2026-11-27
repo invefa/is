@@ -1,4 +1,9 @@
 #include "compiler/compiler.hpp"
+#ifdef _WIN32
+#include <cstdio>
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -38,6 +43,13 @@ int main(int argc, char** argv) {
         }
         input = &file;
     }
+#ifdef _WIN32
+    // Preserve original bytes and CRLF spans when reading a redirected source file.
+    else if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
+        std::cerr << "Cannot set stdin to binary mode\n";
+        return 1;
+    }
+#endif
     std::ostringstream source;
     source << input->rdbuf();
     const auto text = source.str();
