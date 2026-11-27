@@ -1,7 +1,8 @@
 #pragma once
-#include <iosfwd>
+#include "diagnostic.hpp"
+#include <optional>
 #include <string_view>
 
 namespace islang {
-void inspect(std::string_view source, std::ostream& output);
+[[nodiscard]] std::optional<Diagnostic> inspect(std::string_view source, std::ostream& output);
 }

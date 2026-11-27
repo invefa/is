@@ -1,11 +1,12 @@
 #include "frontend.hpp"
+#include "lexer.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <ostream>
-#include <stdexcept>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -25,61 +26,38 @@ struct Entity {
     Bindings members;
 };
 
-bool letter(char c) {
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-}
-bool digit(char c) { return c >= '0' && c <= '9'; }
-
 class Frontend {
-    std::string_view source;
-    std::size_t cursor{}, start{};
-    std::string_view token;
+    Lexer lexer;
+    Token token;
     std::vector<Entity> entities{{Kind::i32}};
     std::map<std::int32_t, Id> integers;
     Bindings globals;
 
-    [[noreturn]] void fail(std::string message) const {
-        auto prefix = source.substr(0, start);
-        auto line = 1 + std::count(prefix.begin(), prefix.end(), '\n');
-        auto newline = prefix.rfind('\n');
-        auto column = newline == prefix.npos ? start + 1 : start - newline;
-        throw std::runtime_error(std::to_string(line) + ":" + std::to_string(column) + ": " + message);
-    }
+    std::optional<Diagnostic> diagnostic;
 
-    void advance() {
-        for (;;) {
-            cursor = source.find_first_not_of(" \t\n\r", cursor);
-            if (cursor == source.npos) cursor = source.size();
-            if (!source.substr(cursor).starts_with("//")) break;
-            cursor = source.find('\n', cursor);
-        }
-        start = cursor;
-        if (cursor < source.size()) {
-            char c = source[cursor++];
-            if (letter(c)) {
-                while (cursor < source.size() && (letter(source[cursor]) || digit(source[cursor]))) ++cursor;
-            } else if (digit(c)) {
-                while (cursor < source.size() && digit(source[cursor])) ++cursor;
-            } else if (c == ':' && cursor < source.size() && source[cursor] == ':') {
-                ++cursor;
-            }
-        }
-        token = source.substr(start, cursor - start);
+    SourceSpan span() const { return token.span; }
+
+    std::nullopt_t fail(DiagnosticCode code, SourceSpan location, std::string message) {
+        diagnostic.emplace(code, location, std::move(message));
+        return std::nullopt;
     }
 
     bool take(std::string_view word) {
-        if (token != word) return false;
-        advance();
+        if (token.text != word) return false;
+        token = lexer.next();
         return true;
     }
-    void require(std::string_view word) {
-        if (!take(word)) fail("expected '" + std::string(word) + "'");
+    bool require(std::string_view word) {
+        if (take(word)) return true;
+        fail(DiagnosticCode::expected_token, span(), "expected '" + std::string(word) + "'");
+        return false;
     }
-    std::string name() {
-        if (token.empty() || !letter(token.front()) || token == "let" || token == "mut" ||
-            token == "use" || token == "struct") fail("expected identifier");
-        std::string result(token);
-        advance();
+    std::optional<std::string> name() {
+        if (token.kind != TokenKind::word || token.text == "let" || token.text == "mut" ||
+            token.text == "use" || token.text == "struct")
+            return fail(DiagnosticCode::expected_name, span(), "expected identifier");
+        std::string result(token.text);
+        token = lexer.next();
         return result;
     }
 
@@ -93,46 +71,58 @@ class Frontend {
         return {};
     }
 
-    Id reference(const Bindings& local) {
+    std::optional<Id> reference(const Bindings& local) {
+        auto location = span();
         auto key = name();
-        auto id = find(local, key);
-        if (!id) id = find(globals, key);
-        if (!id && key == "i32") id = 0;
-        if (!id) fail("unknown name '" + key + "'");
+        if (!key) return {};
+        auto id = find(local, *key);
+        if (!id) id = find(globals, *key);
+        if (!id && *key == "i32") id = 0;
+        if (!id) return fail(DiagnosticCode::unknown_name, location, "unknown name '" + *key + "'");
         while (take("::")) {
+            location = span();
             key = name();
-            id = find(entities[*id].members, key);
-            if (!id) fail("unknown member '" + key + "'");
+            if (!key) return {};
+            id = find(entities[*id].members, *key);
+            if (!id) return fail(DiagnosticCode::unknown_member, location, "unknown member '" + *key + "'");
         }
-        return *id;
+        return id;
     }
 
-    Id atom(const Bindings& local) {
-        if (token.empty() || (!digit(token.front()) && token != "-")) return reference(local);
+    std::optional<Id> atom(const Bindings& local) {
+        if (token.kind != TokenKind::digits && token.text != "-") return reference(local);
+        auto location = span();
         bool negative = take("-");
         std::string spelling = negative ? "-" : "";
-        spelling += token;
+        spelling += token.text;
         std::int32_t value{};
         auto end = spelling.data() + spelling.size();
         auto parsed = std::from_chars(spelling.data(), end, value);
-        if (parsed.ec != std::errc{} || parsed.ptr != end) fail("invalid i32 literal");
-        advance();
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            return fail(DiagnosticCode::invalid_literal, {location.begin, token.span.end}, "invalid i32 literal");
+        token = lexer.next();
         auto [entry, fresh] = integers.try_emplace(value);
         if (fresh) entry->second = add({Kind::integer, value});
         return entry->second;
     }
 
-    Id region(const Bindings& local) {
+    std::optional<Id> region(const Bindings& local) {
         Entity result{Kind::region};
         result.writable = take("mut");
-        require(":");
-        result.type = reference(local);
-        auto kind = entities[result.type].kind;
-        if (kind != Kind::i32 && kind != Kind::structure) fail("expected type");
+        if (!require(":")) return {};
+        auto location = span();
+        auto type = reference(local);
+        if (!type) return {};
+        result.type = *type;
+        auto kind = entities[*type].kind;
+        if (kind != Kind::i32 && kind != Kind::structure)
+            return fail(DiagnosticCode::expected_type, location, "expected type");
         if (take("=")) {
+            location = span();
             result.initial = atom(local);
-            if (result.type != 0 || entities[*result.initial].kind != Kind::integer)
-                fail("only i32 constant initializers are supported");
+            if (!result.initial) return {};
+            if (*type != 0 || entities[*result.initial].kind != Kind::integer)
+                return fail(DiagnosticCode::invalid_initializer, location, "only i32 constant initializers are supported");
         }
         return add(std::move(result));
     }
@@ -153,11 +143,13 @@ class Frontend {
         return true;
     }
 
-    Id structure() {
-        require("{");
+    std::optional<Id> structure() {
+        if (!require("{")) return {};
         Entity result{Kind::structure};
         auto first = entities.size();
-        while (!take("}")) declaration(result.members, &result.fields);
+        while (!take("}")) {
+            if (!declaration(result.members, &result.fields)) return {};
+        }
         for (Id id = 0; id < first; ++id) {
             if (entities[id].kind == Kind::structure && equivalent(entities[id], result))
                 return id;
@@ -165,40 +157,53 @@ class Frontend {
         return add(std::move(result));
     }
 
-    void declaration(Bindings& bindings, std::vector<Id>* fields) {
+    bool declaration(Bindings& bindings, std::vector<Id>* fields) {
         std::optional<std::string> label;
         if (take("use")) {
+            auto location = span();
             label = name();
-            if (find(bindings, *label)) fail("duplicate binding '" + *label + "'");
-            require("=");
-        } else if (token != "let") fail("expected use or let");
-        Id id;
-        if (take("let")) {
+            if (!label) return false;
+            if (find(bindings, *label)) {
+                fail(DiagnosticCode::duplicate_binding, location, "duplicate binding '" + *label + "'");
+                return false;
+            }
+            if (!require("=")) return false;
+        } else if (token.text != "let") {
+            fail(DiagnosticCode::expected_token, span(), "expected use or let");
+            return false;
+        }
+        std::optional<Id> id;
+        bool constructs_region = take("let");
+        if (constructs_region) {
             id = region(bindings);
-            if (fields) fields->push_back(id);
         } else if (!fields && take("struct")) {
             id = structure();
         } else {
             id = atom(bindings);
         }
-        require(";");
-        if (label) bindings.emplace_back(std::move(*label), id);
+        if (!id || !require(";")) return false;
+        if (fields && constructs_region) fields->push_back(*id);
+        if (label) bindings.emplace_back(std::move(*label), *id);
+        return true;
     }
 
 public:
-    explicit Frontend(std::string_view input) : source(input) { advance(); }
-    void run(std::ostream& output) {
-        while (!token.empty()) declaration(globals, nullptr);
+    explicit Frontend(std::string_view input) : lexer(input), token(lexer.next()) {}
+    std::optional<Diagnostic> run(std::ostream& output) {
+        while (token.kind != TokenKind::end) {
+            if (!declaration(globals, nullptr)) return std::move(diagnostic);
+        }
         for (const auto& [key, id] : globals) {
             output << key << " = #" << id;
             if (entities[id].kind == Kind::structure)
                 output << " struct fields=" << entities[id].fields.size();
             output << '\n';
         }
+        return {};
     }
 };
 }
-void inspect(std::string_view source, std::ostream& output) {
-    Frontend(source).run(output);
+std::optional<Diagnostic> inspect(std::string_view source, std::ostream& output) {
+    return Frontend(source).run(output);
 }
 }

@@ -2,7 +2,6 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
-#include <stdexcept>
 #include <string_view>
 
 int main(int argc, char** argv) {
@@ -36,10 +35,9 @@ int main(int argc, char** argv) {
     }
     std::ostringstream source;
     source << input->rdbuf();
-    try {
-        islang::inspect(source.str(), std::cout);
-    } catch (const std::runtime_error& error) {
-        std::cerr << path << ':' << error.what() << '\n';
+    const auto text = source.str();
+    if (auto diagnostic = islang::inspect(text, std::cout)) {
+        islang::render_diagnostic(*diagnostic, path, text, std::cerr);
         return 1;
     }
 }
