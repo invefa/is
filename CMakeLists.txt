@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(islang LANGUAGES CXX)
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  message(FATAL_ERROR "islang requires GCC. Configure with cmake --preset gcc.")
+endif()
 add_executable(islang src/main.cpp src/frontend.cpp)
 target_compile_features(islang PRIVATE cxx_std_20)
 set_target_properties(islang PROPERTIES CXX_EXTENSIONS OFF)
