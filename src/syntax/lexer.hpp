@@ -1,6 +1,6 @@
 #pragma once
 
-#include "diagnostic.hpp"
+#include "diagnostics/diagnostic.hpp"
 #include <string_view>
 
 namespace islang {

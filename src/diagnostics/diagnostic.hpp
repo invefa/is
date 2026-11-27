@@ -13,7 +13,7 @@ struct SourceSpan {
 
 enum class DiagnosticCode {
     expected_token, expected_name, unknown_name, unknown_member,
-    invalid_literal, expected_type, invalid_initializer, duplicate_binding
+    invalid_literal, expected_type, invalid_initializer, duplicate_binding, invalid_operation, vm_error
 };
 
 struct Diagnostic {

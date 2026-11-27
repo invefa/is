@@ -3,12 +3,25 @@ project(islang LANGUAGES CXX)
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   message(FATAL_ERROR "islang requires GCC. Configure with cmake --preset gcc.")
 endif()
-add_executable(islang src/main.cpp src/frontend.cpp src/lexer.cpp src/diagnostic.cpp)
-target_compile_options(islang PRIVATE -fno-exceptions)
-target_compile_features(islang PRIVATE cxx_std_20)
-set_target_properties(islang PROPERTIES CXX_EXTENSIONS OFF)
+add_compile_options(-fno-exceptions)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_library(islang_compiler STATIC
+  src/semantic/frontend.cpp
+  src/syntax/lexer.cpp
+  src/project/project.cpp
+  src/vm/vm.cpp
+  src/diagnostics/diagnostic.cpp)
+target_include_directories(islang_compiler PUBLIC src)
+target_compile_features(islang_compiler PUBLIC cxx_std_20)
+add_executable(islang src/driver/main.cpp)
+target_link_libraries(islang PRIVATE islang_compiler)
 include(CTest)
 if(BUILD_TESTING)
   add_test(NAME primitives COMMAND ${CMAKE_COMMAND}
-    -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/primitives.cmake)
+    -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend/primitives.cmake)
+  add_test(NAME vm_execution COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm/execution.cmake)
+  add_executable(vm_frame_test tests/vm/frame.cpp)
+  target_link_libraries(vm_frame_test PRIVATE islang_compiler)
+  add_test(NAME vm_frame COMMAND vm_frame_test)
 endif()
