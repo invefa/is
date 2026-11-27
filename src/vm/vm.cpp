@@ -4,8 +4,8 @@
 
 namespace islang {
 namespace {
-Diagnostic trap(SourceSpan span, std::string message) {
-    return {DiagnosticCode::vm_error, span, std::move(message)};
+Diag trap(Span span, std::string message) {
+    return {DiagId::vm_error, span, std::move(message)};
 }
 
 std::string_view mnemonic(Opcode op) {
@@ -46,9 +46,9 @@ std::string_view mnemonic(Opcode op) {
     return "invalid";
 }
 
-void disassemble_routine(const Routine& routine, std::ostream& output) {
+void disassemble_routine(const VmFunction& routine, std::ostream& output) {
     output << "slots " << routine.slots << '\n';
-    for (const auto& ins : routine.code) {
+    for (const auto& ins : routine.instream) {
         output << mnemonic(ins.opcode);
         if (ins.opcode == Opcode::constant || ins.opcode == Opcode::load ||
             ins.opcode == Opcode::store || ins.opcode == Opcode::jump ||
@@ -60,32 +60,32 @@ void disassemble_routine(const Routine& routine, std::ostream& output) {
 }
 
 struct Frame {
-    const Routine&                           routine;
+    const VmFunction&                        routine;
     std::size_t                              pc{};
     std::vector<std::optional<std::int32_t>> slots;
     std::vector<std::int32_t>                stack;
 
-    explicit Frame(const Routine& routine) : routine(routine), slots(routine.slots) {}
+    explicit Frame(const VmFunction& routine) : routine(routine), slots(routine.slots) {}
 };
 
 constexpr std::size_t max_call_frames = 4096;
 } // namespace
 
-void disassemble(const Program& program, std::ostream& output) {
-    disassemble_routine(program.entry, output);
-    for (std::size_t i = 0; i < program.functions.size(); ++i) {
-        const auto& function = program.functions[i];
+void disassemble(const Artifact& artifact, std::ostream& output) {
+    disassemble_routine(artifact.entry, output);
+    for (std::size_t i = 0; i < artifact.functions.size(); ++i) {
+        const auto& function = artifact.functions[i];
         output << "function " << i << " params " << function.parameters << '\n';
         disassemble_routine(function, output);
     }
 }
 
-RunResult execute(const Program& program) {
+RunResult execute(const Artifact& artifact) {
     std::vector<Frame> frames;
-    frames.emplace_back(program.entry);
+    frames.emplace_back(artifact.entry);
     while (true) {
         auto&       frame = frames.back();
-        const auto& code  = frame.routine.code;
+        const auto& code  = frame.routine.instream;
         if (frame.pc >= code.size())
             return trap({}, "missing return");
 
@@ -162,9 +162,9 @@ RunResult execute(const Program& program) {
             }
             case Opcode::call: {
                 if (ins.operand < 0 ||
-                    static_cast<std::size_t>(ins.operand) >= program.functions.size())
+                    static_cast<std::size_t>(ins.operand) >= artifact.functions.size())
                     return trap(ins.span, "invalid function index");
-                const auto& callee = program.functions[ins.operand];
+                const auto& callee = artifact.functions[ins.operand];
                 if (callee.parameters > callee.slots || callee.parameters > stack.size())
                     return trap(ins.span, "invalid call arguments");
                 if (frames.size() >= max_call_frames)

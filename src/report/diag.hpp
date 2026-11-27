@@ -1,0 +1,32 @@
+#pragma once
+
+#include "compiler/lexer/location.hpp"
+#include <iosfwd>
+#include <string>
+#include <string_view>
+
+namespace islang {
+enum class DiagId {
+    invalid_utf8,
+    invalid_character,
+    expected_token,
+    expected_name,
+    unknown_name,
+    unknown_member,
+    invalid_literal,
+    expected_type,
+    invalid_initializer,
+    duplicate_binding,
+    invalid_operation,
+    vm_error
+};
+
+struct Diag {
+    DiagId      code;
+    Span        span;
+    std::string message;
+};
+
+void render_diag(const Diag& diagnostic, std::string_view path, std::string_view source,
+                 std::ostream& output);
+} // namespace islang

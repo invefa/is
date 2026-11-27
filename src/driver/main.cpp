@@ -58,18 +58,18 @@ int main(int argc, char** argv) {
     source << input->rdbuf();
     const auto text = source.str();
     if (!mode.empty()) {
-        auto program = islang::compile(text);
-        if (!program) {
-            islang::render_diagnostic(program.error(), path, text, std::cerr);
+        auto artifact = islang::compile(text);
+        if (!artifact) {
+            islang::render_diag(artifact.error(), path, text, std::cerr);
             return 1;
         }
         if (mode == "--emit-vm") {
-            islang::disassemble(*program, std::cout);
+            islang::disassemble(*artifact, std::cout);
             return 0;
         }
-        auto result = islang::execute(*program);
-        if (auto error = std::get_if<islang::Diagnostic>(&result)) {
-            islang::render_diagnostic(*error, path, text, std::cerr);
+        auto result = islang::execute(*artifact);
+        if (auto error = std::get_if<islang::Diag>(&result)) {
+            islang::render_diag(*error, path, text, std::cerr);
             return 1;
         }
         if (auto value = std::get_if<std::int32_t>(&result))
@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (auto diagnostic = islang::inspect(text, std::cout)) {
-        islang::render_diagnostic(*diagnostic, path, text, std::cerr);
+        islang::render_diag(*diagnostic, path, text, std::cerr);
         return 1;
     }
 }

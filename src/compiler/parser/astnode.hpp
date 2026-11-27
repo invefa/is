@@ -1,0 +1,135 @@
+#pragma once
+#include "report/diag.hpp"
+#include <optional>
+#include <variant>
+#include <vector>
+
+namespace islang::parser {
+enum class ParsentRef : std::size_t {};
+
+struct Name {
+    std::string text;
+    Span        span;
+};
+
+struct Path {
+    std::vector<Name> names;
+};
+
+struct Literal {
+    std::string spelling;
+};
+
+struct Retain {
+    ParsentRef operand;
+    bool       resolve;
+};
+
+struct Tuple {
+    std::vector<ParsentRef> parts;
+};
+
+struct Subscript {
+    ParsentRef              base;
+    std::vector<ParsentRef> indices;
+};
+
+struct Parameter {
+    std::optional<Name> name;
+    ParsentRef          type;
+};
+
+struct Fn {
+    std::vector<Parameter>    parameters;
+    ParsentRef                result;
+    std::optional<ParsentRef> body;
+};
+
+struct FnCall {
+    ParsentRef              callee;
+    std::vector<ParsentRef> arguments;
+};
+
+struct Nominal {
+    ParsentRef type;
+};
+
+struct Solve {
+    ParsentRef operand;
+};
+
+struct Group {
+    std::optional<ParsentRef> inner;
+};
+
+struct Conditional {
+    ParsentRef                condition, consequent;
+    std::optional<ParsentRef> alternative;
+};
+
+struct Binary {
+    std::string op;
+    Span        location;
+    ParsentRef  lhs, rhs;
+};
+
+struct Let {
+    bool                      mut;
+    std::optional<ParsentRef> type;
+    std::optional<ParsentRef> initial;
+};
+
+struct Declaration {
+    std::optional<Name> label;
+    ParsentRef          target;
+    bool                exported{};
+};
+
+struct Import {
+    ParsentRef space;
+};
+
+struct Assignment {
+    ParsentRef lhs, rhs;
+};
+
+struct DoStmt {
+    ParsentRef value;
+};
+
+using Statement = std::variant<Declaration, Assignment, DoStmt, Import>;
+
+struct Scope {
+    std::vector<Statement>    statements;
+    std::optional<ParsentRef> tail;
+};
+
+struct ConstScope {
+    Scope body;
+};
+
+struct Space {
+    Scope body;
+};
+
+struct Struct {
+    Scope body;
+};
+
+using AstNodeAs = std::variant<Path, Literal, Group, Binary, Conditional, Let, Scope, Struct, Space,
+                               Tuple, Subscript, Nominal, Fn, FnCall, Solve, Retain, ConstScope>;
+
+struct AstNode {
+    Span      span;
+    AstNodeAs as;
+};
+
+struct Parsent {
+    Scope                root;
+    std::vector<AstNode> nodes;
+
+    const AstNode& operator[](ParsentRef ref) const {
+        return nodes[static_cast<std::size_t>(ref)];
+    }
+};
+} // namespace islang::parser

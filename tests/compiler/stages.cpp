@@ -1,0 +1,91 @@
+#include "compiler/codegen/codegen.hpp"
+#include "compiler/project/project.hpp"
+#include "compiler/parser/parser.hpp"
+#include "compiler/semantic/elaborate.hpp"
+#include <iostream>
+
+using namespace islang;
+
+bool semantic_error(std::string_view source, DiagId expected) {
+    auto parsent = parse(source);
+    if (!parsent)
+        return false;
+    auto result = elaborate(*parsent);
+    return !result && result.error().code == expected;
+}
+
+bool block_shape() {
+    auto parsed = parse(std::string("{ 1; (2 + 3 * unresolved) }"));
+    if (!parsed)
+        return false;
+    const auto& parsent = *parsed;
+    if (!parsent.root.tail)
+        return false;
+    auto block = std::get_if<parser::Scope>(&parsent[*parsent.root.tail].as);
+    if (!block || block->statements.size() != 1 || !block->tail)
+        return false;
+    auto group = std::get_if<parser::Group>(&parsent[*block->tail].as);
+    if (!group || !group->inner)
+        return false;
+    auto sum = std::get_if<parser::Binary>(&parsent[*group->inner].as);
+    if (!sum || sum->op != "+")
+        return false;
+    auto product = std::get_if<parser::Binary>(&parsent[sum->rhs].as);
+    if (!product || product->op != "*")
+        return false;
+    auto path = std::get_if<parser::Path>(&parsent[product->rhs].as);
+    return path && path->names.front().text == "unresolved" &&
+           path->names.front().span.begin == 14 && path->names.front().span.end == 24;
+}
+
+bool project_and_codegen() {
+    auto parsed = parse("if(true) 40 + 2 else 0");
+    if (!parsed)
+        return false;
+    auto module = elaborate(*parsed);
+    if (!module)
+        return false;
+    auto lir = project(module->entry, module->ctx, {0, 0});
+    if (!lir)
+        return false;
+
+    const auto& branch = lir->entry.code[1];
+    auto        jump   = std::get_if<lir::JumpFalse>(&branch.op);
+    if (!jump || jump->target >= lir->entry.code.size())
+        return false;
+    const auto& otherwise = lir->entry.code[jump->target];
+    if (!std::holds_alternative<lir::Push>(otherwise.op))
+        return false;
+    auto artifact = codegen(*lir);
+    if (!artifact || artifact->entry.instream[1].opcode != Opcode::jump_false ||
+        static_cast<std::size_t>(artifact->entry.instream[1].operand) != jump->target)
+        return false;
+
+    auto  invalid = *lir;
+    auto& target  = std::get<lir::JumpFalse>(invalid.entry.code[1].op).target;
+    target        = invalid.entry.code.size();
+    auto rejected = codegen(invalid);
+    return !rejected && rejected.error().span.begin == branch.span.begin;
+}
+
+int main() {
+    if (!project_and_codegen()) {
+        std::cerr << "Unexpected LIR jump or ISVM encoding\n";
+        return 1;
+    }
+    if (!block_shape()) {
+        std::cerr << "Unexpected syntax parsent\n";
+        return 1;
+    }
+    if (!semantic_error("use a = absent;", DiagId::unknown_name) ||
+        !semantic_error("use a = 1; use a = 2;", DiagId::duplicate_binding) ||
+        !semantic_error("2147483648", DiagId::invalid_literal) ||
+        !semantic_error("1 = 2;", DiagId::invalid_operation) ||
+        !semantic_error("struct { 1; }", DiagId::invalid_operation))
+    {
+        std::cerr << "Semantic error rejected at wrong stage\n";
+        return 1;
+    }
+    if (parse("{ (1 + 2 }") || parse("use a = ;") || !parse("{ let:i32 }"))
+        return 1;
+}
