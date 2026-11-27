@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.16)
+project(islang LANGUAGES CXX)
+add_executable(islang src/main.cpp src/frontend.cpp)
+target_compile_features(islang PRIVATE cxx_std_20)
+set_target_properties(islang PROPERTIES CXX_EXTENSIONS OFF)
+include(CTest)
+if(BUILD_TESTING)
+  add_test(NAME primitives COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/primitives.cmake)
+endif()
