@@ -1,0 +1,58 @@
+#pragma once
+#include "elaborate.hpp"
+#include <set>
+
+namespace islang {
+class Elaborator {
+    const syntax::Tree& tree;
+    std::shared_ptr<const syntax::Tree> source;
+    Entities& entities;
+    std::set<EntityId> owned;
+
+    struct Pending {
+        syntax::Ref definition;
+        const Environment* environment;
+        bool active{};
+    };
+    std::map<EntityId, Pending> pending;
+
+    Result<EntityId> space(const syntax::Block& block, Environment& local, SourceSpan span);
+
+    Result<EntityId> complete_binding(EntityId slot, SourceSpan where);
+
+    Result<EntityId> path(const syntax::Path& path, const Environment& env);
+
+    Result<ValueUse> use(syntax::Ref ref, const Environment& env);
+
+    Result<ValueUse> integer_operand(syntax::Ref ref, const Environment& env);
+
+    ValueUse as_value(ValueUse use);
+
+    enum class Access { normal, raw };
+
+    Result<EntityId> resolve_name(EntityId id, SourceSpan span);
+
+    Result<EntityId> force(EntityId id, SourceSpan span);
+
+    Result<EntityId> type_of_form(syntax::Ref ref, const Environment& env);
+
+    Result<EntityId> entity(syntax::Ref ref, const Environment& env, Access access = Access::normal);
+
+    Result<EntityId> function(const syntax::Function& form, const Environment& env, SourceSpan span);
+
+    Result<EntityId> construct(const syntax::Block& block, Environment& local, SourceSpan span);
+
+    Status import(const syntax::Import& item, Environment& local);
+
+    static Diagnostic unsupported_member(SourceSpan span);
+
+    Result<std::optional<ValueUse>> declaration(const syntax::Declaration& decl, Environment& env);
+
+public:
+    Elaborator(std::shared_ptr<const syntax::Tree> input, Entities& entities)
+        : tree(*input), source(std::move(input)), entities(entities) {}
+    Result<Scope> body(const syntax::Block& block, Environment& env);
+private:
+    Result<ValueUse> runtime_value(syntax::Ref ref, const Environment& env);
+};
+}

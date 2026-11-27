@@ -1,5 +1,5 @@
 #include "vm.hpp"
-#include <limits>
+#include "base/arithmetic.hpp"
 #include <ostream>
 
 namespace islang {
@@ -63,20 +63,15 @@ RunResult execute(const Program& program) {
         case Opcode::mul:
         case Opcode::div: {
             if (stack.size() < 2) return trap(ins.span, "missing arithmetic operand");
-            std::int64_t rhs = stack.back();
+            auto rhs = stack.back();
             stack.pop_back();
-            std::int64_t lhs = stack.back();
-            std::int64_t value;
-            if (ins.opcode == Opcode::add) value = lhs + rhs;
-            else if (ins.opcode == Opcode::sub) value = lhs - rhs;
-            else if (ins.opcode == Opcode::mul) value = lhs * rhs;
-            else {
-                if (rhs == 0) return trap(ins.span, "division by zero");
-                value = lhs / rhs;
-            }
-            if (value < std::numeric_limits<std::int32_t>::min() || value > std::numeric_limits<std::int32_t>::max())
-                return trap(ins.span, "i32 overflow");
-            stack.back() = static_cast<std::int32_t>(value);
+            BinaryOp op = BinaryOp::divide;
+            if (ins.opcode == Opcode::add) op = BinaryOp::add;
+            else if (ins.opcode == Opcode::sub) op = BinaryOp::subtract;
+            else if (ins.opcode == Opcode::mul) op = BinaryOp::multiply;
+            auto result = calculate(op, stack.back(), rhs);
+            if (auto message = std::get_if<const char*>(&result)) return trap(ins.span, *message);
+            stack.back() = std::get<std::int32_t>(result);
             break;
         }
         case Opcode::drop:

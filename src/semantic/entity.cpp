@@ -14,13 +14,26 @@ EntityId Entities::integer(std::int32_t value) {
     return entry->second;
 }
 
+bool Entities::is_type(EntityId id) const {
+    const auto& type = (*this)[id];
+    return id == i32_type || id == unit || std::holds_alternative<Structure>(type) ||
+           std::holds_alternative<TupleType>(type) || std::holds_alternative<ArrayType>(type) ||
+           std::holds_alternative<NominalType>(type) || std::holds_alternative<FunctionType>(type);
+}
+
 ValueKind Entities::value_kind(EntityId id) const {
     const auto& entity = (*this)[id];
+    if (auto call = std::get_if<Call>(&entity)) {
+        auto signature = std::get<Function>((*this)[call->function]).signature;
+        auto result = std::get<FunctionType>((*this)[signature]).result;
+        return result == i32_type ? ValueKind::i32 : result == unit ? ValueKind::unit : ValueKind::unavailable;
+    }
     if (auto scope = std::get_if<Scope>(&entity))
         return scope->tail ? value_kind(scope->tail->id) : ValueKind::unit;
     if (std::holds_alternative<Unit>(entity)) return ValueKind::unit;
     if (auto region = std::get_if<Region>(&entity))
         return region->type == i32_type ? ValueKind::i32 : ValueKind::unavailable;
+    if (std::holds_alternative<Read>(entity)) return ValueKind::i32;
     if (std::holds_alternative<BinaryExpr>(entity) || std::holds_alternative<std::int32_t>(entity))
         return ValueKind::i32;
     return ValueKind::unavailable;

@@ -1,6 +1,7 @@
 function(check source status pattern)
-  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/case.is" "${source}")
-  execute_process(COMMAND "${PROGRAM}" "${CMAKE_CURRENT_BINARY_DIR}/case.is"
+  string(SHA256 case_id "${source}")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/case_${case_id}.is" "${source}")
+  execute_process(COMMAND "${PROGRAM}" "${CMAKE_CURRENT_BINARY_DIR}/case_${case_id}.is"
     RESULT_VARIABLE actual OUTPUT_VARIABLE out ERROR_VARIABLE err)
   # Map session-local numbers to their first binding, preserving alias relationships.
   if(status EQUAL 0)
@@ -43,3 +44,10 @@ check("use S = struct { let:i32; };\nuse x = S::missing;" 1 ":2:12: unknown memb
 
 check("use A = struct { use x = let:=1; }; use B = struct { use x = let:i32 = 1; };" 0
   "A = @A struct fields=1\nB = @A struct fields=1")
+check("use A = struct { x:i32, y:i32 }; use B = struct { let { x:i32, y:i32 } };" 0
+  "A = @A struct fields=2\nB = @A struct fields=2")
+check("use A = i32[1+1,3]; use B = i32[2,3]; use C = i32[2][3]; use D = i32[2;3];" 0
+  "A = @A\nB = @A\nC = @C\nD = @C")
+check("use A = (i32, i32); use B = (i32,i32); use C = type A; use D = type A; use E = C;" 0
+  "A = @A\nB = @A\nC = @C\nD = @D\nE = @C")
+check("use A = i32[-1];" 1 "nonnegative array extent")

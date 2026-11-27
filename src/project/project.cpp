@@ -50,10 +50,25 @@ class Projection {
                 pending.emplace_back(Instruction{opcode(binary->op), 0, binary->location});
                 pending.emplace_back(binary->rhs);
                 pending.emplace_back(binary->lhs);
+            } else if (auto call = std::get_if<Call>(&entity)) {
+                const auto& fn = std::get<Function>(entities[call->function]);
+                // Evaluate all arguments in the caller before entering the callee.
+                for (auto argument : call->arguments)
+                    if (auto status = value(argument); !status) return status;
+                auto caller = std::move(locals);
+                locals.clear();
+                for (auto it = fn.parameters.rbegin(); it != fn.parameters.rend(); ++it) {
+                    if (program.slots > std::numeric_limits<std::int32_t>::max()) return invalid(operand.span, "too many slots");
+                    auto slot = static_cast<std::int32_t>(program.slots++);
+                    locals.emplace(*it, Local{slot, true});
+                    program.code.push_back({Opcode::store, slot, operand.span});
+                }
+                if (auto status = value(fn.body); !status) return status;
+                locals = std::move(caller);
             } else if (auto scope = std::get_if<Scope>(&entity)) {
                 if (auto status = body(*scope); !status) return status;
-            } else if (std::holds_alternative<Region>(entity)) {
-                auto it = locals.find(operand.id);
+            } else if (auto read = std::get_if<Read>(&entity)) {
+                auto it = locals.find(read->region);
                 if (it == locals.end()) return invalid(operand.span, "region has no instance in this frame");
                 if (!it->second.initialized) return invalid(operand.span, "read of uninitialized region");
                 program.code.push_back({Opcode::load, it->second.slot, operand.span});

@@ -1,16 +1,20 @@
 #pragma once
+#include "base/arithmetic.hpp"
 #include "diagnostics/diagnostic.hpp"
 #include "environment.hpp"
 #include <cstdint>
 #include <map>
+#include <memory>
+#include "syntax/tree.hpp"
 #include <optional>
 #include <variant>
 #include <vector>
 
 namespace islang {
 struct ValueUse { EntityId id; SourceSpan span; };
-enum class BinaryOp { add, subtract, multiply, divide };
+
 struct BinaryExpr { BinaryOp op; SourceSpan location; ValueUse lhs, rhs; };
+struct Read { EntityId region; };
 struct I32Type {};
 struct Unit {};
 struct Region {
@@ -18,6 +22,36 @@ struct Region {
     bool writable;
     std::optional<ValueUse> initial;
 };
+struct NameEntity {
+    std::string spelling;
+    std::optional<EntityId> target;
+};
+struct ConstScope {
+    std::shared_ptr<const syntax::Tree> source;
+    syntax::Ref definition;
+    Bindings captures;
+    std::optional<EntityId> result;
+    bool active{};
+};
+struct Space { Bindings exports; };
+struct TupleType {
+    std::vector<EntityId> parts;
+    bool operator==(const TupleType&) const = default;
+};
+struct ArrayType {
+    EntityId element;
+    std::vector<std::int32_t> shape;
+    bool operator==(const ArrayType&) const = default;
+};
+struct FunctionType {
+    std::vector<EntityId> parameters;
+    EntityId result;
+    bool operator==(const FunctionType&) const = default;
+};
+struct Prototype { EntityId signature; std::vector<std::string> names; };
+struct Function { EntityId signature; std::vector<EntityId> parameters; ValueUse body; };
+struct Call { EntityId function; std::vector<ValueUse> arguments; };
+struct NominalType { EntityId underlying; };
 struct Structure {
     std::vector<EntityId> fields;
     Bindings members;
@@ -30,7 +64,7 @@ struct Scope {
     std::vector<Statement> statements;
     std::optional<ValueUse> tail;
 };
-using Entity = std::variant<I32Type, Unit, std::int32_t, Region, BinaryExpr, Structure, Scope>;
+using Entity = std::variant<I32Type, Unit, std::int32_t, Region, Read, BinaryExpr, Structure, Scope, NameEntity, ConstScope, Space, TupleType, ArrayType, NominalType, FunctionType, Prototype, Function, Call>;
 enum class ValueKind { i32, unit, unavailable };
 
 class Entities {
@@ -42,7 +76,16 @@ public:
     static constexpr EntityId unit{1};
     const Entity& operator[](EntityId id) const { return entries[static_cast<std::size_t>(id)]; }
     EntityId add(Entity value);
+    void bind_name(EntityId id, EntityId target) { std::get<NameEntity>(entries[static_cast<std::size_t>(id)]).target = target; }
+    ConstScope& construction(EntityId id) { return std::get<ConstScope>(entries[static_cast<std::size_t>(id)]); }
     EntityId integer(std::int32_t value);
+    bool is_type(EntityId id) const;
+    template<class T>
+    EntityId intern_type(T type) {
+        for (std::size_t i = 0; i < entries.size(); ++i)
+            if (auto prior = std::get_if<T>(&entries[i]); prior && *prior == type) return EntityId{i};
+        return add(std::move(type));
+    }
     EntityId structure(Structure value);
     ValueKind value_kind(EntityId id) const;
 };

@@ -7,6 +7,10 @@ add_compile_options(-fno-exceptions)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(islang_compiler STATIC
   src/compiler/compiler.cpp
+  src/semantic/eval.cpp
+  src/semantic/construction.cpp
+  src/semantic/function.cpp
+  src/semantic/space.cpp
   src/semantic/elaborate.cpp
   src/semantic/environment.cpp
   src/semantic/entity.cpp
