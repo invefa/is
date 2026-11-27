@@ -10,6 +10,7 @@ add_library(islang_compiler STATIC
   src/semantic/elaborate.cpp
   src/semantic/environment.cpp
   src/semantic/entity.cpp
+  src/syntax/parser.cpp
   src/syntax/lexer.cpp
   src/project/project.cpp
   src/vm/vm.cpp
@@ -24,6 +25,9 @@ if(BUILD_TESTING)
     -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/frontend/primitives.cmake)
   add_test(NAME vm_execution COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm/execution.cmake)
+  add_executable(stage_test tests/syntax/stages.cpp)
+  target_link_libraries(stage_test PRIVATE islang_compiler)
+  add_test(NAME syntax_and_semantics COMMAND stage_test)
   add_executable(vm_frame_test tests/vm/frame.cpp)
   target_link_libraries(vm_frame_test PRIVATE islang_compiler)
   add_test(NAME vm_frame COMMAND vm_frame_test)
