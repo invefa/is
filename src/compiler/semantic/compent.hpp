@@ -82,10 +82,26 @@ struct Struct {
     Bindings                members;
 };
 
+struct Union {
+    std::vector<CompentRef> regions;
+    Bindings                members;
+};
+
+struct EnumVariant {
+    CompentRef  owner;
+    std::size_t index;
+    CompentRef  payload;
+};
+
+struct Enum {
+    Bindings variants;
+};
+
 struct Scope {
     SemTree body;
 };
 
-using Compent = std::variant<Basetype, Literal, Unit, Region, Expr, Struct, Scope, Name, ConstScope,
-                             Space, Tuple, Array, Type, FnType, FnProto, Fn>;
+using Compent =
+    std::variant<Basetype, Literal, Unit, Region, Expr, Struct, Union, Enum, EnumVariant, Scope,
+                 Name, ConstScope, Space, Tuple, Array, Type, FnType, FnProto, Fn>;
 } // namespace islang

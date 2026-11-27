@@ -12,8 +12,16 @@ struct Name {
     Span        span;
 };
 
-struct Path {
-    std::vector<Name> names;
+struct Index {
+    std::string digits;
+    Span        span;
+};
+
+using MemberSelector = std::variant<Name, Index>;
+
+struct Member {
+    ParsentRef                  base;
+    std::vector<MemberSelector> selectors;
 };
 
 struct Literal {
@@ -124,9 +132,22 @@ struct Struct {
     Scope body;
 };
 
-using AstNodeAs =
-    std::variant<Path, Literal, Group, Binary, Conditional, Let, Scope, Struct, Space, Tuple,
-                 Subscript, Type, Fn, FnCall, LogicalNot, ConstExpr, Solve, Retain, ConstScope>;
+struct Union {
+    Scope body;
+};
+
+struct EnumVariant {
+    Name                      name;
+    std::optional<ParsentRef> payload;
+};
+
+struct Enum {
+    std::vector<EnumVariant> variants;
+};
+
+using AstNodeAs = std::variant<Name, Member, Literal, Group, Binary, Conditional, Let, Scope,
+                               Struct, Union, Enum, Space, Tuple, Subscript, Type, Fn, FnCall,
+                               LogicalNot, ConstExpr, Solve, Retain, ConstScope>;
 
 struct AstNode {
     Span      span;

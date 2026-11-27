@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include <charconv>
 
 namespace islang {
 Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope& local,
@@ -64,32 +65,68 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
     return *value;
 }
 
-Result<CompentRef> Elaborator::path(const parser::Path& path, const semantic::Scope& env) {
-    const auto& first  = path.names.front();
-    auto        target = env.resolve(first.text);
-    if (!target)
-        return Diag{DiagId::unknown_name, first.span, "unknown name '" + first.text + "'"};
-    for (std::size_t i = 1; i < path.names.size(); ++i) {
-        const auto& name     = path.names[i];
-        auto        resolved = resolve_name(*target, name.span);
-        if (!resolved)
-            return resolved.error();
-        if (std::holds_alternative<ConstScope>(ctx[*resolved])) {
-            resolved = evaluate_constscope(*resolved, name.span);
-            if (!resolved)
-                return resolved.error();
-        }
-        const auto& parent = ctx[*resolved];
-        if (auto type = std::get_if<Struct>(&parent))
-            target = lookup(type->members, name.text);
-        else if (auto space = std::get_if<Space>(&parent))
-            target = lookup(space->exports, name.text);
-        else
-            target.reset();
-        if (!target)
-            return Diag{DiagId::unknown_member, name.span, "unknown member '" + name.text + "'"};
+Result<CompentRef> Elaborator::elaborate_member(const parser::Member&  form,
+                                                const semantic::Scope& env) {
+    auto base = elaborate_compent(form.base, env);
+    if (!base)
+        return base.error();
+
+    const auto& selectors = form.selectors;
+    for (std::size_t i = 0; i + 1 < selectors.size(); ++i) {
+        auto selected = select_member(*base, selectors[i]);
+        if (!selected)
+            return selected.error();
+        auto next_span = std::visit([](const auto& part) { return part.span; }, selectors[i + 1]);
+        base           = interpret(*selected, next_span, Access::normal);
+        if (!base)
+            return base.error();
     }
-    return *target;
+    return select_member(*base, selectors.back());
+}
+
+Result<CompentRef> Elaborator::select_member(CompentRef                    parent,
+                                             const parser::MemberSelector& selector) const {
+    if (auto name = std::get_if<parser::Name>(&selector)) {
+        if (auto target = member(parent, name->text))
+            return *target;
+        return Diag{DiagId::unknown_member, name->span, "unknown member '" + name->text + "'"};
+    }
+
+    const auto& index   = std::get<parser::Index>(selector);
+    const auto& compent = ctx[parent];
+    if (auto tuple = std::get_if<Tuple>(&compent)) {
+        std::size_t position{};
+        const auto* end    = index.digits.data() + index.digits.size();
+        auto        parsed = std::from_chars(index.digits.data(), end, position);
+        if (parsed.ec == std::errc{} && parsed.ptr == end && position < tuple->parts.size())
+            return tuple->parts[position];
+        return Diag{DiagId::unknown_member, index.span, "tuple position is out of range"};
+    }
+    if (std::holds_alternative<Unit>(compent))
+        return Diag{DiagId::unknown_member, index.span, "tuple position is out of range"};
+    return Diag{DiagId::unknown_member, index.span, "positional member requires a tuple type"};
+}
+
+Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access) {
+    auto resolved = resolve_name(id, span);
+    if (!resolved)
+        return resolved.error();
+    if (access == Access::normal && std::holds_alternative<ConstScope>(ctx[*resolved]))
+        return evaluate_constscope(*resolved, span);
+    return resolved;
+}
+
+std::optional<CompentRef> Elaborator::member(CompentRef parent, std::string_view name) const {
+    const auto& compent = ctx[parent];
+    if (auto structure = std::get_if<Struct>(&compent))
+        return lookup(structure->members, name);
+    if (auto union_type = std::get_if<Union>(&compent))
+        return lookup(union_type->members, name);
+    if (auto enum_type = std::get_if<Enum>(&compent))
+        return lookup(enum_type->variants, name);
+    if (auto space = std::get_if<Space>(&compent))
+        return lookup(space->exports, name);
+    return {};
 }
 
 Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {

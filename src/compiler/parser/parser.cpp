@@ -30,10 +30,11 @@ class Parser {
 
     Result<Name> name() {
         if (token.kind != TokenKind::word || token.text == "let" || token.text == "mut" ||
-            token.text == "use" || token.text == "struct" || token.text == "const" ||
-            token.text == "space" || token.text == "pub" || token.text == "type" ||
-            token.text == "fn" || token.text == "if" || token.text == "else" ||
-            token.text == "true" || token.text == "false")
+            token.text == "enum" || token.text == "union" || token.text == "use" ||
+            token.text == "struct" || token.text == "const" || token.text == "space" ||
+            token.text == "pub" || token.text == "type" || token.text == "fn" ||
+            token.text == "if" || token.text == "else" || token.text == "true" ||
+            token.text == "false")
             return Diag{DiagId::expected_name, token.span, "expected identifier"};
         Name result{std::string(token.text), token.span};
         advance();
@@ -46,16 +47,33 @@ class Parser {
         return ref;
     }
 
+    Result<ParsentRef> members(ParsentRef base) {
+        Member form{base, {}};
+        do {
+            if (token.kind == TokenKind::digits) {
+                form.selectors.emplace_back(Index{std::string(token.text), token.span});
+                advance();
+            } else {
+                auto label = name();
+                if (!label)
+                    return label.error();
+                form.selectors.emplace_back(std::move(label).value());
+            }
+        } while (take("::"));
+        return node(parsent[base].span.begin, std::move(form));
+    }
+
     Result<ParsentRef> path() {
         auto begin = token.span.begin;
-        Path path;
-        do {
-            auto part = name();
-            if (!part)
-                return part.error();
-            path.names.push_back(std::move(part).value());
-        } while (take("::"));
-        return node(begin, std::move(path));
+        auto label = name();
+        if (!label)
+            return label.error();
+        auto ref = node(begin, std::move(label).value());
+
+        // The atomic operand of @ and @: includes its qualified name.
+        if (take("::"))
+            return members(ref);
+        return ref;
     }
 
     Result<ParsentRef> primary() {
@@ -91,6 +109,8 @@ class Parser {
             }
             return node(begin, branch);
         }
+        if (take("enum"))
+            return parse_enum(begin);
         if (take("fn"))
             return parse_fn(begin);
         if (take("type")) {
@@ -141,12 +161,13 @@ class Parser {
                 return operand.error();
             return node(begin, ConstExpr{*operand});
         }
-        bool space     = !constant && take("space");
-        bool structure = !constant && !space && take("struct");
-        if (space || structure || token.text == "{") {
+        bool space      = !constant && take("space");
+        bool structure  = !constant && !space && take("struct");
+        bool union_type = !constant && !space && !structure && take("union");
+        if (space || structure || union_type || token.text == "{") {
             if (!take("{"))
                 return expected("expected '{'");
-            auto body = block(true, structure);
+            auto body = block(true, structure || union_type);
             if (!body)
                 return body.error();
             if (!take("}"))
@@ -157,6 +178,8 @@ class Parser {
                 return node(begin, ConstScope{std::move(body).value()});
             if (structure)
                 return node(begin, Struct{std::move(body).value()});
+            if (union_type)
+                return node(begin, Union{std::move(body).value()});
             return node(begin, std::move(body).value());
         }
         bool negative = take("-");
@@ -169,6 +192,31 @@ class Parser {
             return node(begin, Literal{std::move(spelling)});
         }
         return path();
+    }
+
+    Result<ParsentRef> parse_enum(std::size_t begin) {
+        if (!take("{"))
+            return expected("expected '{' after enum");
+        Enum form;
+        while (token.text != "}") {
+            auto label = name();
+            if (!label)
+                return label.error();
+            std::optional<ParsentRef> payload;
+            if (token.text == "(") {
+                // Reuse the type forms for a single payload, tuple payload, and unit.
+                auto type = primary();
+                if (!type)
+                    return type.error();
+                payload = *type;
+            }
+            form.variants.push_back({std::move(label).value(), payload});
+            if (!take(","))
+                break;
+        }
+        if (!take("}"))
+            return expected("expected '}' after enum variants");
+        return node(begin, std::move(form));
     }
 
     Result<ParsentRef> parse_fn(std::size_t begin) {
@@ -229,7 +277,12 @@ class Parser {
         if (!lhs)
             return lhs.error();
         for (;;) {
-            if (take("!"))
+            if (take("::")) {
+                auto selected = members(*lhs);
+                if (!selected)
+                    return selected.error();
+                lhs = *selected;
+            } else if (take("!"))
                 lhs = node(begin, Solve{*lhs});
             else if (take("(")) {
                 FnCall call{*lhs, {}};

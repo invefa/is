@@ -33,9 +33,8 @@ bool block_shape() {
     auto product = std::get_if<parser::Binary>(&parsent[sum->rhs].as);
     if (!product || product->op != "*")
         return false;
-    auto path = std::get_if<parser::Path>(&parsent[product->rhs].as);
-    return path && path->names.front().text == "unresolved" &&
-           path->names.front().span.begin == 14 && path->names.front().span.end == 24;
+    auto name = std::get_if<parser::Name>(&parsent[product->rhs].as);
+    return name && name->text == "unresolved" && name->span.begin == 14 && name->span.end == 24;
 }
 
 bool compent_shape() {
@@ -51,6 +50,20 @@ bool compent_shape() {
     auto        expr    = std::get_if<Expr>(&ctx[module->entry.tail->id]);
     return literal && std::holds_alternative<bool>(literal->value) && expr &&
            expr->type == Compctx::bool_type && std::holds_alternative<Comparison>(expr->as);
+}
+
+bool enum_compents() {
+    auto parsed = parse("use E = enum { empty, number(i32), flag(bool) }; use Variant = E::flag;");
+    if (!parsed)
+        return false;
+    auto module = elaborate(*parsed);
+    if (!module || module->bindings.size() != 2)
+        return false;
+
+    auto owner   = module->bindings[0].second;
+    auto variant = std::get_if<EnumVariant>(&module->ctx[module->bindings[1].second]);
+    return variant && variant->owner == owner && variant->index == 2 &&
+           variant->payload == Compctx::bool_type;
 }
 
 bool project_and_codegen() {
@@ -86,6 +99,10 @@ bool project_and_codegen() {
 int main() {
     if (!compent_shape()) {
         std::cerr << "Unexpected literal or expr compent\n";
+        return 1;
+    }
+    if (!enum_compents()) {
+        std::cerr << "Unexpected enum variant identity or payload\n";
         return 1;
     }
     if (!project_and_codegen()) {

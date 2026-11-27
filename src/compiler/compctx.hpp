@@ -8,7 +8,9 @@ class Compctx {
     std::vector<Compent> compents{Basetype{ValueType::i32}, Unit{}, Basetype{ValueType::boolean},
                                   Literal{false}, Literal{true}};
     std::map<std::int32_t, CompentRef> integers;
-    bool                               equivalent(const Struct& left, const Struct& right) const;
+    bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
+                            const std::vector<CompentRef>& right_regions,
+                            const Bindings&                right_names) const;
 
 public:
     static constexpr CompentRef i32_type{0};
@@ -51,6 +53,8 @@ public:
     }
 
     CompentRef                intern_struct(Struct value);
+    CompentRef                intern_union(Union value);
+    CompentRef                intern_enum(const Bindings& payloads);
     std::optional<CompentRef> type_of_value(CompentRef id) const;
     ValueType                 value_type(CompentRef id) const;
 };

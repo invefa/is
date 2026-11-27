@@ -51,3 +51,25 @@ check("use A = i32[1+1,3]; use B = i32[2,3]; use C = i32[2][3]; use D = i32[2;3]
 check("use A = (i32, i32); use B = (i32,i32); use C = type A; use D = type A; use E = C;" 0
   "A = @A\nB = @A\nC = @C\nD = @D\nE = @C")
 check("use A = i32[-1];" 1 "nonnegative array extent")
+
+check("use A = enum { empty, item(i32, bool), }; use B = enum { empty(), item((i32, bool)) }; use x = A::item; use y = B::item;" 0
+  "A = @A enum variants=2\nB = @A enum variants=2\nx = @x\ny = @x")
+check("use A = enum { one(i32), two }; use B = enum { two, one(i32) }; use C = enum { one(bool), two }; use D = enum {};" 0
+  "A = @A enum variants=2\nB = @B enum variants=2\nC = @C enum variants=2\nD = @D enum variants=0")
+check("use A = enum { one, one(i32) };" 1 "duplicate enum variant")
+check("use A = enum { item(1) };" 1 "expected type")
+check("use A = enum { first }; use b = A::other;" 1 "unknown member")
+check("use A = union { x:i32, y:bool; use alias = x; }; use B = union { x:i32, y:bool; use alias = x; }; use C = struct { x:i32, y:bool; use alias = x; }; use p = A::x; use q = B::alias;" 0
+  "A = @A union regions=2\nB = @A union regions=2\nC = @C struct fields=2\np = @p\nq = @p")
+check("use r = let:i32; use U = union { use external = r; }; use p = U::external;" 0
+  "U = @U union regions=0\np = @r")
+check("use U = union { index:i32 = 1 };" 1 "union region initializers require a selected member")
+check("use T = enum { flag(bool) }; use U = union { e:T, bits:i32 }; use A = (T,U)[2];" 0
+  "T = @T enum variants=1\nU = @U union regions=2\nA = @A")
+
+check("use Scalar = i32; use T = ((i32,), bool); use A = T::0::0; use B = (i32, bool)::0;" 0
+  "Scalar = @Scalar\nT = @T\nA = @Scalar\nB = @Scalar")
+check("use T = (i32,); use A = T::1;" 1 "tuple position is out of range")
+check("use A = ()::0;" 1 "tuple position is out of range")
+check("use A = (i32,)::9999999999999999999999999999999999;" 1 "tuple position is out of range")
+check("use A = struct { x:i32 }; use X = A::0;" 1 "positional member requires a tuple type")

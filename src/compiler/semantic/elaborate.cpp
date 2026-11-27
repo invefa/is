@@ -50,16 +50,17 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
             return Diag{DiagId::invalid_literal, node.span, "invalid i32 literal"};
         return ctx.integer(value);
     }
-    if (auto name = std::get_if<parser::Path>(&node.as)) {
-        auto target = path(*name, env);
+    if (auto name = std::get_if<parser::Name>(&node.as)) {
+        auto target = env.resolve(name->text);
+        if (!target)
+            return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
+        return interpret(*target, node.span, access);
+    }
+    if (auto form = std::get_if<parser::Member>(&node.as)) {
+        auto target = elaborate_member(*form, env);
         if (!target)
             return target.error();
-        auto resolved = resolve_name(*target, node.span);
-        if (!resolved)
-            return resolved.error();
-        if (access == Access::normal && std::holds_alternative<ConstScope>(ctx[*resolved]))
-            return evaluate_constscope(*resolved, node.span);
-        return resolved;
+        return interpret(*target, node.span, access);
     }
     if (auto retain = std::get_if<parser::Retain>(&node.as)) {
         auto inner = retain->operand;
@@ -68,12 +69,12 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
                 break;
             inner = *group->inner;
         }
-        auto name = std::get_if<parser::Path>(&parsent[inner].as);
-        if (!retain->resolve && name && name->names.size() == 1) {
-            const auto& spelling = name->names.front().text;
+        auto name = std::get_if<parser::Name>(&parsent[inner].as);
+        if (!retain->resolve && name) {
+            const auto& spelling = name->text;
             return ctx.add(Name{spelling, env.resolve(spelling)});
         }
-        if (retain->resolve && !name)
+        if (retain->resolve && !name && !std::holds_alternative<parser::Member>(parsent[inner].as))
             return Diag{DiagId::invalid_operation, node.span, "expected a name after @:"};
         return elaborate_compent(inner, env, Access::raw);
     }
@@ -137,33 +138,19 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
             return scope.error();
         return ctx.add(Scope{std::move(scope).value()});
     }
-    const auto& block = std::get<parser::Struct>(node.as).body;
-    Struct      structure;
-    for (const auto& item : block.statements) {
-        if (auto include = std::get_if<parser::Import>(&item)) {
-            if (auto status = import(*include, local); !status)
-                return status.error();
-            continue;
-        }
-        auto decl = std::get_if<parser::Declaration>(&item);
-        if (!decl)
-            return invalid_struct_statement(node.span);
-        auto effect = declaration(*decl, local, Admission::constructed_here);
-        if (!effect)
-            return effect.error();
-        if (*effect) {
-            auto        id     = (**effect).id;
-            const auto& region = std::get<Region>(ctx[id]);
-            if (region.initial && !std::holds_alternative<Literal>(ctx[region.initial->id]))
-                return Diag{DiagId::invalid_initializer, region.initial->span,
-                            "only scalar constant field initializers are supported"};
-            structure.fields.push_back(id);
-        }
+    if (auto form = std::get_if<parser::Enum>(&node.as))
+        return elaborate_enum(*form, env);
+    if (auto form = std::get_if<parser::Union>(&node.as)) {
+        auto regions = elaborate_regions(form->body, local, node.span, true);
+        if (!regions)
+            return regions.error();
+        return ctx.intern_union(Union{std::move(regions).value(), std::move(local.bindings)});
     }
-    if (block.tail)
-        return invalid_struct_statement(parsent[*block.tail].span);
-    structure.members = std::move(local.bindings);
-    return ctx.intern_struct(std::move(structure));
+    const auto& form   = std::get<parser::Struct>(node.as);
+    auto        fields = elaborate_regions(form.body, local, node.span, false);
+    if (!fields)
+        return fields.error();
+    return ctx.intern_struct(Struct{std::move(fields).value(), std::move(local.bindings)});
 }
 
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& env) {

@@ -107,3 +107,6 @@ check(--run "use Build = @const { missing }; ((@Build)!)!" 1 "unknown name")
 check(--run "use Build = @const { space { pub use result = 42; } }; use Build!; result" 0 "42")
 check(--run "!true!" 0 "false")
 check(--run "use true = 1; true" 1 "expected identifier")
+
+check(--run "let x: (i32, bool)::0 = 42; x" 0 "42")
+check(--run "use S = space { pub use Build = @const { missing }; }; use B = @:S::Build; 42" 0 "42")

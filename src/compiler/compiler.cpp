@@ -35,6 +35,10 @@ std::optional<Diag> inspect(std::string_view source, std::ostream& output) {
         output << name << " = #" << static_cast<std::size_t>(id);
         if (auto structure = std::get_if<Struct>(&module.ctx[id]))
             output << " struct fields=" << structure->fields.size();
+        else if (auto union_type = std::get_if<Union>(&module.ctx[id]))
+            output << " union regions=" << union_type->regions.size();
+        else if (auto enum_type = std::get_if<Enum>(&module.ctx[id]))
+            output << " enum variants=" << enum_type->variants.size();
         output << '\n';
     }
     return {};

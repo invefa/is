@@ -31,7 +31,7 @@ class Elaborator {
 
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
 
-    Result<CompentRef> path(const parser::Path& path, const semantic::Scope& env);
+    Result<CompentRef> elaborate_member(const parser::Member& form, const semantic::Scope& env);
 
     Result<EntRef> use(parser::ParsentRef ref, const semantic::Scope& env);
 
@@ -41,6 +41,8 @@ class Elaborator {
 
     enum class Access { normal, raw };
     enum class Admission { unowned, constructed_here };
+
+    Result<CompentRef> interpret(CompentRef id, Span span, Access access);
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
 
@@ -76,7 +78,15 @@ class Elaborator {
 
     Status import(const parser::Import& item, semantic::Scope& local);
 
-    static Diag invalid_struct_statement(Span span);
+    Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env);
+    Result<std::vector<CompentRef>> elaborate_regions(const parser::Scope& block,
+                                                      semantic::Scope& local, Span span,
+                                                      bool union_type);
+
+    Result<CompentRef> select_member(CompentRef                    parent,
+                                     const parser::MemberSelector& selector) const;
+
+    std::optional<CompentRef> member(CompentRef parent, std::string_view name) const;
 
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::Scope& env,
                                               Admission admission = Admission::unowned);

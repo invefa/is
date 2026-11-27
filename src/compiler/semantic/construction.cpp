@@ -76,10 +76,6 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
     return effect;
 }
 
-Diag Elaborator::invalid_struct_statement(Span span) {
-    return {DiagId::invalid_operation, span, "unsupported struct construction statement"};
-}
-
 Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::Scope& env,
                                       Span span, bool* constructed_region) {
     std::optional<CompentRef> type;
