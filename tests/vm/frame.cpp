@@ -1,4 +1,4 @@
-#include "semantic/frontend.hpp"
+#include "compiler/compiler.hpp"
 #include <iostream>
 
 int main() {

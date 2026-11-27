@@ -16,70 +16,91 @@ Opcode opcode(BinaryOp op) {
     }
     std::abort();
 }
-}
+class Projection {
+    const Entities& entities;
+    Program program;
+    struct Local { std::int32_t slot; bool initialized; };
+    std::map<EntityId, Local> locals;
 
-std::optional<Diagnostic> Projector::value(ValueUse use, const std::vector<Entity>& entities) {
-    // Expand expression descriptions at each use. A region always reads this frame.
-    std::vector<std::variant<ValueUse, Instruction>> pending{use};
-    while (!pending.empty()) {
-        auto next = pending.back();
-        pending.pop_back();
-        if (auto* instruction = std::get_if<Instruction>(&next)) {
-            program.code.push_back(*instruction);
-            continue;
-        }
-        auto operand = std::get<ValueUse>(next);
-        const auto& entity = entities[operand.id];
-        switch (entity.kind) {
-        case Kind::integer:
-            program.code.push_back({Opcode::constant, entity.value, operand.span});
-            break;
-        case Kind::region: {
-            auto local = locals.find(operand.id);
-            if (local == locals.end()) return invalid(operand.span, "region has no instance in this frame");
-            if (!local->second.initialized) return invalid(operand.span, "read of uninitialized region");
-            program.code.push_back({Opcode::load, local->second.slot, operand.span});
-            break;
-        }
-        case Kind::binary: {
-            const auto& expr = *entity.binary;
-            pending.emplace_back(Instruction{opcode(expr.op), 0, expr.location});
-            pending.emplace_back(expr.rhs);
-            pending.emplace_back(expr.lhs);
-            break;
-        }
-        default: return invalid(operand.span, "expected i32 value");
-        }
+    Status write(ValueUse target) {
+        auto it = locals.find(target.id);
+        if (it == locals.end()) return invalid(target.span, "assignment requires a local region");
+        if (it->second.initialized && !std::get<Region>(entities[target.id]).writable)
+            return invalid(target.span, "cannot modify immutable region");
+        program.code.push_back({Opcode::store, it->second.slot, target.span});
+        it->second.initialized = true;
+        return std::monostate{};
     }
-    return {};
-}
 
-std::optional<Diagnostic> Projector::declare_region(Id id, const std::vector<Entity>& entities, SourceSpan span) {
-    const auto& region = entities[id];
-    if (region.type != 0) return invalid(span, "VM local type must be i32");
-    if (program.slots > std::numeric_limits<std::int32_t>::max()) return invalid(span, "too many local slots");
-    auto slot = static_cast<std::int32_t>(program.slots++);
-    locals.emplace(id, Local{slot, false});
-    if (region.initial) {
-        if (auto error = value({*region.initial, span}, entities)) return error;
-        return write(id, entities, span);
+    Status value(ValueUse use) {
+        // Expand expression descriptions iteratively at each use.
+        std::vector<std::variant<ValueUse, Instruction>> pending{use};
+        while (!pending.empty()) {
+            auto next = pending.back();
+            pending.pop_back();
+            if (auto instruction = std::get_if<Instruction>(&next)) {
+                program.code.push_back(*instruction);
+                continue;
+            }
+            auto operand = std::get<ValueUse>(next);
+            const auto& entity = entities[operand.id];
+            if (auto integer = std::get_if<std::int32_t>(&entity))
+                program.code.push_back({Opcode::constant, *integer, operand.span});
+            else if (auto binary = std::get_if<BinaryExpr>(&entity)) {
+                pending.emplace_back(Instruction{opcode(binary->op), 0, binary->location});
+                pending.emplace_back(binary->rhs);
+                pending.emplace_back(binary->lhs);
+            } else if (auto scope = std::get_if<Scope>(&entity)) {
+                if (auto status = body(*scope); !status) return status;
+            } else if (std::holds_alternative<Region>(entity)) {
+                auto it = locals.find(operand.id);
+                if (it == locals.end()) return invalid(operand.span, "region has no instance in this frame");
+                if (!it->second.initialized) return invalid(operand.span, "read of uninitialized region");
+                program.code.push_back({Opcode::load, it->second.slot, operand.span});
+            } else if (!std::holds_alternative<Unit>(entity))
+                return invalid(operand.span, "expected runtime value");
+        }
+        return std::monostate{};
     }
-    return {};
-}
 
-std::optional<Diagnostic> Projector::write(Id id, const std::vector<Entity>& entities, SourceSpan span) {
-    auto local = locals.find(id);
-    if (local == locals.end()) return invalid(span, "assignment requires a local region");
-    if (local->second.initialized && !entities[id].writable)
-        return invalid(span, "cannot modify immutable region");
-    program.code.push_back({Opcode::store, local->second.slot, span});
-    local->second.initialized = true;
-    return {};
-}
+    Status statement(const Declare& op) {
+        const auto& region = std::get<Region>(entities[op.region.id]);
+        if (region.type != Entities::i32_type) return invalid(op.region.span, "VM local type must be i32");
+        if (program.slots > std::numeric_limits<std::int32_t>::max()) return invalid(op.region.span, "too many slots");
+        locals.insert_or_assign(op.region.id, Local{static_cast<std::int32_t>(program.slots++), false});
+        if (!region.initial) return std::monostate{};
+        return statement(Assign{op.region, *region.initial});
+    }
+    Status statement(const Assign& op) {
+        if (auto status = value(op.source); !status) return status;
+        return write(op.target);
+    }
+    Status statement(const Evaluate& op) {
+        if (auto status = value(op.value); !status) return status;
+        if (entities.value_kind(op.value.id) == ValueKind::i32)
+            program.code.push_back({Opcode::drop, 0, op.value.span});
+        return std::monostate{};
+    }
+    Status body(const Scope& scope) {
+        for (const auto& op : scope.statements) {
+            auto status = std::visit([this](const auto& step) { return statement(step); }, op);
+            if (!status) return status;
+        }
+        if (scope.tail) return value(*scope.tail);
+        return std::monostate{};
+    }
 
-void Projector::discard(SourceSpan span) { program.code.push_back({Opcode::drop, 0, span}); }
-Program Projector::finish(bool has_value, SourceSpan span) {
-    program.code.push_back({has_value ? Opcode::ret_i32 : Opcode::ret_unit, 0, span});
-    return std::move(program);
+public:
+    explicit Projection(const Entities& entities) : entities(entities) {}
+    Result<Program> run(const Scope& entry, SourceSpan end) {
+        if (auto status = body(entry); !status) return status.error();
+        bool returns_i32 = entry.tail && entities.value_kind(entry.tail->id) == ValueKind::i32;
+        program.code.push_back({returns_i32 ? Opcode::ret_i32 : Opcode::ret_unit, 0, end});
+        return std::move(program);
+    }
+};
+}
+Result<Program> project(const Scope& entry, const Entities& entities, SourceSpan end) {
+    return Projection(entities).run(entry, end);
 }
 }

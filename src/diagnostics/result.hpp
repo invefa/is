@@ -12,6 +12,7 @@ public:
     Result(Diagnostic error) : storage(std::move(error)) {}
     explicit operator bool() const { return std::holds_alternative<T>(storage); }
     const T& operator*() const { return std::get<T>(storage); }
+    T value() && { return std::get<T>(std::move(storage)); }
     const Diagnostic& error() const { return std::get<Diagnostic>(storage); }
 };
 using Status = Result<std::monostate>;

@@ -6,7 +6,10 @@ endif()
 add_compile_options(-fno-exceptions)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(islang_compiler STATIC
-  src/semantic/frontend.cpp
+  src/compiler/compiler.cpp
+  src/semantic/elaborate.cpp
+  src/semantic/environment.cpp
+  src/semantic/entity.cpp
   src/syntax/lexer.cpp
   src/project/project.cpp
   src/vm/vm.cpp
