@@ -9,6 +9,8 @@ add_library(islang_compiler STATIC
   src/compiler/compiler.cpp
   src/semantic/eval.cpp
   src/semantic/construction.cpp
+  src/semantic/expression.cpp
+  src/semantic/type.cpp
   src/semantic/function.cpp
   src/semantic/space.cpp
   src/semantic/elaborate.cpp

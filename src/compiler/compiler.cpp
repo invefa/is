@@ -8,21 +8,24 @@ namespace islang {
 namespace {
 Result<Module> analyze(std::string_view source) {
     auto tree = parse(source);
-    if (!tree) return tree.error();
+    if (!tree)
+        return tree.error();
     return elaborate(*tree);
 }
-}
+} // namespace
 
 Result<Program> compile(std::string_view source) {
     auto result = analyze(source);
-    if (!result) return result.error();
+    if (!result)
+        return result.error();
     const auto& module = *result;
     return project(module.entry, module.entities, {source.size(), source.size()});
 }
 
 std::optional<Diagnostic> inspect(std::string_view source, std::ostream& output) {
     auto result = analyze(source);
-    if (!result) return result.error();
+    if (!result)
+        return result.error();
     const auto& module = *result;
     for (const auto& [name, id] : module.bindings) {
         output << name << " = #" << static_cast<std::size_t>(id);
@@ -32,4 +35,4 @@ std::optional<Diagnostic> inspect(std::string_view source, std::ostream& output)
     }
     return {};
 }
-}
+} // namespace islang

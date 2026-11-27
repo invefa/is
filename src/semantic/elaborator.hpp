@@ -4,16 +4,17 @@
 
 namespace islang {
 class Elaborator {
-    const syntax::Tree& tree;
+    const syntax::Tree&                 tree;
     std::shared_ptr<const syntax::Tree> source;
-    Entities& entities;
-    std::set<EntityId> owned;
+    Entities&                           entities;
+    std::set<EntityId>                  owned;
 
     struct Pending {
-        syntax::Ref definition;
+        syntax::Ref        definition;
         const Environment* environment;
-        bool active{};
+        bool               active{};
     };
+
     std::map<EntityId, Pending> pending;
 
     Result<EntityId> space(const syntax::Block& block, Environment& local, SourceSpan span);
@@ -37,9 +38,26 @@ class Elaborator {
 
     Result<EntityId> type_of_form(syntax::Ref ref, const Environment& env);
 
-    Result<EntityId> entity(syntax::Ref ref, const Environment& env, Access access = Access::normal, bool* constructed_region = nullptr);
+    Result<EntityId> entity(syntax::Ref ref, const Environment& env, Access access = Access::normal,
+                            bool* constructed_region = nullptr);
 
-    Result<EntityId> function(const syntax::Function& form, const Environment& env, SourceSpan span);
+    Result<EntityId> call_function(const syntax::Call& form, const Environment& env,
+                                   SourceSpan span);
+
+    Result<EntityId> conditional(const syntax::Conditional& form, const Environment& env,
+                                 SourceSpan span);
+
+    Result<EntityId> binary_expression(const syntax::Binary& form, const Environment& env);
+
+    Result<EntityId> region(const syntax::Let& form, const Environment& env, SourceSpan span,
+                            bool* constructed_region);
+
+    Result<EntityId> array_type(const syntax::Subscript& form, const Environment& env);
+
+    Result<EntityId> tuple_type(const syntax::Tuple& form, const Environment& env);
+
+    Result<EntityId> function(const syntax::Function& form, const Environment& env,
+                              SourceSpan span);
 
     Result<EntityId> construct(const syntax::Block& block, Environment& local, SourceSpan span);
 
@@ -47,13 +65,16 @@ class Elaborator {
 
     static Diagnostic unsupported_member(SourceSpan span);
 
-    Result<std::optional<ValueUse>> declaration(const syntax::Declaration& decl, Environment& env, Admission admission = Admission::unowned);
+    Result<std::optional<ValueUse>> declaration(const syntax::Declaration& decl, Environment& env,
+                                                Admission admission = Admission::unowned);
 
 public:
     Elaborator(std::shared_ptr<const syntax::Tree> input, Entities& entities)
         : tree(*input), source(std::move(input)), entities(entities) {}
+
     Result<Scope> body(const syntax::Block& block, Environment& env);
+
 private:
     Result<ValueUse> runtime_value(syntax::Ref ref, const Environment& env);
 };
-}
+} // namespace islang
