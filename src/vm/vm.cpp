@@ -10,6 +10,8 @@ Diagnostic trap(SourceSpan span, std::string message) {
 
 std::string_view mnemonic(Opcode op) {
     switch (op) {
+        case Opcode::call:
+            return "call";
         case Opcode::constant:
             return "const.i32";
         case Opcode::load:
@@ -43,25 +45,53 @@ std::string_view mnemonic(Opcode op) {
     }
     return "invalid";
 }
-} // namespace
 
-void disassemble(const Program& program, std::ostream& output) {
-    output << "slots " << program.slots << '\n';
-    for (const auto& ins : program.code) {
+void disassemble_routine(const Routine& routine, std::ostream& output) {
+    output << "slots " << routine.slots << '\n';
+    for (const auto& ins : routine.code) {
         output << mnemonic(ins.opcode);
         if (ins.opcode == Opcode::constant || ins.opcode == Opcode::load ||
             ins.opcode == Opcode::store || ins.opcode == Opcode::jump ||
-            ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare)
+            ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare ||
+            ins.opcode == Opcode::call)
             output << ' ' << ins.operand;
         output << '\n';
     }
 }
 
-RunResult execute(const Program& program) {
-    std::vector<std::optional<std::int32_t>> slots(program.slots);
+struct Frame {
+    const Routine&                           routine;
+    std::size_t                              pc{};
+    std::vector<std::optional<std::int32_t>> slots;
     std::vector<std::int32_t>                stack;
-    for (std::size_t pc = 0; pc < program.code.size();) {
-        const auto& ins = program.code[pc++];
+
+    explicit Frame(const Routine& routine) : routine(routine), slots(routine.slots) {}
+};
+
+constexpr std::size_t max_call_frames = 4096;
+} // namespace
+
+void disassemble(const Program& program, std::ostream& output) {
+    disassemble_routine(program.entry, output);
+    for (std::size_t i = 0; i < program.functions.size(); ++i) {
+        const auto& function = program.functions[i];
+        output << "function " << i << " params " << function.parameters << '\n';
+        disassemble_routine(function, output);
+    }
+}
+
+RunResult execute(const Program& program) {
+    std::vector<Frame> frames;
+    frames.emplace_back(program.entry);
+    while (true) {
+        auto&       frame = frames.back();
+        const auto& code  = frame.routine.code;
+        if (frame.pc >= code.size())
+            return trap({}, "missing return");
+
+        auto&       slots = frame.slots;
+        auto&       stack = frame.stack;
+        const auto& ins   = code[frame.pc++];
         switch (ins.opcode) {
             case Opcode::constant:
                 stack.push_back(ins.operand);
@@ -109,7 +139,7 @@ RunResult execute(const Program& program) {
             }
             case Opcode::jump:
             case Opcode::jump_false:
-                if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= program.code.size())
+                if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= code.size())
                     return trap(ins.span, "invalid jump target");
                 if (ins.opcode == Opcode::jump_false) {
                     if (stack.empty())
@@ -119,7 +149,7 @@ RunResult execute(const Program& program) {
                     if (condition)
                         break;
                 }
-                pc = static_cast<std::size_t>(ins.operand);
+                frame.pc = static_cast<std::size_t>(ins.operand);
                 break;
             case Opcode::compare: {
                 if (stack.size() < 2 || ins.operand < 0 ||
@@ -130,27 +160,53 @@ RunResult execute(const Program& program) {
                 stack.back() = compare(static_cast<Relation>(ins.operand), stack.back(), rhs);
                 break;
             }
-            case Opcode::ret_bool:
-                if (stack.size() != 1)
-                    return trap(ins.span, "invalid bool return stack");
-                return stack.back() != 0;
+            case Opcode::call: {
+                if (ins.operand < 0 ||
+                    static_cast<std::size_t>(ins.operand) >= program.functions.size())
+                    return trap(ins.span, "invalid function index");
+                const auto& callee = program.functions[ins.operand];
+                if (callee.parameters > callee.slots || callee.parameters > stack.size())
+                    return trap(ins.span, "invalid call arguments");
+                if (frames.size() >= max_call_frames)
+                    return trap(ins.span, "VM call depth limit exceeded");
+
+                // The caller keeps its other operands, including those from enclosing expressions.
+                Frame invocation(callee);
+                auto  first = stack.size() - callee.parameters;
+                for (std::size_t i = 0; i < callee.parameters; ++i)
+                    invocation.slots[i] = stack[first + i];
+                stack.resize(first);
+                frames.push_back(std::move(invocation));
+                break;
+            }
             case Opcode::drop:
                 if (stack.empty())
                     return trap(ins.span, "missing value for drop");
                 stack.pop_back();
                 break;
+            case Opcode::ret_bool:
             case Opcode::ret_i32:
-                if (stack.size() != 1)
-                    return trap(ins.span, "invalid i32 return stack");
-                return stack.back();
-            case Opcode::ret_unit:
-                if (!stack.empty())
-                    return trap(ins.span, "invalid unit return stack");
-                return std::monostate{};
+            case Opcode::ret_unit: {
+                bool has_result = ins.opcode != Opcode::ret_unit;
+                if (stack.size() != static_cast<std::size_t>(has_result))
+                    return trap(ins.span, "invalid return stack");
+                if (frames.size() == 1) {
+                    if (!has_result)
+                        return std::monostate{};
+                    if (ins.opcode == Opcode::ret_bool)
+                        return stack.back() != 0;
+                    return stack.back();
+                }
+
+                auto result = has_result ? stack.back() : 0;
+                frames.pop_back();
+                if (has_result)
+                    frames.back().stack.push_back(result);
+                break;
+            }
             default:
                 return trap(ins.span, "unknown opcode");
         }
     }
-    return trap({}, "missing return");
 }
 } // namespace islang

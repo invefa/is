@@ -19,6 +19,7 @@ enum class Opcode {
     jump_false,
     jump,
     drop,
+    call,
     ret_bool,
     ret_i32,
     ret_unit
@@ -30,9 +31,15 @@ struct Instruction {
     SourceSpan   span;
 };
 
-struct Program {
+struct Routine {
     std::size_t              slots{};
     std::vector<Instruction> code;
+    std::size_t              parameters{};
+};
+
+struct Program {
+    Routine              entry;
+    std::vector<Routine> functions;
 };
 
 using RunResult = std::variant<std::monostate, std::int32_t, bool, Diagnostic>;

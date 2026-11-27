@@ -17,6 +17,16 @@ class Elaborator {
 
     std::map<EntityId, Pending> pending;
 
+    struct FunctionBody {
+        syntax::Ref definition;
+        Environment environment;
+    };
+
+    std::map<EntityId, FunctionBody> pending_functions;
+
+    Status complete_function(EntityId id);
+    Status elaborate_function_body(EntityId id, const FunctionBody& body);
+
     Result<EntityId> space(const syntax::Block& block, Environment& local, SourceSpan span);
 
     Result<EntityId> complete_binding(EntityId slot, SourceSpan where);
@@ -56,8 +66,8 @@ class Elaborator {
 
     Result<EntityId> tuple_type(const syntax::Tuple& form, const Environment& env);
 
-    Result<EntityId> function(const syntax::Function& form, const Environment& env,
-                              SourceSpan span);
+    Result<EntityId> function(const syntax::Function& form, const Environment& env, SourceSpan span,
+                              bool defer_body = false);
 
     Result<EntityId> construct(const syntax::Block& block, Environment& local, SourceSpan span);
 

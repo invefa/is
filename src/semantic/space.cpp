@@ -29,22 +29,40 @@ Result<EntityId> Elaborator::space(const syntax::Block& block, Environment& loca
         if (decl.exported)
             result.exports.emplace_back(decl.label->text, *id);
     }
+    // Finish unused functions too, while the space environment is still available.
+    for (const auto& binding : local.bindings) {
+        auto target = std::get<NameEntity>(entities[binding.second]).target;
+        if (auto status = complete_function(*target); !status)
+            return status.error();
+    }
     return entities.add(std::move(result));
 }
 
 Result<EntityId> Elaborator::complete_binding(EntityId slot, SourceSpan where) {
-    auto item = pending.find(slot);
-    if (item == pending.end())
-        return *std::get<NameEntity>(entities[slot]).target;
-    if (item->second.active)
+    auto       item   = pending.find(slot);
+    const auto target = std::get<NameEntity>(entities[slot]).target;
+    if (target)
+        return *target;
+    if (item == pending.end() || item->second.active)
         return Diagnostic{DiagnosticCode::invalid_operation, where, "cyclic space binding"};
-    item->second.active = true;
-    auto value          = use(item->second.definition, *item->second.environment);
+
+    item->second.active    = true;
+    auto        definition = item->second.definition;
+    const auto& env        = *item->second.environment;
+    const auto* node       = &tree[definition];
+    while (auto group = std::get_if<syntax::Group>(&node->form)) {
+        if (!group->inner)
+            break;
+        node = &tree[*group->inner];
+    }
+
+    auto fn    = std::get_if<syntax::Function>(&node->form);
+    auto value = fn ? function(*fn, env, node->span, true) : entity(definition, env);
     if (!value)
         return value.error();
-    entities.bind_name(slot, (*value).id);
+    entities.bind_name(slot, *value);
     pending.erase(item);
-    return (*value).id;
+    return *value;
 }
 
 Result<EntityId> Elaborator::path(const syntax::Path& path, const Environment& env) {

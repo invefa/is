@@ -27,6 +27,11 @@ Opcode opcode(BinaryOp op) {
 class Projection {
     const Entities& entities;
     Program         program;
+    Routine         routine;
+
+    // Calls refer to function indices. Discover callees while projecting each routine.
+    std::map<EntityId, std::int32_t> function_indices;
+    std::vector<ValueUse>            functions;
 
     struct Local {
         std::int32_t slot;
@@ -42,15 +47,15 @@ class Projection {
             return invalid(target.span, "assignment requires a local region");
         if (it->second.possibly_initialized && !std::get<Region>(entities[target.id]).writable)
             return invalid(target.span, "cannot modify immutable region");
-        program.code.push_back({Opcode::store, it->second.slot, target.span});
+        routine.code.push_back({Opcode::store, it->second.slot, target.span});
         it->second.initialized = it->second.possibly_initialized = true;
         return std::monostate{};
     }
 
     Status patch_jump(std::size_t at) {
-        if (program.code.size() > std::numeric_limits<std::int32_t>::max())
-            return invalid(program.code[at].span, "jump target exceeds VM address range");
-        program.code[at].operand = static_cast<std::int32_t>(program.code.size());
+        if (routine.code.size() > std::numeric_limits<std::int32_t>::max())
+            return invalid(routine.code[at].span, "jump target exceeds VM address range");
+        routine.code[at].operand = static_cast<std::int32_t>(routine.code.size());
         return std::monostate{};
     }
 
@@ -59,13 +64,13 @@ class Projection {
             return status;
 
         auto entry     = locals;
-        auto otherwise = program.code.size();
-        program.code.push_back({Opcode::jump_false, 0, branch.condition.span});
+        auto otherwise = routine.code.size();
+        routine.code.push_back({Opcode::jump_false, 0, branch.condition.span});
         if (auto status = value(branch.consequent); !status)
             return status;
         auto consequent = std::move(locals);
-        auto join       = program.code.size();
-        program.code.push_back({Opcode::jump, 0, branch.consequent.span});
+        auto join       = routine.code.size();
+        routine.code.push_back({Opcode::jump, 0, branch.consequent.span});
         if (auto status = patch_jump(otherwise); !status)
             return status;
 
@@ -87,28 +92,20 @@ class Projection {
     }
 
     Status call_function(const Call& invocation, SourceSpan span) {
-        const auto& fn = std::get<Function>(entities[invocation.function]);
-
-        // Evaluate all arguments in the caller before entering the callee.
-        for (auto argument : invocation.arguments)
+        for (auto argument : invocation.arguments) {
             if (auto status = value(argument); !status)
                 return status;
-
-        auto caller = std::move(locals);
-        locals.clear();
-
-        // The last argument is on top of the operand stack.
-        for (auto it = fn.parameters.rbegin(); it != fn.parameters.rend(); ++it) {
-            if (program.slots > std::numeric_limits<std::int32_t>::max())
-                return invalid(span, "too many slots");
-            auto slot = static_cast<std::int32_t>(program.slots++);
-            locals.emplace(*it, Local{slot, true, true});
-            program.code.push_back({Opcode::store, slot, span});
         }
 
-        if (auto status = value(fn.body); !status)
-            return status;
-        locals = std::move(caller);
+        auto index = function_indices.find(invocation.function);
+        if (index == function_indices.end()) {
+            if (functions.size() > std::numeric_limits<std::int32_t>::max())
+                return invalid(span, "too many functions");
+            auto next = static_cast<std::int32_t>(functions.size());
+            index     = function_indices.emplace(invocation.function, next).first;
+            functions.push_back({invocation.function, span});
+        }
+        routine.code.push_back({Opcode::call, index->second, span});
         return std::monostate{};
     }
 
@@ -119,15 +116,15 @@ class Projection {
             auto next = pending.back();
             pending.pop_back();
             if (auto instruction = std::get_if<Instruction>(&next)) {
-                program.code.push_back(*instruction);
+                routine.code.push_back(*instruction);
                 continue;
             }
             auto        operand = std::get<ValueUse>(next);
             const auto& entity  = entities[operand.id];
             if (auto integer = std::get_if<std::int32_t>(&entity))
-                program.code.push_back({Opcode::constant, *integer, operand.span});
+                routine.code.push_back({Opcode::constant, *integer, operand.span});
             else if (auto truth = std::get_if<bool>(&entity))
-                program.code.push_back({Opcode::constant, *truth, operand.span});
+                routine.code.push_back({Opcode::constant, *truth, operand.span});
             else if (auto branch = std::get_if<Conditional>(&entity)) {
                 if (auto status = conditional(*branch); !status)
                     return status;
@@ -152,7 +149,7 @@ class Projection {
                     return invalid(operand.span, "region has no instance in this frame");
                 if (!it->second.initialized)
                     return invalid(operand.span, "read of uninitialized region");
-                program.code.push_back({Opcode::load, it->second.slot, operand.span});
+                routine.code.push_back({Opcode::load, it->second.slot, operand.span});
             } else if (!std::holds_alternative<Unit>(entity))
                 return invalid(operand.span, "expected runtime value");
         }
@@ -163,10 +160,10 @@ class Projection {
         const auto& region = std::get<Region>(entities[op.region.id]);
         if (region.type != Entities::i32_type && region.type != Entities::bool_type)
             return invalid(op.region.span, "VM local type must be scalar");
-        if (program.slots > std::numeric_limits<std::int32_t>::max())
+        if (routine.slots > std::numeric_limits<std::int32_t>::max())
             return invalid(op.region.span, "too many slots");
         locals.insert_or_assign(op.region.id,
-                                Local{static_cast<std::int32_t>(program.slots++), false, false});
+                                Local{static_cast<std::int32_t>(routine.slots++), false, false});
         if (!region.initial)
             return std::monostate{};
         return statement(Assign{op.region, *region.initial});
@@ -182,7 +179,7 @@ class Projection {
         if (auto status = value(op.value); !status)
             return status;
         if (entities.value_kind(op.value.id) != ValueKind::unit)
-            program.code.push_back({Opcode::drop, 0, op.value.span});
+            routine.code.push_back({Opcode::drop, 0, op.value.span});
         return std::monostate{};
     }
 
@@ -197,19 +194,53 @@ class Projection {
         return std::monostate{};
     }
 
+    void emit_return(ValueKind kind, SourceSpan span) {
+        Opcode result = Opcode::ret_unit;
+        if (kind == ValueKind::i32)
+            result = Opcode::ret_i32;
+        if (kind == ValueKind::boolean)
+            result = Opcode::ret_bool;
+        routine.code.push_back({result, 0, span});
+    }
+
+    Status project_function(ValueUse function) {
+        const auto& fn = std::get<Function>(entities[function.id]);
+        if (!fn.body)
+            return invalid(function.span, "cannot project an incomplete function");
+        const auto& signature = std::get<FunctionType>(entities[fn.signature]);
+
+        // The first slots are initialized by the call, in declaration order.
+        locals.clear();
+        routine            = {};
+        routine.parameters = fn.parameters.size();
+        for (auto parameter : fn.parameters) {
+            if (routine.slots > std::numeric_limits<std::int32_t>::max())
+                return invalid(fn.body->span, "too many slots");
+            auto slot = static_cast<std::int32_t>(routine.slots++);
+            locals.emplace(parameter, Local{slot, true, true});
+        }
+        if (auto status = value(*fn.body); !status)
+            return status;
+        emit_return(Entities::kind_of_type(signature.result), fn.body->span);
+        program.functions.push_back(std::move(routine));
+        return std::monostate{};
+    }
+
 public:
     explicit Projection(const Entities& entities) : entities(entities) {}
 
     Result<Program> run(const Scope& entry, SourceSpan end) {
         if (auto status = body(entry); !status)
             return status.error();
-        auto   kind   = entry.tail ? entities.value_kind(entry.tail->id) : ValueKind::unit;
-        Opcode result = Opcode::ret_unit;
-        if (kind == ValueKind::i32)
-            result = Opcode::ret_i32;
-        if (kind == ValueKind::boolean)
-            result = Opcode::ret_bool;
-        program.code.push_back({result, 0, end});
+        auto kind = entry.tail ? entities.value_kind(entry.tail->id) : ValueKind::unit;
+        emit_return(kind, end);
+        program.entry = std::move(routine);
+
+        // Each function may append additional callees, including targets in recursive cycles.
+        for (std::size_t i = 0; i < functions.size(); ++i) {
+            if (auto status = project_function(functions[i]); !status)
+                return status.error();
+        }
         return std::move(program);
     }
 };

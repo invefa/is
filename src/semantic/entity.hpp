@@ -88,9 +88,9 @@ struct Prototype {
 };
 
 struct Function {
-    EntityId              signature;
-    std::vector<EntityId> parameters;
-    ValueUse              body;
+    EntityId                signature;
+    std::vector<EntityId>   parameters;
+    std::optional<ValueUse> body;
 };
 
 struct Call {
@@ -156,6 +156,10 @@ public:
 
     void bind_name(EntityId id, EntityId target) {
         std::get<NameEntity>(entries[static_cast<std::size_t>(id)]).target = target;
+    }
+
+    void complete_function(EntityId id, ValueUse body) {
+        std::get<Function>(entries[static_cast<std::size_t>(id)]).body = body;
     }
 
     ConstScope& construction(EntityId id) {

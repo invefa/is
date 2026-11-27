@@ -20,6 +20,10 @@ struct Frame {
 
 class Evaluator {
     const Entities& entities;
+    std::size_t     remaining_steps = 100'000;
+    std::size_t     call_depth{};
+
+    static constexpr std::size_t max_call_depth = 256;
 
     static Diagnostic error(SourceSpan span, std::string message) {
         return {DiagnosticCode::invalid_operation, span, std::move(message)};
@@ -72,6 +76,10 @@ public:
     explicit Evaluator(const Entities& store) : entities(store) {}
 
     Result<Constant> eval(ValueUse use, Frame& frame) {
+        if (remaining_steps == 0)
+            return error(use.span, "compile-time evaluation step limit exceeded");
+        --remaining_steps;
+
         const auto& entity = entities[use.id];
         if (auto truth = std::get_if<bool>(&entity))
             return Constant{*truth};
@@ -122,14 +130,23 @@ public:
             return block(*scope, frame);
         if (auto call = std::get_if<Call>(&entity)) {
             const auto& fn = std::get<Function>(entities[call->function]);
-            Frame       invocation;
+            if (!fn.body)
+                return error(use.span, "compile-time call requires a completed function body");
+
+            Frame invocation;
             for (std::size_t i = 0; i < call->arguments.size(); ++i) {
                 auto value = eval(call->arguments[i], frame);
                 if (!value)
                     return value.error();
                 invocation.slots.emplace(fn.parameters[i], *value);
             }
-            return eval(fn.body, invocation);
+            if (call_depth >= max_call_depth)
+                return error(use.span, "compile-time call depth limit exceeded");
+
+            ++call_depth;
+            auto result = eval(*fn.body, invocation);
+            --call_depth;
+            return result;
         }
         return error(use.span, "expected a compile-time constant");
     }
