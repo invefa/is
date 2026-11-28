@@ -7,6 +7,7 @@ class Elaborator {
     const parser::Parsent&                 parsent;
     std::shared_ptr<const parser::Parsent> source;
     Compctx&                               ctx;
+    Occurrences*                           occurrences;
     std::set<CompentRef>                   owned;
 
     std::size_t next_exit{};
@@ -54,6 +55,8 @@ class Elaborator {
     enum class Access { normal, raw };
     enum class Admission { unowned, constructed_here };
 
+    void record(Span range, CompentRef entity, OccurrenceRole role) const;
+
     Result<CompentRef> interpret(CompentRef id, Span span, Access access);
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
@@ -65,6 +68,9 @@ class Elaborator {
     Result<CompentRef> elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
                                          Access access             = Access::normal,
                                          bool*  constructed_region = nullptr);
+
+    Result<CompentRef> elaborate_node(parser::ParsentRef ref, const semantic::Scope& env,
+                                      Access access, bool* constructed_region);
 
     Result<CompentRef> call_fn(const parser::Call& call, const semantic::Scope& env, Span span);
 
@@ -115,8 +121,8 @@ class Elaborator {
                                               Admission admission = Admission::unowned);
 
 public:
-    Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx)
-        : parsent(*input), source(std::move(input)), ctx(ctx) {}
+    Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, Occurrences* occurrences)
+        : parsent(*input), source(std::move(input)), ctx(ctx), occurrences(occurrences) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env);
 

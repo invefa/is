@@ -1,0 +1,95 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "islang",
+  "scopeName": "source.islang",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#language"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.islang",
+          "begin": "//",
+          "end": "$"
+        },
+        {
+          "name": "comment.block.islang",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.islang",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.islang",
+              "match": "\\\\[nrt\"\\\\]"
+            },
+            {
+              "name": "invalid.illegal.escape.islang",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "language": {
+      "patterns": [
+        {
+          "name": "keyword.control.islang",
+          "match": "\\b(if|else|while|loop|return|done|break|continue)\\b"
+        },
+        {
+          "name": "storage.type.islang",
+          "match": "\\b(fn|form|struct|enum|union|space|type)\\b"
+        },
+        {
+          "name": "storage.modifier.islang",
+          "match": "\\b(use|let|mut|static|pub|const)\\b"
+        },
+        {
+          "name": "support.type.primitive.islang",
+          "match": "\\b(i32|i64|bool|str)\\b"
+        },
+        {
+          "name": "constant.language.boolean.islang",
+          "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "support.function.builtin.islang",
+          "match": "\\b(assert|assert_const)\\b"
+        },
+        {
+          "name": "constant.numeric.integer.islang",
+          "match": "\\b[0-9]+(?:i64)?\\b"
+        },
+        {
+          "name": "keyword.operator.islang",
+          "match": "::|->|=>|@:|==|!=|<=|>=|[=+*/%<>!@^.-]"
+        },
+        {
+          "name": "punctuation.separator.islang",
+          "match": "[,:;]"
+        },
+        {
+          "name": "punctuation.definition.group.islang",
+          "match": "[(){}\\[\\]]"
+        }
+      ]
+    }
+  }
+}

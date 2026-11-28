@@ -24,6 +24,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
             if (lookup(local.bindings, parameter.name->text))
                 return Diag{DiagId::duplicate_binding, parameter.name->span, "duplicate parameter"};
             local.bindings.emplace_back(parameter.name->text, slot);
+            record(parameter.name->span, slot, OccurrenceRole::parameter);
         }
     }
     auto result = elaborate_type(form.result, env);

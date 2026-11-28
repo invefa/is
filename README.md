@@ -4,6 +4,8 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 
 [使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
 
+[VS Code 扩展](editors/vscode/README.md)提供 `.is` 语法高亮、编译器诊断、实体悬停和语法树。
+
 [islang 源码库](lib/README.md)提供整数算法、字符串操作和类型泛式，以及使用这些接口的例子。
 
 ## 构建 isc

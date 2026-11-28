@@ -1,4 +1,5 @@
 #include "compiler/compiler.hpp"
+#include "compiler/analysis/analysis.hpp"
 #ifdef _WIN32
 #include <cstdio>
 #include <fcntl.h>
@@ -12,20 +13,23 @@
 int main(int argc, char** argv) {
     int              index = 1;
     std::string_view mode;
-    if (argc > index &&
-        (std::string_view(argv[index]) == "--run" || std::string_view(argv[index]) == "--emit-vm"))
-        mode = argv[index++];
+    if (argc > index) {
+        auto option = std::string_view(argv[index]);
+        if (option == "--run" || option == "--emit-vm" || option == "--analyze")
+            mode = argv[index++];
+    }
     bool escaped = index < argc && std::string_view(argv[index]) == "--";
     if (escaped)
         ++index;
     if (index + 1 != argc) {
-        std::cerr << "Usage: isc [--run|--emit-vm] [--] FILE|-\n";
+        std::cerr << "Usage: isc [--run|--emit-vm|--analyze] [--] FILE|-\n";
         return 2;
     }
     std::string_view path = argv[index];
     if (!escaped && path == "--help") {
-        std::cout << "Usage: isc [--run|--emit-vm] [--] FILE|-\nInspect declarations (default), "
-                     "run an entry block or print its VM instructions. Use - for stdin.\n";
+        std::cout << "Usage: isc [--run|--emit-vm|--analyze] [--] FILE|-\n"
+                     "Inspect declarations, run an entry block, print VM instructions, "
+                     "or emit a JSON analysis report. Use - for stdin.\n";
         return 0;
     }
     if (!escaped && path == "--version") {
@@ -57,6 +61,10 @@ int main(int argc, char** argv) {
     std::ostringstream source;
     source << input->rdbuf();
     const auto text = source.str();
+    if (mode == "--analyze") {
+        islang::analyze(text, std::cout);
+        return 0;
+    }
     if (!mode.empty()) {
         auto artifact = islang::compile(text);
         if (!artifact) {

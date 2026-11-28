@@ -2,6 +2,7 @@
 #include "report/result.hpp"
 #include "compiler/compctx.hpp"
 #include "compiler/parser/astnode.hpp"
+#include "occurrence.hpp"
 
 namespace islang {
 struct Module {
@@ -10,5 +11,5 @@ struct Module {
     SemTree  entry;
 };
 
-Result<Module> elaborate(const parser::Parsent& parsent);
+Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences = nullptr);
 } // namespace islang

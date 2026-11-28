@@ -1,0 +1,55 @@
+# islang for VS Code
+
+扩展识别 `.is` 文件，支持行注释、块注释、字符串、字面量和 islang 运算符的语法高亮。编译器分析使用当前编辑缓冲区，保存之前就能查看结果。
+
+## 在编辑器中使用
+
+| 功能 | 入口 |
+| --- | --- |
+| 语法与语义高亮 | 打开 `.is` 文件。提供语义颜色的主题可进一步区分函数、泛式、类型、字段和参数 |
+| 语法、语义与初始化诊断 | 在编辑器和「问题」面板查看 `isc` 的错误 |
+| 实体悬停 | 将鼠标移到名称、字段或函数调用上，查看实体类别、类型或签名以及本次分析的实体编号 |
+| 文档大纲 | 使用资源管理器的「大纲」查看声明、参数和成员 |
+| 语法树与实体 | 命令面板运行 `islang: Show Analysis`。展开 `Syntax tree` 或 `Entities`，单击语法节点或顶层绑定定位源码 |
+
+语法树展示编译器解析所得的形态，所以包装符和倒置符会显示为调用或泛式应用。实体视图可沿成员、类型、初值和签名展开，编号只在本次分析中有意义。若多个泛式应用在一个位置产生不同实体，悬停会展示对应结果。
+
+如果 `files.associations` 已把 `*.is` 指派到普通文本、C 或其他语言，请移除该关联或改成 `islang`。也可以点击状态栏右下角的语言模式，选择 `islang`。
+
+## 编译器选择
+
+语法高亮随扩展提供。分析功能在受信任的工作区中运行 `isc --analyze -`，对单个源文件进行解析、语义检查和投影，并显示当前遇到的第一处编译错误。分析过程中入口程序不执行。
+
+- 可用设置 `islang.compilerPath` 指向支持 `--analyze` 的 isc。使用相对路径时，以当前文件所在的工作区文件夹为基准。
+- 留空时，扩展先寻找工作区的 `build/gcc` 或 `build/gcc-release` 构建，再找扩展自带的编译器，最后使用 `PATH`。
+- 如果编译器找不到或版本过旧，`islang Analysis` 面板会显示具体问题，语法高亮仍可用。
+
+## 从源码运行
+
+从仓库根目录构建编译器，再用新窗口加载扩展。
+
+~~~powershell
+cmake --preset gcc
+cmake --build --preset gcc
+code --extensionDevelopmentPath="$PWD/editors/vscode" .
+~~~
+
+在扩展目录运行 `npm test` 可验证分析协议、错误阶段和 UTF-8 源码位置。测试默认使用仓库 Debug 构建，可以用 `ISLANG_TEST_ISC` 指定别的 isc。
+
+## 打包
+
+Windows x64 可以把 Release 编译器放入扩展的 `bin` 目录后打包。安装这个 VSIX 即可在受信任的工作区分析源码。
+
+~~~powershell
+# Run in the repository root.
+cmake --preset gcc -B build/gcc-release -D CMAKE_BUILD_TYPE=Release
+cmake --build build/gcc-release
+
+New-Item -Path editors/vscode/bin -ItemType Directory -Force | Out-Null
+Copy-Item build/gcc-release/isc.exe editors/vscode/bin/isc.exe
+Push-Location editors/vscode
+npm exec --yes --package @vscode/vsce@4.1.1 -- vsce package --no-dependencies --skip-license --target win32-x64 -o ../../build/islang-win32-x64.vsix
+Pop-Location
+
+code --install-extension build/islang-win32-x64.vsix
+~~~

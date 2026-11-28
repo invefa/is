@@ -1,0 +1,242 @@
+#include "syntax.hpp"
+#include "json.hpp"
+#include <algorithm>
+#include <type_traits>
+
+namespace islang::analysis {
+namespace {
+using namespace parser;
+
+struct Node {
+    Span                      span;
+    std::string_view          kind;
+    std::string               label;
+    std::optional<Span>       selection;
+    std::vector<ParsentRef>   children;
+
+    void child(std::optional<ParsentRef> ref) {
+        if (ref)
+            children.push_back(*ref);
+    }
+
+    void append(const std::vector<ParsentRef>& refs) {
+        children.insert(children.end(), refs.begin(), refs.end());
+    }
+};
+
+class SyntaxTree {
+    const Parsent&    parsent;
+    std::vector<Node> nodes;
+
+    ParsentRef add(Node node) {
+        auto id = ParsentRef{nodes.size()};
+        nodes.push_back(std::move(node));
+        return id;
+    }
+
+    void named_child(Node& parent, std::string_view kind, const Name& name,
+                     std::optional<ParsentRef> target = {}) {
+        Node node{name.span, kind, name.text, name.span};
+        if (target) {
+            auto span = parsent[*target].span;
+            node.span = {std::min(span.begin, name.span.begin), std::max(span.end, name.span.end)};
+            node.child(target);
+        }
+        parent.child(add(std::move(node)));
+    }
+
+    void write_node(std::ostream& out, const Node& node) const {
+        out << "{\"kind\":";
+        write_string(out, node.kind);
+        out << ",\"range\":";
+        write_span(out, node.span);
+        if (!node.label.empty()) {
+            out << ",\"label\":";
+            write_string(out, node.label);
+        }
+        if (node.selection) {
+            out << ",\"selection\":";
+            write_span(out, *node.selection);
+        }
+        out << ",\"children\":";
+        write_array(out, node.children, [&](ParsentRef ref) { out << static_cast<std::size_t>(ref); });
+        out << '}';
+    }
+
+    void scope(Node& parent, const Scope& scope) {
+        for (const auto& statement : scope.statements) {
+            std::visit([&](const auto& statement) {
+                using T = std::decay_t<decltype(statement)>;
+                if constexpr (std::is_same_v<T, Declaration>) {
+                    if (statement.label) {
+                        auto kind = statement.exported ? "export" : "binding";
+                        named_child(parent, kind, *statement.label, statement.target);
+                    } else
+                        parent.child(statement.target);
+                } else if constexpr (std::is_same_v<T, Import>) {
+                    auto ref = add({parsent[statement.space].span, "import", {}, {},
+                                    {statement.space}});
+                    parent.child(ref);
+                } else if constexpr (std::is_same_v<T, Assignment>) {
+                    auto span = Span{parsent[statement.lhs].span.begin,
+                                     parsent[statement.rhs].span.end};
+                    parent.child(add({span, "assignment", "=", {}, {statement.lhs, statement.rhs}}));
+                } else {
+                    parent.child(statement.value);
+                }
+            }, statement);
+        }
+        parent.child(scope.tail);
+    }
+
+    Node describe(const AstNode& syntax) {
+        Node node{syntax.span, {}};
+        std::visit([&]<class T>(const T& item) {
+            if constexpr (std::is_same_v<T, Name>) {
+                node.kind = "name";
+                node.label = item.text;
+            } else if constexpr (std::is_same_v<T, Path>) {
+                node.kind = "path";
+                node.child(item.base);
+                for (const auto& name : item.names)
+                    named_child(node, "name", name);
+            } else if constexpr (std::is_same_v<T, Binary> || std::is_same_v<T, Dot>) {
+                node.kind = std::is_same_v<T, Binary> ? "binary" : "dot";
+                if constexpr (std::is_same_v<T, Binary>)
+                    node.label = item.op;
+                node.children = {item.lhs, item.rhs};
+            } else if constexpr (std::is_same_v<T, Literal>) {
+                node.kind = "literal";
+            } else if constexpr (std::is_same_v<T, StringLiteral>) {
+                node.kind = "string";
+            } else if constexpr (std::is_same_v<T, Group>) {
+                node.kind = item.inner ? "group" : "unit";
+                node.child(item.inner);
+            } else if constexpr (std::is_same_v<T, Conditional>) {
+                node.kind = "if";
+                node.children = {item.condition, item.consequent};
+                node.child(item.alternative);
+            } else if constexpr (std::is_same_v<T, While>) {
+                node.kind = item.condition ? "while" : "loop";
+                node.child(item.condition);
+                node.child(item.body);
+                node.child(item.alternative);
+            } else if constexpr (std::is_same_v<T, Exit>) {
+                switch (item.kind) {
+                    case ExitKind::return_:   node.kind = "return"; break;
+                    case ExitKind::done:      node.kind = "done"; break;
+                    case ExitKind::break_:    node.kind = "break"; break;
+                    case ExitKind::continue_: node.kind = "continue"; break;
+                }
+                node.child(item.value);
+            } else if constexpr (std::is_same_v<T, Let>) {
+                node.kind = "region";
+                if (item.mut)
+                    node.label = "mut";
+                node.child(item.type);
+                node.child(item.initial);
+            } else if constexpr (std::is_same_v<T, Scope>) {
+                node.kind = "scope";
+                scope(node, item);
+            } else if constexpr (std::is_same_v<T, Struct>) {
+                node.kind = "struct";
+                scope(node, item.body);
+            } else if constexpr (std::is_same_v<T, Union>) {
+                node.kind = "union";
+                scope(node, item.body);
+            } else if constexpr (std::is_same_v<T, Space>) {
+                node.kind = "space";
+                scope(node, item.body);
+            } else if constexpr (std::is_same_v<T, ConstScope>) {
+                node.kind = "constscope";
+                scope(node, item.body);
+            } else if constexpr (std::is_same_v<T, Enum>) {
+                node.kind = "enum";
+                for (const auto& variant : item.variants)
+                    named_child(node, "variant", variant.name, variant.payload);
+            } else if constexpr (std::is_same_v<T, Tuple>) {
+                node.kind = "tuple";
+                for (const auto& part : item.parts) {
+                    if (part.name)
+                        named_child(node, "component", *part.name, part.type);
+                    else
+                        node.child(part.type);
+                }
+            } else if constexpr (std::is_same_v<T, Subscript>) {
+                node.kind = "subscript";
+                node.child(item.base);
+                node.append(item.indices);
+            } else if constexpr (std::is_same_v<T, StructInit>) {
+                node.kind = "initializer";
+                node.child(item.type);
+                node.append(item.arguments);
+            } else if constexpr (std::is_same_v<T, Type>) {
+                node.kind = "type";
+                node.child(item.type);
+            } else if constexpr (std::is_same_v<T, Fn>) {
+                node.kind = item.body ? "fn" : "fn signature";
+                for (const auto& parameter : item.parameters) {
+                    if (parameter.name)
+                        named_child(node, "parameter", *parameter.name, parameter.type);
+                    else
+                        node.child(parameter.type);
+                }
+                node.child(item.result);
+                node.child(item.body);
+            } else if constexpr (std::is_same_v<T, Form>) {
+                node.kind = "form";
+                for (const auto& parameter : item.parameters) {
+                    Node param{parameter.name.span, "parameter", parameter.name.text,
+                               parameter.name.span};
+                    named_child(param, "kind", parameter.kind);
+                    param.span.end = parameter.kind.span.end;
+                    node.child(add(std::move(param)));
+                }
+                named_child(node, "kind", item.result);
+                if (auto ref = std::get_if<ParsentRef>(&item.body))
+                    node.child(*ref);
+                else
+                    scope(node, std::get<Scope>(item.body));
+            } else if constexpr (std::is_same_v<T, Call> || std::is_same_v<T, FormApplication>) {
+                node.kind = std::is_same_v<T, Call> ? "call" : "form application";
+                node.child(item.callee);
+                node.append(item.arguments);
+            } else {
+                if constexpr (std::is_same_v<T, LogicalNot>)
+                    node.kind = "logical not";
+                else if constexpr (std::is_same_v<T, ConstExpr>)
+                    node.kind = "const";
+                else if constexpr (std::is_same_v<T, Solve>)
+                    node.kind = "solve";
+                else {
+                    static_assert(std::is_same_v<T, Retain>);
+                    node.kind = item.resolve ? "retain target" : "retain";
+                }
+                node.child(item.operand);
+            }
+        }, syntax.as);
+        return node;
+    }
+
+public:
+    explicit SyntaxTree(const Parsent& input) : parsent(input), nodes(input.nodes.size()) {}
+
+    void write(std::ostream& out, std::size_t source_size) {
+        for (std::size_t i = 0; i < parsent.nodes.size(); ++i) {
+            auto node = describe(parsent.nodes[i]);
+            nodes[i] = std::move(node);
+        }
+        Node root{{0, source_size}, "file"};
+        scope(root, parsent.root);
+        auto id = add(std::move(root));
+        out << "{\"root\":" << static_cast<std::size_t>(id) << ",\"nodes\":";
+        write_array(out, nodes, [&](const Node& value) { write_node(out, value); });
+        out << '}';
+    }
+};
+} // namespace
+
+void write_syntax(std::ostream& out, const parser::Parsent& parsent, std::size_t source_size) {
+    SyntaxTree(parsent).write(out, source_size);
+}
+} // namespace islang::analysis

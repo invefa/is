@@ -1,0 +1,97 @@
+{
+  "name": "islang",
+  "displayName": "islang",
+  "description": "Syntax highlighting and compiler analysis for islang.",
+  "version": "0.1.0",
+  "publisher": "invefa",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters"
+  ],
+  "main": "./src/extension.js",
+  "scripts": {
+    "test": "node --test test/compiler.test.js"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://git.dandancloud.top/invefa/vislang.git"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting works in Restricted Mode. Compiler analysis requires workspace trust.",
+      "restrictedConfigurations": [
+        "islang.compilerPath"
+      ]
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "islang",
+        "aliases": [
+          "islang"
+        ],
+        "extensions": [
+          ".is"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "islang",
+        "scopeName": "source.islang",
+        "path": "./syntaxes/islang.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "islang.showAnalysis",
+        "title": "islang: Show Analysis"
+      },
+      {
+        "command": "islang.refreshAnalysis",
+        "title": "Refresh islang Analysis",
+        "icon": "$(refresh)"
+      }
+    ],
+    "views": {
+      "explorer": [
+        {
+          "id": "islang.analysis",
+          "name": "islang Analysis",
+          "when": "editorLangId == islang",
+          "visibility": "collapsed"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "islang.refreshAnalysis",
+          "when": "view == islang.analysis",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "islang",
+      "properties": {
+        "islang.compilerPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path to an isc executable that supports --analyze. Relative paths resolve from the workspace folder. Leave empty to discover isc automatically."
+        }
+      }
+    }
+  }
+}

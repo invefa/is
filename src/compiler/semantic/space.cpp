@@ -25,6 +25,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
         auto        id   = complete_binding(slot, decl.label->span);
         if (!id)
             return id.error();
+        record(decl.label->span, *id, OccurrenceRole::binding);
         if (decl.exported)
             result.exports.emplace_back(decl.label->text, *id);
     }
@@ -79,12 +80,15 @@ Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const se
         auto        target = lookup_member(current, name.text);
         if (!target)
             return Diag{DiagId::unknown_member, name.span, "unknown member '" + name.text + "'"};
-        if (i + 1 == path.names.size())
+        if (i + 1 == path.names.size()) {
+            record(name.span, *target, OccurrenceRole::reference);
             return *target;
+        }
         auto resolved = interpret(*target, name.span, Access::normal);
         if (!resolved)
             return resolved.error();
         current = *resolved;
+        record(name.span, current, OccurrenceRole::reference);
     }
     return current;
 }

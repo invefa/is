@@ -40,6 +40,7 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple&   form,
                             "tuple position exceeds i32 range"};
             type.members.emplace_back(
                 name.text, ctx.intern_literal(static_cast<std::int32_t>(type.parts.size())));
+            record(name.span, type.members.back().second, OccurrenceRole::member);
         }
         auto id = elaborate_type(part.type, env);
         if (!id)
@@ -67,7 +68,13 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    form,
         }
         payloads.emplace_back(name.text, payload);
     }
-    return ctx.intern_enum(payloads);
+    auto result = ctx.intern_enum(payloads);
+    if (occurrences) {
+        const auto& variants = std::get<Enum>(ctx[result]).variants;
+        for (std::size_t i = 0; i < variants.size(); ++i)
+            record(form.variants[i].name.span, variants[i].second, OccurrenceRole::member);
+    }
+    return result;
 }
 
 Result<std::vector<CompentRef>>

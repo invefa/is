@@ -46,8 +46,26 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
     return id;
 }
 
+void Elaborator::record(Span range, CompentRef entity, OccurrenceRole role) const {
+    if (occurrences)
+        occurrences->push_back({range, entity, role});
+}
+
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
-                                                 Access access, bool* constructed_region) {
+                                                Access access, bool* constructed_region) {
+    auto result = elaborate_node(ref, env, access, constructed_region);
+    if (occurrences && result) {
+        const auto& node = parsent[ref];
+        if (std::holds_alternative<parser::Name>(node.as))
+            record(node.span, *result, OccurrenceRole::reference);
+        else
+            record(node.span, *result, OccurrenceRole::expression);
+    }
+    return result;
+}
+
+Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const semantic::Scope& env,
+                                             Access access, bool* constructed_region) {
     const auto& node = parsent[ref];
     if (auto literal = std::get_if<parser::Literal>(&node.as))
         return elaborate_literal(*literal, node.span);
@@ -272,7 +290,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     return as_value(*value);
 }
 
-Result<Module> elaborate(const parser::Parsent& parsent) {
+Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences) {
     Module          module;
     semantic::Scope builtins{nullptr,
                              {{"i32", Compctx::i32_type},
@@ -288,7 +306,7 @@ Result<Module> elaborate(const parser::Parsent& parsent) {
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
-    auto            entry  = Elaborator(source, module.ctx).body(source->root, root);
+    auto            entry  = Elaborator(source, module.ctx, occurrences).body(source->root, root);
     if (!entry)
         return entry.error();
     module.entry    = std::move(entry).value();

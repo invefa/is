@@ -30,6 +30,7 @@ cmake --build --preset gcc
 | `isc file.is` | 解析并检查源码，输出顶层绑定和本次编译中的实体编号 |
 | `isc --run file.is` | 编译到内存中的 ISVM 程序并执行，输出入口结果 |
 | `isc --emit-vm file.is` | 输出 ISVM 指令和局部槽信息，便于观察编译结果 |
+| `isc --analyze file.is` | 输出 JSON 语法树、实体和编译诊断，供编辑器使用 |
 | `isc --run -` | 从标准输入读取 islang 源码并执行 |
 | `isc --help`、`isc --version` | 查看用法或版本标记 |
 

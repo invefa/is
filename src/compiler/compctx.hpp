@@ -45,6 +45,10 @@ public:
         return CompentRef{compents.size()};
     }
 
+    std::size_t size() const {
+        return compents.size();
+    }
+
     void set_static(CompentRef id) {
         std::get<Region>(compents[static_cast<std::size_t>(id)]).is_static = true;
     }

@@ -1,0 +1,99 @@
+"use strict";
+
+const { spawn } = require("node:child_process");
+
+const maxReportSize = 24 * 1024 * 1024;
+const timeoutMs = 5000;
+
+function parseReport(json) {
+    const report = JSON.parse(json);
+    if (!report || report.version !== 1 || !Array.isArray(report.diagnostics) ||
+        !(report.syntax === null || Array.isArray(report.syntax?.nodes)) ||
+        !(report.semantics === null || (Array.isArray(report.semantics?.entities) &&
+            Array.isArray(report.semantics.occurrences) && Array.isArray(report.semantics.bindings)))) {
+        throw new Error("isc returned an unsupported analysis report.");
+    }
+    return report;
+}
+
+function analyze(executable, source, signal) {
+    if (signal.aborted) {
+        return Promise.resolve(null);
+    }
+    return new Promise((resolve, reject) => {
+        const child = spawn(executable, ["--analyze", "-"], {
+            shell: false,
+            windowsHide: true,
+            stdio: ["pipe", "pipe", "pipe"],
+        });
+        const chunks = [];
+        let size = 0;
+        let stderr = "";
+        let complete = false;
+
+        const timer = setTimeout(() => {
+            finish(new Error("isc analysis timed out."));
+            child.kill();
+        }, timeoutMs);
+        const cancel = () => {
+            finish(null, null);
+            child.kill();
+        };
+        signal.addEventListener("abort", cancel, { once: true });
+
+        function finish(error, report) {
+            if (complete) {
+                return;
+            }
+            complete = true;
+            clearTimeout(timer);
+            signal.removeEventListener("abort", cancel);
+            if (error) {
+                reject(error);
+            } else {
+                resolve(report);
+            }
+        }
+
+        child.on("error", error => {
+            finish(new Error(error.code === "ENOENT"
+                ? "Could not find isc. Set islang.compilerPath or build isc in the workspace."
+                : "Could not start isc: " + error.message));
+        });
+        child.stdout.on("data", chunk => {
+            size += chunk.length;
+            if (size > maxReportSize) {
+                finish(new Error("isc analysis report exceeded 24 MiB."));
+                child.kill();
+                return;
+            }
+            chunks.push(chunk);
+        });
+        child.stderr.setEncoding("utf8");
+        child.stderr.on("data", chunk => {
+            stderr = (stderr + chunk).slice(0, 2048);
+        });
+        child.stdin.on("error", () => {
+            // Process exit reports the reason if isc closed stdin early.
+        });
+        child.on("close", (code, exitSignal) => {
+            if (complete) {
+                return;
+            }
+            if (code !== 0) {
+                const reason = exitSignal ? "signal " + exitSignal : "exit code " + code;
+                finish(new Error("isc analysis failed (" + reason + "). " + stderr.trim()));
+                return;
+            }
+            try {
+                finish(null, parseReport(Buffer.concat(chunks).toString("utf8")));
+            } catch (error) {
+                finish(new Error("Could not read the isc analysis report: " + error.message));
+            }
+        });
+
+        child.stdin.end(source, "utf8");
+    });
+}
+
+module.exports = { analyze };

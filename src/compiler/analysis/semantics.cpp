@@ -1,0 +1,260 @@
+#include "semantics.hpp"
+#include "json.hpp"
+#include <algorithm>
+#include <sstream>
+#include <tuple>
+#include <type_traits>
+
+namespace islang::analysis {
+namespace {
+std::string_view value_name(ValueType type) {
+    switch (type) {
+        case ValueType::i32:         return "i32";
+        case ValueType::i64:         return "i64";
+        case ValueType::boolean:     return "bool";
+        case ValueType::str:         return "str";
+        case ValueType::unit:        return "()";
+        case ValueType::never:       return "never";
+        case ValueType::unavailable: return "";
+    }
+    return "";
+}
+
+std::string_view role_name(OccurrenceRole role) {
+    switch (role) {
+        case OccurrenceRole::binding:    return "binding";
+        case OccurrenceRole::parameter:  return "parameter";
+        case OccurrenceRole::member:     return "member";
+        case OccurrenceRole::reference:  return "reference";
+        case OccurrenceRole::expression: return "expression";
+    }
+    return "";
+}
+
+std::size_t number(CompentRef ref) {
+    return static_cast<std::size_t>(ref);
+}
+
+std::string entity_label(std::string_view kind, CompentRef id) {
+    return std::string(kind) + " #" + std::to_string(number(id));
+}
+
+void write_links(std::ostream& out, const Bindings& links) {
+    write_array(out, links, [&](const auto& link) {
+        out << "{\"name\":";
+        write_string(out, link.first);
+        out << ",\"target\":" << number(link.second) << '}';
+    });
+}
+
+struct Entity {
+    std::string_view kind;
+    std::string      detail;
+    Bindings         links;
+};
+
+class Entities {
+    const Compctx& ctx;
+
+    std::string type(CompentRef id, unsigned depth = 0) const {
+        const auto& entity = ctx[id];
+        if (auto name = value_name(ctx.value_type_of(id)); !name.empty())
+            return std::string(name);
+        if (depth >= 6)
+            return entity_label("type", id);
+        if (std::holds_alternative<Struct>(entity))
+            return entity_label("struct", id);
+        if (std::holds_alternative<Enum>(entity))
+            return entity_label("enum", id);
+        if (std::holds_alternative<Union>(entity))
+            return entity_label("union", id);
+        if (auto array = std::get_if<Array>(&entity)) {
+            auto result = type(array->element, depth + 1) + '[';
+            for (std::size_t i = 0; i < array->shape.size(); ++i) {
+                if (i != 0)
+                    result += ',';
+                result += std::to_string(array->shape[i]);
+            }
+            return result + ']';
+        }
+        if (auto tuple = std::get_if<Tuple>(&entity)) {
+            auto result = list_types(tuple->parts, depth + 1);
+            if (tuple->parts.size() == 1)
+                result += ',';
+            return '(' + result + ')';
+        }
+        if (auto fn = std::get_if<FnType>(&entity))
+            return "fn(" + list_types(fn->parameters, depth + 1) + "):" +
+                   type(fn->result, depth + 1);
+        return entity_label("type", id);
+    }
+
+    std::string list_types(const std::vector<CompentRef>& refs, unsigned depth) const {
+        std::string result;
+        for (auto ref : refs) {
+            if (!result.empty())
+                result += ", ";
+            result += type(ref, depth);
+        }
+        return result;
+    }
+
+    static void append_positions(Entity& entity, const std::vector<CompentRef>& refs,
+                                 std::string_view label) {
+        for (std::size_t i = 0; i < refs.size(); ++i)
+            entity.links.emplace_back(std::string(label) + ' ' + std::to_string(i), refs[i]);
+    }
+
+public:
+    explicit Entities(const Compctx& ctx) : ctx(ctx) {}
+
+    Entity describe(CompentRef id) const {
+        const auto& entity = ctx[id];
+        if (std::holds_alternative<Basetype>(entity))
+            return {"basetype", type(id)};
+        if (auto literal = std::get_if<Literal>(&entity)) {
+            std::ostringstream value;
+            std::visit([&](const auto& literal) {
+                using T = std::decay_t<decltype(literal)>;
+                if constexpr (std::is_same_v<T, std::string>)
+                    write_string(value, literal);
+                else
+                    value << std::boolalpha << literal;
+            }, literal->value);
+            return {"literal", type(*ctx.type_of_value(id)) + " = " + value.str()};
+        }
+        if (std::holds_alternative<Unit>(entity))
+            return {"unit", "()"};
+        if (auto region = ctx.region_of(id)) {
+            const auto* field = std::get_if<FieldPlace>(&entity);
+            auto prefix = region->is_static ? "static " : "";
+            auto access = field ? (ctx.writable(id) ? "mut " : "") :
+                          region->access == RegionAccess::inherited ? "inherited " :
+                          region->access == RegionAccess::writable ? "mut " : "";
+            Entity result{field ? "field position" : "region",
+                          std::string(prefix) + access + type(region->type),
+                          {{"type", region->type}}};
+            if (field) {
+                result.links.emplace_back("base", field->base);
+                result.links.emplace_back("field", field->field);
+            } else if (region->initial) {
+                result.links.emplace_back("initializer", region->initial->id);
+            }
+            return result;
+        }
+        if (auto expr = std::get_if<Expr>(&entity))
+            return {"expr", type(expr->type), {{"type", expr->type}}};
+        if (auto structure = std::get_if<Struct>(&entity)) {
+            Entity result{"struct", std::to_string(structure->fields.size()) + " fields",
+                          structure->members};
+            for (std::size_t i = 0; i < structure->fields.size(); ++i) {
+                auto field = structure->fields[i];
+                if (std::none_of(result.links.begin(), result.links.end(),
+                                 [field](const auto& link) { return link.second == field; }))
+                    result.links.emplace_back("field " + std::to_string(i), field);
+            }
+            return result;
+        }
+        if (auto init = std::get_if<StructInit>(&entity))
+            return {"struct initializer", type(init->type), {{"type", init->type}}};
+        if (auto choice = std::get_if<Union>(&entity))
+            return {"union", std::to_string(choice->regions.size()) + " regions", choice->members};
+        if (auto enumeration = std::get_if<Enum>(&entity))
+            return {"enum", std::to_string(enumeration->variants.size()) + " variants",
+                    enumeration->variants};
+        if (auto variant = std::get_if<EnumVariant>(&entity))
+            return {"enum variant", type(variant->owner) + " · " + type(variant->payload),
+                    {{"enum", variant->owner}, {"payload", variant->payload}}};
+        if (auto scope = std::get_if<Scope>(&entity))
+            return {"scope", type(scope->body.result), {{"result type", scope->body.result}}};
+        if (auto name = std::get_if<Name>(&entity)) {
+            Entity result{"name", name->spelling};
+            if (name->target)
+                result.links.emplace_back("target", *name->target);
+            return result;
+        }
+        if (auto scope = std::get_if<ConstScope>(&entity)) {
+            Entity result{"constscope", scope->result ? "constructed" : "retained"};
+            if (scope->result)
+                result.links.emplace_back("result", *scope->result);
+            return result;
+        }
+        if (auto space = std::get_if<Space>(&entity))
+            return {"space", std::to_string(space->exports.size()) + " exports", space->exports};
+        if (auto tuple = std::get_if<Tuple>(&entity)) {
+            Entity result{"tuple", type(id), tuple->members};
+            append_positions(result, tuple->parts, "component");
+            return result;
+        }
+        if (auto array = std::get_if<Array>(&entity))
+            return {"array", type(id), {{"element", array->element}}};
+        if (auto nominal = std::get_if<Type>(&entity))
+            return {"type", "type " + type(nominal->underlying), {{"underlying", nominal->underlying}}};
+        if (auto fn_type = std::get_if<FnType>(&entity)) {
+            Entity result{"fntype", type(id), {{"result", fn_type->result}}};
+            append_positions(result, fn_type->parameters, "parameter");
+            return result;
+        }
+        if (auto prototype = std::get_if<FnProto>(&entity))
+            return {"fnproto", type(prototype->signature), {{"signature", prototype->signature}}};
+        if (auto fn = std::get_if<Fn>(&entity))
+            return {"fn", type(fn->signature), {{"signature", fn->signature}}};
+
+        const auto& form = std::get<Form>(entity);
+        std::string signature = "form<";
+        for (std::size_t i = 0; i < form.parameters.size(); ++i) {
+            if (i != 0)
+                signature += ", ";
+            signature += kind_spelling(form.parameters[i]);
+        }
+        signature += ">:";
+        signature += kind_spelling(form.result);
+        return {"form", std::move(signature)};
+    }
+
+    void write(std::ostream& out) const {
+        out << '[';
+        for (std::size_t i = 0; i < ctx.size(); ++i) {
+            if (i != 0)
+                out << ',';
+            auto entity = describe(CompentRef{i});
+            out << "{\"kind\":";
+            write_string(out, entity.kind);
+            out << ",\"detail\":";
+            write_string(out, entity.detail);
+            out << ",\"links\":";
+            write_links(out, entity.links);
+            out << '}';
+        }
+        out << ']';
+    }
+};
+} // namespace
+
+void write_semantics(std::ostream& out, const Module& module, Occurrences& occurrences) {
+    auto key = [](const Occurrence& item) {
+        return std::tuple(item.range.begin, item.range.end, item.role, item.entity);
+    };
+    std::sort(occurrences.begin(), occurrences.end(), [&](const auto& a, const auto& b) {
+        return key(a) < key(b);
+    });
+    auto last = std::unique(occurrences.begin(), occurrences.end(), [&](const auto& a, const auto& b) {
+        return key(a) == key(b);
+    });
+    occurrences.erase(last, occurrences.end());
+
+    out << "{\"entryType\":" << number(module.entry.result) << ",\"bindings\":";
+    write_links(out, module.bindings);
+    out << ",\"occurrences\":";
+    write_array(out, occurrences, [&](const Occurrence& item) {
+        out << "{\"range\":";
+        write_span(out, item.range);
+        out << ",\"role\":";
+        write_string(out, role_name(item.role));
+        out << ",\"target\":" << number(item.entity) << '}';
+    });
+    out << ",\"entities\":";
+    Entities(module.ctx).write(out);
+    out << '}';
+}
+} // namespace islang::analysis

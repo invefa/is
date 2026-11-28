@@ -1,0 +1,150 @@
+"use strict";
+
+const vscode = require("vscode");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { analyze } = require("./compiler");
+const { utf8Offsets } = require("./positions");
+
+const maxSourceSize = 1024 * 1024;
+const debounceMs = 250;
+const islang = "islang";
+
+async function compilerPath(context, document) {
+    const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+    const configured = vscode.workspace.getConfiguration(islang, document.uri)
+        .get("compilerPath", "").trim();
+    if (configured) {
+        if (path.isAbsolute(configured)) {
+            return configured;
+        }
+        if (!folder) {
+            throw new Error("For a file outside a workspace, configure an absolute isc path.");
+        }
+        return path.resolve(folder.uri.fsPath, configured);
+    }
+
+    const executable = process.platform === "win32" ? "isc.exe" : "isc";
+    const locations = [];
+    if (folder) {
+        for (const root of [folder.uri.fsPath, path.join(folder.uri.fsPath, "Ispl")]) {
+            locations.push(path.join(root, "build", "gcc", executable));
+            locations.push(path.join(root, "build", "gcc-release", executable));
+        }
+    }
+    locations.push(context.asAbsolutePath(path.join("bin", executable)));
+    for (const candidate of locations) {
+        try {
+            if ((await fs.stat(candidate)).isFile()) {
+                return candidate;
+            }
+        } catch (error) {
+            if (error.code !== "ENOENT" && error.code !== "ENOTDIR") {
+                throw error;
+            }
+        }
+    }
+    return executable;
+}
+
+class Analysis {
+    constructor(context) {
+        this.context = context;
+        this.jobs = new Map();
+        this.changed = new vscode.EventEmitter();
+        this.onDidChange = this.changed.event;
+    }
+
+    peek(document) {
+        const job = this.jobs.get(document.uri.toString());
+        return job?.version === document.version ? job.state : undefined;
+    }
+
+    request(document, delay = 0) {
+        if (document.languageId !== islang) {
+            return Promise.resolve(null);
+        }
+        const key = document.uri.toString();
+        const previous = this.jobs.get(key);
+        if (previous?.version === document.version) {
+            if (!delay && previous.timer !== undefined) {
+                clearTimeout(previous.timer);
+                previous.start();
+            }
+            return previous.promise;
+        }
+
+        this.forget(document);
+        const job = {
+            version: document.version,
+            state: { status: "pending", version: document.version },
+            controller: new AbortController(),
+        };
+        job.promise = new Promise(resolve => { job.resolve = resolve; });
+        this.jobs.set(key, job);
+
+        job.start = async () => {
+            job.timer = undefined;
+            try {
+                if (!vscode.workspace.isTrusted) {
+                    throw new Error("Workspace trust is required for compiler analysis.");
+                }
+                const source = document.getText();
+                if (Buffer.byteLength(source, "utf8") > maxSourceSize) {
+                    throw new Error("isc analysis is limited to source files of 1 MiB.");
+                }
+                const executable = await compilerPath(this.context, document);
+                const report = await analyze(executable, source, job.controller.signal);
+                if (!report || this.jobs.get(key) !== job || document.version !== job.version) {
+                    return;
+                }
+                job.state = {
+                    status: "ready", version: job.version, report, offsets: utf8Offsets(source),
+                };
+            } catch (error) {
+                if (this.jobs.get(key) !== job) {
+                    return;
+                }
+                job.state = { status: "error", version: job.version, message: error.message };
+            }
+            job.resolve(job.state);
+            this.changed.fire(document);
+        };
+
+        if (delay) {
+            job.timer = setTimeout(job.start, delay);
+        } else {
+            void job.start();
+        }
+        this.changed.fire(document);
+        return job.promise;
+    }
+
+    schedule(document) {
+        void this.request(document, debounceMs);
+    }
+
+    forget(document) {
+        const key = document.uri.toString();
+        const job = this.jobs.get(key);
+        if (!job) {
+            return;
+        }
+        this.jobs.delete(key);
+        clearTimeout(job.timer);
+        job.controller.abort();
+        job.resolve(null);
+    }
+
+    dispose() {
+        for (const job of this.jobs.values()) {
+            clearTimeout(job.timer);
+            job.controller.abort();
+            job.resolve(null);
+        }
+        this.jobs.clear();
+        this.changed.dispose();
+    }
+}
+
+module.exports = { Analysis, islang };

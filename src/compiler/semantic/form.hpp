@@ -9,6 +9,8 @@ enum class Kind {
     tuple, array, enumeration, union_, fntype, fnproto, fn, form,
 };
 
+std::string_view kind_spelling(Kind kind);
+
 enum class BuiltinForm { assert_ };
 
 struct FormBody {

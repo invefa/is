@@ -33,13 +33,6 @@ Result<Kind> parse_kind(const parser::Name& constraint) {
                 "unknown form kind '" + constraint.text + "'"};
 }
 
-std::string_view spelling(Kind kind) {
-    for (const auto& [name, category] : kind_names)
-        if (kind == category)
-            return name;
-    return {};
-}
-
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
     const auto& entity = ctx[id];
     switch (kind) {
@@ -79,6 +72,13 @@ Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx
 }
 } // namespace
 
+std::string_view kind_spelling(Kind kind) {
+    for (const auto& [name, category] : kind_names)
+        if (kind == category)
+            return name;
+    return {};
+}
+
 Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
                                             const semantic::Scope& env) {
     const auto& definition = std::get<parser::Form>(parsent[ref].as);
@@ -106,8 +106,10 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
     semantic::Scope local{&captured};
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const auto& parameter = definition.parameters[i].name;
-        if (parameter.text != "_")
+        if (parameter.text != "_") {
             local.bindings.emplace_back(parameter.text, arguments[i].id);
+            record(parameter.span, arguments[i].id, OccurrenceRole::parameter);
+        }
     }
 
     if (auto expr = std::get_if<parser::ParsentRef>(&definition.body))
@@ -139,7 +141,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
         auto expected = form.parameters[arguments.size()];
         if (!fits_kind(entity->id, expected, ctx))
             return Diag{DiagId::invalid_operation, entity->span,
-                        "form argument must be of kind '" + std::string(spelling(expected)) + "'"};
+                        "form argument must be of kind '" + std::string(kind_spelling(expected)) + "'"};
         arguments.push_back(*entity);
     }
 
@@ -161,7 +163,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
         return result.error();
     if (!fits_kind(*result, form.result, ctx))
         return Diag{DiagId::invalid_operation, span,
-                    "form result must be of kind '" + std::string(spelling(form.result)) + "'"};
+                    "form result must be of kind '" + std::string(kind_spelling(form.result)) + "'"};
     // A declaration can adopt a fresh region returned by an application.
     if (constructed_region && *result >= first_new && std::holds_alternative<Region>(ctx[*result]))
         *constructed_region = true;

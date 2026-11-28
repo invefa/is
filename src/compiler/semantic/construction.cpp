@@ -55,6 +55,7 @@ Result<CompentRef> Elaborator::construct(const parser::Scope& block, semantic::S
             if (lookup(local.bindings, decl->label->text))
                 return Diag{DiagId::duplicate_binding, decl->label->span, "duplicate binding"};
             local.bindings.emplace_back(decl->label->text, (*binding).id);
+            record(decl->label->span, binding->id, OccurrenceRole::binding);
         }
     }
     if (block.tail) {
@@ -80,8 +81,10 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
     if (!target)
         return target.error();
     auto id = *target;
-    if (decl.label)
+    if (decl.label) {
         env.bindings.emplace_back(decl.label->text, id);
+        record(decl.label->span, id, OccurrenceRole::binding);
+    }
     std::optional<EntRef> effect;
     // A struct collects newly constructed fields. A runtime declaration may also adopt
     // an unowned region returned by a compile-time scope.
