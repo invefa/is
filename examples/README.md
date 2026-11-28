@@ -2,7 +2,7 @@
 
 语法和行为说明见 [islang 使用手册](../docs/manual.md)。
 
-在实现仓根目录用 `isc --run` 运行示例。每个示例把预期写在 `assert` 里。通过时入口返回 unit，`isc` 打印 `()` 并以状态码 `0` 退出。断言失败时会指出源码位置。
+直接位于 `examples/` 的 `.is` 文件可以在仓库根目录用 `isc --run` 单独运行。示例用 `assert` 写出预期。通过时入口返回 unit，`isc` 打印 `()` 并以状态码 `0` 退出。断言失败时会指出源码位置。
 
 ```powershell
 .\build\gcc\isc.exe --run .\examples\tuple_selection.is
@@ -34,6 +34,10 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 - [struct_fields.is](struct_fields.is) 验证字段别名、默认初值、字段位置身份，以及嵌套字段继承实例的可写性。
 - [static_regions.is](static_regions.is) 逐步检查归并的结构类型共享静态域，以及指派静态域时左侧块中的副作用被跳过。
 - [type_entities.is](type_entities.is) 用编译期比较检查元组的成员绑定、名义类型、数组维度、枚举变体顺序、联合体成员绑定。也可以用默认模式观察实体编号。
+
+### 使用源码库
+
+[批处理计划](library/batch_plan.is) 调用整数算法、字符串操作和类型泛式。运行命令见[源码库说明](../lib/README.md#运行示例)。
 
 ## 观察诊断
 
