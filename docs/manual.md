@@ -95,7 +95,7 @@ assert(文本 == "islang // 字符串中的斜杠");
 
 | 优先级 | 写法 |
 | --- | --- |
-| 后置选择、调用和解语义 | `::`、`.`、`f(...)`、`F<...>`、`T[...]`、后置 `!` 等 |
+| 后置选择、调用和解语义 | `::`、`.`、`f(...)`、`F<...>`、`->`、`^`、`T[...]`、后置 `!` 等 |
 | 布尔取反 | 前置 `!` |
 | 乘除和取余 | `*`、`/`、`%` |
 | 加减 | `+`、`-` |
@@ -230,6 +230,20 @@ use step = fn(value:i32):i32 {
 assert(const Signature.0 == StepType);
 assert(step(0) == 42);
 assert(step(41) == 42);
+~~~
+
+### 包装符
+
+`a->f(b,c)` 把前件 `a` 放入函数调用的第一个实参位置，等价于 `f(a,b,c)`。`a->f` 和 `a->f()` 都等价于 `f(a)`。运行时按普通调用的顺序求值，先计算前件，再从左到右计算其余实参。
+
+链式包装从左到右构造，`a->f(b)->g(c)` 等价于 `g(f(a,b),c)`。包装会先于算术和比较结合，`a + b->f` 等价于 `a + f(b)`。要包装整个和，可以写 `(a + b)->f`。目标可以写成名称、路径或括号表达式。
+
+~~~is
+use add = fn(a:i32, b:i32):i32 => a + b;
+use double = fn(n:i32):i32 => n * 2;
+
+assert((20->add(1)->double) == 42);
+assert((21->double()) == 42);
 ~~~
 
 ### space 和导入
@@ -557,6 +571,17 @@ use NewType = form<T:type>:type => type T;
 use A = NewType<i32>;
 use B = NewType<i32>;
 assert(const A != B);
+~~~
+
+### 倒置符
+
+`a^F<b,c>` 把前件实体 `a` 插入第一个泛式实参位置，等价于 `F<a,b,c>`。`a^F` 和 `a^F<>` 都等价于 `F<a>`。目标可以写成名称、路径或括号表达式。链式应用从左到右构造，上一项交付的实体进入下一项。应用由普通泛式规则检查参数类别及结果类别，左尖括号照常紧接目标。
+
+~~~is
+use Add = form<A:literal, B:literal>:literal => const A + B;
+use Double = form<N:literal>:literal => const N * 2;
+
+assert_const<20^Add<1>^Double == 42>;
 ~~~
 
 ### 泛化结构体

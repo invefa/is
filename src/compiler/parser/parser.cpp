@@ -421,7 +421,8 @@ class Parser {
         return 0;
     }
 
-    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin) {
+    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
+                                                  std::optional<ParsentRef> first = {}) {
         auto close = angle_closes[index];
         if (!close)
             return {};
@@ -438,7 +439,9 @@ class Parser {
         advance();
 
         FormApplication application{callee, {}};
-        bool            valid = true;
+        if (first)
+            application.arguments.push_back(*first);
+        bool valid = true;
         while (index != close) {
             auto argument = expression();
             if (!argument) {
@@ -462,6 +465,41 @@ class Parser {
         end   = prior_end;
         angle_closes[open].reset();
         return {};
+    }
+
+    Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
+                                  std::optional<ParsentRef> first = {}) {
+        Call call{callee, {}};
+        if (first)
+            call.arguments.push_back(*first);
+        if (take("(")) {
+            if (token.text != ")") {
+                do {
+                    auto arg = expression();
+                    if (!arg)
+                        return arg.error();
+                    call.arguments.push_back(*arg);
+                } while (take(","));
+            }
+            if (!take(")"))
+                return expected("expected ')'");
+        }
+        return node(begin, std::move(call));
+    }
+
+    Result<ParsentRef> parse_call_sugar(ParsentRef first, std::size_t begin) {
+        const bool wrapper = token.text == "->";
+        advance();
+        auto callee = token.text == "(" ? primary(false) : path();
+        if (!callee)
+            return callee.error();
+        if (wrapper)
+            return parse_call(*callee, begin, first);
+        if (token.text == "<") {
+            if (auto application = try_form_application(*callee, begin, first))
+                return *application;
+        }
+        return node(begin, FormApplication{*callee, {first}});
     }
 
     Result<ParsentRef> postfix(bool allow_struct_init = true) {
@@ -490,19 +528,14 @@ class Parser {
                 if (!application)
                     break;
                 lhs = *application;
-            } else if (take("(")) {
-                Call call{*lhs, {}};
-                if (token.text != ")") {
-                    do {
-                        auto arg = expression();
-                        if (!arg)
-                            return arg.error();
-                        call.arguments.push_back(*arg);
-                    } while (take(","));
-                }
-                if (!take(")"))
-                    return expected("expected ')'");
-                lhs = node(begin, std::move(call));
+            } else if (token.text == "(") {
+                lhs = parse_call(*lhs, begin);
+                if (!lhs)
+                    return lhs.error();
+            } else if (token.text == "->" || token.text == "^") {
+                lhs = parse_call_sugar(*lhs, begin);
+                if (!lhs)
+                    return lhs.error();
             } else if (allow_struct_init && take("{")) {
                 StructInit init{*lhs, {}};
                 while (token.text != "}") {
