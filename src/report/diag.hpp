@@ -9,6 +9,7 @@ namespace islang {
 enum class DiagId {
     invalid_utf8,
     invalid_character,
+    unterminated_comment,
     expected_token,
     expected_name,
     unknown_name,

@@ -23,7 +23,7 @@ bool invalid_sequences() {
     for (auto bytes : {"\x80", "\xc0\xaf", "\xe0\x80\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80",
                        "\xf5\x80\x80\x80", "\xff", "\xc2", "\xe2\x82", "\xf0\x9f\x92", "\xe2(\xa1"})
     {
-        for (auto prefix : {"", "//", "use 名"}) {
+        for (auto prefix : {"", "//", "/*", "use 名"}) {
             auto start  = std::string(prefix);
             auto tokens = lex(start + bytes);
             if (tokens || tokens.error().code != DiagId::invalid_utf8 ||
@@ -49,8 +49,25 @@ bool positions() {
     return locate("//🐉", 6).column == 4 && locate("\xef\xbb\xbf名", 3).column == 1;
 }
 
+bool block_comments() {
+    for (auto newline : {"\n", "\r\n", "\r"}) {
+        auto source = std::string("/*🐉") + newline + "*/use 值 = 未知;";
+        auto result = compile(source);
+        if (result)
+            return false;
+        std::ostringstream out;
+        render_diag(result.error(), "test", source, out);
+        if (out.str() != "test:2:11: unknown name '未知'\n")
+            return false;
+    }
+
+    auto result = lex("  /* 未结束");
+    return !result && result.error().code == DiagId::unterminated_comment &&
+           result.error().span.begin == 2 && result.error().span.end == 4;
+}
+
 int main() {
-    if (!identifiers() || !invalid_sequences() || !positions()) {
+    if (!identifiers() || !invalid_sequences() || !positions() || !block_comments()) {
         std::cerr << "UTF-8 token, diagnostic or position mismatch\n";
         return 1;
     }

@@ -27,6 +27,28 @@ class Lexer {
         current  = decode_utf8(source.substr(offset));
     }
 
+    Diag invalid_utf8() const {
+        return {DiagId::invalid_utf8, {offset, offset + 1}, "invalid UTF-8 sequence"};
+    }
+
+    Status block_comment() {
+        const auto begin = offset;
+        advance();
+        advance();
+        while (current) {
+            if (source.substr(offset).starts_with("*/")) {
+                advance();
+                advance();
+                return std::monostate{};
+            }
+            advance();
+        }
+        if (offset != source.size())
+            return invalid_utf8();
+        return Diag{DiagId::unterminated_comment, {begin, begin + 2},
+                    "unterminated block comment"};
+    }
+
     Status string_literal() {
         auto begin = offset;
         advance();
@@ -43,7 +65,7 @@ class Lexer {
             advance();
         }
         if (!current && offset != source.size())
-            return Diag{DiagId::invalid_utf8, {offset, offset + 1}, "invalid UTF-8 sequence"};
+            return invalid_utf8();
         return Diag{DiagId::invalid_literal, {begin, offset}, "unterminated string literal"};
     }
 
@@ -62,6 +84,11 @@ public:
                 do {
                     advance();
                 } while (current && current->value != U'\r' && current->value != U'\n');
+                continue;
+            }
+            if (source.substr(offset).starts_with("/*")) {
+                if (auto status = block_comment(); !status)
+                    return status.error();
                 continue;
             }
             auto      start = offset;
@@ -98,7 +125,7 @@ public:
             tokens.push_back({kind, source.substr(start, offset - start), {start, offset}});
         }
         if (offset != source.size())
-            return Diag{DiagId::invalid_utf8, {offset, offset + 1}, "invalid UTF-8 sequence"};
+            return invalid_utf8();
         tokens.push_back({TokenKind::end, {}, {offset, offset}});
         return tokens;
     }

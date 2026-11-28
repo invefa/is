@@ -52,7 +52,17 @@ double(n)
 
 ### 源码
 
-源码使用 UTF-8，可以有文件开头的 BOM。支持 `//` 行注释。标识符区分原始拼写。首字符可以是下划线、英文字母，或属于 U+4E00–U+9FFF、U+0391–U+03A9、U+03B1–U+03C9、U+0410–U+044F、U+2160–U+2188 的码点。ASCII 数字可出现在首字符之后。诊断的行和列从 `1` 开始，列按 Unicode 码点计数。
+源码使用 UTF-8，可以有文件开头的 BOM。标识符区分原始拼写。首字符可以是下划线、英文字母，或属于 U+4E00–U+9FFF、U+0391–U+03A9、U+03B1–U+03C9、U+0410–U+044F、U+2160–U+2188 的码点。ASCII 数字可出现在首字符之后。诊断的行和列从 `1` 开始，列按 Unicode 码点计数。
+
+`//` 注释延续到该行结束。`/* ... */` 可以跨行，在第一个 `*/` 处结束。块注释和空白一样分隔记号。字符串中的 `//`、`/*` 和 `*/` 是字面内容。缺少 `*/` 时，isc 会在块注释起点报告 `unterminated block comment`。
+
+~~~is
+/* A comment can span
+   multiple lines. */
+let result = 84 /* numerator */ / 2;
+assert(result == 42); // Check the result.
+assert("/* text */" == "/* text */");
+~~~
 
 ### 标量和 unit
 
