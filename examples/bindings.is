@@ -1,0 +1,16 @@
+let mut counter = 1;
+use alias = counter;
+use next = {
+    alias = alias + 1;
+    alias
+};
+
+let saved = next;
+alias = 5;
+
+let later = {
+    use alias = 99;
+    next
+};
+
+saved * 100 + later * 10 + counter

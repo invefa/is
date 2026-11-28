@@ -1,0 +1,14 @@
+use Seed = 40;
+use Build = @const {
+    space {
+        pub use answer = Seed + 2;
+    }
+};
+
+use BuildRef = (@Build)!;
+
+{
+    use Seed = 1;
+    use BuildRef!;
+    const (answer)
+}

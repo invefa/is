@@ -1,0 +1,14 @@
+use Original = (x:i32, y:bool);
+use Same = (x:i32, y:bool);
+use Renamed = (a:i32, y:bool);
+
+use Nominal = type Original;
+use AnotherNominal = type Original;
+use Alias = Nominal;
+
+use Grid = i32[2,3];
+use Nested = i32[2][3];
+
+use Event = enum { empty, number(i32) };
+use Number = Event::number;
+use Bits = union { integer:i32, flag:bool };

@@ -1,0 +1,24 @@
+struct S {
+    static mut total:i32 = 0,
+    value:i32,
+};
+struct Same {
+    static mut total:i32 = 0,
+    value:i32,
+};
+
+let x = S{1};
+let y = Same{2};
+let mut observed = 0;
+
+use bump = fn():() {
+    S::total = S::total + 1;
+};
+
+bump();
+x.total = y.total + 41;
+
+{
+    observed = observed + 1;
+    x
+}.total * 10 + observed

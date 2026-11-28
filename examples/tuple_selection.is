@@ -1,0 +1,16 @@
+use T = (flag:bool, count:i32);
+use count = 0;
+use i = 0;
+
+let from_member:T.count = 42;
+let from_scope:T.(count) = true;
+let from_expression:T.(i + 1) = 1;
+
+use same_position = const (T::count == 1);
+use same_type = const (T.T::count == T.1);
+
+if(from_scope) {
+    if(same_position) {
+        if(same_type) from_member + from_expression else 0
+    } else 0
+} else 0
