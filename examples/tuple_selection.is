@@ -9,5 +9,5 @@ let from_expression:T.(i + 1) = 1;
 assert(from_scope);
 assert(from_member == 42);
 assert(from_expression == 1);
-assert(const (T::count == 1));
-assert(const (T.T::count == T.1));
+assert(const T::count == 1);
+assert(const T.T::count == T.1);

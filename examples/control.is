@@ -35,7 +35,6 @@ use choose = fn(early:bool):i32 {
 
 assert(choose(true) == 10);
 assert(choose(false) == 20);
-assert(const (choose(false) == 20));
 
 let mut reached_tail = false;
 let delivered = {

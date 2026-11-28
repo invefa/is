@@ -2,6 +2,8 @@
 
 islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行编译期求值，并把程序编译到内存中的 ISVM 运行。
 
+[使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
+
 ## 构建 isc
 
 需要支持 C++20 的 GCC、Ninja 和 CMake 3.21 或更高版本。下面的命令在实现仓根目录执行。先用 `g++ --version` 确认终端能找到合适的 GCC，本仓已用 GCC 14.2 验证。
@@ -61,7 +63,7 @@ use Pair = struct {
 };
 use first = Pair::x;
 use second = Pair::alias;
-assert(const (first == second));
+assert(const first == second);
 ```
 
 用默认模式还可以看到 `Pair` 显示为 `struct fields=1`，`first` 和 `second` 的编号相同。编号只用于观察本次编译中的实体身份。
@@ -73,19 +75,23 @@ use T = (flag:bool, count:i32);
 struct S {
     count: T.count,
 };
-let x = S{42};
-assert(x.S::count == 42);
+let mut x = S{42};
+x.count = x.count + 1;
+assert(x.S::count == 43);
 assert(x.S::count == x.count);
 ```
 
-`T::count` 得到位置 `1` ，`T.count` 得到类型 `i32` 。`x.S::count` 和 `x.count` 读取同一个字段。当前可以运行标量程序以及含标量字段的局部结构体。复合值的整体传递、数组及元组实例存取仍待实现。
+`T::count` 得到位置 `1` ，`T.count` 得到类型 `i32` 。`x.S::count` 和 `x.count` 读取同一个字段。字段继承实例的可写性，`let mut x` 足以允许改写。当前可以运行标量程序以及含标量字段的局部结构体。复合值的整体传递、数组及元组实例存取仍待实现。
 
 ## 在 islang 里写断言
 
-内置的 assert 接收一个 bool，条件为假时给出失败位置。普通程序和编译期求值都可以调用它。
+内置的 `assert` 是接收 bool 的运行时 fn。内置泛式 `assert_const` 在编译期验证它的布尔表达式。两者都会报告断言的失败位置。
+
+`const` 修饰后面的完整表达式，`const 1 + 2 * 3` 会在编译期得到 `7`。只想让一部分在编译期求值时，用括号围住整个 `const` 表达式，比如 `(const 1 + 2) * factor`。
 
 ```is
 assert(1 + 2 == 3);
+assert_const<1 + 2 == 3>;
 
 let via_expression = if(true) 42 else 0;
 let via_block = if true { 42 } else { 0 };
@@ -95,6 +101,24 @@ assert(via_block == 42);
 ```
 
 可以直接运行 [控制流示例](examples/control.is)，也可以通过 [示例索引](examples/README.md) 查看其他可运行程序和诊断用例。
+
+## 用泛式构造实体
+
+应用 `form` 时写 `S<i32>`，左尖括号紧接前件。编译器按类别检查实参与结果，并在编译期执行构造。普通 `fn` 调用写作 `f(x)`，在运行时执行。
+
+```is
+struct Box<T> {
+    value:T,
+};
+
+use MakeBox = form<T:type>:type => struct { value:T };
+assert_const<const Box<i32> == MakeBox<i32>>;
+
+let box:Box<i32> = _{42};
+assert(box.value == 42);
+```
+
+更多用法见 [泛式示例](examples/form_entities.is)。
 
 ## 把试验保存成回归用例
 

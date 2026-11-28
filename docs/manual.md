@@ -1,0 +1,620 @@
+# islang 使用手册
+
+本手册描述当前仓库中的 islang 和编译器 isc。每段标为 `is` 的代码可以单独保存为一个 UTF-8 源文件，再用 `--run` 执行。预期报错的片段有注明诊断。
+
+- [构建与运行](#构建与运行)
+- [源码与基本值](#源码与基本值)
+- [名称与存储](#名称与存储)
+- [控制表达式](#控制表达式)
+- [函数与命名空间](#函数与命名空间)
+- [编译期求值](#编译期求值)
+- [结构体和字段](#结构体和字段)
+- [其他复合类型与名义类型](#其他复合类型与名义类型)
+- [泛式](#泛式)
+- [诊断与实现范围](#诊断与实现范围)
+
+## 构建与运行
+
+需要支持 C++20 的 GCC、Ninja 和 CMake 3.21 或更新版本。CMake 预设使用终端 PATH 中的 g++。在 Windows 上可以使用 MinGW-w64 GCC，当前仓库验证过 GCC 14.2。
+
+~~~powershell
+cmake --preset gcc
+cmake --build --preset gcc
+.\build\gcc\isc.exe --help
+~~~
+
+下面的 Windows 命令默认从仓库根目录执行。其他平台使用相应的可执行文件路径，例如 ./build/gcc/isc。
+
+| 命令 | 作用 |
+| --- | --- |
+| `isc file.is` | 解析并检查源码，输出顶层绑定和本次编译中的实体编号 |
+| `isc --run file.is` | 编译到内存中的 ISVM 程序并执行，输出入口结果 |
+| `isc --emit-vm file.is` | 输出 ISVM 指令和局部槽信息，便于观察编译结果 |
+| `isc --run -` | 从标准输入读取 islang 源码并执行 |
+| `isc --help`、`isc --version` | 查看用法或版本标记 |
+
+`isc --run` 输出的内容由文件入口的尾表达式决定。下面输出 `42`。
+
+~~~is
+// Expected output: 42
+use double = fn(n:i32):i32 => n * 2;
+let n = 21;
+double(n)
+~~~
+
+尾表达式后加分号，会将它改成语句。没有尾表达式的入口返回 unit，isc 输出 `()`。如果只想验证代码，就用断言写出预期，成功时结果为 `()`。失败的源码检查或运行退出码为 `1`，命令参数错误为 `2`，成功为 `0`。结果写入标准输出，诊断写入标准错误。
+
+整数按十进制输出，布尔值显示为 `true` 或 `false`，字符串直接输出其内容。若文件名以短横线开头，可写 `isc --run -- -demo.is`。在 `--emit-vm` 模式下，isc 只展示生成的程序。
+
+默认的检查模式主要展示实体构造和名称绑定。使用 `--run` 可以继续检查投影、VM 执行和运行时断言。同一次检查中，两个名字显示同一个实体编号，表示它们引用同一个实体。编号是本次编译的展示信息。
+
+## 源码与基本值
+
+### 源码
+
+源码使用 UTF-8，可以有文件开头的 BOM。支持 `//` 行注释。标识符区分原始拼写。首字符可以是下划线、英文字母，或属于 U+4E00–U+9FFF、U+0391–U+03A9、U+03B1–U+03C9、U+0410–U+044F、U+2160–U+2188 的码点。ASCII 数字可出现在首字符之后。诊断的行和列从 `1` 开始，列按 Unicode 码点计数。
+
+### 标量和 unit
+
+| 类型 | 当前用法 |
+| --- | --- |
+| `i32` | 默认的十进制整数字面量，范围为 −2147483648 到 2147483647 |
+| `i64` | 64 位有符号整数，范围为 −9223372036854775808 到 9223372036854775807，可用 `123i64` 这样的后缀形式 |
+| `bool` | `true`、`false`，支持 `!`、`==`、`!=` |
+| `str` | 双引号包住的 UTF-8 内容，支持相等和不等比较、参数传递和返回 |
+| `()` | unit，表示正常完成且没有额外结果，可作函数返回类型 |
+
+当直接整数字面量出现在已知为 `i64` 的初始化、赋值或形参位置，可以省略后缀。普通二元运算要求两个操作数的类型一致，所以使用 `n + 1i64`。负号可以和十进制数字构成负整数字面量。
+
+`str` 的内容不可变。可变 region 可以保存另一个字符串。支持转义 `\n`、`\r`、`\t`、`\"`、`\\`。源码内写换行符时使用转义。`"a//b"` 内的斜杠属于字符串内容。字符串比较依据内容，当前操作集中在字面量、赋值、相等比较和函数传递。
+
+~~~is
+let mut wide:i64 = 4294967296;
+wide = 4294967297;
+assert(wide + 1i64 == 4294967298i64);
+
+let mut 文本 = "第一行\n第二行";
+assert(文本 != "第一行\\n第二行");
+文本 = "islang // 字符串中的斜杠";
+assert(文本 == "islang // 字符串中的斜杠");
+~~~
+
+### 运算与分组
+
+从紧到松，常用优先级如下。相同优先级的二元运算从左到右结合。
+
+| 优先级 | 写法 |
+| --- | --- |
+| 后置选择、调用和解语义 | `::`、`.`、`f(...)`、`F<...>`、`T[...]`、后置 `!` 等 |
+| 布尔取反 | 前置 `!` |
+| 乘除和取余 | `*`、`/`、`%` |
+| 加减 | `+`、`-` |
+| 次序比较 | `<`、`<=`、`>`、`>=` |
+| 等值比较 | `==`、`!=` |
+| 编译期求值 | `const` 取后面的完整表达式 |
+
+`(expr)` 为分组。逗号可以把括号列表变成元组类型写法，具体见[元组类型](#元组类型)。整数除法向零截断，除零和整数溢出会报错，编译期与 VM 的整数规则相同。赋值 `=` 写成语句，使用 `==` 比较值。
+
+## 名称与存储
+
+### use 绑定实体
+
+`use name = expr;` 给已有或新构造的实体提供一个名称引用。下例中的 `original` 和 `alias` 引用同一个 region，`saved` 是另一个 region，初始化时读取了当时的值。`later` 引用一个表达式，每次在值位使用时执行该表达式。
+
+~~~is
+let mut original = 1;
+use alias = original;
+use later = alias + 1;
+let saved = alias;
+
+alias = 10;
+assert(original == 10);
+assert(saved == 1);
+assert(later == 11);
+~~~
+
+普通作用域按声明顺序解析名称，内层可以遮蔽外层的同名绑定，同一层的重复绑定会报错。写成 `use a = 1, b = a + 1;` 或 `use { a = 1, b = a + 1, }` 时，仍按顺序逐条绑定。
+
+### let 构造 region
+
+region 是存储描述。运行进入相应的作用域时会建立存储实例。在赋值左侧使用 region 取得位置，在值位使用它会读取内容。`let n:i32 = 1;` 对应 `use n = let:i32 = 1;`，`let n = 1;` 则由初值推导类型。`:` 是指称符，此处指定 region 的类型。`let { a:i32 = 1, b = 2, }` 和 `let a = 1, b = 2;` 都会构造两个 region。
+
+普通 region 默认只能初始化一次。没有初值的 region 可以稍后赋值，之后的改写需要 `mut`。读取前必须已初始化。对于带分支的代码，检查覆盖所有能到达该读取位置的路径。
+
+~~~is
+use input = true;
+let chosen:i32;
+if input {
+    chosen = 42;
+} else {
+    chosen = 0;
+};
+assert(chosen == 42);
+
+let mut n = chosen;
+n = n + 1;
+assert(n == 43);
+~~~
+
+有可能已完成初始化的不可变 region，不能到另一个汇合位置再当成肯定未初始化的位置写入。循环体中给循环外的不可变 region 初始化时，编译器还会检查能否沿回边再次写入。可在初始化后直接退出循环，或者在每轮作用域内建立各自的局部 region。
+
+### 块、尾表达式和 done
+
+普通 `{ ... }` 建立自己的词法作用域。块末尾无分号的表达式是结果，省略尾表达式的块得到 unit。`done value` 提前给最近的普通块交付结果。`done` 交付 unit。能正常交付的路径需要同型。下面的 `if(true) done 40` 中，主体直接是 `done`，所以它退出外面的块。若把 `done` 写进新的花括号块，它会先作用于那个新块。
+
+~~~is
+let answer = 2 + {
+    if(true) done 40;
+    0
+};
+assert(answer == 42);
+~~~
+
+块也能被 `use` 绑定为表达式。同一个块在多个值位使用时各自执行一次，块内已经按定义处解析的引用保持原来的目标。需要保存一次执行的结果时，可以用 `let saved = block_name;`。
+
+## 控制表达式
+
+### if
+
+有括号的条件可以配一个直接表达式，也可以配块。省略条件括号时，主体写成块。`else if` 可以继续接条件。条件要求 `bool`。两个分支都要通过名称和类型检查，执行时只走条件选中的一条路径。省略 `else` 时，条件为假产生 unit，所以正常结束的另一条路径也要给出 unit。
+
+~~~is
+let first = if(true) 42 else 0;
+let second = if false { 0 } else if true { 42 } else { 1 / 0 };
+assert(first == second);
+~~~
+
+### while、loop、break 和 continue
+
+`while` 使用与 `if` 相同的条件和主体写法。条件变成假时，整个循环交付 `else` 的结果。没有 `else` 时，这条退出路径交付 unit。循环体正常完成时，其本轮结果会被丢弃。
+
+`loop` 重复执行主体。`break` 退出最近的循环，可以携带整个循环的结果。`continue` 进入最近循环的下一轮。`break` 退出时跳过 `while` 的 `else`。带值的 `break` 和条件失败的正常结果必须同型。循环体中还可以通过 `return` 退出所在的函数。
+
+~~~is
+let mut n = 0;
+let found = while n < 5 {
+    n = n + 1;
+    if(n < 4) continue;
+    break n;
+} else {
+    0
+};
+assert(found == 4);
+
+let fallback = while(false) assert(false) else 42;
+assert(fallback == 42);
+
+let first:i32;
+loop {
+    first = 7;
+    break;
+};
+assert(first == 7);
+~~~
+
+## 函数与命名空间
+
+### fn、fntype 和 fnproto
+
+| 写法 | 得到的实体 |
+| --- | --- |
+| `fn(i32):i32` | fntype，描述参数和结果类型 |
+| `fn(value:i32):i32` | fnproto，另带形参名称，可在类型位使用底层 fntype |
+| `fn(value:i32):i32 => value + 1` | fn，带表达式体的函数 |
+| `fn(value:i32):i32 { value + 1 }` | fn，带块体的函数 |
+
+用 `use` 绑定函数，用 `f(args)` 调用。运行时调用当前支持 `i32`、`i64`、`bool`、`str` 形参，结果支持这些标量以及 unit。实参按顺序求值，参数和局部存储属于各次调用。`_` 可以用作无需绑定名称的形参。`return value` 提前退出当前函数。正常走到末尾时，用函数体表达式的结果，块体使用尾表达式。`return` 交付 unit。
+
+~~~is
+use StepType = fn(i32):i32;
+use StepProto = fn(value:i32):i32;
+use Signature = (StepProto,);
+
+use step = fn(value:i32):i32 {
+    if value == 0 {
+        return 42;
+    };
+    value + 1
+};
+
+assert(const Signature.0 == StepType);
+assert(step(0) == 42);
+assert(step(41) == 42);
+~~~
+
+### space 和导入
+
+`space { ... }` 构造一个命名空间。在其中使用 `pub use` 导出绑定，普通 `use` 可以为实现提供内部名称。`S::name` 从 S 的导出绑定取实体。`use S;` 将导出绑定引入当前作用域，已有同名且不同目标的绑定会报冲突。对同一目标重复导入可以复用绑定。
+
+space 的成员可以引用同一 space 中稍后定义的成员。函数可以通过该机制直接递归、互递归，或通过同一函数的成员别名递归。相互依赖且无法完成的普通绑定会报循环。
+
+~~~is
+use Math = space {
+    pub use sum = impl;
+    use impl = fn(n:i32):i32 => if(n == 0) 0 else n + sum(n - 1);
+};
+
+assert(Math::sum(6) == 21);
+use Math;
+assert(sum(0) == 0);
+~~~
+
+## 编译期求值
+
+### const 的范围
+
+`const expr` 要求后面的完整表达式在编译期求值，直到遇到当前语法位置的边界，例如分号、实参间的逗号、右括号或泛式实参列表的右尖括号。运算符仍按自己的优先级分组。`const (20 + 1) * 2` 会把乘法一起求值。若只想让左侧在编译期完成，要围住整个 `const` 表达式。
+
+~~~is
+use four = const 2 + 2;
+use forty_two = const (20 + 1) * 2;
+
+let factor = 14;
+let mixed = (const 1 + 2) * factor;
+assert(four == 4);
+assert(forty_two == 42);
+assert(mixed == 42);
+~~~
+
+编译期可以求整数运算、布尔和字符串比较以及受支持的控制表达式。它可以使用本次求值中建立的局部存储。仅凭运行时 region 写了常量初值，编译期也无法读取它。要引用一个编译期字面量，可以写 `use n = 21;`。
+
+`fn` 的调用是运行时操作。编译期可以构造 `fn` 实体和描述调用的表达式。需要当场执行一个普通 `fn` 调用时会报阶段错误，即使所有实参都已知。要复用具名编译期构造，使用[泛式](#泛式)。
+
+~~~is
+// Expected diagnostic: fn calls are only allowed at runtime
+use twice = fn(n:i32):i32 => n * 2;
+const twice(21)
+~~~
+
+### 断言
+
+`assert(condition)` 是运行时 fn，只接受布尔值，失败时报告调用处。`assert_const<condition>` 是编译期泛式，要求布尔表达式可在编译期求值。两种断言成功时都交付 unit，可以用 `use` 给它们取别名。
+
+~~~is
+use verify = assert_const;
+verify<6 * 7 == 42>;
+
+let input = 6;
+assert(input * 7 == 42);
+~~~
+
+### constscope 和实体结果
+
+`const { ... }` 构造 constscope，它组织编译期声明和构造。尾置实体或直接写在该块中的 `done` 提供结果，可交付类型、region、space、函数或表达式等实体。`done` 结束当前构造，之后的语句不再处理。省略结果时交付 unit。
+
+交付表达式与求值该表达式是两步。`const { 20 + 22 }` 交付算术表达式描述。需要在这里得到字面量时，可以写 `const { const 20 + 22 }`。对于需要使用 region 和控制流进行标量计算的普通块，可显式写 `const ({ ... })`，括号里的普通块作为 `const` 的操作数。
+
+~~~is
+use Build = const {
+    done i64;
+};
+let n:Build = 4294967296;
+assert(n == 4294967296i64);
+
+use sum = const ({
+    let mut total = 0;
+    total = total + 42;
+    total
+});
+assert_const<sum == 42>;
+~~~
+
+constscope 成功构造后按实体身份保存结果。多个名字索取同一个 constscope 的结果时会得到已构造的实体。构造过程中使用定义时的名称环境。若结果是一个运行时表达式，后来在多个值位使用它时仍会分别执行。
+
+下例中，第一次在运行时声明处绑定结果会接纳该 region。再次索取结果得到同一个 region，别名之间可以看到对同一存储的改写。
+
+~~~is
+use Build = @const { let mut:i32 = 1 };
+use a = Build;
+use b = Build!;
+b = 42;
+assert(a == 42);
+~~~
+
+### 惰化符、解语义符和导入
+
+| 写法 | 当前行为 |
+| --- | --- |
+| `@name` | 取得名称实体，保留它的绑定关系 |
+| `@:name` | 解析名称链并保留目标实体。若目标是 constscope，保留该 constscope |
+| `@const { ... }` | 保留 constscope，延迟索取结果 |
+| `operand!` | 根据操作数的类别解语义。名称实体解析至目标，constscope 取得构造结果，普通表达式尝试编译期求值 |
+| `!condition` | 前置布尔取反 |
+
+`(@Build)!` 处理由惰化符取得的名称实体，因此可以先得到 Build 指向的 constscope。再对这个 constscope 使用 `!` 就能取得它的结果。若它交付一个 space，可以用 `use BuildRef!;` 导入导出名称，导入依旧由 `use` 完成。
+
+~~~is
+use Seed = 40;
+use Build = @const {
+    space {
+        pub use answer = Seed + 2;
+    }
+};
+use BuildRef = (@Build)!;
+
+{
+    use Seed = 1;
+    use BuildRef!;
+    assert_const<answer == 42>;
+    assert(Seed == 1);
+};
+
+use value = (20 + 22)!;
+assert(value == 42);
+~~~
+
+## 结构体和字段
+
+### 字段来源和实例初始化
+
+`struct { ... }` 构造一个结构类型。`struct S { ... }` 是构造并赋名的简写。`value:i32` 相当于 `use value = let:i32;`。结构体按顺序收集属于它的新 region。给同一 region 增加名字只增加成员引用。外部或已经归属的 region 可以作为绑定被引用，其存储不进入该结构。泛式在成员声明中交付的新 region 也可被接纳为字段。
+
+`S{args}` 按字段构造顺序提供初值。省略的字段取自身的初值，或者保持未初始化。字段初值当前支持能求得的标量常量。`let x:S;` 可以建立实例并按字段默认初值进行初始化。知道目标结构类型时可以写 `_{args}`，如 `let x:S = _{42};`。当前可以构造和访问含标量字段的局部结构体，也支持这种结构体嵌套。
+
+~~~is
+struct Item {
+    value:i32,
+    enabled:bool = true;
+    use alias = value;
+};
+
+let mut x = Item{20};
+let y:Item = _{21};
+
+x.alias = x.value + 1;
+assert(x.value == 21);
+assert(y.enabled);
+
+let first:Item;
+first.value = 42;
+assert(first.value == 42);
+~~~
+
+`first.value = 42` 是首次写入，即使 `first` 用普通 `let` 声明也允许。字段值已初始化后，改写权限由实例的访问路径决定，普通字段和嵌套字段都继承前件的权限。只需在实例声明上使用 `let mut`。历史写法 `let mut value:i32;` 作为实例字段被接纳后，也得到同一套继承规则。需要内联类型时可以在 `let` 的类型位使用匿名 `struct { ... }`，具名结构的短写用独立声明。
+
+### 路径符、指派符和位置身份
+
+`::` 在左侧提供的绑定集中查找名称，例如 `S::value` 取得字段的相对位置描述。`.` 将右侧取得的实体应用于左侧。对实例和字段描述使用指派符，得到该实例里的字段位置。
+
+| 写法 | 含义 |
+| --- | --- |
+| `S::value` | 取得类型 S 上的字段描述 |
+| `x.(S::value)` 或 `x.S::value` | 把完整字段描述应用到 x |
+| `x._::value` | 从 x 推导右侧路径的起点 |
+| `x.value` | 先按左侧类型找成员，再应用该字段描述 |
+| `x.(selector)` | 按使用处的词法环境解释 selector |
+
+对裸名称短写，找不到同名成员时会查使用处的词法作用域，再检查得到的实体能否应用。若同名成员已存在，就用该成员作为后件。链式指派从左到右执行。`x.value` 放在值位时读取，放在赋值左侧时使用该位置。
+
+显式 `const` 直接修饰的 `==` 和 `!=` 可以比较类型实体，也可以比较 region 或字段位置的身份。下面的 `x` 和 `y` 各自有一个字段位置，内容相同时普通值比较为真。字段位置比较不要求先给字段初始化。
+
+~~~is
+struct S {
+    value:i32;
+    use alias = value;
+};
+
+let x:S;
+let y = S{21};
+assert(const x.value == x.S::value);
+assert(const x._::alias != y.value);
+
+x.value = 21;
+assert(x.alias == y.value);
+~~~
+
+当前的实体比较要求 `const` 直接覆盖比较本身，例如 `const x.a == x.S::a`。如果将同一比较放进 `const if(...) ...` 的分支里，分支的比较会按普通值比较解释。可以把 `const` 放到要比较身份的那条子表达式上。[诊断示例](../examples/probes/nested_const_equality.is)
+
+### 静态字段
+
+`static name:T = initial` 在结构类型上建立独立的存储，初值必须是标量常量。`static mut` 允许改写。构造实例时，位置参数只对应实例字段。`S::total` 和通过 S 的实例访问 `x.total` 都得到同一个静态域。静态指派的前件提供类型，执行时只访问静态域。静态内容是运行时状态，每次运行从初值开始。
+
+~~~is
+struct S {
+    static mut total:i32 = 0,
+    item:i32,
+};
+
+let x = S{1};
+let y = S{2};
+x.total = 42;
+assert(y.total == 42);
+assert(S::total == 42);
+assert(const x.total == S::total);
+~~~
+
+### 结构等价
+
+实体归并比较有序的字段描述、初值、静态域和成员绑定。属于结构内部的引用按相应位置比较，外部引用保留原有身份。两套构造产生同样的语义组成时，可以通过 `const A == B` 验证它们归并为同一个实体。增加成员别名会改变可用于查找的绑定，可能改变类型等价关系。等价的结构体类型也共用静态域。
+
+## 其他复合类型与名义类型
+
+### 元组类型
+
+`(i32, bool)` 构造二元组类型，`(i32,)` 构造一元组类型，`(i32)` 是对类型 i32 的分组。空括号 `()` 提供 unit。元组分量可以带名称，例如 `(flag:bool, count:i32)`。名称绑定到从零开始的位置常量，供路径符取得。
+
+~~~is
+use T = (flag:bool, count:i32);
+use count = 0;
+
+assert(const T::count == 1);
+assert(const T.count == T.1);
+assert(const T.T::count == i32);
+assert(const T.(count) == bool);
+
+let n:T.(1 + 0) = 42;
+assert(n == 42);
+~~~
+
+`T.count` 优先使用元组内的绑定，`T.(count)` 显式在词法作用域中查找。位置可以由表达式或泛式产生，必须能在编译期取得范围内的整数。元组的分量类型、顺序和成员绑定共同参与归并。当前可以构造元组类型和选取分量类型。
+
+### 数组类型
+
+`T[N]` 构造固定长度数组类型，`T[A,B]` 在同一数组类型中指定两个维度。`T[A][B]` 先构造 `T[A]`，再以它为分量构造长度 B 的外层数组。`T[A;B]` 是后者的简写。维度在编译期求得，接受非负的 `i32` 或 `i64` 值，数组类型判等会比较分量类型和维度结构。
+
+~~~is
+use Grid = i32[1 + 1,3];
+use Nested = i32[2][3];
+assert(const Grid == i32[2,3]);
+assert(const Nested == i32[2;3]);
+assert(const Grid != Nested);
+~~~
+
+### 枚举与联合体
+
+枚举类型以有序的变体列表构造。`empty` 和 `empty()` 都表示无额外载荷。`number(i32)` 指定单一载荷类型，`pair(i32, bool)` 指定元组载荷。变体名称须唯一，`E::number` 可取得变体描述。变体名称、顺序和载荷类型参与枚举归并。
+
+联合体类型使用 region 描述备选成员，支持用 `use` 建立别名以及用 `U::member` 取得成员描述。成员声明使用无初值形式。
+
+~~~is
+use E = enum { empty, number(i32), pair(i32, bool) };
+use Variant = E::number;
+use Same = enum { empty(), number(i32), pair((i32, bool)) };
+assert(const E == Same);
+
+use U = union {
+    integer:i32,
+    flag:bool;
+    use alias = integer;
+};
+assert(const U::alias == U::integer);
+~~~
+
+默认的 `isc file.is` 模式可以观察枚举变体和联合体成员的实体编号。运行时支持见[诊断与实现范围](#诊断与实现范围)。
+
+### 名义类型
+
+`type T` 在已有类型 T 的基础上构造新的名义类型实体。每次执行该构造都得到新的身份。用 `use` 给同一个名义类型起别名则保留原身份。
+
+~~~is
+use A = type i32;
+use B = type i32;
+use Alias = A;
+
+assert(const A != B);
+assert(const A == Alias);
+~~~
+
+## 泛式
+
+### 参数和结果类别
+
+`form` 在编译期接收实体并执行构造，然后交付一个实体。下面的 `Vector` 接受一个类型和一个字面量，结果是类型。`Bump` 使用表达式体，显式要求算术在编译期求值，以便返回字面量。
+
+~~~is
+form Vector<T:type, N:literal>:type {
+    use length = const N + 1;
+    done T[length];
+}
+
+use Bump = form<N:literal>:literal => const N + 1;
+assert(const Vector<i32, 2> == i32[3]);
+assert_const<Bump<41> == 42>;
+~~~
+
+参数和结果位置的 `:` 都是指称符，此处表示实体须符合给定类别。当前接受以下类别关键词。
+
+| 类别 | 匹配实体 |
+| --- | --- |
+| `type` | 数据类型，以及结构、元组、数组、枚举、联合体、fntype 等具体类型 |
+| `basetype` | 基础类型 |
+| `struct`、`tuple`、`array`、`enum`、`union` | 对应的复合类型 |
+| `literal` | 字面量，包括当前作为 unit 使用的 `()` |
+| `expr` | 表达式、字面量及可作为表达式交付的块和结构体构造 |
+| `region`、`name` | region 或字段位置，以及由惰化符取得的名称实体 |
+| `scope`、`constscope`、`space` | 对应的作用域或命名空间实体 |
+| `fn`、`fntype`、`fnproto` | 函数、函数类型和函数原型 |
+| `form` | 泛式 |
+
+实参按实体解释。普通算术写法提供一个表达式，如果形参要求 `literal`，可以通过 `F<const 20 + 22>` 显式求出字面量。块式泛式可以用尾置实体或直接 `done` 交付结果。编译器检查实参数量、实参类别和结果类别。编译期可以传入或构造一个运行时调用表达式，等到把它放在运行时值位才执行。
+
+### 应用、词法环境和身份
+
+应用泛式时左尖括号紧接前件，可以写 `F<T>`、`F<>`、`S::F<T>` 或 `F<G<T>>`。实参中需要比较时，可以用括号界定，例如 `assert_const<(2 > 1)>`。普通函数调用使用圆括号，可以接在应用产生的函数后面，如 `Make<i32>(42)`。
+
+`form` 使用定义时的词法环境，并为每次应用建立自己的参数绑定。每次应用都会执行构造。若交付一个已存在的实体，其身份保持不变。若构造了新 region 或新名义类型，各次应用交付各自的实体。各次应用构造出等价结构类型时，仍由结构类型的判等规则归并。
+
+~~~is
+use Offset = 1;
+use Count = form<N:literal>:literal => const N + Offset;
+
+{
+    use Offset = 2;
+    assert_const<Count<41> == 42>;
+};
+
+use NewType = form<T:type>:type => type T;
+use A = NewType<i32>;
+use B = NewType<i32>;
+assert(const A != B);
+~~~
+
+### 泛化结构体
+
+`struct Box<T:type> { ... }` 是产生结构类型的泛式简写。这里省略 `:type` 时仍把参数视为类型。它与显式 `form` 构造可以生成同一个结构类型。泛式也可以生成函数并交给 VM。
+
+~~~is
+struct Box<T> {
+    value:T,
+};
+
+use MakeBox = form<T:type>:type => struct { value:T };
+assert_const<const Box<i32> == MakeBox<i32>>;
+
+let mut box:Box<i32> = _{20};
+box.value = 42;
+assert(box.value == 42);
+
+use Make = form<T:type>:fn => fn(x:T):T => x;
+assert(Make<i64>(4294967296) == 4294967296i64);
+~~~
+
+## 诊断与实现范围
+
+### 常见诊断
+
+| 诊断 | 意义 |
+| --- | --- |
+| `unknown name`、`unknown member` | 词法作用域或实体绑定集里缺少相应名称 |
+| `duplicate binding` | 同一作用域内已经有这个名称 |
+| `read of uninitialized region` | 有可达路径在读取前未初始化该存储 |
+| `cannot modify immutable region` | 位置可能已经初始化，改写权限不足 |
+| `expected a compile-time constant` | 这次计算需要读取编译期求值环境之外的值，或操作缺少编译期规则 |
+| `fn calls are only allowed at runtime` | 编译期求值到达一个普通函数调用 |
+| `form argument must be of kind ...` | 实参实体不属于泛式要求的类别 |
+| `fn result type mismatch`、`control transfer result type mismatch` | 函数体结果或退出提供的值与所在位置要求的类型不同 |
+| `assertion failed` | 对应阶段的断言条件为假 |
+
+下面的程序在读取处报错。
+
+~~~is
+// Expected diagnostic: read of uninitialized region
+let n:i32;
+n
+~~~
+
+下面的断言会在编译时失败，使用 `--emit-vm` 也会看到诊断。
+
+~~~is
+// Expected diagnostic: assertion failed
+assert_const<6 * 7 == 43>;
+~~~
+
+编译器对求值设置资源限制。当前一次 eval 最多推进 100000 次实体求值，泛式应用最多嵌套 64 层，VM 最多同时保留 4096 个调用帧。超过时给出相应诊断。
+
+### 当前运行时覆盖
+
+| 特性 | 当前覆盖 |
+| --- | --- |
+| 结构体 | 局部实例构造、字段及嵌套字段访问、静态域。整体赋值、传参和返回仍待接入 |
+| 元组和数组 | 编译期类型构造；元组支持选取分量类型。运行时实例和索引仍待接入 |
+| 枚举和联合体 | 编译期类型构造和成员引用。枚举值、`match`、联合体实例重叠读写仍待接入 |
+| 函数 | 已知目标的直接调用、标量参数和结果。间接调用和闭包仍待接入 |
+| 泛式 | 类别关键词检查。concept 约束、trait 和 symbol 仍待接入 |
+| 其他 | 指针指派、`for`、跨文件模块、程序输入输出接口和更多基础数据类型仍待接入 |
+
+[示例索引](../examples/README.md)按主题列出独立的断言示例和故意触发的诊断。可用下面的命令复跑编译器的测试。
+
+~~~powershell
+ctest --preset gcc
+~~~
