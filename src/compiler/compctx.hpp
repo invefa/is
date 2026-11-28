@@ -41,8 +41,20 @@ public:
 
     CompentRef add(Compent value);
 
+    CompentRef next_ref() const {
+        return CompentRef{compents.size()};
+    }
+
     void set_static(CompentRef id) {
         std::get<Region>(compents[static_cast<std::size_t>(id)]).is_static = true;
+    }
+
+    void inherit_region_access(CompentRef id) {
+        std::get<Region>(compents[static_cast<std::size_t>(id)]).access = RegionAccess::inherited;
+    }
+
+    void set_region_initial(CompentRef id, EntRef initial) {
+        std::get<Region>(compents[static_cast<std::size_t>(id)]).initial = initial;
     }
 
     void bind_name(CompentRef id, CompentRef target) {

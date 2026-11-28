@@ -95,3 +95,27 @@ check("struct A { static st:i32 = 1, x:i32 }; struct B { static st:i32 = 1, x:i3
   "A = @A struct fields=1\nB = @A struct fields=1\nC = @C struct fields=2\np = @p\nq = @p")
 
 check("use A = i32[2i64]; use B = i32[2];" 0 "A = @A\nB = @A")
+
+check("form Make<T:type, N:literal>:type { use Size = const (N + 1); done T[Size]; }; use A = Make<i32,2>; use B = i32[3];" 0
+  "Make = @Make\nA = @A\nB = @A")
+check("struct Pair<T:type> { x:T, y:T }; use Alias = Pair; use A = Alias<i32>; use B = struct { x:i32, y:i32 }; use C = Pair<bool>;" 0
+  "Pair = @Pair\nAlias = @Pair\nA = @A struct fields=2\nB = @A struct fields=2\nC = @C struct fields=2")
+check("use Make = form<T:type>:type => type T; use A = Make<i32>; use B = Make<i32>;" 0
+  "Make = @Make\nA = @A\nB = @B")
+check("use r = let:i32; use Keep = form<R:region>:region => R; use S = struct { use external = Keep<r>; }; use x = S::external;" 0
+  "r = @r\nKeep = @Keep\nS = @S struct fields=0\nx = @r")
+check("use F = form<T:type>:type => T; use A = F<42>;" 1 "form argument must be of kind 'type'")
+check("use F = form<N:literal>:literal => N; use A = F<20 + 22>;" 1 "form argument must be of kind 'literal'")
+check("use F = form<>:type => 42; use A = F<>;" 1 "form result must be of kind 'type'")
+check("use F = form<T:type>:type => T; use A = F<>;" 1 "wrong form argument count")
+check("use F = form<T:missing>:type => T;" 1 "unknown form kind 'missing'")
+check("use F = form<T:type,T:type>:type => T;" 1 "duplicate form parameter")
+check("struct A { x:i32 }; struct B { let mut x:i32; };" 0
+  "A = @A struct fields=1\nB = @A struct fields=1")
+check("struct A { static x:i32 = 0 }; struct B { static mut x:i32 = 0 };" 0
+  "A = @A struct fields=0\nB = @B struct fields=0")
+check("use f = fn():i32 => 2; use A = i32[f()];" 1 "fn calls are only allowed at runtime")
+check("use f = fn():i32 => 2; use S = struct { static x:i32 = f(); };" 1 "fn calls are only allowed at runtime")
+check("use f = fn():i32 => 2; use S = struct { x:i32 = f(); };" 1 "fn calls are only allowed at runtime")
+check("use S = space { pub use F = form<>:literal => F<>; }; use X = S::F<>;" 1
+  "form application depth limit exceeded")

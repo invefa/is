@@ -15,4 +15,11 @@ std::optional<CompentRef> semantic::Scope::resolve(std::string_view key) const {
     return {};
 }
 
+Bindings semantic::Scope::capture() const {
+    Bindings captures;
+    for (auto env = this; env; env = env->parent)
+        captures.insert(captures.end(), env->bindings.begin(), env->bindings.end());
+    return captures;
+}
+
 } // namespace islang

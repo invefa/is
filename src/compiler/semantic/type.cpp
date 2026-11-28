@@ -98,23 +98,29 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::Scope& local
         if (!*effect)
             continue;
 
-        auto        id     = (**effect).id;
-        const auto& region = std::get<Region>(ctx[id]);
-        if (region.initial) {
+        auto id      = (**effect).id;
+        auto initial = std::get<Region>(ctx[id]).initial;
+        if (initial) {
             if (union_type)
-                return Diag{DiagId::invalid_initializer, region.initial->span,
+                return Diag{DiagId::invalid_initializer, initial->span,
                             "union region initializers require a selected member"};
-            if (!std::holds_alternative<Literal>(ctx[region.initial->id]))
-                return Diag{DiagId::invalid_initializer, region.initial->span,
+            if (!is_scalar(ctx.value_type(initial->id)))
+                return Diag{DiagId::invalid_initializer, initial->span,
                             "only scalar constant field initializers are supported"};
+            auto value = evaluate(*initial, ctx);
+            if (!value)
+                return value.error();
+            ctx.set_region_initial(id, EntRef{*value, initial->span});
         }
         if (decl->is_static) {
-            if (!region.initial)
+            if (!initial)
                 return Diag{DiagId::invalid_initializer, parsent[decl->target].span,
                             "static region requires a scalar constant initializer"};
             ctx.set_static(id);
             static_regions->push_back(id);
         } else {
+            if (!union_type)
+                ctx.inherit_region_access(id);
             regions.push_back(id);
         }
     }

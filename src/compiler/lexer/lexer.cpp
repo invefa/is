@@ -88,9 +88,10 @@ public:
                                 {start, offset},
                                 "unrecognized source character"};
                 kind = TokenKind::punctuation;
+                // Parse '>=' in context: '>' may close a form before an assignment.
                 if (current && ((c == U':' && current->value == U':') ||
                                 (c == U'=' && current->value == U'>') ||
-                                ((c == U'=' || c == U'!' || c == U'<' || c == U'>') &&
+                                ((c == U'=' || c == U'!' || c == U'<') &&
                                  current->value == U'=')))
                     advance();
             }

@@ -24,6 +24,7 @@ struct Scope {
     Bindings                  bindings;
     ExitTarget*               exit_target{};
     std::optional<CompentRef> resolve(std::string_view key) const;
+    Bindings capture() const;
 };
 
 } // namespace semantic

@@ -121,8 +121,12 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
     }
     if (auto fn = std::get_if<parser::Fn>(&node.as))
         return elaborate_fn(*fn, env, node.span);
-    if (auto call = std::get_if<parser::FnCall>(&node.as))
-        return call_fn(*call, env, node.span);
+    if (auto invocation = std::get_if<parser::Call>(&node.as))
+        return call_fn(*invocation, env, node.span);
+    if (auto application = std::get_if<parser::FormApplication>(&node.as))
+        return apply_form(*application, env, node.span, constructed_region);
+    if (std::holds_alternative<parser::Form>(node.as))
+        return elaborate_form(ref, env);
     if (auto tuple = std::get_if<parser::Tuple>(&node.as))
         return elaborate_tuple(*tuple, env);
     if (auto nominal = std::get_if<parser::Type>(&node.as)) {
@@ -162,10 +166,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
     if (auto def = std::get_if<parser::Space>(&node.as))
         return space(def->body, local, node.span);
     if (std::holds_alternative<parser::ConstScope>(node.as)) {
-        Bindings captures;
-        for (auto current = &env; current; current = current->parent)
-            captures.insert(captures.end(), current->bindings.begin(), current->bindings.end());
-        auto id = ctx.add(ConstScope{source, ref, std::move(captures), {}, false});
+        auto id = ctx.add(ConstScope{source, ref, env.capture(), {}, false});
         return access == Access::raw ? Result<CompentRef>{id} : evaluate_constscope(id, node.span);
     }
     if (auto block = std::get_if<parser::Scope>(&node.as)) {
@@ -280,7 +281,10 @@ Result<Module> elaborate(const parser::Parsent& parsent) {
                               {"str", Compctx::str_type}}};
     auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
     auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
+    auto            assert_form = module.ctx.add(Form{{Kind::expr}, Kind::literal,
+                                                      BuiltinForm::assert_});
     builtins.bindings.emplace_back("assert", assert_fn);
+    builtins.bindings.emplace_back("assert_const", assert_form);
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);

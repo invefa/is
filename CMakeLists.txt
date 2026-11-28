@@ -16,6 +16,7 @@ add_library(islang_compiler STATIC
   src/compiler/semantic/construction.cpp
   src/compiler/semantic/dot.cpp
   src/compiler/semantic/expression.cpp
+  src/compiler/semantic/form.cpp
   src/compiler/semantic/fn.cpp
   src/compiler/semantic/scope.cpp
   src/compiler/semantic/space.cpp

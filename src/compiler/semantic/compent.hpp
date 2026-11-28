@@ -1,5 +1,6 @@
 #pragma once
 #include "expr.hpp"
+#include "form.hpp"
 #include "base/value.hpp"
 #include "semnode.hpp"
 #include "scope.hpp"
@@ -22,9 +23,11 @@ struct Literal {
 
 struct Unit {};
 
+enum class RegionAccess { immutable, writable, inherited };
+
 struct Region {
     CompentRef            type;
-    bool                  writable;
+    RegionAccess          access;
     std::optional<EntRef> initial;
     bool                  is_static{};
 };
@@ -120,5 +123,5 @@ struct Scope {
 
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit,
                              Union, Enum, EnumVariant, Scope, Name, ConstScope, Space, Tuple, Array,
-                             Type, FnType, FnProto, Fn>;
+                             Type, FnType, FnProto, Fn, Form>;
 } // namespace islang

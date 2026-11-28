@@ -10,6 +10,7 @@ class Elaborator {
     std::set<CompentRef>                   owned;
 
     std::size_t next_exit{};
+    std::size_t form_depth{};
 
     struct Pending {
         parser::ParsentRef     definition;
@@ -65,7 +66,15 @@ class Elaborator {
                                          Access access             = Access::normal,
                                          bool*  constructed_region = nullptr);
 
-    Result<CompentRef> call_fn(const parser::FnCall& form, const semantic::Scope& env, Span span);
+    Result<CompentRef> call_fn(const parser::Call& call, const semantic::Scope& env, Span span);
+
+    Result<CompentRef> elaborate_form(parser::ParsentRef ref, const semantic::Scope& env);
+
+    Result<CompentRef> apply_form(const parser::FormApplication& application,
+                                 const semantic::Scope& env, Span span,
+                                 bool* constructed_region);
+
+    Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span);
 
     Result<CompentRef> conditional(const parser::Conditional& form, const semantic::Scope& env,
                                    Span span);

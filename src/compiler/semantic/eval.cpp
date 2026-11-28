@@ -27,9 +27,6 @@ struct Frame {
 class Evaluator {
     const Compctx& ctx;
     std::size_t    remaining_steps = 100'000;
-    std::size_t    call_depth{};
-
-    static constexpr std::size_t max_call_depth = 256;
 
     static Diag error(Span span, std::string message) {
         return {DiagId::invalid_operation, span, std::move(message)};
@@ -83,14 +80,8 @@ class Evaluator {
             return eval(std::get<bool>(condition->value) ? branch->consequent : branch->alternative,
                         frame);
         }
-        if (auto assertion = std::get_if<Assert>(&as)) {
-            auto condition = eval(assertion->condition, frame);
-            if (!condition || condition->target)
-                return condition;
-            if (!std::get<bool>(condition->value))
-                return error(span, "assertion failed");
-            return Outcome{};
-        }
+        if (std::holds_alternative<FnCall>(as) || std::holds_alternative<Assert>(as))
+            return error(span, "fn calls are only allowed at runtime");
         if (auto exit = std::get_if<Exit>(&as)) {
             auto outcome = eval(exit->value, frame);
             if (!outcome || outcome->target)
@@ -163,32 +154,6 @@ class Evaluator {
             if (auto wide = std::get_if<std::int64_t>(&lhs->value))
                 return arithmetic(*wide);
             return arithmetic(std::get<std::int32_t>(lhs->value));
-        }
-        if (auto call = std::get_if<FnCall>(&as)) {
-            const auto& fn = std::get<Fn>(ctx[call->fn]);
-            if (!fn.body)
-                return error(span, "compile-time call requires a completed fn body");
-
-            Frame invocation;
-            for (std::size_t i = 0; i < call->arguments.size(); ++i) {
-                auto value = eval(call->arguments[i], frame);
-                if (!value || value->target)
-                    return value;
-                invocation.slots.emplace(fn.parameters[i], value->value);
-            }
-            if (call_depth >= max_call_depth)
-                return error(span, "compile-time call depth limit exceeded");
-
-            ++call_depth;
-            auto result = eval(*fn.body, invocation);
-            --call_depth;
-
-            if (result && result->target) {
-                if (result->target != fn.return_target)
-                    return error(span, "control transfer has no active target in this fn");
-                return Outcome{result->value};
-            }
-            return result;
         }
         return error(span, "expected a compile-time expression");
     }

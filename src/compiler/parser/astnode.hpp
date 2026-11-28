@@ -61,7 +61,12 @@ struct Fn {
     std::optional<ParsentRef> body;
 };
 
-struct FnCall {
+struct Call {
+    ParsentRef              callee;
+    std::vector<ParsentRef> arguments;
+};
+
+struct FormApplication {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
 };
@@ -144,6 +149,17 @@ struct ConstScope {
     Scope body;
 };
 
+struct FormParameter {
+    Name name;
+    Name kind;
+};
+
+struct Form {
+    std::vector<FormParameter>    parameters;
+    Name                          result;
+    std::variant<ParsentRef, Scope> body;
+};
+
 struct Space {
     Scope body;
 };
@@ -173,7 +189,7 @@ struct Enum {
 using AstNodeAs =
     std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, While, Exit,
                  Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Type, Fn,
-                 FnCall, LogicalNot, ConstExpr, Solve, Retain, ConstScope>;
+                 Call, FormApplication, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form>;
 
 struct AstNode {
     Span      span;

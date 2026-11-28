@@ -29,12 +29,10 @@ const Region* Compctx::region_of(CompentRef id) const {
 }
 
 bool Compctx::writable(CompentRef id) const {
-    auto region = region_of(id);
-    if (!region || !region->writable)
-        return false;
     if (auto place = std::get_if<FieldPlace>(&(*this)[id]))
         return writable(place->base);
-    return true;
+    auto region = region_of(id);
+    return region && region->access == RegionAccess::writable;
 }
 
 bool Compctx::is_type(CompentRef id) const {
@@ -103,7 +101,7 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
         const auto& lhs = std::get<Region>((*this)[left_regions[i]]);
         const auto& rhs = std::get<Region>((*this)[right_regions[i]]);
 
-        if (lhs.type != rhs.type || lhs.writable != rhs.writable)
+        if (lhs.type != rhs.type || lhs.access != rhs.access)
             return false;
         if (lhs.initial.has_value() != rhs.initial.has_value())
             return false;

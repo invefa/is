@@ -208,6 +208,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
         return Diag{DiagId::expected_type, span, "region requires a type or initializer"};
     if (constructed_region)
         *constructed_region = true;
-    return ctx.add(Region{*type, form.mut, initializer});
+    auto access = form.mut ? RegionAccess::writable : RegionAccess::immutable;
+    return ctx.add(Region{*type, access, initializer});
 }
 } // namespace islang

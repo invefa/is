@@ -11,6 +11,32 @@ class Parser {
     Token                     token;
     std::size_t               end{};
     Parsent                   parsent;
+    std::vector<std::optional<std::size_t>> angle_closes;
+    std::optional<std::size_t>            angle_end;
+
+    // An attached '<' can open a form application at the current delimiter level.
+    void pair_angles() {
+        std::vector<std::size_t> opens;
+        std::vector<std::size_t> floors{0};
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            auto text = tokens[i].text;
+            if (text == "(" || text == "[" || text == "{") {
+                floors.push_back(opens.size());
+            } else if (text == ")" || text == "]" || text == "}") {
+                if (floors.size() > 1) {
+                    opens.resize(floors.back());
+                    floors.pop_back();
+                }
+            } else if (text == ";") {
+                opens.resize(floors.back());
+            } else if (text == "<" && i != 0 && tokens[i - 1].span.end == tokens[i].span.begin) {
+                opens.push_back(i);
+            } else if (text == ">" && opens.size() > floors.back()) {
+                angle_closes[opens.back()] = i;
+                opens.pop_back();
+            }
+        }
+    }
 
     void advance() {
         end   = token.span.end;
@@ -28,19 +54,29 @@ class Parser {
         return {DiagId::expected_token, token.span, std::move(text)};
     }
 
+    Name take_name() {
+        Name result{std::string(token.text), token.span};
+        advance();
+        return result;
+    }
+
+    Result<Name> kind_name() {
+        if (token.kind != TokenKind::word)
+            return expected("expected form kind");
+        return take_name();
+    }
+
     Result<Name> name() {
         if (token.kind != TokenKind::word || token.text == "let" || token.text == "mut" ||
             token.text == "enum" || token.text == "union" || token.text == "static" ||
             token.text == "use" || token.text == "struct" || token.text == "const" ||
             token.text == "space" || token.text == "pub" || token.text == "type" ||
-            token.text == "fn" || token.text == "if" || token.text == "while" ||
-            token.text == "loop" || token.text == "return" || token.text == "done" ||
-            token.text == "break" || token.text == "continue" || token.text == "else" ||
-            token.text == "true" || token.text == "false")
+            token.text == "fn" || token.text == "form" || token.text == "if" ||
+            token.text == "while" || token.text == "loop" || token.text == "return" ||
+            token.text == "done" || token.text == "break" || token.text == "continue" ||
+            token.text == "else" || token.text == "true" || token.text == "false")
             return Diag{DiagId::expected_name, token.span, "expected identifier"};
-        Name result{std::string(token.text), token.span};
-        advance();
-        return result;
+        return take_name();
     }
 
     ParsentRef node(std::size_t begin, AstNodeAs form) {
@@ -123,6 +159,8 @@ class Parser {
             return parse_enum(begin);
         if (take("fn"))
             return parse_fn(begin);
+        if (take("form"))
+            return parse_form(begin);
         if (take("type")) {
             auto underlying = postfix(false);
             if (!underlying)
@@ -166,7 +204,8 @@ class Parser {
         }
         bool constant = take("const");
         if (constant && token.text != "{") {
-            auto operand = token.text == "(" ? primary() : expression(1, allow_struct_init);
+            // Parentheses within the operand group terms; they do not end const.
+            auto operand = expression(1, allow_struct_init);
             if (!operand)
                 return operand.error();
             return node(begin, ConstExpr{*operand});
@@ -213,7 +252,7 @@ class Parser {
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind) {
         Exit exit{kind, {}};
         if (token.kind != TokenKind::end && token.text != ";" && token.text != "}" &&
-            token.text != ")" && token.text != "," && token.text != "else")
+            token.text != ")" && token.text != "," && token.text != "else" && index != angle_end)
         {
             auto value = expression();
             if (!value)
@@ -317,6 +356,59 @@ class Parser {
         return node(begin, std::move(form));
     }
 
+    Result<std::vector<FormParameter>> form_parameters(bool default_type = false) {
+        if (!take("<"))
+            return expected("expected '<' after form");
+        std::vector<FormParameter> parameters;
+        while (token.text != ">") {
+            auto label = name();
+            if (!label)
+                return label.error();
+            Name constraint{"type", label->span};
+            if (take(":")) {
+                auto kind = kind_name();
+                if (!kind)
+                    return kind.error();
+                constraint = std::move(kind).value();
+            } else if (!default_type) {
+                return expected("expected ':' after form parameter");
+            }
+            parameters.push_back({std::move(label).value(), std::move(constraint)});
+            if (!take(","))
+                break;
+        }
+        if (!take(">"))
+            return expected("expected '>' after form parameters");
+        return parameters;
+    }
+
+    Result<ParsentRef> parse_form(std::size_t begin) {
+        auto parameters = form_parameters();
+        if (!parameters)
+            return parameters.error();
+        if (!take(":"))
+            return expected("expected ':' before form result kind");
+        auto result = kind_name();
+        if (!result)
+            return result.error();
+        if (take("=>")) {
+            auto body = expression();
+            if (!body)
+                return body.error();
+            return node(begin, Form{std::move(parameters).value(), std::move(result).value(), *body});
+        }
+        if (!take("{"))
+            return expected("expected '=>' or '{' after form result kind");
+        auto body = block(true);
+        if (!body)
+            return body.error();
+        if (!take("}"))
+            return expected("expected '}' after form body");
+        return node(begin,
+                    Form{std::move(parameters).value(), std::move(result).value(),
+                         std::move(body).value()});
+    }
+
     static int precedence(std::string_view op) {
         if (op == "==" || op == "!=")
             return 1;
@@ -327,6 +419,49 @@ class Parser {
         if (op == "*" || op == "/" || op == "%")
             return 4;
         return 0;
+    }
+
+    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin) {
+        auto close = angle_closes[index];
+        if (!close)
+            return {};
+        const auto& after = tokens[*close + 1];
+        if ((after.kind == TokenKind::word && after.text != "else") ||
+            after.kind == TokenKind::digits || after.kind == TokenKind::string)
+            return {};
+
+        const auto open       = index;
+        const auto prior_end  = end;
+        const auto node_count = parsent.nodes.size();
+        const auto outer_end  = angle_end;
+        angle_end             = close;
+        advance();
+
+        FormApplication application{callee, {}};
+        bool            valid = true;
+        while (index != close) {
+            auto argument = expression();
+            if (!argument) {
+                valid = false;
+                break;
+            }
+            application.arguments.push_back(*argument);
+            if (!take(","))
+                break;
+        }
+        angle_end = outer_end;
+        if (valid && index == close) {
+            advance();
+            return node(begin, std::move(application));
+        }
+
+        // An unmatched comparison must leave the ordinary infix parse intact.
+        parsent.nodes.resize(node_count);
+        index = open;
+        token = tokens[open];
+        end   = prior_end;
+        angle_closes[open].reset();
+        return {};
     }
 
     Result<ParsentRef> postfix(bool allow_struct_init = true) {
@@ -350,8 +485,13 @@ class Parser {
                 lhs = node(begin, Dot{*lhs, *rhs});
             } else if (take("!"))
                 lhs = node(begin, Solve{*lhs});
-            else if (take("(")) {
-                FnCall call{*lhs, {}};
+            else if (token.text == "<") {
+                auto application = try_form_application(*lhs, begin);
+                if (!application)
+                    break;
+                lhs = *application;
+            } else if (take("(")) {
+                Call call{*lhs, {}};
                 if (token.text != ")") {
                     do {
                         auto arg = expression();
@@ -401,9 +541,19 @@ class Parser {
         auto lhs   = postfix(allow_struct_init);
         if (!lhs)
             return lhs.error();
-        while (precedence(token.text) >= minimum) {
+        while (index != angle_end) {
             auto op = token;
+            bool greater_equal = op.text == ">" && tokens[index + 1].text == "=" &&
+                                 op.span.end == tokens[index + 1].span.begin;
+            if (greater_equal) {
+                op.text = ">=";
+                op.span.end = tokens[index + 1].span.end;
+            }
+            if (precedence(op.text) < minimum)
+                break;
             advance();
+            if (greater_equal)
+                advance();
             auto rhs = expression(precedence(op.text) + 1, allow_struct_init);
             if (!rhs)
                 return rhs.error();
@@ -494,12 +644,35 @@ class Parser {
                     return status.error();
                 continue;
             }
+            if (token.text == "form" && tokens[index + 1].kind == TokenKind::word) {
+                auto begin = token.span.begin;
+                advance();
+                auto label = name();
+                if (!label)
+                    return label.error();
+                auto form = parse_form(begin);
+                if (!form)
+                    return form.error();
+                body.statements.emplace_back(Declaration{std::move(label).value(), *form});
+                if (!std::holds_alternative<Scope>(std::get<Form>(parsent[*form].as).body) &&
+                    token.kind != TokenKind::end && token.text != "}" && token.text != ";")
+                    return expected("expected ';' after form definition");
+                take(";");
+                continue;
+            }
             if (token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
                 auto begin = token.span.begin;
                 advance();
                 auto label = name();
                 if (!label)
                     return label.error();
+                std::optional<std::vector<FormParameter>> parameters;
+                if (token.text == "<") {
+                    auto parsed = form_parameters(true);
+                    if (!parsed)
+                        return parsed.error();
+                    parameters = std::move(parsed).value();
+                }
                 if (!take("{"))
                     return expected("expected '{' after struct name");
                 auto members = block(true, true);
@@ -508,6 +681,8 @@ class Parser {
                 if (!take("}"))
                     return expected("expected '}'");
                 auto type = node(begin, Struct{std::move(members).value()});
+                if (parameters)
+                    type = node(begin, Form{std::move(*parameters), Name{"type", label->span}, type});
                 body.statements.emplace_back(Declaration{std::move(label).value(), type});
                 take(";");
                 continue;
@@ -564,7 +739,10 @@ class Parser {
     }
 
 public:
-    explicit Parser(const std::vector<Token>& input) : tokens(input), token(input.front()) {}
+    explicit Parser(const std::vector<Token>& input)
+        : tokens(input), token(input.front()), angle_closes(input.size()) {
+        pair_angles();
+    }
 
     Result<Parsent> run() {
         auto root = block(false);

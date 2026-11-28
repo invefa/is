@@ -17,7 +17,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
             return Diag{DiagId::invalid_operation, span, "fn execution requires scalar parameters"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
-        auto slot = ctx.add(Region{*type, false, {}});
+        auto slot = ctx.add(Region{*type, RegionAccess::immutable, {}});
         owned.insert(slot);
         parameters.push_back(slot);
         if (parameter.name && parameter.name->text != "_") {
@@ -70,19 +70,22 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     return std::monostate{};
 }
 
-Result<CompentRef> Elaborator::call_fn(const parser::FnCall& form, const semantic::Scope& env,
-                                       Span span) {
+Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
+                                       const semantic::Scope& env, Span span) {
     auto callee = use(form.callee, env);
     if (!callee)
         return callee.error();
-    auto fn = std::get_if<Fn>(&ctx[(*callee).id]);
+    const auto& target = ctx[callee->id];
+    if (std::holds_alternative<Form>(target))
+        return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
+    auto fn = std::get_if<Fn>(&target);
     if (!fn)
         return Diag{DiagId::invalid_operation, span, "expected callable fn"};
     auto signature = std::get<FnType>(ctx[fn->signature]);
     auto builtin   = fn->builtin;
     if (signature.parameters.size() != form.arguments.size())
         return Diag{DiagId::invalid_operation, span, "wrong argument count"};
-    FnCall invocation{(*callee).id, {}};
+    FnCall invocation{callee->id, {}};
     for (auto argument : form.arguments) {
         auto value =
             runtime_value(argument, env, signature.parameters[invocation.arguments.size()]);
