@@ -16,9 +16,15 @@ use bump = fn():() {
 };
 
 bump();
-x.total = y.total + 41;
+assert(x.total == 1);
+assert(y.total == 1);
 
-{
+x.total = y.total + 41;
+assert(S::total == 42);
+
+let by_type = {
     observed = observed + 1;
     x
-}.total * 10 + observed
+}.total;
+assert(by_type == 42);
+assert(observed == 0);

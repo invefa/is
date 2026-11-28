@@ -6,11 +6,18 @@ use next = {
 };
 
 let saved = next;
+assert(saved == 2);
+assert(counter == 2);
+
 alias = 5;
+assert(counter == 5);
 
 let later = {
     use alias = 99;
-    next
+    let result = next;
+    assert(alias == 99);
+    result
 };
 
-saved * 100 + later * 10 + counter
+assert(later == 6);
+assert(counter == 6);

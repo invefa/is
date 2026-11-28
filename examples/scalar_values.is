@@ -1,0 +1,24 @@
+use twice = fn(value:i64):i64 => value * 2i64;
+
+let base:i64 = 4294967296;
+assert(twice(base) == 8589934592i64);
+const { assert(twice(4294967296) == 8589934592i64); };
+
+struct Message {
+    text:str,
+};
+use select = fn(confirmed:bool, text:str):str =>
+    if(confirmed) text else "待确认";
+
+let message = Message{"已确认"};
+let mut label = select(false, message.text);
+assert(label == "待确认");
+label = select(true, message.text);
+assert(label == "已确认");
+assert(label != "待确认");
+
+const {
+    use lines = select(true, "第一行\n第二行");
+    assert(lines == "第一行\n第二行");
+    assert(lines != "第一行\\n第二行");
+};

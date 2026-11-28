@@ -9,11 +9,8 @@ let y:S = _{21};
 
 x.alias = x.S::value + 1;
 
-use same_place = const (x.value == x._::alias);
-use different_place = const (x.value != y.value);
-
-if(!same_place) 0
-else if(!different_place) 0
-else if(x.value != y.value) 0
-else if(y.enabled) x.value + y.value
-else 0
+assert(const (x.value == x._::alias));
+assert(const (x.value != y.value));
+assert(x.value == 21);
+assert(x.value == y.value);
+assert(y.enabled);

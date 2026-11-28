@@ -1,3 +1,3 @@
 use T = (count:i32, flag:bool);
 let value:T = (42, true);
-value.count
+assert(value.count == 42);

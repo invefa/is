@@ -10,5 +10,9 @@ use BuildRef = (@Build)!;
 {
     use Seed = 1;
     use BuildRef!;
-    const (answer)
-}
+    const { assert(answer == 42); };
+    assert(Seed == 1);
+};
+
+use Scalar = const { done i64; };
+assert(const (Scalar == i64));
