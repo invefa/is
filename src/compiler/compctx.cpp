@@ -8,11 +8,33 @@ CompentRef Compctx::add(Compent value) {
     return id;
 }
 
-CompentRef Compctx::integer(std::int32_t value) {
-    auto [entry, fresh] = integers.try_emplace(value);
+CompentRef Compctx::intern_literal(Scalar value) {
+    auto [entry, fresh] = literals.try_emplace(value);
     if (fresh)
         entry->second = add(Literal{value});
     return entry->second;
+}
+
+CompentRef Compctx::field_place(CompentRef base, CompentRef field) {
+    auto [entry, fresh] = field_places.try_emplace({base, field});
+    if (fresh)
+        entry->second = add(FieldPlace{base, field});
+    return entry->second;
+}
+
+const Region* Compctx::region_of(CompentRef id) const {
+    if (auto place = std::get_if<FieldPlace>(&(*this)[id]))
+        id = place->field;
+    return std::get_if<Region>(&(*this)[id]);
+}
+
+bool Compctx::writable(CompentRef id) const {
+    auto region = region_of(id);
+    if (!region || !region->writable)
+        return false;
+    if (auto place = std::get_if<FieldPlace>(&(*this)[id]))
+        return writable(place->base);
+    return true;
 }
 
 bool Compctx::is_type(CompentRef id) const {
@@ -22,6 +44,17 @@ bool Compctx::is_type(CompentRef id) const {
            std::holds_alternative<Struct>(type) || std::holds_alternative<Tuple>(type) ||
            std::holds_alternative<Array>(type) || std::holds_alternative<Type>(type) ||
            std::holds_alternative<FnType>(type);
+}
+
+std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
+    const auto* literal = std::get_if<Literal>(&(*this)[id]);
+    if (!literal)
+        return {};
+    if (const auto* narrow = std::get_if<std::int32_t>(&literal->value))
+        return *narrow;
+    if (const auto* wide = std::get_if<std::int64_t>(&literal->value))
+        return *wide;
+    return {};
 }
 
 ValueType Compctx::value_type_of(CompentRef id) const {
@@ -36,16 +69,20 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
     const auto& compent = (*this)[id];
     if (auto expr = std::get_if<Expr>(&compent))
         return expr->type;
-    if (auto literal = std::get_if<Literal>(&compent))
-        return std::holds_alternative<bool>(literal->value) ? bool_type : i32_type;
-    if (auto scope = std::get_if<Scope>(&compent)) {
-        if (scope->body.tail)
-            return type_of_value(scope->body.tail->id);
-        return unit;
+    if (auto literal = std::get_if<Literal>(&compent)) {
+        if (std::holds_alternative<std::string>(literal->value))
+            return str_type;
+        if (std::holds_alternative<bool>(literal->value))
+            return bool_type;
+        if (std::holds_alternative<std::int64_t>(literal->value))
+            return i64_type;
+        return i32_type;
     }
+    if (auto scope = std::get_if<Scope>(&compent))
+        return scope->body.result;
     if (std::holds_alternative<Unit>(compent))
         return unit;
-    if (auto region = std::get_if<Region>(&compent); region && region->type != unit)
+    if (auto region = region_of(id); region && region->type != unit)
         return region->type;
     return {};
 }
@@ -92,10 +129,19 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
 }
 
 CompentRef Compctx::intern_struct(Struct value) {
-    for (std::size_t i = 0; i < compents.size(); ++i)
-        if (auto other = std::get_if<Struct>(&compents[i]);
-            other && equivalent_regions(other->fields, other->members, value.fields, value.members))
+    auto regions = value.fields;
+    regions.insert(regions.end(), value.static_regions.begin(), value.static_regions.end());
+    for (std::size_t i = 0; i < compents.size(); ++i) {
+        auto other = std::get_if<Struct>(&compents[i]);
+        if (!other || other->fields.size() != value.fields.size() ||
+            other->static_regions.size() != value.static_regions.size())
+            continue;
+        auto other_regions = other->fields;
+        other_regions.insert(other_regions.end(), other->static_regions.begin(),
+                             other->static_regions.end());
+        if (equivalent_regions(other_regions, other->members, regions, value.members))
             return CompentRef{i};
+    }
     return add(std::move(value));
 }
 

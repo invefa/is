@@ -13,7 +13,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
         if (!type)
             return type.error();
         signature.parameters.push_back(*type);
-        if (form.body && *type != Compctx::i32_type && *type != Compctx::bool_type)
+        if (form.body && !is_scalar(ctx.value_type_of(*type)))
             return Diag{DiagId::invalid_operation, span, "fn execution requires scalar parameters"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
@@ -54,16 +54,19 @@ Status Elaborator::complete_fn(CompentRef id) {
 }
 
 Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
-    auto body = runtime_value(description.definition, description.environment);
+    auto                 signature = std::get<Fn>(ctx[id]).signature;
+    auto                 result    = std::get<FnType>(ctx[signature]).result;
+    semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, result};
+    auto                 env = description.environment;
+    env.exit_target          = &target;
+    auto body                = runtime_value(description.definition, env, result);
     if (!body)
         return body.error();
 
-    auto signature = std::get<Fn>(ctx[id]).signature;
-    auto result    = std::get<FnType>(ctx[signature]).result;
-    if (ctx.value_type_of(result) != ctx.value_type(body->id))
+    if (ctx.type_of_value(body->id) != result && ctx.type_of_value(body->id) != Compctx::never_type)
         return Diag{DiagId::invalid_operation, body->span, "fn result type mismatch"};
 
-    ctx.complete_fn(id, *body);
+    ctx.complete_fn(id, *body, target.used ? std::optional{target.id} : std::nullopt);
     return std::monostate{};
 }
 
@@ -76,11 +79,13 @@ Result<CompentRef> Elaborator::call_fn(const parser::FnCall& form, const semanti
     if (!fn)
         return Diag{DiagId::invalid_operation, span, "expected callable fn"};
     auto signature = std::get<FnType>(ctx[fn->signature]);
+    auto builtin   = fn->builtin;
     if (signature.parameters.size() != form.arguments.size())
         return Diag{DiagId::invalid_operation, span, "wrong argument count"};
     FnCall invocation{(*callee).id, {}};
     for (auto argument : form.arguments) {
-        auto value = runtime_value(argument, env);
+        auto value =
+            runtime_value(argument, env, signature.parameters[invocation.arguments.size()]);
         if (!value)
             return value.error();
         if (ctx.value_type(value->id) !=
@@ -88,6 +93,8 @@ Result<CompentRef> Elaborator::call_fn(const parser::FnCall& form, const semanti
             return Diag{DiagId::invalid_operation, value->span, "argument type mismatch"};
         invocation.arguments.push_back(*value);
     }
+    if (builtin == BuiltinFn::assert_)
+        return ctx.add(Expr{Compctx::unit, Assert{invocation.arguments.front()}});
     if (auto status = complete_fn(invocation.fn); !status)
         return status.error();
     return ctx.add(Expr{signature.result, std::move(invocation)});

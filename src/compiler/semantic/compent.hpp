@@ -17,7 +17,7 @@ struct Basetype {
 };
 
 struct Literal {
-    std::variant<std::int32_t, bool> value;
+    Scalar value;
 };
 
 struct Unit {};
@@ -26,6 +26,12 @@ struct Region {
     CompentRef            type;
     bool                  writable;
     std::optional<EntRef> initial;
+    bool                  is_static{};
+};
+
+struct FieldPlace {
+    CompentRef base;
+    CompentRef field;
 };
 
 struct Name {
@@ -47,12 +53,13 @@ struct Space {
 
 struct Tuple {
     std::vector<CompentRef> parts;
+    Bindings                members;
     bool                    operator==(const Tuple&) const = default;
 };
 
 struct Array {
     CompentRef                element;
-    std::vector<std::int32_t> shape;
+    std::vector<std::int64_t> shape;
     bool                      operator==(const Array&) const = default;
 };
 
@@ -67,10 +74,14 @@ struct FnProto {
     std::vector<std::string> names;
 };
 
+enum class BuiltinFn { assert_ };
+
 struct Fn {
-    CompentRef              signature;
-    std::vector<CompentRef> parameters;
-    std::optional<EntRef>   body;
+    CompentRef               signature;
+    std::vector<CompentRef>  parameters;
+    std::optional<EntRef>    body;
+    std::optional<BuiltinFn> builtin;
+    std::optional<ExitId>    return_target;
 };
 
 struct Type {
@@ -79,7 +90,13 @@ struct Type {
 
 struct Struct {
     std::vector<CompentRef> fields;
+    std::vector<CompentRef> static_regions;
     Bindings                members;
+};
+
+struct StructInit {
+    CompentRef          type;
+    std::vector<EntRef> arguments;
 };
 
 struct Union {
@@ -101,7 +118,7 @@ struct Scope {
     SemTree body;
 };
 
-using Compent =
-    std::variant<Basetype, Literal, Unit, Region, Expr, Struct, Union, Enum, EnumVariant, Scope,
-                 Name, ConstScope, Space, Tuple, Array, Type, FnType, FnProto, Fn>;
+using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit,
+                             Union, Enum, EnumVariant, Scope, Name, ConstScope, Space, Tuple, Array,
+                             Type, FnType, FnProto, Fn>;
 } // namespace islang

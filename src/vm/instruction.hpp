@@ -5,8 +5,12 @@
 namespace islang {
 enum class Opcode {
     constant,
+    constant_i64,
+    constant_str,
     load,
     store,
+    load_static,
+    store_static,
     add,
     sub,
     mul,
@@ -16,15 +20,21 @@ enum class Opcode {
     jump_false,
     jump,
     drop,
+    assert_,
+    mark_stack,
+    unwind_stack,
+    unwind_value,
     call,
     ret_bool,
     ret_i32,
+    ret_i64,
+    ret_str,
     ret_unit
 };
 
 struct Instruction {
     Opcode       opcode;
-    std::int32_t operand;
+    std::int64_t operand;
     Span         span;
 };
 

@@ -19,17 +19,17 @@ int main(int argc, char** argv) {
     if (escaped)
         ++index;
     if (index + 1 != argc) {
-        std::cerr << "Usage: islang [--run|--emit-vm] [--] FILE|-\n";
+        std::cerr << "Usage: isc [--run|--emit-vm] [--] FILE|-\n";
         return 2;
     }
     std::string_view path = argv[index];
     if (!escaped && path == "--help") {
-        std::cout << "Usage: islang [--run|--emit-vm] [--] FILE|-\nInspect declarations (default), "
+        std::cout << "Usage: isc [--run|--emit-vm] [--] FILE|-\nInspect declarations (default), "
                      "run an entry block or print its VM instructions. Use - for stdin.\n";
         return 0;
     }
     if (!escaped && path == "--version") {
-        std::cout << "islang development\n";
+        std::cout << "isc development\n";
         return 0;
     }
     if (!escaped && path != "-" && path.starts_with('-')) {
@@ -73,6 +73,10 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (auto value = std::get_if<std::int32_t>(&result))
+            std::cout << *value << '\n';
+        else if (auto value = std::get_if<std::int64_t>(&result))
+            std::cout << *value << '\n';
+        else if (auto value = std::get_if<std::string>(&result))
             std::cout << *value << '\n';
         else if (auto truth = std::get_if<bool>(&result))
             std::cout << std::boolalpha << *truth << '\n';

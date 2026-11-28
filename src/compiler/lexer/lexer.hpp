@@ -3,7 +3,7 @@
 #include <vector>
 
 namespace islang {
-enum class TokenKind { end, word, digits, punctuation };
+enum class TokenKind { end, word, digits, string, punctuation };
 
 struct Token {
     TokenKind        kind;

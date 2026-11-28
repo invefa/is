@@ -10,18 +10,27 @@ Result<EntRef> Elaborator::use(parser::ParsentRef ref, const semantic::Scope& en
     return EntRef{*id, parsent[ref].span};
 }
 
-Result<EntRef> Elaborator::integer_operand(parser::ParsentRef ref, const semantic::Scope& env) {
-    auto operand = use(ref, env);
-    if (!operand)
-        return operand.error();
-    if (ctx.value_type((*operand).id) != ValueType::i32)
-        return Diag{DiagId::invalid_operation, parsent[ref].span, "expected i32 operand"};
-    return as_value(*operand);
+Result<CompentRef> Elaborator::elaborate_literal(const parser::Literal& literal, Span span,
+                                                 std::optional<CompentRef> expected) {
+    if (auto truth = std::get_if<bool>(&literal.value))
+        return Compctx::boolean(*truth);
+
+    const auto& text  = std::get<std::string>(literal.value);
+    auto        parse = [&](auto value, const char* message) -> Result<CompentRef> {
+        auto end    = text.data() + text.size();
+        auto parsed = std::from_chars(text.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            return Diag{DiagId::invalid_literal, span, message};
+        return ctx.intern_literal(value);
+    };
+    if (literal.wide || expected == Compctx::i64_type)
+        return parse(std::int64_t{}, "invalid i64 literal");
+    return parse(std::int32_t{}, "invalid i32 literal");
 }
 
 EntRef Elaborator::as_value(EntRef use) {
     // Binding preserves the region identity. Only a value use requests a read.
-    if (auto region = std::get_if<Region>(&ctx[use.id]))
+    if (auto region = ctx.region_of(use.id))
         use.id = ctx.add(Expr{region->type, Read{use.id}});
     return use;
 }
@@ -40,15 +49,38 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
                                                  Access access, bool* constructed_region) {
     const auto& node = parsent[ref];
-    if (auto literal = std::get_if<parser::Literal>(&node.as)) {
-        if (auto truth = std::get_if<bool>(&literal->value))
-            return Compctx::boolean(*truth);
-        const auto&  text = std::get<std::string>(literal->value);
-        std::int32_t value{};
-        auto         parsed = std::from_chars(text.data(), text.data() + text.size(), value);
-        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size())
-            return Diag{DiagId::invalid_literal, node.span, "invalid i32 literal"};
-        return ctx.integer(value);
+    if (auto literal = std::get_if<parser::Literal>(&node.as))
+        return elaborate_literal(*literal, node.span);
+    if (auto literal = std::get_if<parser::StringLiteral>(&node.as)) {
+        std::string text;
+        for (std::size_t i = 1; i + 1 < literal->spelling.size(); ++i) {
+            auto c = literal->spelling[i];
+            if (c == '\\') {
+                switch (literal->spelling[++i]) {
+                    case 'n':
+                        c = '\n';
+                        break;
+                    case 'r':
+                        c = '\r';
+                        break;
+                    case 't':
+                        c = '\t';
+                        break;
+                    case '"':
+                        c = '"';
+                        break;
+                    case '\\':
+                        c = '\\';
+                        break;
+                    default:
+                        return Diag{DiagId::invalid_literal,
+                                    {node.span.begin + i - 1, node.span.begin + i + 1},
+                                    "unknown string escape"};
+                }
+            }
+            text.push_back(c);
+        }
+        return ctx.intern_literal(std::move(text));
     }
     if (auto name = std::get_if<parser::Name>(&node.as)) {
         auto target = env.resolve(name->text);
@@ -56,12 +88,16 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
         return interpret(*target, node.span, access);
     }
-    if (auto form = std::get_if<parser::Member>(&node.as)) {
-        auto target = elaborate_member(*form, env);
+    if (auto form = std::get_if<parser::Path>(&node.as)) {
+        auto target = elaborate_path(*form, env);
         if (!target)
             return target.error();
         return interpret(*target, node.span, access);
     }
+    if (auto init = std::get_if<parser::StructInit>(&node.as))
+        return elaborate_struct_init(*init, env);
+    if (auto dot = std::get_if<parser::Dot>(&node.as))
+        return elaborate_dot(*dot, env);
     if (auto retain = std::get_if<parser::Retain>(&node.as)) {
         auto inner = retain->operand;
         while (auto group = std::get_if<parser::Group>(&parsent[inner].as)) {
@@ -74,7 +110,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
             const auto& spelling = name->text;
             return ctx.add(Name{spelling, env.resolve(spelling)});
         }
-        if (retain->resolve && !name && !std::holds_alternative<parser::Member>(parsent[inner].as))
+        if (retain->resolve && !name && !std::holds_alternative<parser::Path>(parsent[inner].as))
             return Diag{DiagId::invalid_operation, node.span, "expected a name after @:"};
         return elaborate_compent(inner, env, Access::raw);
     }
@@ -99,18 +135,18 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
         return elaborate_array(*suffix, env);
     if (auto branch = std::get_if<parser::Conditional>(&node.as))
         return conditional(*branch, env, node.span);
+    if (auto exit = std::get_if<parser::Exit>(&node.as))
+        return elaborate_exit(*exit, env, node.span);
+    if (auto loop = std::get_if<parser::While>(&node.as))
+        return elaborate_while(*loop, env, node.span);
     if (auto binary = std::get_if<parser::Binary>(&node.as))
         return binary_expression(*binary, env);
     if (auto let = std::get_if<parser::Let>(&node.as))
         return region(*let, env, node.span, constructed_region);
     if (auto op = std::get_if<parser::LogicalNot>(&node.as))
         return logical_not(*op, env, node.span);
-    if (auto constant = std::get_if<parser::ConstExpr>(&node.as)) {
-        auto operand = runtime_value(constant->operand, env);
-        if (!operand)
-            return operand.error();
-        return evaluate(*operand, ctx);
-    }
+    if (auto constant = std::get_if<parser::ConstExpr>(&node.as))
+        return elaborate_constexpr(constant->operand, env);
     if (auto solve = std::get_if<parser::Solve>(&node.as)) {
         auto target = elaborate_compent(solve->operand, env, Access::raw);
         if (!target)
@@ -141,27 +177,33 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
     if (auto form = std::get_if<parser::Enum>(&node.as))
         return elaborate_enum(*form, env);
     if (auto form = std::get_if<parser::Union>(&node.as)) {
-        auto regions = elaborate_regions(form->body, local, node.span, true);
+        auto regions = elaborate_regions(form->body, local, node.span, nullptr);
         if (!regions)
             return regions.error();
         return ctx.intern_union(Union{std::move(regions).value(), std::move(local.bindings)});
     }
-    const auto& form   = std::get<parser::Struct>(node.as);
-    auto        fields = elaborate_regions(form.body, local, node.span, false);
+    const auto& form = std::get<parser::Struct>(node.as);
+    Struct      structure;
+    auto        fields = elaborate_regions(form.body, local, node.span, &structure.static_regions);
     if (!fields)
         return fields.error();
-    return ctx.intern_struct(Struct{std::move(fields).value(), std::move(local.bindings)});
+    structure.fields  = std::move(fields).value();
+    structure.members = std::move(local.bindings);
+    return ctx.intern_struct(std::move(structure));
 }
 
-Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& env) {
-    SemTree scope;
+Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing) {
+    semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
+    semantic::Scope      env{enclosing.parent, std::move(enclosing.bindings), &target};
+    SemTree              scope;
+    bool                 falls_through = true;
     for (const auto& item : block.statements) {
         if (auto decl = std::get_if<parser::Declaration>(&item)) {
             auto effect = declaration(*decl, env);
             if (!effect)
                 return effect.error();
-            if (*effect)
-                scope.statements.emplace_back(Declare{**effect});
+            if (*effect && falls_through)
+                declare_region(scope, **effect, ctx.region_of((**effect).id)->initial);
         } else if (auto include = std::get_if<parser::Import>(&item)) {
             if (auto status = import(*include, env); !status)
                 return status.error();
@@ -169,31 +211,58 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             auto lhs = use(assign->lhs, env);
             if (!lhs)
                 return lhs.error();
-            if (!std::holds_alternative<Region>(ctx[(*lhs).id]))
+            if (!ctx.region_of(lhs->id))
                 return Diag{DiagId::invalid_operation, (*lhs).span, "assignment requires a region"};
-            auto rhs = runtime_value(assign->rhs, env);
+            auto rhs = runtime_value(assign->rhs, env, ctx.type_of_value(lhs->id));
             if (!rhs)
                 return rhs.error();
             if (ctx.value_type(lhs->id) != ctx.value_type(rhs->id))
                 return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
-            scope.statements.emplace_back(Assign{*lhs, *rhs});
+            if (falls_through)
+                scope.statements.emplace_back(Assign{*lhs, *rhs});
         } else {
             auto operand = runtime_value(std::get<parser::DoStmt>(item).value, env);
             if (!operand)
                 return operand.error();
-            scope.statements.emplace_back(DoStmt{*operand});
+            if (falls_through)
+                scope.statements.emplace_back(DoStmt{*operand});
+            falls_through &= ctx.type_of_value(operand->id) != Compctx::never_type;
         }
     }
     if (block.tail) {
-        auto tail = runtime_value(*block.tail, env);
+        auto tail = use(*block.tail, env);
         if (!tail)
             return tail.error();
-        scope.tail = *tail;
+        if (!ctx.type_of_value(tail->id))
+            return Diag{DiagId::invalid_operation, tail->span, "expected runtime value"};
+        if (falls_through)
+            scope.tail = as_value(*tail);
     }
+    auto result = falls_through ? Compctx::unit : Compctx::never_type;
+    if (scope.tail)
+        result = *ctx.type_of_value(scope.tail->id);
+    if (target.type && result != Compctx::never_type && result != *target.type)
+        return Diag{DiagId::invalid_operation, scope.tail ? scope.tail->span : Span{},
+                    "done result type differs from the scope result"};
+    scope.result = target.type.value_or(result);
+    if (target.used)
+        scope.done_target = target.id;
+    enclosing.bindings = std::move(env.bindings);
     return scope;
 }
 
-Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic::Scope& env) {
+Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic::Scope& env,
+                                         std::optional<CompentRef> expected) {
+    const auto& node = parsent[ref];
+    if (auto literal = std::get_if<parser::Literal>(&node.as)) {
+        auto result = elaborate_literal(*literal, node.span, expected);
+        if (!result)
+            return result.error();
+        return EntRef{*result, node.span};
+    }
+    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
+        return runtime_value(*group->inner, env, expected);
+
     auto value = use(ref, env);
     if (!value)
         return value.error();
@@ -204,7 +273,15 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
 
 Result<Module> elaborate(const parser::Parsent& parsent) {
     Module          module;
-    semantic::Scope builtins{nullptr, {{"i32", Compctx::i32_type}, {"bool", Compctx::bool_type}}};
+    semantic::Scope builtins{nullptr,
+                             {{"i32", Compctx::i32_type},
+                              {"bool", Compctx::bool_type},
+                              {"i64", Compctx::i64_type},
+                              {"str", Compctx::str_type}}};
+    auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
+    auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
+    builtins.bindings.emplace_back("assert", assert_fn);
+
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
     auto            entry  = Elaborator(source, module.ctx).body(source->root, root);

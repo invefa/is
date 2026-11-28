@@ -1,5 +1,6 @@
 #include "elaborator.hpp"
 #include "eval.hpp"
+#include <limits>
 
 namespace islang {
 
@@ -16,8 +17,7 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
         auto bound = evaluate(*size, ctx);
         if (!bound)
             return bound.error();
-        auto literal = std::get_if<Literal>(&ctx[*bound]);
-        auto integer = literal ? std::get_if<std::int32_t>(&literal->value) : nullptr;
+        auto integer = ctx.integer_value(*bound);
         if (!integer || *integer < 0)
             return Diag{DiagId::invalid_operation, parsent[index].span,
                         "expected nonnegative array extent"};
@@ -29,8 +29,19 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
 Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple&   form,
                                                const semantic::Scope& env) {
     Tuple type;
-    for (auto part : form.parts) {
-        auto id = elaborate_type(part, env);
+    for (const auto& part : form.parts) {
+        if (part.name) {
+            const auto& name = *part.name;
+            if (lookup(type.members, name.text))
+                return Diag{DiagId::duplicate_binding, name.span,
+                            "duplicate tuple member '" + name.text + "'"};
+            if (type.parts.size() > std::numeric_limits<std::int32_t>::max())
+                return Diag{DiagId::invalid_operation, name.span,
+                            "tuple position exceeds i32 range"};
+            type.members.emplace_back(
+                name.text, ctx.intern_literal(static_cast<std::int32_t>(type.parts.size())));
+        }
+        auto id = elaborate_type(part.type, env);
         if (!id)
             return id.error();
         type.parts.push_back(*id);
@@ -59,13 +70,14 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    form,
     return ctx.intern_enum(payloads);
 }
 
-Result<std::vector<CompentRef>> Elaborator::elaborate_regions(const parser::Scope& block,
-                                                              semantic::Scope& local, Span span,
-                                                              bool union_type) {
-    auto invalid = [union_type](Span where) {
+Result<std::vector<CompentRef>>
+Elaborator::elaborate_regions(const parser::Scope& block, semantic::Scope& local, Span span,
+                              std::vector<CompentRef>* static_regions) {
+    const bool union_type = static_regions == nullptr;
+    auto       invalid    = [union_type](Span where) {
         return Diag{DiagId::invalid_operation, where,
                     union_type ? "unsupported union construction statement"
-                               : "unsupported struct construction statement"};
+                                        : "unsupported struct construction statement"};
     };
     std::vector<CompentRef> regions;
     for (const auto& item : block.statements) {
@@ -78,6 +90,8 @@ Result<std::vector<CompentRef>> Elaborator::elaborate_regions(const parser::Scop
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl)
             return invalid(span);
+        if (decl->is_static && union_type)
+            return invalid(parsent[decl->target].span);
         auto effect = declaration(*decl, local, Admission::constructed_here);
         if (!effect)
             return effect.error();
@@ -94,7 +108,15 @@ Result<std::vector<CompentRef>> Elaborator::elaborate_regions(const parser::Scop
                 return Diag{DiagId::invalid_initializer, region.initial->span,
                             "only scalar constant field initializers are supported"};
         }
-        regions.push_back(id);
+        if (decl->is_static) {
+            if (!region.initial)
+                return Diag{DiagId::invalid_initializer, parsent[decl->target].span,
+                            "static region requires a scalar constant initializer"};
+            ctx.set_static(id);
+            static_regions->push_back(id);
+        } else {
+            regions.push_back(id);
+        }
     }
     if (block.tail)
         return invalid(parsent[*block.tail].span);

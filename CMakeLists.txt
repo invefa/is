@@ -14,6 +14,7 @@ add_library(islang_compiler STATIC
   src/compiler/semantic/elaborate.cpp
   src/compiler/semantic/eval.cpp
   src/compiler/semantic/construction.cpp
+  src/compiler/semantic/dot.cpp
   src/compiler/semantic/expression.cpp
   src/compiler/semantic/fn.cpp
   src/compiler/semantic/scope.cpp
@@ -26,14 +27,18 @@ add_library(islang_compiler STATIC
   src/vm/vm.cpp)
 target_include_directories(islang_compiler PUBLIC src)
 target_compile_features(islang_compiler PUBLIC cxx_std_20)
-add_executable(islang src/driver/main.cpp)
-target_link_libraries(islang PRIVATE islang_compiler)
+add_executable(isc src/driver/main.cpp)
+target_link_libraries(isc PRIVATE islang_compiler)
+if(MINGW)
+  # The terminal's PATH can contain DLLs from a different MinGW installation.
+  target_link_options(isc PRIVATE -static)
+endif()
 include(CTest)
 if(BUILD_TESTING)
   add_test(NAME primitives COMMAND ${CMAKE_COMMAND}
-    -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/primitives.cmake)
+    -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/primitives.cmake)
   add_test(NAME vm_execution COMMAND ${CMAKE_COMMAND}
-    -DPROGRAM=$<TARGET_FILE:islang> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm/execution.cmake)
+    -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm/execution.cmake)
   add_executable(utf8_test tests/lexer/utf8.cpp)
   target_link_libraries(utf8_test PRIVATE islang_compiler)
   add_test(NAME utf8_source COMMAND utf8_test)

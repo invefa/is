@@ -9,6 +9,8 @@ class Elaborator {
     Compctx&                               ctx;
     std::set<CompentRef>                   owned;
 
+    std::size_t next_exit{};
+
     struct Pending {
         parser::ParsentRef     definition;
         const semantic::Scope* environment;
@@ -31,11 +33,20 @@ class Elaborator {
 
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
 
-    Result<CompentRef> elaborate_member(const parser::Member& form, const semantic::Scope& env);
+    Result<CompentRef> elaborate_path(const parser::Path& path, const semantic::Scope& env,
+                                      std::optional<CompentRef> inferred_type = {});
+
+    Result<CompentRef> elaborate_dot(const parser::Dot& dot, const semantic::Scope& env);
+    Result<CompentRef> elaborate_constexpr(parser::ParsentRef ref, const semantic::Scope& env);
+    void               declare_region(SemTree& scope, EntRef region, std::optional<EntRef> initial);
+    Result<CompentRef> elaborate_struct_init(const parser::StructInit& form,
+                                             const semantic::Scope&    env,
+                                             std::optional<CompentRef> expected = {});
 
     Result<EntRef> use(parser::ParsentRef ref, const semantic::Scope& env);
 
-    Result<EntRef> integer_operand(parser::ParsentRef ref, const semantic::Scope& env);
+    Result<CompentRef> elaborate_literal(const parser::Literal& literal, Span span,
+                                         std::optional<CompentRef> expected = {});
 
     EntRef as_value(EntRef use);
 
@@ -59,6 +70,12 @@ class Elaborator {
     Result<CompentRef> conditional(const parser::Conditional& form, const semantic::Scope& env,
                                    Span span);
 
+    Result<CompentRef> elaborate_exit(const parser::Exit& form, const semantic::Scope& env,
+                                      Span span);
+
+    Result<CompentRef> elaborate_while(const parser::While& form, const semantic::Scope& env,
+                                       Span span);
+
     Result<CompentRef> logical_not(const parser::LogicalNot& form, const semantic::Scope& env,
                                    Span span);
 
@@ -81,12 +98,9 @@ class Elaborator {
     Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env);
     Result<std::vector<CompentRef>> elaborate_regions(const parser::Scope& block,
                                                       semantic::Scope& local, Span span,
-                                                      bool union_type);
+                                                      std::vector<CompentRef>* static_regions);
 
-    Result<CompentRef> select_member(CompentRef                    parent,
-                                     const parser::MemberSelector& selector) const;
-
-    std::optional<CompentRef> member(CompentRef parent, std::string_view name) const;
+    std::optional<CompentRef> lookup_member(CompentRef parent, std::string_view name) const;
 
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::Scope& env,
                                               Admission admission = Admission::unowned);
@@ -98,6 +112,7 @@ public:
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env);
 
 private:
-    Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env);
+    Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,
+                                 std::optional<CompentRef> expected = {});
 };
 } // namespace islang

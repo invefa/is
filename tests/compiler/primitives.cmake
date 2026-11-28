@@ -67,9 +67,31 @@ check("use U = union { index:i32 = 1 };" 1 "union region initializers require a 
 check("use T = enum { flag(bool) }; use U = union { e:T, bits:i32 }; use A = (T,U)[2];" 0
   "T = @T enum variants=1\nU = @U union regions=2\nA = @A")
 
-check("use Scalar = i32; use T = ((i32,), bool); use A = T::0::0; use B = (i32, bool)::0;" 0
+check("use Scalar = i32; use T = ((i32,), bool); use A = T.0.0; use B = (i32, bool).0;" 0
   "Scalar = @Scalar\nT = @T\nA = @Scalar\nB = @Scalar")
-check("use T = (i32,); use A = T::1;" 1 "tuple position is out of range")
-check("use A = ()::0;" 1 "tuple position is out of range")
-check("use A = (i32,)::9999999999999999999999999999999999;" 1 "tuple position is out of range")
-check("use A = struct { x:i32 }; use X = A::0;" 1 "positional member requires a tuple type")
+check("use T = (i32,); use A = T.1;" 1 "tuple position is out of range")
+check("use A = ().0;" 1 "tuple position is out of range")
+check("use A = (i32,).9999999999999999999999999999999999;" 1 "invalid i32 literal")
+check("use A = struct { x:i32 }; use X = A::0;" 1 "expected identifier")
+
+check("use A = (i32, bool); use i = 1; use B = bool; use T = A.(i); use U = A.1; use V = ((i32, bool),).(i - 1).(i);" 0
+  "B = @B\nT = @B\nU = @B\nV = @B")
+check("use A = (i32, bool); use i = 1; use T = A::i;" 1 "unknown member 'i'")
+check("use T = (i32,).(true);" 1 "tuple position requires a compile-time integer")
+check("use T = (i32,).(-1);" 1 "tuple position is out of range")
+check("use T = (i32,).(1 + 1);" 1 "tuple position is out of range")
+check("use T = (i32,).(0;" 1 "expected '[)]'")
+check("use S = struct { x:i32 }; use T = S::(0);" 1 "expected identifier")
+check("use B = bool; use i = 1; use S = struct { use T = (i32, bool); }; use U = S::T.(i);" 0
+  "S = @S struct fields=0\nU = @B")
+
+check("use B = bool; use I = i32; use T = (x:i32, y:bool); use y = 0; use Y = T.y; use X = T.(y); use E = T.T::x; use Z = T._::y;" 0
+  "Y = @B\nX = @I\nE = @I\nZ = @B")
+check("use T = (x:i32, y:bool); use U = (x:i32, y:bool); use V = (a:i32, y:bool);" 0
+  "T = @T\nU = @T\nV = @V")
+check("use T = (a:i32, a:bool);" 1 "duplicate tuple member")
+
+check("struct A { static st:i32 = 1, x:i32 }; struct B { static st:i32 = 1, x:i32 }; struct C { st:i32 = 1, x:i32 }; use p = A::st; use q = B::st;" 0
+  "A = @A struct fields=1\nB = @A struct fields=1\nC = @C struct fields=2\np = @p\nq = @p")
+
+check("use A = i32[2i64]; use B = i32[2];" 0 "A = @A\nB = @A")

@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "eval.hpp"
 
 namespace islang {
 
@@ -23,10 +24,81 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
         alternative = *value;
     }
 
-    if (ctx.value_type(consequent->id) != ctx.value_type(alternative.id))
+    auto then_type = *ctx.type_of_value(consequent->id);
+    auto else_type = *ctx.type_of_value(alternative.id);
+    if (then_type != else_type && then_type != Compctx::never_type &&
+        else_type != Compctx::never_type)
         return Diag{DiagId::invalid_operation, span, "conditional branch type mismatch"};
-    return ctx.add(Expr{*ctx.type_of_value(consequent->id),
-                        Conditional{*condition, *consequent, alternative}});
+    auto type = then_type == Compctx::never_type ? else_type : then_type;
+    return ctx.add(Expr{type, Conditional{*condition, *consequent, alternative}});
+}
+
+Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const semantic::Scope& env,
+                                              Span span) {
+    auto                  kind   = form.kind == ExitKind::continue_ ? ExitKind::break_ : form.kind;
+    semantic::ExitTarget* target = nullptr;
+    for (auto scope = &env; scope; scope = scope->parent) {
+        if (!scope->exit_target)
+            continue;
+        if (scope->exit_target->kind == kind) {
+            target = scope->exit_target;
+            break;
+        }
+        if (scope->exit_target->kind == ExitKind::return_)
+            break;
+    }
+    if (!target)
+        return Diag{DiagId::invalid_operation, span, "control transfer has no enclosing target"};
+
+    EntRef result{Compctx::unit, span};
+    if (form.value) {
+        auto value = runtime_value(*form.value, env, target->type);
+        if (!value)
+            return value.error();
+        result = *value;
+    }
+
+    auto type = *ctx.type_of_value(result.id);
+    if (form.kind != ExitKind::continue_ && type != Compctx::never_type) {
+        if (target->type && target->type != type)
+            return Diag{DiagId::invalid_operation, result.span,
+                        "control transfer result type mismatch"};
+        target->type = type;
+    }
+    target->used = true;
+    return ctx.add(Expr{Compctx::never_type, Exit{form.kind, target->id, result}});
+}
+
+Result<CompentRef> Elaborator::elaborate_while(const parser::While&   form,
+                                               const semantic::Scope& env, Span span) {
+    std::optional<EntRef> condition;
+    if (form.condition) {
+        auto value = runtime_value(*form.condition, env);
+        if (!value)
+            return value.error();
+        if (ctx.value_type(value->id) != ValueType::boolean)
+            return Diag{DiagId::invalid_operation, value->span, "expected bool condition"};
+        condition = *value;
+    }
+
+    EntRef alternative{Compctx::unit, span};
+    if (form.alternative) {
+        auto value = runtime_value(*form.alternative, env);
+        if (!value)
+            return value.error();
+        alternative = *value;
+    }
+    auto                 normal_type = *ctx.type_of_value(alternative.id);
+    semantic::ExitTarget target{ExitKind::break_, ExitId{next_exit++}, {}};
+    if (condition && normal_type != Compctx::never_type)
+        target.type = normal_type;
+    semantic::Scope local{&env, {}, &target};
+    auto            repeated = runtime_value(form.body, local);
+    if (!repeated)
+        return repeated.error();
+    auto type = target.type.value_or(Compctx::never_type);
+    auto id   = target.used ? std::optional{target.id} : std::nullopt;
+    return ctx.add(Expr{type, While{condition, *repeated, alternative, id}});
 }
 
 Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& form,
@@ -55,19 +127,24 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
             return rhs.error();
         auto kind     = ctx.value_type(lhs->id);
         bool equality = it->second == Relation::equal || it->second == Relation::unequal;
-        if (kind != ctx.value_type(rhs->id) ||
-            !(kind == ValueType::i32 || (kind == ValueType::boolean && equality)))
+        if (kind != ctx.value_type(rhs->id) || !(is_integer(kind) || (is_scalar(kind) && equality)))
             return Diag{DiagId::invalid_operation, form.location,
                         "incompatible comparison operands"};
         return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
     }
 
-    auto lhs = integer_operand(form.lhs, env);
+    auto lhs = runtime_value(form.lhs, env);
     if (!lhs)
         return lhs.error();
-    auto rhs = integer_operand(form.rhs, env);
+    auto rhs = runtime_value(form.rhs, env);
     if (!rhs)
         return rhs.error();
+    auto kind = ctx.value_type(lhs->id);
+    if (!is_integer(kind))
+        return Diag{DiagId::invalid_operation, lhs->span, "expected i32 operand or i64 operand"};
+    if (kind != ctx.value_type(rhs->id))
+        return Diag{DiagId::invalid_operation, rhs->span, "arithmetic operand types differ"};
+
     BinaryOp op;
     switch (form.op.front()) {
         case '+':
@@ -88,6 +165,44 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
         default:
             return Diag{DiagId::invalid_operation, form.location, "unsupported operator"};
     }
-    return ctx.add(Expr{Compctx::i32_type, BinaryExpr{op, form.location, *lhs, *rhs}});
+    return ctx.add(Expr{*ctx.type_of_value(lhs->id), BinaryExpr{op, form.location, *lhs, *rhs}});
 }
+
+Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef     ref,
+                                                   const semantic::Scope& env) {
+    if (auto group = std::get_if<parser::Group>(&parsent[ref].as); group && group->inner)
+        return elaborate_constexpr(*group->inner, env);
+
+    if (auto binary = std::get_if<parser::Binary>(&parsent[ref].as);
+        binary && (binary->op == "==" || binary->op == "!="))
+    {
+        auto lhs = use(binary->lhs, env);
+        if (!lhs)
+            return lhs.error();
+        auto rhs = use(binary->rhs, env);
+        if (!rhs)
+            return rhs.error();
+
+        bool equality = binary->op == "==";
+        bool types    = ctx.is_type(lhs->id) && ctx.is_type(rhs->id);
+        bool places   = ctx.region_of(lhs->id) && ctx.region_of(rhs->id);
+        if (types || places)
+            return Compctx::boolean((lhs->id == rhs->id) == equality);
+
+        auto kind = ctx.value_type(lhs->id);
+        if (!is_scalar(kind) || kind != ctx.value_type(rhs->id))
+            return Diag{DiagId::invalid_operation, binary->location,
+                        "incompatible comparison operands"};
+        auto comparison = ctx.add(
+            Expr{Compctx::bool_type, Comparison{equality ? Relation::equal : Relation::unequal,
+                                                as_value(*lhs), as_value(*rhs)}});
+        return evaluate({comparison, binary->location}, ctx);
+    }
+
+    auto operand = runtime_value(ref, env);
+    if (!operand)
+        return operand.error();
+    return evaluate(*operand, ctx);
+}
+
 } // namespace islang

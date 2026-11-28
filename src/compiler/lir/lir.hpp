@@ -8,7 +8,7 @@
 
 namespace islang::lir {
 struct Push {
-    std::variant<std::int32_t, bool> value;
+    Scalar value;
 };
 
 struct LdV {
@@ -19,8 +19,17 @@ struct StV {
     std::size_t slot;
 };
 
+struct LdStatic {
+    std::size_t slot;
+};
+
+struct StStatic {
+    std::size_t slot;
+};
+
 struct BinOp {
-    BinaryOp op; // Currently the integer operations take i32 operands.
+    BinaryOp  op;
+    ValueType type;
 };
 
 struct Compare {
@@ -37,15 +46,27 @@ struct JumpFalse {
 
 struct Drop {};
 
+struct Assert {};
+
 struct FnCall {
     std::size_t fn;
+};
+
+struct MarkStack {
+    std::size_t slot;
+};
+
+struct UnwindStack {
+    std::size_t slot;
+    bool        keep_value;
 };
 
 struct Return {
     ValueType type;
 };
 
-using Op = std::variant<Push, LdV, StV, BinOp, Compare, Jump, JumpFalse, Drop, FnCall, Return>;
+using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Jump, JumpFalse, Drop,
+                        Assert, FnCall, MarkStack, UnwindStack, Return>;
 
 struct Lir {
     Op   op;
@@ -60,7 +81,8 @@ struct Fn {
 };
 
 struct Module {
-    Fn              entry;
-    std::vector<Fn> fns;
+    Fn                  entry;
+    std::vector<Fn>     fns;
+    std::vector<Scalar> static_initializers;
 };
 } // namespace islang::lir

@@ -3,7 +3,7 @@
 
 int main() {
     using namespace islang;
-    auto artifact = compile("use x = let mut:i32 = 40; x = x + 2; x");
+    auto artifact = compile("struct S { static mut x:i32 = 40 }; S::x = S::x + 2; S::x");
     if (!artifact)
         return 1;
     for (int invocation = 0; invocation < 2; ++invocation) {

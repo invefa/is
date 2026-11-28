@@ -1,5 +1,6 @@
 #pragma once
 #include "instruction.hpp"
+#include <string>
 #include <vector>
 
 namespace islang {
@@ -12,8 +13,10 @@ struct VmFn {
 };
 
 struct Artifact {
-    VmFn              entry;
-    std::vector<VmFn> fns;
+    VmFn                      entry;
+    std::vector<VmFn>         fns;
+    std::vector<std::int64_t> static_initializers;
+    std::vector<std::string>  strings;
 };
 
 } // namespace islang

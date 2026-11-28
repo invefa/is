@@ -1,5 +1,6 @@
 #pragma once
 #include "report/diag.hpp"
+#include "base/control.hpp"
 #include <optional>
 #include <variant>
 #include <vector>
@@ -12,20 +13,22 @@ struct Name {
     Span        span;
 };
 
-struct Index {
-    std::string digits;
-    Span        span;
+struct Path {
+    ParsentRef        base;
+    std::vector<Name> names;
 };
 
-using MemberSelector = std::variant<Name, Index>;
-
-struct Member {
-    ParsentRef                  base;
-    std::vector<MemberSelector> selectors;
+struct Dot {
+    ParsentRef lhs, rhs;
 };
 
 struct Literal {
     std::variant<std::string, bool> value;
+    bool                            wide{};
+};
+
+struct StringLiteral {
+    std::string spelling;
 };
 
 struct Retain {
@@ -33,8 +36,13 @@ struct Retain {
     bool       resolve;
 };
 
+struct TuplePart {
+    std::optional<Name> name;
+    ParsentRef          type;
+};
+
 struct Tuple {
-    std::vector<ParsentRef> parts;
+    std::vector<TuplePart> parts;
 };
 
 struct Subscript {
@@ -83,6 +91,17 @@ struct Conditional {
     std::optional<ParsentRef> alternative;
 };
 
+struct While {
+    std::optional<ParsentRef> condition;
+    ParsentRef                body;
+    std::optional<ParsentRef> alternative;
+};
+
+struct Exit {
+    ExitKind                  kind;
+    std::optional<ParsentRef> value;
+};
+
 struct Binary {
     std::string op;
     Span        location;
@@ -99,6 +118,7 @@ struct Declaration {
     std::optional<Name> label;
     ParsentRef          target;
     bool                exported{};
+    bool                is_static{};
 };
 
 struct Import {
@@ -132,6 +152,11 @@ struct Struct {
     Scope body;
 };
 
+struct StructInit {
+    ParsentRef              type;
+    std::vector<ParsentRef> arguments;
+};
+
 struct Union {
     Scope body;
 };
@@ -145,9 +170,10 @@ struct Enum {
     std::vector<EnumVariant> variants;
 };
 
-using AstNodeAs = std::variant<Name, Member, Literal, Group, Binary, Conditional, Let, Scope,
-                               Struct, Union, Enum, Space, Tuple, Subscript, Type, Fn, FnCall,
-                               LogicalNot, ConstExpr, Solve, Retain, ConstScope>;
+using AstNodeAs =
+    std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, While, Exit,
+                 Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Type, Fn,
+                 FnCall, LogicalNot, ConstExpr, Solve, Retain, ConstScope>;
 
 struct AstNode {
     Span      span;

@@ -1,5 +1,6 @@
 #pragma once
 #include "compent_ref.hpp"
+#include "base/control.hpp"
 #include "compiler/lexer/location.hpp"
 #include <optional>
 #include <variant>
@@ -13,7 +14,8 @@ struct EntRef {
 };
 
 struct Declare {
-    EntRef region;
+    EntRef                region;
+    std::optional<EntRef> initial;
 };
 
 struct Assign {
@@ -29,6 +31,8 @@ using SemNode = std::variant<Declare, Assign, DoStmt>;
 struct SemTree {
     std::vector<SemNode>  statements;
     std::optional<EntRef> tail;
+    std::optional<ExitId> done_target;
+    CompentRef            result;
 };
 
 } // namespace islang

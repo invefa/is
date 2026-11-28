@@ -1,5 +1,19 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
+#include <variant>
+
 namespace islang {
-enum class ValueType { i32, boolean, unit, unavailable };
+using Scalar = std::variant<std::int32_t, std::int64_t, bool, std::string>;
+
+enum class ValueType { i32, i64, boolean, str, unit, never, unavailable };
+
+constexpr bool is_integer(ValueType type) {
+    return type == ValueType::i32 || type == ValueType::i64;
 }
+
+constexpr bool is_scalar(ValueType type) {
+    return is_integer(type) || type == ValueType::boolean || type == ValueType::str;
+}
+} // namespace islang

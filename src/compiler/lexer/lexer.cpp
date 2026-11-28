@@ -27,6 +27,26 @@ class Lexer {
         current  = decode_utf8(source.substr(offset));
     }
 
+    Status string_literal() {
+        auto begin = offset;
+        advance();
+        while (current && current->value != U'\r' && current->value != U'\n') {
+            if (current->value == U'"') {
+                advance();
+                return std::monostate{};
+            }
+            if (current->value == U'\\') {
+                advance();
+                if (!current || current->value == U'\r' || current->value == U'\n')
+                    break;
+            }
+            advance();
+        }
+        if (!current && offset != source.size())
+            return Diag{DiagId::invalid_utf8, {offset, offset + 1}, "invalid UTF-8 sequence"};
+        return Diag{DiagId::invalid_literal, {begin, offset}, "unterminated string literal"};
+    }
+
 public:
     explicit Lexer(std::string_view input)
         : source(input), offset(bom_width(input)), current(decode_utf8(input.substr(offset))) {}
@@ -51,6 +71,10 @@ public:
                 do {
                     advance();
                 } while (current && (identifier_start(current->value) || digit(current->value)));
+            } else if (current->value == U'"') {
+                if (auto status = string_literal(); !status)
+                    return status.error();
+                kind = TokenKind::string;
             } else if (digit(current->value)) {
                 kind = TokenKind::digits;
                 do {
