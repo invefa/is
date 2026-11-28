@@ -1,5 +1,5 @@
 #include "compiler.hpp"
-#include "compiler/parser/parser.hpp"
+#include "compiler/source/sources.hpp"
 #include "compiler/semantic/elaborate.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/codegen/codegen.hpp"
@@ -7,27 +7,29 @@
 
 namespace islang {
 namespace {
-Result<Module> elaborate_source(std::string_view source) {
-    auto parsent = parse(source);
-    if (!parsent)
-        return parsent.error();
-    return elaborate(*parsent);
+Result<Module> elaborate_source(const Sources& sources) {
+    if (sources.entry().error)
+        return *sources.entry().error;
+    if (!sources.diagnostics().empty())
+        return sources.diagnostics().front();
+    return elaborate(sources.parsent(), nullptr, &sources);
 }
 } // namespace
 
-Result<Artifact> compile(std::string_view source) {
-    auto result = elaborate_source(source);
+Result<Artifact> compile(const Sources& sources) {
+    auto result = elaborate_source(sources);
     if (!result)
         return result.error();
     const auto& module = *result;
-    auto        lir    = project(module.entry, module.ctx, {source.size(), source.size()});
+    auto        end    = sources.entry().text.size();
+    auto        lir    = project(module.entry, module.ctx, {end, end});
     if (!lir)
         return lir.error();
     return codegen(*lir);
 }
 
-std::optional<Diag> inspect(std::string_view source, std::ostream& output) {
-    auto result = elaborate_source(source);
+std::optional<Diag> inspect(const Sources& sources, std::ostream& output) {
+    auto result = elaborate_source(sources);
     if (!result)
         return result.error();
     const auto& module = *result;
@@ -42,5 +44,13 @@ std::optional<Diag> inspect(std::string_view source, std::ostream& output) {
         output << '\n';
     }
     return {};
+}
+
+Result<Artifact> compile(std::string_view source) {
+    return compile(Sources(source));
+}
+
+std::optional<Diag> inspect(std::string_view source, std::ostream& output) {
+    return inspect(Sources(source), output);
 }
 } // namespace islang

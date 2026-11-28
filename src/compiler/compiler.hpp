@@ -5,6 +5,10 @@
 #include <string_view>
 
 namespace islang {
+class Sources;
+
+[[nodiscard]] Result<Artifact>    compile(const Sources& sources);
+[[nodiscard]] std::optional<Diag> inspect(const Sources& sources, std::ostream& output);
 [[nodiscard]] Result<Artifact>    compile(std::string_view source);
 [[nodiscard]] std::optional<Diag> inspect(std::string_view source, std::ostream& output);
 } // namespace islang

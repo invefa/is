@@ -10,7 +10,7 @@ class Parser {
     std::size_t               index{};
     Token                     token;
     std::size_t               end{};
-    Parsent                   parsent;
+    Parsent&                  parsent;
     std::vector<std::optional<std::size_t>> angle_closes;
     std::optional<std::size_t>            angle_end;
 
@@ -71,6 +71,7 @@ class Parser {
             token.text == "enum" || token.text == "union" || token.text == "static" ||
             token.text == "use" || token.text == "struct" || token.text == "const" ||
             token.text == "space" || token.text == "pub" || token.text == "type" ||
+            token.text == "mod" ||
             token.text == "fn" || token.text == "form" || token.text == "if" ||
             token.text == "while" || token.text == "loop" || token.text == "return" ||
             token.text == "done" || token.text == "break" || token.text == "continue" ||
@@ -336,12 +337,20 @@ class Parser {
                 parameters.push_back({std::move(label), *type});
             } while (take(","));
         }
-        if (!take(")") || !take(":"))
+        if (!take(")"))
+            return expected("expected ')' after fn parameters");
+        ParsentRef result;
+        if (take(":")) {
+            auto type = postfix(false);
+            if (!type)
+                return type.error();
+            result = *type;
+        } else if (token.text == "{") {
+            result = node(end, Group{});
+        } else {
             return expected("expected fn result type");
-        auto result = postfix(false);
-        if (!result)
-            return result.error();
-        Fn form{std::move(parameters), *result, {}};
+        }
+        Fn form{std::move(parameters), result, {}};
         if (token.text == "{") {
             auto body = primary();
             if (!body)
@@ -653,144 +662,256 @@ class Parser {
         return std::monostate{};
     }
 
-    Result<Scope> block(bool braced, bool members = false) {
-        Scope body;
-        while (token.kind != TokenKind::end && !(braced && token.text == "}")) {
-            bool exported = take("pub");
-            if (exported && token.text != "use")
-                return expected("expected use after pub");
-            if (take("use")) {
-                if (token.text != "{" &&
-                    !(token.kind == TokenKind::word && tokens[index + 1].text == "="))
-                {
-                    if (exported)
-                        return expected("expected named export");
-                    auto space = expression();
-                    if (!space)
-                        return space.error();
-                    body.statements.emplace_back(Import{*space});
-                    if (!take(";"))
-                        return expected("expected ';'");
-                    continue;
-                }
-                if (auto status = declaration_list(body, false, false, exported); !status)
-                    return status.error();
-                continue;
-            }
-            if (token.text == "form" && tokens[index + 1].kind == TokenKind::word) {
-                auto begin = token.span.begin;
+    Result<bool> statement(Scope& body, bool braced, bool members) {
+        bool exported = take("pub");
+        if (token.text == "mod") {
+            const auto begin = token.span.begin;
+            if (braced)
+                return expected("mod is only allowed at the top level of a file");
+            advance();
+            auto label = name();
+            if (!label)
+                return label.error();
+            std::optional<std::string> path;
+            if (take("=")) {
+                if (token.kind != TokenKind::string)
+                    return expected("expected source path");
+                path = std::string(token.text.substr(1, token.text.size() - 2));
                 advance();
-                auto label = name();
-                if (!label)
-                    return label.error();
-                auto form = parse_form(begin);
-                if (!form)
-                    return form.error();
-                body.statements.emplace_back(Declaration{std::move(label).value(), *form});
-                if (!std::holds_alternative<Scope>(std::get<Form>(parsent[*form].as).body) &&
-                    token.kind != TokenKind::end && token.text != "}" && token.text != ";")
-                    return expected("expected ';' after form definition");
-                take(";");
-                continue;
-            }
-            if (token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
-                auto begin = token.span.begin;
-                advance();
-                auto label = name();
-                if (!label)
-                    return label.error();
-                std::optional<std::vector<FormParameter>> parameters;
-                if (token.text == "<") {
-                    auto parsed = form_parameters(true);
-                    if (!parsed)
-                        return parsed.error();
-                    parameters = std::move(parsed).value();
-                }
-                if (!take("{"))
-                    return expected("expected '{' after struct name");
-                auto members = block(true, true);
-                if (!members)
-                    return members.error();
-                if (!take("}"))
-                    return expected("expected '}'");
-                auto type = node(begin, Struct{std::move(members).value()});
-                if (parameters)
-                    type = node(begin, Form{std::move(*parameters), Name{"type", label->span}, type});
-                body.statements.emplace_back(Declaration{std::move(label).value(), type});
-                take(";");
-                continue;
-            }
-            if (token.text == "let") {
-                auto next = tokens[index + 1];
-                if (next.text == "mut")
-                    next = tokens[index + 2];
-                if (next.kind == TokenKind::word || next.text == "{") {
-                    advance();
-                    if (auto status = declaration_list(body, true, false); !status)
-                        return status.error();
-                    continue;
-                }
-            }
-            if (members && take("static")) {
-                if (auto status = declaration_list(body, true, true, false, true); !status)
-                    return status.error();
-                continue;
-            }
-            if (members && token.kind == TokenKind::word &&
-                (tokens[index + 1].text == ":" || tokens[index + 1].text == "=") &&
-                token.text != "let")
-            {
-                if (auto status = declaration_list(body, true, true); !status)
-                    return status.error();
-                continue;
-            }
-            {
-                auto lhs = expression();
-                if (!lhs)
-                    return lhs.error();
-                if (take("=")) {
-                    auto rhs = expression();
-                    if (!rhs)
-                        return rhs.error();
-                    body.statements.emplace_back(Assignment{*lhs, *rhs});
-                } else if (token.text == ";") {
-                    if (std::holds_alternative<Let>(parsent[*lhs].as))
-                        body.statements.emplace_back(Declaration{std::nullopt, *lhs});
-                    else
-                        body.statements.emplace_back(DoStmt{*lhs});
-                } else {
-                    if (token.kind != TokenKind::end && !(braced && token.text == "}"))
-                        return expected("unexpected token after result");
-                    body.tail = *lhs;
-                    break;
-                }
             }
             if (!take(";"))
-                return expected("expected ';'");
+                return expected("expected ';' after mod declaration");
+            auto module = node(begin, Mod{*label, std::move(path)});
+            body.statements.emplace_back(Declaration{std::move(label).value(), module, exported});
+            return true;
+        }
+        if (token.text == "fn" && tokens[index + 1].kind == TokenKind::word) {
+            const auto begin = token.span.begin;
+            advance();
+            auto label = name();
+            if (!label)
+                return label.error();
+            auto fn = parse_fn(begin);
+            if (!fn)
+                return fn.error();
+            auto fn_body = std::get<Fn>(parsent[*fn].as).body;
+            if (!fn_body)
+                return expected("expected body for named fn");
+            const bool block_body = std::holds_alternative<Scope>(parsent[*fn_body].as);
+            if (!take(";") && !block_body && token.kind != TokenKind::end && token.text != "}")
+                return expected("expected ';' after fn definition");
+            body.statements.emplace_back(Declaration{std::move(label).value(), *fn, exported});
+            return true;
+        }
+        if (exported && token.text != "use")
+            return expected("expected use, mod or named fn after pub");
+        if (take("use")) {
+            if (token.text != "{" &&
+                !(token.kind == TokenKind::word && tokens[index + 1].text == "="))
+            {
+                if (exported)
+                    return expected("expected named export");
+                auto space = expression();
+                if (!space)
+                    return space.error();
+                body.statements.emplace_back(Import{*space});
+                if (!take(";"))
+                    return expected("expected ';'");
+                return true;
+            }
+            if (auto status = declaration_list(body, false, false, exported); !status)
+                return status.error();
+            return true;
+        }
+        if (token.text == "form" && tokens[index + 1].kind == TokenKind::word) {
+            auto begin = token.span.begin;
+            advance();
+            auto label = name();
+            if (!label)
+                return label.error();
+            auto form = parse_form(begin);
+            if (!form)
+                return form.error();
+            body.statements.emplace_back(Declaration{std::move(label).value(), *form});
+            if (!std::holds_alternative<Scope>(std::get<Form>(parsent[*form].as).body) &&
+                token.kind != TokenKind::end && token.text != "}" && token.text != ";")
+                return expected("expected ';' after form definition");
+            take(";");
+            return true;
+        }
+        if (token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
+            auto begin = token.span.begin;
+            advance();
+            auto label = name();
+            if (!label)
+                return label.error();
+            std::optional<std::vector<FormParameter>> parameters;
+            if (token.text == "<") {
+                auto parsed = form_parameters(true);
+                if (!parsed)
+                    return parsed.error();
+                parameters = std::move(parsed).value();
+            }
+            if (!take("{"))
+                return expected("expected '{' after struct name");
+            auto members = block(true, true);
+            if (!members)
+                return members.error();
+            if (!take("}"))
+                return expected("expected '}'");
+            auto type = node(begin, Struct{std::move(members).value()});
+            if (parameters)
+                type = node(begin, Form{std::move(*parameters), Name{"type", label->span}, type});
+            body.statements.emplace_back(Declaration{std::move(label).value(), type});
+            take(";");
+            return true;
+        }
+        if (token.text == "let") {
+            auto next = tokens[index + 1];
+            if (next.text == "mut")
+                next = tokens[index + 2];
+            if (next.kind == TokenKind::word || next.text == "{") {
+                advance();
+                if (auto status = declaration_list(body, true, false); !status)
+                    return status.error();
+                return true;
+            }
+        }
+        if (members && take("static")) {
+            if (auto status = declaration_list(body, true, true, false, true); !status)
+                return status.error();
+            return true;
+        }
+        if (members && token.kind == TokenKind::word &&
+            (tokens[index + 1].text == ":" || tokens[index + 1].text == "=") &&
+            token.text != "let")
+        {
+            if (auto status = declaration_list(body, true, true); !status)
+                return status.error();
+            return true;
+        }
+        {
+            auto lhs = expression();
+            if (!lhs)
+                return lhs.error();
+            if (take("=")) {
+                auto rhs = expression();
+                if (!rhs)
+                    return rhs.error();
+                body.statements.emplace_back(Assignment{*lhs, *rhs});
+            } else if (token.text == ";") {
+                if (std::holds_alternative<Let>(parsent[*lhs].as))
+                    body.statements.emplace_back(Declaration{std::nullopt, *lhs});
+                else
+                    body.statements.emplace_back(DoStmt{*lhs});
+            } else {
+                if (token.kind != TokenKind::end && !(braced && token.text == "}"))
+                    return expected("unexpected token after result");
+                body.tail = *lhs;
+                return false;
+            }
+        }
+        if (!take(";"))
+            return expected("expected ';'");
+        return true;
+    }
+
+    void recover_statement(std::size_t start) {
+        // Scan from the start of the failed statement so delimiters consumed
+        // before the error still count towards its nesting depth.
+        std::size_t braces = 0;
+        for (auto i = start; i + 1 < tokens.size(); ++i) {
+            const auto spelling = tokens[i].text;
+            if (i > start && i >= index && braces == 0 &&
+                (spelling == "use" || spelling == "pub" || spelling == "mod" ||
+                 spelling == "let" || spelling == "fn" || spelling == "form" ||
+                 spelling == "struct"))
+            {
+                while (index < i)
+                    advance();
+                return;
+            }
+            if (spelling == "{")
+                ++braces;
+            if (spelling == "}" && braces)
+                --braces;
+            if (spelling == ";" && braces == 0 && i >= index) {
+                while (index <= i)
+                    advance();
+                return;
+            }
+        }
+        while (token.kind != TokenKind::end)
+            advance();
+    }
+
+    Result<Scope> block(bool braced, bool members = false,
+                        std::vector<Diag>* diagnostics = nullptr) {
+        Scope body;
+        while (token.kind != TokenKind::end && !(braced && token.text == "}")) {
+            const auto start = index;
+            const auto nodes = parsent.nodes.size();
+            const auto statements = body.statements.size();
+            auto result = statement(body, braced, members);
+            if (result) {
+                if (!*result)
+                    break;
+                continue;
+            }
+            if (!diagnostics)
+                return result.error();
+            if (token.kind != TokenKind::invalid || result.error().span.begin != token.span.begin)
+                diagnostics->push_back(result.error());
+            parsent.nodes.resize(nodes);
+            body.statements.resize(statements);
+            angle_end.reset();
+            recover_statement(start);
         }
         return body;
     }
 
 public:
-    explicit Parser(const std::vector<Token>& input)
-        : tokens(input), token(input.front()), angle_closes(input.size()) {
+    Parser(const std::vector<Token>& input, Parsent& storage)
+        : tokens(input), token(input.front()), parsent(storage), angle_closes(input.size()) {
         pair_angles();
     }
 
-    Result<Parsent> run() {
-        auto root = block(false);
-        if (!root)
-            return root.error();
-        parsent.root = std::move(root).value();
-        return std::move(parsent);
+    Result<Scope> run(std::vector<Diag>* diagnostics) {
+        return block(false, false, diagnostics);
     }
 };
 } // namespace
 
 Result<parser::Parsent> parse(std::string_view source) {
-    auto tokens = lex(source);
-    if (!tokens)
-        return tokens.error();
-    return Parser(*tokens).run();
+    parser::Parsent parsent;
+    auto root = parse_into(source, 0, parsent);
+    if (!root)
+        return root.error();
+    parsent.root = std::move(root).value();
+    return parsent;
+}
+
+Result<parser::Scope> parse_into(std::string_view source, std::size_t origin,
+                                 parser::Parsent& parsent, std::vector<Diag>* diagnostics) {
+    const auto first_diagnostic = diagnostics ? diagnostics->size() : 0;
+    auto tokens = lex(source, diagnostics);
+    if (!tokens) {
+        auto diagnostic = tokens.error();
+        diagnostic.span.begin += origin;
+        diagnostic.span.end += origin;
+        return diagnostic;
+    }
+    auto input = std::move(tokens).value();
+    if (diagnostics) {
+        for (auto i = first_diagnostic; i < diagnostics->size(); ++i) {
+            (*diagnostics)[i].span.begin += origin;
+            (*diagnostics)[i].span.end += origin;
+        }
+    }
+    for (auto& token : input) {
+        token.span.begin += origin;
+        token.span.end += origin;
+    }
+    return Parser(input, parsent).run(diagnostics);
 }
 } // namespace islang

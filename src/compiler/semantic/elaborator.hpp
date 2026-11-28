@@ -8,6 +8,9 @@ class Elaborator {
     std::shared_ptr<const parser::Parsent> source;
     Compctx&                               ctx;
     Occurrences*                           occurrences;
+    const Sources*                         sources;
+    const semantic::Scope&                 builtins;
+    std::map<std::size_t, Result<CompentRef>> modules;
     std::set<CompentRef>                   owned;
 
     std::size_t next_exit{};
@@ -17,6 +20,7 @@ class Elaborator {
         parser::ParsentRef     definition;
         const semantic::Scope* environment;
         bool                   active{};
+        bool                   file_scope{};
     };
 
     std::map<CompentRef, Pending> pending;
@@ -31,7 +35,9 @@ class Elaborator {
     Status complete_fn(CompentRef id);
     Status elaborate_fn_body(CompentRef id, const FnBody& body);
 
-    Result<CompentRef> space(const parser::Scope& block, semantic::Scope& local, Span span);
+    Result<CompentRef> space(const parser::Scope& block, semantic::Scope& local, Span span,
+                             bool file_scope = false);
+    Result<CompentRef> elaborate_mod(parser::ParsentRef ref, Span span);
 
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
 
@@ -121,10 +127,13 @@ class Elaborator {
                                               Admission admission = Admission::unowned);
 
 public:
-    Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, Occurrences* occurrences)
-        : parsent(*input), source(std::move(input)), ctx(ctx), occurrences(occurrences) {}
+    Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, Occurrences* occurrences,
+               const Sources* sources, const semantic::Scope& builtins)
+        : parsent(*input), source(std::move(input)), ctx(ctx), occurrences(occurrences),
+          sources(sources), builtins(builtins) {}
 
-    Result<SemTree> body(const parser::Scope& block, semantic::Scope& env);
+    Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
+                         std::vector<Diag>* diagnostics = nullptr);
 
 private:
     Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,

@@ -1,4 +1,4 @@
-use Types = space {
+pub use Types = space {
     pub use Pair = form<A:type, B:type>:type => struct {
         first:A,
         second:B,

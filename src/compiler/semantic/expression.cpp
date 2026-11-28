@@ -63,6 +63,8 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
         if (target->type && target->type != type)
             return Diag{DiagId::invalid_operation, result.span,
                         "control transfer result type mismatch"};
+        if (!target->type)
+            target->first_result = result.span;
         target->type = type;
     }
     target->used = true;

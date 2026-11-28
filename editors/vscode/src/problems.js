@@ -1,0 +1,66 @@
+"use strict";
+
+const vscode = require("vscode");
+const { diagnosticLocation } = require("./providers");
+
+class Problems {
+    constructor() {
+        this.collection = vscode.languages.createDiagnosticCollection("islang");
+        this.byDocument = new Map();
+        this.published = new Map();
+    }
+
+    update(document, state) {
+        if (state?.status === "pending") {
+            return;
+        }
+        const reports = (state?.report?.diagnostics ?? []).map(item => {
+            const { uri, range } = diagnosticLocation(document, state, item);
+            const diagnostic = new vscode.Diagnostic(range, item.message, vscode.DiagnosticSeverity.Error);
+            diagnostic.source = "isc";
+            diagnostic.code = item.stage;
+            return { uri, diagnostic };
+        });
+        const key = document.uri.toString();
+        if (reports.length) {
+            this.byDocument.set(key, reports);
+        } else {
+            this.byDocument.delete(key);
+        }
+
+        const dirty = new Set(vscode.workspace.textDocuments
+            .filter(document => document.isDirty).map(document => document.uri.toString()));
+        const current = new Map();
+        for (const [owner, entries] of this.byDocument) {
+            for (const { uri, diagnostic } of entries) {
+                const target = uri.toString();
+                // Diagnostics from a dependency refer to its saved contents.
+                if (target !== owner && dirty.has(target)) {
+                    continue;
+                }
+                if (!current.has(target)) {
+                    current.set(target, { uri, items: new Map() });
+                }
+                const id = JSON.stringify([diagnostic.range, diagnostic.code, diagnostic.message]);
+                current.get(target).items.set(id, diagnostic);
+            }
+        }
+
+        const changes = [...current.values()].map(({ uri, items }) => [uri, [...items.values()]]);
+        for (const [key, { uri }] of this.published) {
+            if (!current.has(key)) {
+                changes.push([uri, undefined]);
+            }
+        }
+        if (changes.length) {
+            this.collection.set(changes);
+        }
+        this.published = current;
+    }
+
+    dispose() {
+        this.collection.dispose();
+    }
+}
+
+module.exports = { Problems };

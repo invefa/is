@@ -1,0 +1,46 @@
+#pragma once
+#include "compiler/parser/astnode.hpp"
+#include "report/result.hpp"
+#include <filesystem>
+#include <map>
+#include <set>
+
+namespace islang {
+struct SourceFile {
+    std::filesystem::path   path;
+    std::string             text;
+    std::size_t             origin;
+    parser::Scope           root;
+    std::optional<Diag>     error;
+};
+
+// Parser references and spans are unique within a compilation. Each file has
+// its own byte interval, including its end-of-input position.
+class Sources {
+    parser::Parsent                             syntax;
+    std::vector<SourceFile>                      files;
+    std::map<std::filesystem::path, std::size_t>  by_path;
+    std::map<parser::ParsentRef, Result<std::size_t>> imports;
+    std::set<std::size_t>                        loading;
+    std::vector<Diag>                             parse_errors;
+    std::size_t                                   entry_nodes{};
+
+    void parse_file(std::size_t index, bool recover);
+    Result<std::size_t> resolve(const SourceFile& from, const parser::AstNode& node);
+
+public:
+    Sources(std::string_view text, std::filesystem::path path = {}, bool recover = false);
+
+    const parser::Parsent& parsent() const { return syntax; }
+    const SourceFile& entry() const { return files.front(); }
+    const SourceFile& file(std::size_t id) const { return files[id]; }
+    const std::vector<Diag>& diagnostics() const { return parse_errors; }
+    std::size_t entry_node_count() const { return entry_nodes; }
+    const Result<std::size_t>* imported_file(parser::ParsentRef ref) const;
+    const SourceFile& containing(Span span) const;
+    void render(const Diag& diagnostic, std::ostream& output) const;
+};
+
+std::string path_text(const std::filesystem::path& path);
+std::filesystem::path source_path(std::string_view utf8);
+} // namespace islang

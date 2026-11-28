@@ -31,6 +31,11 @@ struct StringLiteral {
     std::string spelling;
 };
 
+struct Mod {
+    Name name;
+    std::optional<std::string> path;
+};
+
 struct Retain {
     ParsentRef operand;
     bool       resolve;
@@ -189,7 +194,7 @@ struct Enum {
 using AstNodeAs =
     std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, While, Exit,
                  Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Type, Fn,
-                 Call, FormApplication, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form>;
+                 Call, FormApplication, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
 
 struct AstNode {
     Span      span;

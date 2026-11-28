@@ -1,4 +1,4 @@
-use Math = space {
+pub use Math = space {
     pub use min = fn(a:i32, b:i32):i32 => if(a < b) a else b;
     pub use max = fn(a:i32, b:i32):i32 => if(a > b) a else b;
 

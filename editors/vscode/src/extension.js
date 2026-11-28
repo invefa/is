@@ -3,14 +3,16 @@
 const vscode = require("vscode");
 const { Analysis, islang } = require("./analysis");
 const { AnalysisTree, reveal } = require("./tree");
+const { Problems } = require("./problems");
 const providers = require("./providers");
 
 function activate(context) {
     const analysis = new Analysis(context);
-    const problems = vscode.languages.createDiagnosticCollection("islang");
+    const problems = new Problems();
     const tree = new AnalysisTree(analysis);
     const selector = { language: islang };
     const repaint = new vscode.EventEmitter();
+    const sources = vscode.workspace.createFileSystemWatcher("**/*.is");
 
     const ready = async (document, token) => {
         if (token.isCancellationRequested) {
@@ -31,10 +33,18 @@ function activate(context) {
     }
 
     context.subscriptions.push(
-        analysis, problems, tree, repaint,
+        analysis, problems, tree, repaint, sources,
+        sources.onDidCreate(refresh),
+        sources.onDidChange(refresh),
+        sources.onDidDelete(refresh),
+        vscode.workspace.onDidSaveTextDocument(document => {
+            if (document.languageId === islang) {
+                refresh();
+            }
+        }),
         vscode.window.createTreeView("islang.analysis", { treeDataProvider: tree }),
         analysis.onDidChange(document => {
-            problems.set(document.uri, providers.diagnostics(document, analysis.peek(document)));
+            problems.update(document, analysis.peek(document));
             // VS Code requests new tokens on edits. For a compiler/configuration change
             // an already analyzed document may also need repainting.
             if (analysis.peek(document)?.status === "ready") {
@@ -43,13 +53,15 @@ function activate(context) {
         }),
         vscode.workspace.onDidOpenTextDocument(document => analysis.schedule(document)),
         vscode.workspace.onDidChangeTextDocument(event => {
-            if (event.contentChanges.length) {
-                analysis.schedule(event.document);
+            if (event.document.languageId === islang && event.contentChanges.length) {
+                analysis.edit(event);
             }
         }),
         vscode.workspace.onDidCloseTextDocument(document => {
-            analysis.forget(document);
-            problems.delete(document.uri);
+            if (document.languageId === islang) {
+                analysis.close(document);
+                problems.update(document);
+            }
         }),
         vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration("islang.compilerPath")) {
@@ -78,8 +90,12 @@ function activate(context) {
         vscode.languages.registerDocumentSemanticTokensProvider(selector, {
             onDidChangeSemanticTokens: repaint.event,
             async provideDocumentSemanticTokens(document, token) {
-                const state = await ready(document, token);
-                return state && providers.semanticTokens(document, state);
+                if (!analysis.tokens(document).length) {
+                    await ready(document, token);
+                }
+                if (!token.isCancellationRequested) {
+                    return providers.semanticTokens(document, analysis.tokens(document));
+                }
             },
         }, providers.legend),
         vscode.commands.registerCommand("islang.showAnalysis", async () => {
@@ -94,7 +110,7 @@ function activate(context) {
         vscode.commands.registerCommand("islang.refreshAnalysis", refresh),
         vscode.commands.registerCommand(reveal, async (uri, version, range) => {
             const document = await vscode.workspace.openTextDocument(uri);
-            if (document.version !== version) {
+            if (version !== undefined && document.version !== version) {
                 return;
             }
             const editor = await vscode.window.showTextDocument(document);

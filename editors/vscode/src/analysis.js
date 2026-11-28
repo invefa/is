@@ -5,6 +5,8 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { analyze } = require("./compiler");
 const { utf8Offsets } = require("./positions");
+const { mergeTokens, translateTokens } = require("./coloring");
+const { collectTokens } = require("./providers");
 
 const maxSourceSize = 1024 * 1024;
 const debounceMs = 250;
@@ -51,6 +53,7 @@ class Analysis {
     constructor(context) {
         this.context = context;
         this.jobs = new Map();
+        this.coloring = new Map();
         this.changed = new vscode.EventEmitter();
         this.onDidChange = this.changed.event;
     }
@@ -94,13 +97,20 @@ class Analysis {
                     throw new Error("isc analysis is limited to source files of 1 MiB.");
                 }
                 const executable = await compilerPath(this.context, document);
-                const report = await analyze(executable, source, job.controller.signal);
+                const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
+                const report = await analyze(executable, source, job.controller.signal, sourcePath);
                 if (!report || this.jobs.get(key) !== job || document.version !== job.version) {
                     return;
                 }
                 job.state = {
                     status: "ready", version: job.version, report, offsets: utf8Offsets(source),
                 };
+                const tokens = collectTokens(document, job.state);
+                const partial = report.diagnostics.some(item => item.stage !== "project");
+                this.coloring.set(key, {
+                    version: job.version,
+                    tokens: partial ? mergeTokens(tokens, this.tokens(document)) : tokens,
+                });
             } catch (error) {
                 if (this.jobs.get(key) !== job) {
                     return;
@@ -124,6 +134,28 @@ class Analysis {
         void this.request(document, debounceMs);
     }
 
+    tokens(document) {
+        const cache = this.coloring.get(document.uri.toString());
+        return cache?.version === document.version ? cache.tokens : [];
+    }
+
+    edit({ document, contentChanges }) {
+        const key = document.uri.toString();
+        const cache = this.coloring.get(key);
+        if (cache?.version === document.version - 1) {
+            this.coloring.set(key, {
+                version: document.version,
+                tokens: translateTokens(cache.tokens, contentChanges),
+            });
+        }
+        this.schedule(document);
+    }
+
+    close(document) {
+        this.forget(document);
+        this.coloring.delete(document.uri.toString());
+    }
+
     forget(document) {
         const key = document.uri.toString();
         const job = this.jobs.get(key);
@@ -143,6 +175,7 @@ class Analysis {
             job.resolve(null);
         }
         this.jobs.clear();
+        this.coloring.clear();
         this.changed.dispose();
     }
 }

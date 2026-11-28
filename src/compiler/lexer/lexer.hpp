@@ -3,7 +3,7 @@
 #include <vector>
 
 namespace islang {
-enum class TokenKind { end, word, digits, string, punctuation };
+enum class TokenKind { end, word, digits, string, punctuation, invalid };
 
 struct Token {
     TokenKind        kind;
@@ -12,5 +12,5 @@ struct Token {
 };
 
 // Token text borrows the source. The final token marks end of input.
-Result<std::vector<Token>> lex(std::string_view source);
+Result<std::vector<Token>> lex(std::string_view source, std::vector<Diag>* diagnostics = nullptr);
 } // namespace islang

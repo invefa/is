@@ -73,8 +73,12 @@ public:
     explicit Lexer(std::string_view input)
         : source(input), offset(bom_width(input)), current(decode_utf8(input.substr(offset))) {}
 
-    Result<std::vector<Token>> scan() {
+    Result<std::vector<Token>> scan(std::vector<Diag>* diagnostics) {
         std::vector<Token> tokens;
+        auto emit_invalid = [&](Diag error) {
+            tokens.push_back({TokenKind::invalid, {}, error.span});
+            diagnostics->push_back(std::move(error));
+        };
         while (current) {
             if (blank(current->value)) {
                 advance();
@@ -87,8 +91,13 @@ public:
                 continue;
             }
             if (source.substr(offset).starts_with("/*")) {
-                if (auto status = block_comment(); !status)
-                    return status.error();
+                if (auto status = block_comment(); !status) {
+                    if (!diagnostics)
+                        return status.error();
+                    // An unterminated comment consumes the rest of the source.
+                    diagnostics->push_back(status.error());
+                    offset = source.size();
+                }
                 continue;
             }
             auto      start = offset;
@@ -99,8 +108,12 @@ public:
                     advance();
                 } while (current && (identifier_start(current->value) || digit(current->value)));
             } else if (current->value == U'"') {
-                if (auto status = string_literal(); !status)
-                    return status.error();
+                if (auto status = string_literal(); !status) {
+                    if (!diagnostics)
+                        return status.error();
+                    emit_invalid(status.error());
+                    continue;
+                }
                 kind = TokenKind::string;
             } else if (digit(current->value)) {
                 kind = TokenKind::digits;
@@ -110,10 +123,14 @@ public:
             } else {
                 auto c = current->value;
                 advance();
-                if (c < 0x21 || c > 0x7e)
-                    return Diag{DiagId::invalid_character,
-                                {start, offset},
-                                "unrecognized source character"};
+                if (c < 0x21 || c > 0x7e) {
+                    auto error = Diag{DiagId::invalid_character, {start, offset},
+                                      "unrecognized source character"};
+                    if (!diagnostics)
+                        return error;
+                    emit_invalid(std::move(error));
+                    continue;
+                }
                 kind = TokenKind::punctuation;
                 // Parse '>=' in context: '>' may close a form before an assignment.
                 if (current && ((c == U':' && current->value == U':') ||
@@ -124,15 +141,21 @@ public:
             }
             tokens.push_back({kind, source.substr(start, offset - start), {start, offset}});
         }
-        if (offset != source.size())
-            return invalid_utf8();
+        if (offset != source.size()) {
+            if (!diagnostics)
+                return invalid_utf8();
+            if (tokens.empty() || tokens.back().kind != TokenKind::invalid ||
+                tokens.back().span.begin != offset)
+                emit_invalid(invalid_utf8());
+            offset = source.size();
+        }
         tokens.push_back({TokenKind::end, {}, {offset, offset}});
         return tokens;
     }
 };
 } // namespace
 
-Result<std::vector<Token>> lex(std::string_view source) {
-    return Lexer(source).scan();
+Result<std::vector<Token>> lex(std::string_view source, std::vector<Diag>* diagnostics) {
+    return Lexer(source).scan(diagnostics);
 }
 } // namespace islang

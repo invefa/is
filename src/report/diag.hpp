@@ -18,6 +18,7 @@ enum class DiagId {
     expected_type,
     invalid_initializer,
     duplicate_binding,
+    invalid_module,
     invalid_operation,
     vm_error
 };

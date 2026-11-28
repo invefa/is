@@ -69,7 +69,8 @@ class SyntaxTree {
                 using T = std::decay_t<decltype(statement)>;
                 if constexpr (std::is_same_v<T, Declaration>) {
                     if (statement.label) {
-                        auto kind = statement.exported ? "export" : "binding";
+                        auto kind = std::holds_alternative<Mod>(parsent[statement.target].as)
+                            ? "module" : statement.exported ? "export" : "binding";
                         named_child(parent, kind, *statement.label, statement.target);
                     } else
                         parent.child(statement.target);
@@ -95,6 +96,9 @@ class SyntaxTree {
             if constexpr (std::is_same_v<T, Name>) {
                 node.kind = "name";
                 node.label = item.text;
+            } else if constexpr (std::is_same_v<T, Mod>) {
+                node.kind = "mod";
+                node.label = item.path.value_or(item.name.text + ".is");
             } else if constexpr (std::is_same_v<T, Path>) {
                 node.kind = "path";
                 node.child(item.base);
@@ -219,10 +223,11 @@ class SyntaxTree {
     }
 
 public:
-    explicit SyntaxTree(const Parsent& input) : parsent(input), nodes(input.nodes.size()) {}
+    SyntaxTree(const Parsent& input, std::size_t count) : parsent(input), nodes(count) {}
 
     void write(std::ostream& out, std::size_t source_size) {
-        for (std::size_t i = 0; i < parsent.nodes.size(); ++i) {
+        const auto syntax_nodes = nodes.size();
+        for (std::size_t i = 0; i < syntax_nodes; ++i) {
             auto node = describe(parsent.nodes[i]);
             nodes[i] = std::move(node);
         }
@@ -236,7 +241,8 @@ public:
 };
 } // namespace
 
-void write_syntax(std::ostream& out, const parser::Parsent& parsent, std::size_t source_size) {
-    SyntaxTree(parsent).write(out, source_size);
+void write_syntax(std::ostream& out, const parser::Parsent& parsent, std::size_t source_size,
+                  std::size_t node_count) {
+    SyntaxTree(parsent, node_count).write(out, source_size);
 }
 } // namespace islang::analysis

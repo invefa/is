@@ -1,6 +1,7 @@
 #pragma once
 #include "compent_ref.hpp"
 #include "base/control.hpp"
+#include "compiler/lexer/location.hpp"
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +18,7 @@ struct ExitTarget {
     ExitId                    id;
     std::optional<CompentRef> type;
     bool                      used{};
+    std::optional<Span>       first_result;
 };
 
 struct Scope {

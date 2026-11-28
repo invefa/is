@@ -16,12 +16,17 @@ function parseReport(json) {
     return report;
 }
 
-function analyze(executable, source, signal) {
+function analyze(executable, source, signal, sourcePath) {
     if (signal.aborted) {
         return Promise.resolve(null);
     }
     return new Promise((resolve, reject) => {
-        const child = spawn(executable, ["--analyze", "-"], {
+        const args = ["--analyze"];
+        if (sourcePath) {
+            args.push("--source-path", sourcePath);
+        }
+        args.push("-");
+        const child = spawn(executable, args, {
             shell: false,
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],

@@ -98,11 +98,11 @@ function hover(document, position, state) {
     return new vscode.Hover(contents, range(document, state, best.span));
 }
 
-function semanticTokens(document, state) {
-    const builder = new vscode.SemanticTokensBuilder(legend);
+function collectTokens(document, state) {
+    const result = [];
     const semantics = state.report.semantics;
     if (!semantics) {
-        return builder.build();
+        return result;
     }
 
     // A generic body can contribute multiple occurrences at the same source position.
@@ -131,10 +131,22 @@ function semanticTokens(document, state) {
         if (group.every(item => semantics.entities[item.target].kind === "literal")) {
             modifiers.push("readonly");
         }
-        const location = range(document, state, [begin, end]);
+        const [startOffset, endOffset] = documentOffsets(state.offsets, [begin, end]);
+        const location = new vscode.Range(document.positionAt(startOffset), document.positionAt(endOffset));
+        if (location.isSingleLine && !location.isEmpty) {
+            result.push({ start: startOffset, end: endOffset, type, modifiers });
+            lastEnd = end;
+        }
+    }
+    return result;
+}
+
+function semanticTokens(document, tokens) {
+    const builder = new vscode.SemanticTokensBuilder(legend);
+    for (const { start, end, type, modifiers } of tokens) {
+        const location = new vscode.Range(document.positionAt(start), document.positionAt(end));
         if (location.isSingleLine && !location.isEmpty) {
             builder.push(location, type, modifiers);
-            lastEnd = end;
         }
     }
     return builder.build();
@@ -153,7 +165,7 @@ function symbols(document, state) {
         }
     }
 
-    const declarations = new Set(["binding", "export", "parameter", "variant", "component"]);
+    const declarations = new Set(["binding", "export", "module", "parameter", "variant", "component"]);
     const result = [];
     const frames = [{ ids: syntax.nodes[syntax.root].children, index: 0, destination: result }];
     while (frames.length) {
@@ -171,7 +183,7 @@ function symbols(document, state) {
             const declarationKind = syntax.nodes[node.children[0]]?.kind;
             const fallback = {
                 fn: "function", form: "function", space: "namespace", struct: "struct",
-                enum: "enum", variant: "enumMember", component: "property",
+                enum: "enum", variant: "enumMember", component: "property", module: "namespace",
             };
             const type = entity ? tokenType(entity, occurrence.role) :
                 fallback[node.kind] ?? fallback[declarationKind];
@@ -190,18 +202,11 @@ function symbols(document, state) {
     return result;
 }
 
-function diagnostics(document, state) {
-    if (state?.status !== "ready") {
-        return [];
+function diagnosticLocation(document, state, item) {
+    if (item.file && item.position) {
+        return { uri: vscode.Uri.file(item.file), range: new vscode.Range(...item.position) };
     }
-    return state.report.diagnostics.map(item => {
-        const diagnostic = new vscode.Diagnostic(
-            range(document, state, item.range), item.message, vscode.DiagnosticSeverity.Error,
-        );
-        diagnostic.source = "isc";
-        diagnostic.code = item.stage;
-        return diagnostic;
-    });
+    return { uri: document.uri, range: range(document, state, item.range) };
 }
 
-module.exports = { legend, range, hover, symbols, semanticTokens, diagnostics };
+module.exports = { legend, range, hover, symbols, collectTokens, semanticTokens, diagnosticLocation };

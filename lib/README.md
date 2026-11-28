@@ -1,6 +1,6 @@
 # islang 源码库
 
-这里放了一套可以用当前 isc 执行的小库。每个文件以一个 `space` 提供接口。用 `Math::gcd(12,18)` 可以直接访问导出成员，也可以先写 `use Math;` 再调用 `gcd(12,18)`。
+这里放了一套可以用当前 isc 执行的小库。每个文件导出一个 `space`。通过 `mod math = "lib/math.is";` 声明模块，再用 `math::Math::gcd(12, 18)` 访问导出成员。也可以先写 `use math;` 引入 `Math`，再用 `Math::gcd(12, 18)` 调用。示例中的路径以写下 `mod` 的源文件所在目录为基准。
 
 ## 接口
 
@@ -22,20 +22,16 @@
 
 [批处理计划](../examples/library/batch_plan.is) 用最大公约数确定每组大小，计算需要的组数，并给空标签选一个默认值。程序用断言检查结果，同时使用包装符 `->` 调用函数、用倒置符 `^` 应用泛式。
 
-当前 isc 的入口是单份源码。编译示例时先把需要的库文件置于调用方之前，再把整份源码传给 isc。在仓库根目录执行以下 PowerShell 命令。
+示例声明了所需模块。在仓库根目录运行入口文件即可。
 
 ```powershell
-$OutputEncoding = [Text.UTF8Encoding]::new($false)
-$files = 'lib/math.is', 'lib/text.is', 'lib/types.is', 'examples/library/batch_plan.is'
-((Get-Content -LiteralPath $files -Raw -Encoding utf8) -join "`n") |
-    .\build\gcc\isc.exe --run -
+.\build\gcc\isc.exe --run .\examples\library\batch_plan.is
 ```
 
-Linux 上使用同样的文件顺序。
+Linux 上使用同一个入口。
 
 ```sh
-cat lib/math.is lib/text.is lib/types.is examples/library/batch_plan.is |
-    ./build/gcc/isc --run -
+./build/gcc/isc --run examples/library/batch_plan.is
 ```
 
-断言全部通过时输出 `()`。从标准输入编译时，诊断以 `-` 标记源码，其行号对应拼接后的文本。
+断言全部通过时输出 `()`。库中的错误会显示库文件的路径及行列。

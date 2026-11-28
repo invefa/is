@@ -1,7 +1,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { range } = require("./providers");
+const { range, diagnosticLocation } = require("./providers");
 
 const reveal = "islang.revealSource";
 
@@ -54,7 +54,7 @@ class AnalysisTree {
             const rootBindings = new Map();
             for (const id of syntax.nodes[syntax.root].children) {
                 const declaration = syntax.nodes[id];
-                if (declaration.kind === "binding" && declaration.selection) {
+                if (["binding", "export", "module"].includes(declaration.kind) && declaration.selection) {
                     rootBindings.set(declaration.label, declaration.selection);
                 }
             }
@@ -71,7 +71,12 @@ class AnalysisTree {
             result.push(this.item("Diagnostics", String(diagnostics.length), "warning",
                 () => diagnostics.map(diagnostic => {
                     const row = this.item(diagnostic.message, diagnostic.stage, "error");
-                    this.attachSource(row, document, state, diagnostic.range);
+                    const location = diagnosticLocation(document, state, diagnostic);
+                    row.treeItem.command = {
+                        command: reveal,
+                        title: "Reveal Source",
+                        arguments: [location.uri, diagnostic.file ? undefined : state.version, location.range],
+                    };
                     return row;
                 }),
             ));

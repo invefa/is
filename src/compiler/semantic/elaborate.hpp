@@ -5,11 +5,15 @@
 #include "occurrence.hpp"
 
 namespace islang {
+class Sources;
+
 struct Module {
     Compctx  ctx;
     Bindings bindings;
     SemTree  entry;
 };
 
-Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences = nullptr);
+Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences = nullptr,
+                         const Sources* sources = nullptr,
+                         std::vector<Diag>* diagnostics = nullptr);
 } // namespace islang

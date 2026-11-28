@@ -1,5 +1,6 @@
 #include "compiler/compiler.hpp"
 #include "compiler/analysis/analysis.hpp"
+#include "compiler/source/sources.hpp"
 #ifdef _WIN32
 #include <cstdio>
 #include <fcntl.h>
@@ -8,28 +9,39 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <span>
 #include <string_view>
 
-int main(int argc, char** argv) {
-    int              index = 1;
+namespace {
+constexpr auto usage = "Usage: isc [--run|--emit-vm|--analyze] [--source-path PATH] [--] FILE|-\n";
+
+int run(std::span<const std::string> args) {
+    const auto argc = args.size();
+    std::size_t      index = 1;
     std::string_view mode;
     if (argc > index) {
-        auto option = std::string_view(argv[index]);
+        auto option = std::string_view(args[index]);
         if (option == "--run" || option == "--emit-vm" || option == "--analyze")
-            mode = argv[index++];
+            mode = args[index++];
     }
-    bool escaped = index < argc && std::string_view(argv[index]) == "--";
+    std::filesystem::path source_path;
+    if (index + 1 < argc && args[index] == "--source-path") {
+        source_path = islang::source_path(args[index + 1]);
+        index += 2;
+    }
+    bool escaped = index < argc && args[index] == "--";
     if (escaped)
         ++index;
     if (index + 1 != argc) {
-        std::cerr << "Usage: isc [--run|--emit-vm|--analyze] [--] FILE|-\n";
+        std::cerr << usage;
         return 2;
     }
-    std::string_view path = argv[index];
+    std::string_view path = args[index];
     if (!escaped && path == "--help") {
-        std::cout << "Usage: isc [--run|--emit-vm|--analyze] [--] FILE|-\n"
+        std::cout << usage <<
                      "Inspect declarations, run an entry block, print VM instructions, "
-                     "or emit a JSON analysis report. Use - for stdin.\n";
+                     "or emit a JSON analysis report. Use - for stdin.\n"
+                     "--source-path sets the base file for modules imported from stdin.\n";
         return 0;
     }
     if (!escaped && path == "--version") {
@@ -40,10 +52,16 @@ int main(int argc, char** argv) {
         std::cerr << "Unknown option: " << path << '\n';
         return 2;
     }
+    const bool stdin_source = !escaped && path == "-";
+    if (!source_path.empty() && !stdin_source) {
+        std::cerr << "--source-path requires stdin\n";
+        return 2;
+    }
     std::ifstream file;
     std::istream* input = &std::cin;
-    if (escaped || path != "-") {
-        file.open(argv[argc - 1], std::ios::binary);
+    if (!stdin_source) {
+        source_path = islang::source_path(path);
+        file.open(source_path, std::ios::binary);
         if (!file) {
             std::cerr << "Cannot open " << path << '\n';
             return 1;
@@ -60,7 +78,7 @@ int main(int argc, char** argv) {
 #endif
     std::ostringstream source;
     source << input->rdbuf();
-    const auto text = source.str();
+    const islang::Sources text(source.str(), std::move(source_path), mode == "--analyze");
     if (mode == "--analyze") {
         islang::analyze(text, std::cout);
         return 0;
@@ -68,7 +86,7 @@ int main(int argc, char** argv) {
     if (!mode.empty()) {
         auto artifact = islang::compile(text);
         if (!artifact) {
-            islang::render_diag(artifact.error(), path, text, std::cerr);
+            text.render(artifact.error(), std::cerr);
             return 1;
         }
         if (mode == "--emit-vm") {
@@ -77,7 +95,7 @@ int main(int argc, char** argv) {
         }
         auto result = islang::execute(*artifact);
         if (auto error = std::get_if<islang::Diag>(&result)) {
-            islang::render_diag(*error, path, text, std::cerr);
+            text.render(*error, std::cerr);
             return 1;
         }
         if (auto value = std::get_if<std::int32_t>(&result))
@@ -93,7 +111,22 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (auto diagnostic = islang::inspect(text, std::cout)) {
-        islang::render_diag(*diagnostic, path, text, std::cerr);
+        text.render(*diagnostic, std::cerr);
         return 1;
     }
+    return 0;
 }
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    std::vector<std::string> args;
+    for (int i = 0; i < argc; ++i)
+        args.push_back(islang::path_text(std::filesystem::path(argv[i])));
+    return run(args);
+}
+#else
+int main(int argc, char** argv) {
+    return run(std::vector<std::string>(argv, argv + argc));
+}
+#endif

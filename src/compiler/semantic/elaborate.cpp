@@ -1,5 +1,6 @@
 #include "elaborator.hpp"
 #include "eval.hpp"
+#include "compiler/source/sources.hpp"
 #include <charconv>
 
 namespace islang {
@@ -139,6 +140,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     }
     if (auto fn = std::get_if<parser::Fn>(&node.as))
         return elaborate_fn(*fn, env, node.span);
+    if (std::holds_alternative<parser::Mod>(node.as))
+        return elaborate_mod(ref, node.span);
     if (auto invocation = std::get_if<parser::Call>(&node.as))
         return call_fn(*invocation, env, node.span);
     if (auto application = std::get_if<parser::FormApplication>(&node.as))
@@ -211,12 +214,31 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     return ctx.intern_struct(std::move(structure));
 }
 
-Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing) {
+Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) {
+    const auto* imported = sources ? sources->imported_file(ref) : nullptr;
+    if (!imported)
+        return Diag{DiagId::invalid_module, span, "mod requires a source file path"};
+    if (!*imported)
+        return imported->error();
+    auto id = **imported;
+    if (auto known = modules.find(id); known != modules.end())
+        return known->second;
+    const auto& file = sources->file(id);
+    if (file.error)
+        return *file.error;
+    semantic::Scope local{&builtins};
+    auto result = space(file.root, local, {file.origin, file.origin + file.text.size()}, true);
+    modules.emplace(id, result);
+    return result;
+}
+
+Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
+                                 std::vector<Diag>* diagnostics) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     semantic::Scope      env{enclosing.parent, std::move(enclosing.bindings), &target};
     SemTree              scope;
     bool                 falls_through = true;
-    for (const auto& item : block.statements) {
+    auto elaborate_statement = [&](const parser::Statement& item) -> Status {
         if (auto decl = std::get_if<parser::Declaration>(&item)) {
             auto effect = declaration(*decl, env);
             if (!effect)
@@ -247,8 +269,9 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
                 scope.statements.emplace_back(DoStmt{*operand});
             falls_through &= ctx.type_of_value(operand->id) != Compctx::never_type;
         }
-    }
-    if (block.tail) {
+        return std::monostate{};
+    };
+    auto elaborate_tail = [&]() -> Status {
         auto tail = use(*block.tail, env);
         if (!tail)
             return tail.error();
@@ -256,13 +279,37 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             return Diag{DiagId::invalid_operation, tail->span, "expected runtime value"};
         if (falls_through)
             scope.tail = as_value(*tail);
+        return std::monostate{};
+    };
+    for (const auto& item : block.statements) {
+        const auto before = target;
+        auto status = elaborate_statement(item);
+        if (!status) {
+            if (!diagnostics)
+                return status.error();
+            target = before;
+            diagnostics->push_back(status.error());
+        }
+    }
+    if (block.tail) {
+        auto status = elaborate_tail();
+        if (!status) {
+            if (!diagnostics)
+                return status.error();
+            diagnostics->push_back(status.error());
+        }
     }
     auto result = falls_through ? Compctx::unit : Compctx::never_type;
     if (scope.tail)
         result = *ctx.type_of_value(scope.tail->id);
-    if (target.type && result != Compctx::never_type && result != *target.type)
-        return Diag{DiagId::invalid_operation, scope.tail ? scope.tail->span : Span{},
-                    "done result type differs from the scope result"};
+    if (target.type && result != Compctx::never_type && result != *target.type) {
+        auto error = Diag{DiagId::invalid_operation,
+                          scope.tail ? scope.tail->span : target.first_result.value_or(Span{}),
+                          "done result type differs from the scope result"};
+        if (!diagnostics)
+            return error;
+        diagnostics->push_back(std::move(error));
+    }
     scope.result = target.type.value_or(result);
     if (target.used)
         scope.done_target = target.id;
@@ -290,7 +337,8 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     return as_value(*value);
 }
 
-Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences) {
+Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences,
+                         const Sources* sources, std::vector<Diag>* diagnostics) {
     Module          module;
     semantic::Scope builtins{nullptr,
                              {{"i32", Compctx::i32_type},
@@ -306,7 +354,8 @@ Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrence
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
-    auto            entry  = Elaborator(source, module.ctx, occurrences).body(source->root, root);
+    auto            entry  = Elaborator(source, module.ctx, occurrences, sources, builtins)
+                                .body(source->root, root, diagnostics);
     if (!entry)
         return entry.error();
     module.entry    = std::move(entry).value();

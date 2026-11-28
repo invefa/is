@@ -2,6 +2,8 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
 const vscode = require("vscode");
 
 async function waitFor(operation, timeout = 8000) {
@@ -14,6 +16,43 @@ async function waitFor(operation, timeout = 8000) {
         await new Promise(resolve => setTimeout(resolve, 40));
     } while (Date.now() < deadline);
     throw new Error("Timed out waiting for the VS Code feature.");
+}
+
+async function checkModules() {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "islang-vscode-mod-"));
+    const library = path.join(dir, "math.is");
+    const entry = path.join(dir, "main.is");
+    try {
+        await fs.writeFile(library, "pub fn step(n:i32):i32 { n + 1 }");
+        await fs.writeFile(entry, "mod math;\nmath::step(41)");
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(entry));
+        await vscode.window.showTextDocument(document);
+        const hovers = await vscode.commands.executeCommand(
+            "vscode.executeHoverProvider", document.uri, new vscode.Position(1, 7),
+        );
+        const signatures = hovers.flatMap(hover => hover.contents)
+            .map(item => (typeof item === "string" ? item : item.value).replaceAll("\\", ""));
+        assert.ok(signatures.some(text => text.includes("fn(i32)")), JSON.stringify(signatures));
+
+        const libDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(library));
+        const editor = await vscode.window.showTextDocument(libDoc);
+        assert.ok(await editor.edit(edit => edit.replace(
+            new vscode.Range(0, 0, 0, libDoc.getText().length), "assert(false);",
+        )));
+        assert.ok(await libDoc.save());
+        await waitFor(() => vscode.languages.getDiagnostics(libDoc.uri).some(
+            item => item.message.includes("expected a declaration or import in a module")));
+        assert.ok(!vscode.languages.getDiagnostics(document.uri).some(item => item.code === "module"));
+
+        assert.ok(await editor.edit(edit => edit.replace(
+            new vscode.Range(0, 0, 0, libDoc.getText().length), "pub fn step(n:i32):i32 { n + 1 }",
+        )));
+        assert.ok(await libDoc.save());
+        await waitFor(() => !vscode.languages.getDiagnostics(libDoc.uri).length &&
+            !vscode.languages.getDiagnostics(document.uri).length);
+    } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+    }
 }
 
 async function run() {
@@ -47,6 +86,18 @@ async function run() {
     assert.ok(tokens?.data.length >= 5);
     await vscode.commands.executeCommand("islang.showAnalysis");
 
+    // Lexer recovery can only keep the prefix of an unterminated block comment.
+    // Cached tokens keep the unedited declarations visible while typing.
+    assert.ok(await editor.edit(edit => edit.insert(new vscode.Position(1, 0), "/*\r\n")));
+    await waitFor(() => vscode.languages.getDiagnostics(document.uri)
+        .some(item => item.message.includes("unterminated block comment")));
+    const duringError = await vscode.commands.executeCommand(
+        "vscode.provideDocumentSemanticTokens", document.uri,
+    );
+    assert.equal(duringError.data.length, tokens.data.length);
+    assert.ok(await editor.edit(edit => edit.delete(new vscode.Range(1, 0, 2, 0))));
+    await waitFor(() => !vscode.languages.getDiagnostics(document.uri).length);
+
     const sourceRange = new vscode.Range(0, 0, document.lineCount - 1,
         document.lineAt(document.lineCount - 1).text.length);
     const invalid = 'let text = "😀";\r\nlet n:i32; n';
@@ -68,6 +119,7 @@ async function run() {
     assert.ok((await vscode.commands.executeCommand(
         "vscode.provideDocumentSemanticTokens", document.uri,
     )).data.length >= 5);
+    await checkModules();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");
     if (process.env.ISLANG_TEST_RESULT) {
         await fs.writeFile(process.env.ISLANG_TEST_RESULT, "passed\n");

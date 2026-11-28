@@ -3,15 +3,18 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs/promises");
+const os = require("node:os");
 const { analyze } = require("../src/compiler");
+const { mergeTokens, translateTokens } = require("../src/coloring");
 const { documentOffsets, utf8Offsets } = require("../src/positions");
 
 const executable = process.env.ISLANG_TEST_ISC || path.resolve(
     __dirname, "../../../build/gcc", process.platform === "win32" ? "isc.exe" : "isc",
 );
 
-function report(source) {
-    return analyze(executable, source, new AbortController().signal);
+function report(source, sourcePath) {
+    return analyze(executable, source, new AbortController().signal, sourcePath);
 }
 
 test("UTF-8 compiler spans map to UTF-16 positions across CRLF and surrogate pairs", () => {
@@ -48,8 +51,8 @@ test("shows all analyzed instantiations at the same form parameter", async () =>
 
 test("reports parse, elab and definite-initialization errors without running the VM", async () => {
     const cases = [
-        ["let n = ;", "parse", false, false],
-        ["let n = missing;", "elab", true, false],
+        ["let n = ;", "parse", true, true],
+        ["let n = missing;", "elab", true, true],
         ["let n:i32; n", "project", true, true],
     ];
     for (const [source, stage, syntax, semantics] of cases) {
@@ -59,6 +62,51 @@ test("reports parse, elab and definite-initialization errors without running the
         assert.equal(Boolean(result.semantics), semantics);
     }
     assert.deepEqual((await report("assert(false);")).diagnostics, []);
+});
+
+test("keeps bindings on either side of a failed statement", async () => {
+    for (const bad of ["let n = ;", "let n = absent;", "let n = (3;", 'let n = ";',
+        "fn bad() { let n = ; }", "fn bad() { let n = absent; }"]) {
+        const result = await report("fn first():i32 { 1 }\n" + bad +
+            "\nfn last():i32 { first() + 1 }\nlast()");
+        assert.equal(result.diagnostics.length, 1, bad);
+        assert.deepEqual(result.semantics.bindings.map(binding => binding.name), ["first", "last"], bad);
+    }
+});
+
+test("keeps and shifts cached tokens outside affected UTF-16 ranges", () => {
+    const before = [{ start: 0, end: 3 }, { start: 7, end: 11 }, { start: 13, end: 20 }];
+    const translated = translateTokens(before, [
+        { rangeOffset: 6, rangeLength: 3, text: "🙂\n" },
+        { rangeOffset: 4, rangeLength: 0, text: "\n" },
+    ]);
+    assert.deepEqual(translated, [{ start: 0, end: 3 }, { start: 14, end: 21 }]);
+    assert.deepEqual(mergeTokens([{ start: 13, end: 20 }], translated),
+        [{ start: 0, end: 3 }, { start: 13, end: 20 }]);
+});
+
+test("resolves a library from a buffer and places errors in the dependency file", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "islang-mod-"));
+    const lib = path.join(dir, "库.is");
+    const entry = path.join(dir, "main.is");
+    const source = "mod 库; fn entry():i32 { 库::next(41) }\nentry()";
+    try {
+        await fs.writeFile(lib, "pub fn next(n:i32):i32 { n + 1 }");
+        const valid = await report(source, entry);
+        assert.deepEqual(valid.diagnostics, []);
+        const { semantics } = valid;
+        const next = semantics.occurrences.find(item => item.role === "reference" &&
+            Buffer.from(source).subarray(...item.range).toString() === "next");
+        assert.equal(semantics.entities[next.target].kind, "fn");
+        assert.ok(semantics.occurrences.every(item => item.range[1] <= Buffer.byteLength(source)));
+
+        await fs.writeFile(lib, 'use text = "🙂"; pub use answer = missing;');
+        const broken = await report(source, entry);
+        assert.equal(path.normalize(broken.diagnostics[0].file), lib);
+        assert.deepEqual(broken.diagnostics[0].position, [0, 34, 0, 41]);
+    } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+    }
 });
 
 test("a superseded analysis can be canceled", async () => {

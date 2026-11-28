@@ -31,6 +31,7 @@ cmake --build --preset gcc
 | `isc --run file.is` | 编译到内存中的 ISVM 程序并执行，输出入口结果 |
 | `isc --emit-vm file.is` | 输出 ISVM 指令和局部槽信息，便于观察编译结果 |
 | `isc --analyze file.is` | 输出 JSON 语法树、实体和编译诊断，供编辑器使用 |
+| `isc --analyze --source-path file.is -` | 分析标准输入，用 `file.is` 的路径解析依赖模块 |
 | `isc --run -` | 从标准输入读取 islang 源码并执行 |
 | `isc --help`、`isc --version` | 查看用法或版本标记 |
 
@@ -213,8 +214,11 @@ assert(first == 7);
 | `fn(value:i32):i32` | fnproto，另带形参名称，可在类型位使用底层 fntype |
 | `fn(value:i32):i32 => value + 1` | fn，带表达式体的函数 |
 | `fn(value:i32):i32 { value + 1 }` | fn，带块体的函数 |
+| `fn step(value:i32):i32 { value + 1 }` | 构造同样的 fn，并绑定给 `step` |
 
-用 `use` 绑定函数，用 `f(args)` 调用。运行时调用当前支持 `i32`、`i64`、`bool`、`str` 形参，结果支持这些标量以及 unit。实参按顺序求值，参数和局部存储属于各次调用。`_` 可以用作无需绑定名称的形参。`return value` 提前退出当前函数。正常走到末尾时，用函数体表达式的结果，块体使用尾表达式。`return` 交付 unit。
+用 `use` 或具名 `fn` 声明绑定函数，用 `f(args)` 调用。带块体的函数可省略 `:()`，例如 `fn check(n:i32) { assert(n == 42); }`。有值返回的函数需要写结果类型。可以用 `pub fn` 导出绑定。
+
+运行时调用当前支持 `i32`、`i64`、`bool`、`str` 形参，结果支持这些标量以及 unit。实参按顺序求值，参数和局部存储属于各次调用。`_` 可以用作无需绑定名称的形参。`return value` 提前退出当前函数。正常走到末尾时，用函数体表达式的结果，块体使用尾表达式。`return` 交付 unit。
 
 ~~~is
 use StepType = fn(i32):i32;
@@ -263,6 +267,30 @@ assert(Math::sum(6) == 21);
 use Math;
 assert(sum(0) == 0);
 ~~~
+
+### mod 模块
+
+一份被导入的源文件提供一个文件级 `space`。在源文件顶层写 `mod calc;` 时，isc 从该文件旁边的 `calc.is` 读取模块，并绑定名称 `calc`。需要导入不同目录或文件名时，写 `mod calc = "../lib/arithmetic.is";`。路径使用相对写法，扩展名为 `.is`。每一层依赖都相对于写下该声明的文件解析。
+
+`calc.is` 可以这样写。
+
+~~~is
+pub use double = fn(n:i32):i32 => add(n, n);
+use add = fn(a:i32, b:i32):i32 => a + b;
+~~~
+
+同目录的入口通过路径符取得 `double`，也可以用 `use calc;` 引入模块的导出绑定。
+
+~~~is
+mod calc;
+assert(calc::double(21) == 42);
+use calc;
+assert(double(21) == 42);
+~~~
+
+模块从内置名称建立自己的词法环境。文件内的具名声明沿用 `space` 的前向引用；导入的模块只暴露 `pub use` 和 `pub mod` 所发布的绑定。可以写 `pub use twice = calc::double;` 以别名重新导出同一个实体。加载器按文件路径复用实体，同一个文件被多处引用时共用名义类型及静态存储。依赖成环时，诊断标出闭环的模块声明。
+
+库文件顶层可以放具名声明和导入。在库顶层构造的 region 对应静态存储，初值需要在编译期归约成标量。运行语句和尾表达式可以写在入口或函数体中。当前 isc 直接从源码加载同一个构件所需的模块。
 
 ## 编译期求值
 
@@ -647,7 +675,7 @@ assert_const<6 * 7 == 43>;
 | 枚举和联合体 | 编译期类型构造和成员引用。枚举值、`match`、联合体实例重叠读写仍待接入 |
 | 函数 | 已知目标的直接调用、标量参数和结果。间接调用和闭包仍待接入 |
 | 泛式 | 类别关键词检查。concept 约束、trait 和 symbol 仍待接入 |
-| 其他 | 指针指派、`for`、跨文件模块、程序输入输出接口和更多基础数据类型仍待接入 |
+| 其他 | 指针指派、`for`、独立构件链接、程序输入输出接口和更多基础数据类型仍待接入 |
 
 [示例索引](../examples/README.md)按主题列出独立的断言示例和故意触发的诊断。可用下面的命令复跑编译器的测试。
 

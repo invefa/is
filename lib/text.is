@@ -1,4 +1,4 @@
-use Text = space {
+pub use Text = space {
     pub use is_empty = fn(value:str):bool => value == "";
 
     pub use or_else = fn(value:str, fallback:str):str =>

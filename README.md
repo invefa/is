@@ -8,6 +8,8 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 
 [islang 源码库](lib/README.md)提供整数算法、字符串操作和类型泛式，以及使用这些接口的例子。
 
+使用 `mod` 导入其他源文件，再通过 `::` 访问导出绑定。库示例可直接用 `isc --run examples/library/batch_plan.is` 运行。
+
 ## 构建 isc
 
 需要支持 C++20 的 GCC、Ninja 和 CMake 3.21 或更高版本。下面的命令在实现仓根目录执行。先用 `g++ --version` 确认终端能找到合适的 GCC，本仓已用 GCC 14.2 验证。
