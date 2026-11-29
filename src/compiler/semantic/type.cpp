@@ -5,25 +5,69 @@
 namespace islang {
 
 Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
-                                               const semantic::Scope&   env) {
-    auto base = elaborate_type(form.base, env);
+                                               const semantic::Scope& env) {
+    auto base = use(form.base, env);
     if (!base)
         return base.error();
-    Array type{*base, {}};
-    for (auto index : form.indices) {
-        auto size = use(index, env);
-        if (!size)
-            return size.error();
-        auto bound = eval_constant(*size);
-        if (!bound)
-            return bound.error();
-        auto integer = ctx.integer_value(*bound);
-        if (!integer || *integer < 0)
-            return Diag{DiagId::invalid_operation, parsent[index].span,
-                        "expected nonnegative array extent"};
-        type.shape.push_back(*integer);
+    auto candidate = base->id;
+    if (auto proto = std::get_if<FnProto>(&ctx[candidate]))
+        candidate = proto->signature;
+    if (ctx.is_type(candidate)) {
+        auto extent = use(form.index, env);
+        if (!extent)
+            return extent.error();
+        auto value = eval_constant(*extent);
+        if (!value)
+            return value.error();
+        auto bound = ctx.integer_value(*value);
+        if (!bound || *bound < 0)
+            return Diag{DiagId::invalid_operation, extent->span, "expected nonnegative array extent"};
+        return ctx.intern_type(Array{candidate, *bound});
     }
-    return ctx.intern_type(std::move(type));
+
+    auto type = ctx.type_of_value(base->id);
+    auto array = type ? std::get_if<Array>(&ctx[*type]) : nullptr;
+    if (!array)
+        return Diag{DiagId::invalid_operation, base->span, "subscript requires a type or array value"};
+    const auto element = array->element;
+    auto index = runtime_value(form.index, env);
+    if (!index)
+        return index.error();
+    if (!is_integer(ctx.value_type(index->id)))
+        return Diag{DiagId::invalid_operation, index->span, "array index requires i32 or i64"};
+    return ctx.add(ArrayIndex{element, *base, *index});
+}
+
+Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& form,
+    const semantic::Scope& env, Span span, std::optional<CompentRef> expected) {
+    std::optional<CompentRef> element;
+    if (expected) {
+        auto array = std::get_if<Array>(&ctx[*expected]);
+        if (!array)
+            return Diag{DiagId::invalid_initializer, span, "array initializer requires an array type"};
+        if (static_cast<std::uint64_t>(array->extent) != form.elements.size())
+            return Diag{DiagId::invalid_initializer, span, "array initializer length mismatch"};
+        element = array->element;
+    }
+    if (!element && form.elements.empty())
+        return Diag{DiagId::expected_type, span, "empty array initializer requires an array type"};
+
+    std::vector<EntRef> values;
+    values.reserve(form.elements.size());
+    for (auto ref : form.elements) {
+        auto value = runtime_value(ref, env, element);
+        if (!value)
+            return value.error();
+        auto type = ctx.type_of_value(value->id);
+        if (!type || !is_stored_value(ctx.value_type_of(*type)) || (element && element != type))
+            return Diag{DiagId::invalid_initializer, value->span, "array element type mismatch"};
+        element = *type;
+        values.push_back(*value);
+    }
+    if (!is_stored_value(ctx.value_type_of(*element)))
+        return Diag{DiagId::invalid_initializer, span, "array element type has no runtime storage"};
+    auto type = ctx.intern_type(Array{*element, static_cast<std::int64_t>(values.size())});
+    return ctx.add(ArrayInit{type, std::move(values)});
 }
 
 Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple&   form,
@@ -111,9 +155,10 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::Scope& local
             if (union_type)
                 return Diag{DiagId::invalid_initializer, initial->span,
                             "union region initializers require a selected member"};
-            if (!is_scalar(ctx.value_type(initial->id)))
+            const auto value_type = ctx.value_type(initial->id);
+            if (!is_stored_value(value_type) || (decl->is_static && !is_scalar(value_type)))
                 return Diag{DiagId::invalid_initializer, initial->span,
-                            "only scalar constant field initializers are supported"};
+                            "unsupported constant field initializer"};
             auto value = eval_constant(*initial);
             if (!value)
                 return value.error();

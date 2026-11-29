@@ -215,3 +215,21 @@ test("keeps each form application observation separate from its source declarati
         assert.equal(entity.detail, "i32[" + size + "]");
     }
 });
+test("reports inline struct bindings, grouped calls and array initializers", async () => {
+    const source = "let s:struct S { a:i32 } = S{42};\n" +
+        "fn f(a:i32,b:i32):i32 { a+b }\n" +
+        "form Element<A:expr>:expr => A[0];\n" +
+        "let list = [s.a, f(20)(22)]; list[1]";
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const structure = semantics.bindings.find(item => item.name === "S");
+    assert.equal(semantics.entities[structure.target].kind, "struct");
+    const call = syntax.nodes.find(node => node.kind === "call");
+    assert.equal(call.children.length, 3);
+    assert.equal(call.operators.length, 4);
+    const array = semantics.entities.find(item => item.kind === "array initializer");
+    assert.equal(array.valueType, "i32[2]");
+    const element = semantics.bindings.find(item => item.name === "Element");
+    assert.equal(semantics.entities[element.target].product, undefined);
+    assert.equal(semantics.entities[semantics.entryType].detail, "i32");
+});

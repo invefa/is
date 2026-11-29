@@ -79,6 +79,7 @@ public:
     bool          is_type(CompentRef id) const;
     CompentRef    field_place(CompentRef base, CompentRef field);
     const Region* region_of(CompentRef id) const;
+    std::optional<CompentRef> storage_root(CompentRef id) const;
     bool          writable(CompentRef id) const;
 
     template <class T> CompentRef intern_type(T type) {

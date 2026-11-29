@@ -1,6 +1,7 @@
 #include "vm.hpp"
 #include "base/arithmetic.hpp"
 #include <ostream>
+#include <span>
 
 namespace islang {
 namespace {
@@ -62,6 +63,14 @@ std::string_view mnemonic(Opcode op) {
             return "ret.str";
         case Opcode::ret_unit:
             return "ret.unit";
+        case Opcode::make_array:
+            return "array.make";
+        case Opcode::array_get:
+            return "array.get";
+        case Opcode::array_set:
+            return "array.set";
+        case Opcode::ret_array:
+            return "ret.array";
     }
     return "invalid";
 }
@@ -74,13 +83,16 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
             (ins.opcode == Opcode::add || ins.opcode == Opcode::sub || ins.opcode == Opcode::mul ||
              ins.opcode == Opcode::div || ins.opcode == Opcode::rem))
             output << ".i64";
-        if (ins.opcode == Opcode::constant || ins.opcode == Opcode::constant_i64 ||
+        if (ins.opcode == Opcode::make_array)
+            output << ' ' << ArrayOperand::decode(ins.operand).count;
+        else if (ins.opcode == Opcode::constant || ins.opcode == Opcode::constant_i64 ||
             ins.opcode == Opcode::constant_str || ins.opcode == Opcode::load ||
             ins.opcode == Opcode::store || ins.opcode == Opcode::load_static ||
             ins.opcode == Opcode::store_static || ins.opcode == Opcode::jump ||
             ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare ||
             ins.opcode == Opcode::call || ins.opcode == Opcode::mark_stack ||
-            ins.opcode == Opcode::unwind_stack || ins.opcode == Opcode::unwind_value)
+            ins.opcode == Opcode::unwind_stack || ins.opcode == Opcode::unwind_value ||
+            ins.opcode == Opcode::array_set)
             output << ' ' << ins.operand;
         output << '\n';
     }
@@ -89,14 +101,81 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
 struct Frame {
     const VmFn&                              routine;
     std::size_t                              pc{};
-    std::vector<std::optional<std::int64_t>> slots;
-    std::vector<std::int64_t>                stack;
+    std::vector<std::optional<VmWord>>       slots;
+    std::vector<VmWord>                     stack;
 
     explicit Frame(const VmFn& routine) : routine(routine), slots(routine.slots) {}
 };
 
 constexpr std::size_t max_call_frames = 4096;
+
+const VmArray* array_of(const VmWord& word) {
+    auto array = std::get_if<VmArrayRef>(&word);
+    return array ? array->get() : nullptr;
+}
+
+std::optional<std::size_t> checked_index(const VmWord& word, std::size_t size) {
+    auto index = std::get_if<std::int64_t>(&word);
+    if (!index || *index < 0 || static_cast<std::uint64_t>(*index) >= size)
+        return {};
+    return static_cast<std::size_t>(*index);
+}
+
+std::optional<VmWord> replace_element(const VmWord& word, std::span<const VmWord> indices,
+                                    const VmWord& value) {
+    if (indices.empty())
+        return value;
+    auto array = array_of(word);
+    if (!array)
+        return {};
+    auto index = checked_index(indices.front(), array->elements.size());
+    if (!index)
+        return {};
+    auto replacement = replace_element(array->elements[*index], indices.subspan(1), value);
+    if (!replacement || (array->element == ValueType::array) != (array_of(*replacement) != nullptr))
+        return {};
+    auto updated = *array;
+    updated.elements[*index] = std::move(*replacement);
+    return VmArrayRef{std::make_shared<const VmArray>(std::move(updated))};
+}
 } // namespace
+
+void render_array(const VmArray& array, const Artifact& artifact, std::ostream& output) {
+    output << '[';
+    for (std::size_t i = 0; i < array.elements.size(); ++i) {
+        if (i != 0)
+            output << ", ";
+        const auto& value = array.elements[i];
+        if (auto nested = array_of(value)) {
+            render_array(*nested, artifact, output);
+        } else {
+            auto scalar = std::get<std::int64_t>(value);
+            if (array.element == ValueType::boolean) {
+                output << (scalar ? "true" : "false");
+            } else if (array.element == ValueType::str) {
+                if (scalar < 0 || static_cast<std::uint64_t>(scalar) >= artifact.strings.size()) {
+                    output << "<invalid string>";
+                    continue;
+                }
+                output << '"';
+                for (auto c : artifact.strings[scalar]) {
+                    switch (c) {
+                        case '\n': output << "\\n"; break;
+                        case '\r': output << "\\r"; break;
+                        case '\t': output << "\\t"; break;
+                        case '\\': output << "\\\\"; break;
+                        case '"':  output << "\\\""; break;
+                        default:   output << c; break;
+                    }
+                }
+                output << '"';
+            } else {
+                output << scalar;
+            }
+        }
+    }
+    output << ']';
+}
 
 void disassemble(const Artifact& artifact, std::ostream& output) {
     for (std::size_t i = 0; i < artifact.static_initializers.size(); ++i)
@@ -145,9 +224,50 @@ RunResult execute(const Artifact& artifact) {
                 } else {
                     if (stack.empty())
                         return trap(ins.span, "missing value for store");
-                    slot = stack.back();
+                    slot = std::move(stack.back());
                     stack.pop_back();
                 }
+                break;
+            }
+            case Opcode::make_array: {
+                auto [count, element] = ArrayOperand::decode(ins.operand);
+                if (count > stack.size() || !is_stored_value(element))
+                    return trap(ins.span, "invalid array construction");
+                auto first = stack.end() - static_cast<std::ptrdiff_t>(count);
+                for (auto it = first; it != stack.end(); ++it)
+                    if ((element == ValueType::array) != (array_of(*it) != nullptr))
+                        return trap(ins.span, "invalid array element");
+                auto array = VmArray{element, {first, stack.end()}};
+                stack.erase(first, stack.end());
+                stack.emplace_back(std::make_shared<const VmArray>(std::move(array)));
+                break;
+            }
+            case Opcode::array_get: {
+                if (stack.size() < 2)
+                    return trap(ins.span, "missing array operand");
+                auto array = array_of(stack[stack.size() - 2]);
+                if (!array)
+                    return trap(ins.span, "expected array operand");
+                auto index = checked_index(stack.back(), array->elements.size());
+                if (!index)
+                    return trap(ins.span, "array index out of bounds");
+                auto item = array->elements[*index];
+                stack.pop_back();
+                stack.back() = std::move(item);
+                break;
+            }
+            case Opcode::array_set: {
+                if (ins.operand <= 0 || stack.size() < 2 ||
+                    static_cast<std::uint64_t>(ins.operand) > stack.size() - 2)
+                    return trap(ins.span, "invalid indexed assignment");
+                auto first = stack.size() - 2 - static_cast<std::size_t>(ins.operand);
+                auto path = std::span<const VmWord>(stack).subspan(
+                    first + 1, static_cast<std::size_t>(ins.operand));
+                auto updated = replace_element(stack.back(), path, stack[first]);
+                if (!updated)
+                    return trap(ins.span, "array index out of bounds or invalid element");
+                stack.resize(first);
+                stack.push_back(std::move(*updated));
                 break;
             }
             case Opcode::load_static:
@@ -158,9 +278,10 @@ RunResult execute(const Artifact& artifact) {
                 if (ins.opcode == Opcode::load_static) {
                     stack.push_back(slot);
                 } else {
-                    if (stack.empty())
-                        return trap(ins.span, "missing value for store");
-                    slot = stack.back();
+                    auto value = stack.empty() ? nullptr : std::get_if<std::int64_t>(&stack.back());
+                    if (!value)
+                        return trap(ins.span, "missing scalar for static store");
+                    slot = *value;
                     stack.pop_back();
                 }
                 break;
@@ -172,7 +293,12 @@ RunResult execute(const Artifact& artifact) {
             case Opcode::div: {
                 if (stack.size() < 2)
                     return trap(ins.span, "missing arithmetic operand");
-                auto rhs = stack.back();
+                auto left = std::get_if<std::int64_t>(&stack[stack.size() - 2]);
+                auto right = std::get_if<std::int64_t>(&stack.back());
+                if (!left || !right)
+                    return trap(ins.span, "arithmetic requires scalar operands");
+                auto lhs = *left;
+                auto rhs = *right;
                 stack.pop_back();
                 BinaryOp op = BinaryOp::divide;
                 if (ins.opcode == Opcode::add)
@@ -190,8 +316,8 @@ RunResult execute(const Artifact& artifact) {
                     stack.back() = std::get<decltype(left)>(result);
                     return {};
                 };
-                auto error = ins.operand == 1 ? arithmetic(stack.back(), rhs)
-                                              : arithmetic(static_cast<std::int32_t>(stack.back()),
+                auto error = ins.operand == 1 ? arithmetic(lhs, rhs)
+                                              : arithmetic(static_cast<std::int32_t>(lhs),
                                                            static_cast<std::int32_t>(rhs));
                 if (error)
                     return *error;
@@ -202,9 +328,10 @@ RunResult execute(const Artifact& artifact) {
                 if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= code.size())
                     return trap(ins.span, "invalid jump target");
                 if (ins.opcode == Opcode::jump_false) {
-                    if (stack.empty())
+                    auto value = stack.empty() ? nullptr : std::get_if<std::int64_t>(&stack.back());
+                    if (!value)
                         return trap(ins.span, "missing branch condition");
-                    bool condition = stack.back() != 0;
+                    bool condition = *value != 0;
                     stack.pop_back();
                     if (condition)
                         break;
@@ -215,9 +342,13 @@ RunResult execute(const Artifact& artifact) {
                 if (stack.size() < 2 || ins.operand < 0 ||
                     ins.operand > static_cast<int>(Relation::greater_equal))
                     return trap(ins.span, "invalid comparison");
-                auto rhs = stack.back();
+                auto lhs = std::get_if<std::int64_t>(&stack[stack.size() - 2]);
+                auto rhs = std::get_if<std::int64_t>(&stack.back());
+                if (!lhs || !rhs)
+                    return trap(ins.span, "comparison requires scalar operands");
+                auto result = compare(static_cast<Relation>(ins.operand), *lhs, *rhs);
                 stack.pop_back();
-                stack.back() = compare(static_cast<Relation>(ins.operand), stack.back(), rhs);
+                stack.back() = static_cast<std::int64_t>(result);
                 break;
             }
             case Opcode::call: {
@@ -249,19 +380,20 @@ RunResult execute(const Artifact& artifact) {
                     break;
                 }
                 bool keep = ins.opcode == Opcode::unwind_value;
-                if (!mark || *mark < 0 || static_cast<std::uint64_t>(*mark) > stack.size() ||
-                    (keep && static_cast<std::uint64_t>(*mark) == stack.size()))
+                auto size = mark ? std::get_if<std::int64_t>(&*mark) : nullptr;
+                if (!size || *size < 0 || static_cast<std::uint64_t>(*size) > stack.size() ||
+                    (keep && static_cast<std::uint64_t>(*size) == stack.size()))
                     return trap(ins.span, "invalid stack unwind");
-                auto value = keep ? stack.back() : 0;
-                stack.resize(static_cast<std::size_t>(*mark));
+                auto value = keep ? stack.back() : VmWord{};
+                stack.resize(static_cast<std::size_t>(*size));
                 if (keep)
                     stack.push_back(value);
                 break;
             }
             case Opcode::assert_:
-                if (stack.empty())
+                if (stack.empty() || !std::holds_alternative<std::int64_t>(stack.back()))
                     return trap(ins.span, "missing assert condition");
-                if (!stack.back())
+                if (!std::get<std::int64_t>(stack.back()))
                     return trap(ins.span, "assertion failed");
                 stack.pop_back();
                 break;
@@ -274,27 +406,34 @@ RunResult execute(const Artifact& artifact) {
             case Opcode::ret_i32:
             case Opcode::ret_i64:
             case Opcode::ret_str:
+            case Opcode::ret_array:
             case Opcode::ret_unit: {
                 bool has_result = ins.opcode != Opcode::ret_unit;
                 if (stack.size() != static_cast<std::size_t>(has_result))
                     return trap(ins.span, "invalid return stack");
+                if (has_result && (ins.opcode == Opcode::ret_array) !=
+                    (array_of(stack.back()) != nullptr))
+                    return trap(ins.span, "invalid return value");
                 if (frames.size() == 1) {
                     if (!has_result)
                         return std::monostate{};
+                    if (ins.opcode == Opcode::ret_array)
+                        return std::get<VmArrayRef>(stack.back());
+                    auto scalar = std::get<std::int64_t>(stack.back());
                     if (ins.opcode == Opcode::ret_bool)
-                        return stack.back() != 0;
+                        return scalar != 0;
                     if (ins.opcode == Opcode::ret_i64)
-                        return stack.back();
+                        return scalar;
                     if (ins.opcode == Opcode::ret_str) {
-                        auto index = stack.back();
+                        auto index = scalar;
                         if (index < 0 || static_cast<std::size_t>(index) >= artifact.strings.size())
                             return trap(ins.span, "invalid string return value");
                         return artifact.strings[index];
                     }
-                    return static_cast<std::int32_t>(stack.back());
+                    return static_cast<std::int32_t>(scalar);
                 }
 
-                auto result = has_result ? stack.back() : 0;
+                auto result = has_result ? stack.back() : VmWord{};
                 frames.pop_back();
                 if (has_result)
                     frames.back().stack.push_back(result);

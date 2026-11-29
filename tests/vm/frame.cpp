@@ -31,4 +31,11 @@ int main() {
         std::cerr << "Expected a trap at the callee's empty operand stack\n";
         return 1;
     }
+
+    Artifact indexed_scalar{{0, {{Opcode::constant, 5, {}}, {Opcode::constant, 0, {}},
+                                 {Opcode::array_get, 0, {7, 8}}}}};
+    result = execute(indexed_scalar);
+    error = std::get_if<Diag>(&result);
+    if (!error || error->span.begin != 7 || error->message != "expected array operand")
+        return 1;
 }

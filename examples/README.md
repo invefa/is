@@ -32,6 +32,7 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 - [recursive_fn.is](recursive_fn.is) 在 VM 中调用通过 space 内别名递归的 fn。
 - [tuple_selection.is](tuple_selection.is) 验证 `T.count` 使用元组内部绑定，`T.(count)` 使用外层绑定，并用 `T::count` 取得位置。
 - [struct_fields.is](struct_fields.is) 验证字段别名、默认初值、字段位置身份，以及嵌套字段继承实例的可写性。
+- [inline_struct_name.is](probes/inline_struct_name.is) 验证在 `let` 的类型位置构造并绑定具名结构体，使同一条声明的初值能引用它。
 - [static_regions.is](static_regions.is) 逐步检查归并的结构类型共享静态域，以及指派静态域时左侧块中的副作用被跳过。
 - [type_entities.is](type_entities.is) 用编译期比较检查元组的成员绑定、名义类型、数组维度、枚举变体顺序、联合体成员绑定。也可以用默认模式观察实体编号。
 
@@ -46,6 +47,5 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 - [assertion_failed.is](probes/assertion_failed.is) 在第 2 行报告 `assertion failed`，退出状态码为 `1`。
 - [compile_time_fn.is](probes/compile_time_fn.is) 在第 2 行报告 `fn calls are only allowed at runtime`。即使实参都是常量，`const` 内也不能执行普通 fn 调用。
 - [nested_const_equality.is](probes/nested_const_equality.is) 报告 `expected a compile-time constant`。文件末尾的注释给出了当前可以通过的断言。
-- [inline_struct_name.is](probes/inline_struct_name.is) 报告 `expected '{'`。当前可以先用独立声明 `struct S { … }` 绑定名称，也可以在类型位置写匿名结构体并用 `_{…}` 推导构造目标。
 - [immutable_field_write.is](probes/immutable_field_write.is) 报告 `cannot modify immutable region`。已初始化字段的改写要求访问路径可写。把实例声明改为 `let mut x` 后，末尾的断言可以通过。
 - [tuple_instance.is](probes/tuple_instance.is) 报告 `expected type`。当前括号分量列表可以构造元组类型，元组值写法仍待实现。

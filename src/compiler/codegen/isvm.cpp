@@ -100,6 +100,20 @@ class Codegen {
         return Instruction{Opcode::drop, 0, span};
     }
 
+    Result<Instruction> encode(const lir::MakeArray& op, Span span) const {
+        if (op.count > std::numeric_limits<std::int32_t>::max() || !is_stored_value(op.element))
+            return Diag{DiagId::invalid_operation, span, "array layout exceeds ISVM range"};
+        return Instruction{Opcode::make_array, ArrayOperand{op.count, op.element}.encode(), span};
+    }
+
+    Result<Instruction> encode(const lir::ArrayGet&, Span span) const {
+        return Instruction{Opcode::array_get, 0, span};
+    }
+
+    Result<Instruction> encode(const lir::ArraySet& op, Span span) const {
+        return Instruction{Opcode::array_set, static_cast<std::int64_t>(op.depth), span};
+    }
+
     Result<Instruction> encode(const lir::FnCall& op, Span span) const {
         return encode_index(Opcode::call, op.fn, fn_count, span);
     }
@@ -123,6 +137,8 @@ class Codegen {
                 return Instruction{Opcode::ret_bool, 0, span};
             case ValueType::str:
                 return Instruction{Opcode::ret_str, 0, span};
+            case ValueType::array:
+                return Instruction{Opcode::ret_array, 0, span};
             case ValueType::unit:
                 return Instruction{Opcode::ret_unit, 0, span};
             case ValueType::never:

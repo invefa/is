@@ -61,9 +61,19 @@ struct Tuple {
 };
 
 struct Array {
-    CompentRef                element;
-    std::vector<std::int64_t> shape;
+    CompentRef    element;
+    std::int64_t  extent;
     bool                      operator==(const Array&) const = default;
+};
+
+struct ArrayInit {
+    CompentRef          type;
+    std::vector<EntRef> elements;
+};
+
+struct ArrayIndex {
+    CompentRef type;
+    EntRef     base, index;
 };
 
 struct FnType {
@@ -123,5 +133,6 @@ struct Scope {
 
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit,
                              Union, Enum, EnumVariant, Scope, Name, ConstScope, Space, Tuple, Array,
+                             ArrayInit, ArrayIndex,
                              Type, FnType, FnProto, Fn, Form>;
 } // namespace islang

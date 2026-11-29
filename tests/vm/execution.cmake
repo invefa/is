@@ -302,3 +302,60 @@ if(NOT warning_status EQUAL 0 OR NOT warning_out STREQUAL "43\n" OR
    NOT warning_err MATCHES ":2:[0-9]+: warning: fn calls are only allowed at runtime")
   message(FATAL_ERROR "Expected deferred expression and nonfatal warning: ${warning_out}${warning_err}")
 endif()
+# Arrays use one length or index per bracketed step.
+check(--run [=[
+let mut grid:i32[2;3] = [[1,2],[3,4],[5,6]];
+let copy = grid;
+let row = 1i64;
+grid[row;0] = 42;
+assert(grid[row][0] == 42);
+assert(copy[1;0] == 3);
+grid[0] = [7,8];
+grid
+]=] 0 "[[7, 8], [42, 4], [5, 6]]")
+check(--run "let a:i64[0] = []; a" 0 "[]")
+check(--run [=[[["甲", "b\n"]][0]]=] 0 [=[["甲", "b\n"]]=])
+check(--run "let list = [1,true];" 1 "array element type mismatch")
+check(--run "let list:i32[3] = [1,2];" 1 "array initializer length mismatch")
+check(--run "let list = [];" 1 "empty array initializer requires an array type")
+check(--run "let list = [1,2]; list[0,1]" 1 "use ';' or successive brackets")
+check(--run "let list = [1,2]; list[true]" 1 "array index requires i32 or i64")
+check(--run "let list = [1,2]; list[-1]" 1 "array index out of bounds")
+check(--run "let mut list = [[1,2]]; list[0;2] = 42;" 1 "array index out of bounds")
+check(--run "let list = [1,2]; list[0] = 42;" 1 "cannot modify immutable region")
+check(--run "let mut list:i32[2]; list[0] = 42;" 1 "read of uninitialized region")
+check(--run "let mut list = [1,2]; list = [42];" 1 "array initializer length mismatch")
+check(--run "let mut list = [1,2]; list[{list = [3,4]; 0}] = 42; list" 0 "[42, 4]")
+check(--run "fn make():i32[2] { [1,42] } fn pick(a:i32[2]):i32 { a[1] } pick(make())" 0 "42")
+check(--run "struct S { a:i32[2] = [1,42] }; let s = S{}; s.a[1]" 0 "42")
+check(--run "const chosen = [1,42][1]; chosen" 0 "42")
+check(--run "const array = [[20,22]]; array[0;0] + array[0;1]" 0 "42")
+check(--run "const ({ let mut a = [0]; a[0] = 42; a[0] })" 0 "42")
+check(--run "const [1,2][2]" 1 "array index out of bounds")
+
+check(--run [=[
+let x:struct S { a:i32 } = S{42};
+let y:S = _{7};
+assert(x.a == 42);
+y.a
+]=] 0 "7")
+check(--run "{ let x:struct S { a:i32 } = S{42}; x.a }; let y:S;" 1 "unknown name 'S'")
+
+# Adjacent groups and semicolons preserve the original argument order.
+check(--run [=[
+fn number(a:i32,b:i32,c:i32):i32 { (a * 10 + b) * 10 + c }
+assert(number(4)(2,1) == number(4;2;1));
+let mut calls = 0;
+let result = number({ calls = calls + 1; calls })({ calls = calls + 1; calls })
+    ({ calls = calls + 1; calls });
+assert(calls == 3);
+result
+]=] 0 "123")
+check(--run [=[
+form Sum<A:literal,B:literal,C:literal>:literal => const A + B + C;
+assert_const<Sum<10><20,12> == Sum<10;20;12>>;
+assert_const<10^Sum<20><12> == 42>;
+form Outer<N:literal>:form => form<M:literal>:literal => const N + M;
+assert_const<(Outer<20>)<22> == 42>;
+Sum<10><20><12>
+]=] 0 "42")

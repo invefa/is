@@ -13,8 +13,8 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
         if (!type)
             return type.error();
         signature.parameters.push_back(*type);
-        if (form.body && !is_scalar(ctx.value_type_of(*type)))
-            return Diag{DiagId::invalid_operation, span, "fn execution requires scalar parameters"};
+        if (form.body && !is_stored_value(ctx.value_type_of(*type)))
+            return Diag{DiagId::invalid_operation, span, "fn execution requires scalar or array parameters"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
         auto slot = ctx.add(Region{*type, RegionAccess::immutable, {}});
@@ -96,8 +96,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
             runtime_value(argument, env, signature.parameters[invocation.arguments.size()]);
         if (!value)
             return value.error();
-        if (ctx.value_type(value->id) !=
-            ctx.value_type_of(signature.parameters[invocation.arguments.size()]))
+        if (ctx.type_of_value(value->id) != signature.parameters[invocation.arguments.size()])
             return Diag{DiagId::invalid_operation, value->span, "argument type mismatch"};
         invocation.arguments.push_back(*value);
     }

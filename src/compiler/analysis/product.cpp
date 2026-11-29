@@ -40,14 +40,14 @@ class Products {
 
     std::optional<Product> expression(const parser::Parsent& source, parser::ParsentRef ref,
                                        const Bindings& captures, const Known& local,
-                                       unsigned depth) const {
+                                       unsigned depth, bool expects_type = false) const {
         if (!depth)
             return {};
         const auto& node = source[ref].as;
         if (auto form = std::get_if<parser::Form>(&node))
             return definition(source, *form, captures, local, depth - 1);
         if (auto group = std::get_if<parser::Group>(&node); group && group->inner)
-            return expression(source, *group->inner, captures, local, depth - 1);
+            return expression(source, *group->inner, captures, local, depth - 1, expects_type);
         if (auto name = std::get_if<parser::Name>(&node)) {
             if (auto binding = local.find(name->text); binding != local.end())
                 return binding->second;
@@ -59,7 +59,8 @@ class Products {
         if (std::holds_alternative<parser::Enum>(node))       return Product{"enum", 0};
         if (std::holds_alternative<parser::Union>(node))      return Product{"union", 0};
         if (std::holds_alternative<parser::Tuple>(node))      return Product{"tuple", 0};
-        if (std::holds_alternative<parser::Subscript>(node))  return Product{"array", 0};
+        if (expects_type && std::holds_alternative<parser::Subscript>(node))
+            return Product{"array", 0};
         if (std::holds_alternative<parser::Type>(node))       return Product{"type", 0};
         if (std::holds_alternative<parser::Space>(node))      return Product{"space", 0};
         if (std::holds_alternative<parser::Let>(node))        return Product{"region", 0};
@@ -116,7 +117,8 @@ class Products {
             exit && exit->kind == ExitKind::done)
             result = exit->value;
         if (result) {
-            if (auto product = expression(source, *result, captures, local, depth)) {
+            if (auto product = expression(source, *result, captures, local, depth,
+                                          form.result.text == "type")) {
                 ++product->order;
                 return product;
             }

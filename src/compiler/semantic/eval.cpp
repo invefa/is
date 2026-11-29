@@ -1,8 +1,45 @@
 #include "eval.hpp"
+#include <algorithm>
+#include <span>
 
 namespace islang {
 namespace {
-using Constant = EvalValue;
+struct ConstantArray;
+using Constant = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string,
+                              std::shared_ptr<const ConstantArray>>;
+
+struct ConstantArray {
+    CompentRef           type;
+    std::vector<Constant> elements;
+};
+
+std::optional<std::size_t> checked_index(const Constant& value, std::size_t size) {
+    auto narrow = std::get_if<std::int32_t>(&value);
+    auto wide = std::get_if<std::int64_t>(&value);
+    if (!narrow && !wide)
+        return {};
+    auto index = narrow ? static_cast<std::int64_t>(*narrow) : *wide;
+    if (index < 0 || static_cast<std::uint64_t>(index) >= size)
+        return {};
+    return static_cast<std::size_t>(index);
+}
+
+Result<Constant> replace_element(const Constant& value, std::span<const EntRef> indices,
+                                 std::span<const Constant> offsets, const Constant& replacement) {
+    if (indices.empty())
+        return replacement;
+    auto array = std::get_if<std::shared_ptr<const ConstantArray>>(&value);
+    auto index = array ? checked_index(offsets.front(), (*array)->elements.size()) : std::nullopt;
+    if (!index)
+        return Diag{DiagId::invalid_operation, indices.front().span, "array index out of bounds"};
+    auto item = replace_element((*array)->elements[*index], indices.subspan(1), offsets.subspan(1),
+                                replacement);
+    if (!item)
+        return item.error();
+    auto updated = **array;
+    updated.elements[*index] = std::move(item).value();
+    return Constant{std::make_shared<const ConstantArray>(std::move(updated))};
+}
 
 void observe(Evaluations& trace, CompentRef entity, const std::optional<EvalValue>& value) {
     auto [entry, first] = trace.try_emplace(entity, value);
@@ -39,6 +76,52 @@ class Evaluator {
         return {DiagId::invalid_operation, span, std::move(message)};
     }
 
+    Result<Outcome> read(EntRef region, Frame& frame) {
+        auto slot = frame.slot(region.id);
+        if (!slot)
+            return Diag{DiagId::runtime_dependency, region.span, "expected a compile-time constant"};
+        if (!*slot)
+            return error(region.span, "read of uninitialized region");
+        return Outcome{**slot};
+    }
+
+    Result<Outcome> store(const Assign& assignment, Frame& frame) {
+        auto root = assignment.target;
+        std::vector<EntRef> indices;
+        while (auto index = std::get_if<ArrayIndex>(&ctx[root.id])) {
+            indices.push_back(index->index);
+            root = index->base;
+        }
+        auto slot = frame.slot(root.id);
+        if (!slot)
+            return Diag{DiagId::runtime_dependency, assignment.target.span,
+                        "cannot write runtime region at compile time"};
+        if ((*slot || !indices.empty()) && !ctx.writable(root.id))
+            return error(assignment.target.span, "cannot modify immutable region");
+        auto source = eval(assignment.source, frame);
+        if (!source || source->target)
+            return source;
+        if (indices.empty()) {
+            *slot = source->value;
+            return Outcome{};
+        }
+        std::reverse(indices.begin(), indices.end());
+        std::vector<Constant> offsets;
+        for (auto index : indices) {
+            auto value = eval(index, frame);
+            if (!value || value->target)
+                return value;
+            offsets.push_back(value->value);
+        }
+        if (!*slot)
+            return error(root.span, "read of uninitialized region");
+        auto updated = replace_element(**slot, indices, offsets, source->value);
+        if (!updated)
+            return updated.error();
+        *slot = std::move(updated).value();
+        return Outcome{};
+    }
+
     Result<Outcome> execute_block(const SemTree& scope, Frame& outer) {
         Frame local{{}, &outer};
         for (const auto& stmt : scope.statements) {
@@ -51,16 +134,9 @@ class Evaluator {
                     slot = value->value;
                 }
             } else if (auto assign = std::get_if<Assign>(&stmt)) {
-                auto slot = local.slot(assign->target.id);
-                if (!slot)
-                    return Diag{DiagId::runtime_dependency, assign->target.span,
-                                "cannot write runtime region at compile time"};
-                if (*slot && !ctx.writable(assign->target.id))
-                    return error(assign->target.span, "cannot modify immutable region");
-                auto value = eval(assign->source, local);
+                auto value = store(*assign, local);
                 if (!value || value->target)
                     return value;
-                *slot = value->value;
             } else {
                 auto value = eval(std::get<DoStmt>(stmt).value, local);
                 if (!value || value->target)
@@ -136,14 +212,8 @@ class Evaluator {
                 Constant{compare(comparison->relation, std::get<std::int32_t>(lhs->value),
                                  std::get<std::int32_t>(rhs->value))}};
         }
-        if (auto read = std::get_if<Read>(&as)) {
-            auto slot = frame.slot(read->region);
-            if (!slot)
-                return Diag{DiagId::runtime_dependency, span, "expected a compile-time constant"};
-            if (!*slot)
-                return error(span, "read of uninitialized region");
-            return Outcome{Constant{**slot}};
-        }
+        if (auto access = std::get_if<Read>(&as))
+            return read({access->region, span}, frame);
         if (auto expr = std::get_if<BinaryExpr>(&as)) {
             auto lhs = eval(expr->lhs, frame);
             if (!lhs || lhs->target)
@@ -179,17 +249,67 @@ public:
         if (std::holds_alternative<Unit>(entity))
             return Outcome{};
         auto outcome = [&]() -> Result<Outcome> {
+            if (auto init = std::get_if<ArrayInit>(&entity)) {
+                ConstantArray array{init->type, {}};
+                array.elements.reserve(init->elements.size());
+                for (auto element : init->elements) {
+                    auto item = eval(element, frame);
+                    if (!item || item->target)
+                        return item;
+                    array.elements.push_back(item->value);
+                }
+                return Outcome{std::make_shared<const ConstantArray>(std::move(array))};
+            }
+            if (auto index = std::get_if<ArrayIndex>(&entity)) {
+                auto base = eval(index->base, frame);
+                if (!base || base->target)
+                    return base;
+                auto offset = eval(index->index, frame);
+                if (!offset || offset->target)
+                    return offset;
+                const auto& array = std::get<std::shared_ptr<const ConstantArray>>(base->value);
+                auto position = checked_index(offset->value, array->elements.size());
+                if (!position)
+                    return error(index->index.span, "array index out of bounds");
+                return Outcome{array->elements[*position]};
+            }
             if (auto scope = std::get_if<Scope>(&entity))
                 return block(scope->body, frame);
             if (auto expr = std::get_if<Expr>(&entity))
                 return eval_expr(expr->as, use.span, frame);
+            if (ctx.region_of(use.id))
+                return read(use, frame);
             return error(use.span, "expected a compile-time constant");
         }();
-        if (trace && outcome && !outcome->target)
-            observe(*trace, use.id, outcome->value);
+        if (trace && outcome && !outcome->target) {
+            std::visit([&](const auto& value) {
+                if constexpr (!std::is_same_v<std::decay_t<decltype(value)>,
+                                              std::shared_ptr<const ConstantArray>>)
+                    observe(*trace, use.id, EvalValue{value});
+            }, outcome->value);
+        }
         return outcome;
     }
 };
+
+CompentRef materialize(const Constant& value, Span span, Compctx& ctx) {
+    return std::visit([&](const auto& item) -> CompentRef {
+        using T = std::decay_t<decltype(item)>;
+        if constexpr (std::is_same_v<T, std::monostate>) {
+            return Compctx::unit;
+        } else if constexpr (std::is_same_v<T, bool>) {
+            return Compctx::boolean(item);
+        } else if constexpr (std::is_same_v<T, std::shared_ptr<const ConstantArray>>) {
+            ArrayInit array{item->type, {}};
+            array.elements.reserve(item->elements.size());
+            for (const auto& element : item->elements)
+                array.elements.push_back({materialize(element, span, ctx), span});
+            return ctx.add(std::move(array));
+        } else {
+            return ctx.intern_literal(item);
+        }
+    }, value);
+}
 } // namespace
 
 Result<CompentRef> evaluate(EntRef use, Compctx& ctx, Evaluations* trace) {
@@ -204,14 +324,6 @@ Result<CompentRef> evaluate(EntRef use, Compctx& ctx, Evaluations* trace) {
     if (trace)
         for (const auto& [entity, result] : evaluations)
             observe(*trace, entity, result);
-    if (auto n = std::get_if<std::int32_t>(&value->value))
-        return ctx.intern_literal(*n);
-    if (auto n = std::get_if<std::int64_t>(&value->value))
-        return ctx.intern_literal(*n);
-    if (auto str = std::get_if<std::string>(&value->value))
-        return ctx.intern_literal(*str);
-    if (auto truth = std::get_if<bool>(&value->value))
-        return Compctx::boolean(*truth);
-    return Compctx::unit;
+    return materialize(value->value, use.span, ctx);
 }
 } // namespace islang

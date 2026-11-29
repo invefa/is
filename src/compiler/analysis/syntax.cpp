@@ -187,7 +187,10 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, Subscript>) {
                 node.kind = "subscript";
                 node.child(item.base);
-                node.append(item.indices);
+                node.child(item.index);
+            } else if constexpr (std::is_same_v<T, ArrayInit>) {
+                node.kind = "array initializer";
+                node.append(item.elements);
             } else if constexpr (std::is_same_v<T, StructInit>) {
                 node.kind = "initializer";
                 node.child(item.type);

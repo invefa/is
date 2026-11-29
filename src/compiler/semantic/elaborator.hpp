@@ -115,6 +115,9 @@ class Elaborator {
                               bool* constructed_region);
 
     Result<CompentRef> elaborate_array(const parser::Subscript& form, const semantic::Scope& env);
+    Result<CompentRef> elaborate_array_init(const parser::ArrayInit& form,
+                                            const semantic::Scope& env, Span span,
+                                            std::optional<CompentRef> expected = {});
 
     Result<CompentRef> elaborate_tuple(const parser::Tuple& form, const semantic::Scope& env);
 

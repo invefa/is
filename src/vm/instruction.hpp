@@ -1,4 +1,5 @@
 #pragma once
+#include "base/value.hpp"
 #include "compiler/lexer/location.hpp"
 #include <cstdint>
 
@@ -29,13 +30,35 @@ enum class Opcode {
     ret_i32,
     ret_i64,
     ret_str,
-    ret_unit
+    ret_unit,
+    make_array,
+    array_get,
+    array_set,
+    ret_array
 };
 
 struct Instruction {
     Opcode       opcode;
     std::int64_t operand;
     Span         span;
+};
+
+struct ArrayOperand {
+    std::uint64_t count;
+    ValueType     element;
+
+    static constexpr unsigned element_bits = 8;
+
+    std::int64_t encode() const {
+        return (static_cast<std::int64_t>(count) << element_bits) |
+               static_cast<std::int64_t>(element);
+    }
+
+    static ArrayOperand decode(std::int64_t operand) {
+        constexpr auto element_mask = (1u << element_bits) - 1;
+        return {static_cast<std::uint64_t>(operand) >> element_bits,
+                static_cast<ValueType>(operand & element_mask)};
+    }
 };
 
 } // namespace islang

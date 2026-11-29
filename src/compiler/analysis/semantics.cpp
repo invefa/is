@@ -16,6 +16,7 @@ std::string_view value_name(ValueType type) {
         case ValueType::i64:         return "i64";
         case ValueType::boolean:     return "bool";
         case ValueType::str:         return "str";
+        case ValueType::array:       return "";
         case ValueType::unit:        return "()";
         case ValueType::never:       return "never";
         case ValueType::unavailable: return "";
@@ -95,15 +96,8 @@ class Entities {
             return entity_label("enum", id);
         if (std::holds_alternative<Union>(entity))
             return entity_label("union", id);
-        if (auto array = std::get_if<Array>(&entity)) {
-            auto result = type(array->element, depth + 1) + '[';
-            for (std::size_t i = 0; i < array->shape.size(); ++i) {
-                if (i != 0)
-                    result += ',';
-                result += std::to_string(array->shape[i]);
-            }
-            return result + ']';
-        }
+        if (auto array = std::get_if<Array>(&entity))
+            return type(array->element, depth + 1) + '[' + std::to_string(array->extent) + ']';
         if (auto tuple = std::get_if<Tuple>(&entity)) {
             auto result = list_types(tuple->parts, depth + 1);
             if (tuple->parts.size() == 1)
@@ -199,7 +193,9 @@ public:
             if (item.role == OccurrenceRole::expression && !definitions[number(item.entity)] &&
                 item.range.begin < item.range.end &&
                 (std::holds_alternative<Expr>(ctx[item.entity]) ||
-                 std::holds_alternative<StructInit>(ctx[item.entity])))
+                 std::holds_alternative<StructInit>(ctx[item.entity]) ||
+                 std::holds_alternative<ArrayInit>(ctx[item.entity]) ||
+                 std::holds_alternative<ArrayIndex>(ctx[item.entity])))
                 definitions[number(item.entity)] = item.range;
     }
 
@@ -256,6 +252,15 @@ public:
                 result.links.emplace_back("argument " + std::to_string(i), init->arguments[i].id);
             return result;
         }
+        if (auto init = std::get_if<ArrayInit>(&entity)) {
+            Entity result{"array initializer", type(init->type), {{"type", init->type}}};
+            for (std::size_t i = 0; i < init->elements.size(); ++i)
+                result.links.emplace_back("element " + std::to_string(i), init->elements[i].id);
+            return result;
+        }
+        if (auto index = std::get_if<ArrayIndex>(&entity))
+            return {"array index", type(index->type),
+                    {{"type", index->type}, {"base", index->base.id}, {"index", index->index.id}}};
         if (auto choice = std::get_if<Union>(&entity))
             return {"union", std::to_string(choice->regions.size()) + " regions", choice->members};
         if (auto enumeration = std::get_if<Enum>(&entity))

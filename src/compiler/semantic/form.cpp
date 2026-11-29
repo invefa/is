@@ -41,7 +41,9 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
         case Kind::literal:     return std::holds_alternative<Literal>(entity) || id == Compctx::unit;
         case Kind::expr:
             return std::holds_alternative<Expr>(entity) || std::holds_alternative<Scope>(entity) ||
-                   std::holds_alternative<StructInit>(entity) || fits_kind(id, Kind::literal, ctx);
+                   std::holds_alternative<StructInit>(entity) ||
+                   std::holds_alternative<ArrayInit>(entity) ||
+                   std::holds_alternative<ArrayIndex>(entity) || fits_kind(id, Kind::literal, ctx);
         case Kind::region:      return ctx.region_of(id) != nullptr;
         case Kind::name:        return std::holds_alternative<Name>(entity);
         case Kind::scope:       return std::holds_alternative<Scope>(entity);

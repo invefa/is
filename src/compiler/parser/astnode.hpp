@@ -51,8 +51,11 @@ struct Tuple {
 };
 
 struct Subscript {
-    ParsentRef              base;
-    std::vector<ParsentRef> indices;
+    ParsentRef base, index;
+};
+
+struct ArrayInit {
+    std::vector<ParsentRef> elements;
 };
 
 struct Parameter {
@@ -195,7 +198,7 @@ struct Enum {
 
 using AstNodeAs =
     std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, While, Exit,
-                 Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Type, Fn,
+                 Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, ArrayInit, Type, Fn,
                  Call, FormApplication, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
 
 struct AstNode {

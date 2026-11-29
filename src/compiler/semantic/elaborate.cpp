@@ -72,7 +72,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
                    std::holds_alternative<parser::Union>(node.as) ||
                    std::holds_alternative<parser::Enum>(node.as) ||
                    std::holds_alternative<parser::Tuple>(node.as) ||
-                   std::holds_alternative<parser::Subscript>(node.as) ||
+                   (std::holds_alternative<parser::Subscript>(node.as) && ctx.is_type(*result)) ||
                    std::holds_alternative<parser::Type>(node.as) ||
                    std::holds_alternative<parser::Space>(node.as) ||
                    std::holds_alternative<parser::Scope>(node.as) ||
@@ -190,6 +190,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     }
     if (auto suffix = std::get_if<parser::Subscript>(&node.as))
         return elaborate_array(*suffix, env);
+    if (auto init = std::get_if<parser::ArrayInit>(&node.as))
+        return elaborate_array_init(*init, env, node.span);
     if (auto branch = std::get_if<parser::Conditional>(&node.as))
         return conditional(*branch, env, node.span);
     if (auto exit = std::get_if<parser::Exit>(&node.as))
@@ -287,12 +289,12 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             auto lhs = use(assign->lhs, env);
             if (!lhs)
                 return lhs.error();
-            if (!ctx.region_of(lhs->id))
+            if (!ctx.storage_root(lhs->id))
                 return Diag{DiagId::invalid_operation, (*lhs).span, "assignment requires a region"};
             auto rhs = runtime_value(assign->rhs, env, ctx.type_of_value(lhs->id));
             if (!rhs)
                 return rhs.error();
-            if (ctx.value_type(lhs->id) != ctx.value_type(rhs->id))
+            if (ctx.type_of_value(lhs->id) != ctx.type_of_value(rhs->id))
                 return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
             if (falls_through)
                 scope.statements.emplace_back(Assign{*lhs, *rhs});
@@ -357,6 +359,13 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     const auto& node = parsent[ref];
     if (auto literal = std::get_if<parser::Literal>(&node.as)) {
         auto result = elaborate_literal(*literal, node.span, expected);
+        if (!result)
+            return result.error();
+        record(node.span, *result, OccurrenceRole::expression);
+        return EntRef{*result, node.span};
+    }
+    if (auto init = std::get_if<parser::ArrayInit>(&node.as)) {
+        auto result = elaborate_array_init(*init, env, node.span, expected);
         if (!result)
             return result.error();
         record(node.span, *result, OccurrenceRole::expression);

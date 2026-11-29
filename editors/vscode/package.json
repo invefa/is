@@ -2,7 +2,7 @@
   "name": "islang",
   "displayName": "islang",
   "description": "Syntax highlighting and compiler analysis for islang.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "invefa",
   "engines": {
     "vscode": "^1.85.0"

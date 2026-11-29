@@ -27,8 +27,6 @@ class Parser {
                     opens.resize(floors.back());
                     floors.pop_back();
                 }
-            } else if (text == ";") {
-                opens.resize(floors.back());
             } else if (text == "<" && i != 0 && tokens[i - 1].span.end == tokens[i].span.begin) {
                 opens.push_back(i);
             } else if (text == ">" && opens.size() > floors.back()) {
@@ -148,6 +146,17 @@ class Parser {
         return node(begin, ConstScope{std::move(body).value()}, {keyword});
     }
 
+    Result<ParsentRef> parse_struct(std::size_t begin) {
+        if (!take("{"))
+            return expected("expected '{'");
+        auto members = block(true, true);
+        if (!members)
+            return members.error();
+        if (!take("}"))
+            return expected("expected '}'");
+        return node(begin, Struct{std::move(members).value()});
+    }
+
     Result<ParsentRef> primary(bool allow_struct_init = true) {
         auto begin = token.span.begin;
         if (take("!")) {
@@ -240,21 +249,35 @@ class Parser {
         }
         if (take("const"))
             return parse_const(begin, allow_struct_init);
+        if (take("[")) {
+            auto open = previous();
+            ArrayInit init;
+            while (token.text != "]") {
+                auto element = expression();
+                if (!element)
+                    return element.error();
+                init.elements.push_back(*element);
+                if (!take(","))
+                    break;
+            }
+            if (!take("]"))
+                return expected("expected ',' or ']' after array element");
+            return node(begin, std::move(init), {open, previous()});
+        }
         bool space      = take("space");
-        bool structure  = !space && take("struct");
-        bool union_type = !space && !structure && take("union");
-        if (space || structure || union_type || token.text == "{") {
+        if (!space && take("struct"))
+            return parse_struct(begin);
+        bool union_type = !space && take("union");
+        if (space || union_type || token.text == "{") {
             if (!take("{"))
                 return expected("expected '{'");
-            auto body = block(true, structure || union_type);
+            auto body = block(true, union_type);
             if (!body)
                 return body.error();
             if (!take("}"))
                 return expected("expected '}'");
             if (space)
                 return node(begin, Space{std::move(body).value()});
-            if (structure)
-                return node(begin, Struct{std::move(body).value()});
             if (union_type)
                 return node(begin, Union{std::move(body).value()});
             return node(begin, std::move(body).value());
@@ -465,16 +488,14 @@ class Parser {
         return 0;
     }
 
-    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
-                                                  std::optional<ParsentRef> first = {},
-                                                  std::vector<Span> operators = {}) {
+    bool try_form_arguments(std::vector<ParsentRef>& arguments, std::vector<Span>& operators) {
         auto close = angle_closes[index];
         if (!close)
-            return {};
+            return false;
         const auto& after = tokens[*close + 1];
         if ((after.kind == TokenKind::word && after.text != "else") ||
             after.kind == TokenKind::digits || after.kind == TokenKind::string)
-            return {};
+            return false;
 
         const auto open       = index;
         const auto prior_end  = end;
@@ -483,9 +504,7 @@ class Parser {
         angle_end             = close;
         advance();
 
-        FormApplication application{callee, {}};
-        if (first)
-            application.arguments.push_back(*first);
+        const auto argument_count = arguments.size();
         bool valid = true;
         while (index != close) {
             auto argument = expression();
@@ -493,8 +512,8 @@ class Parser {
                 valid = false;
                 break;
             }
-            application.arguments.push_back(*argument);
-            if (!take(","))
+            arguments.push_back(*argument);
+            if (!take(",") && !take(";"))
                 break;
         }
         angle_end = outer_end;
@@ -502,16 +521,29 @@ class Parser {
             operators.push_back(tokens[open].span);
             advance();
             operators.push_back(previous());
-            return node(begin, std::move(application), std::move(operators));
+            return true;
         }
 
         // An unmatched comparison must leave the ordinary infix parse intact.
         parsent.nodes.resize(node_count);
+        arguments.resize(argument_count);
         index = open;
         token = tokens[open];
         end   = prior_end;
         angle_closes[open].reset();
-        return {};
+        return false;
+    }
+
+    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
+                                                  std::optional<ParsentRef> first = {},
+                                                  std::vector<Span> operators = {}) {
+        FormApplication application{callee, {}};
+        if (first)
+            application.arguments.push_back(*first);
+        if (!try_form_arguments(application.arguments, operators))
+            return {};
+        while (token.text == "<" && try_form_arguments(application.arguments, operators)) {}
+        return node(begin, std::move(application), std::move(operators));
     }
 
     Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
@@ -520,7 +552,7 @@ class Parser {
         Call call{callee, {}};
         if (first)
             call.arguments.push_back(*first);
-        if (take("(")) {
+        while (take("(")) {
             operators.push_back(previous());
             if (token.text != ")") {
                 do {
@@ -528,7 +560,7 @@ class Parser {
                     if (!arg)
                         return arg.error();
                     call.arguments.push_back(*arg);
-                } while (take(","));
+                } while (take(",") || take(";"));
             }
             if (!take(")"))
                 return expected("expected ')'");
@@ -604,21 +636,23 @@ class Parser {
                 lhs = node(begin, std::move(init), {open, previous()});
             } else if (take("[")) {
                 auto open = previous();
-                do {
-                    Subscript suffix{*lhs, {}};
-                    do {
-                        auto index = expression();
-                        if (!index)
-                            return index.error();
-                        suffix.indices.push_back(*index);
-                    } while (take(","));
-                    lhs = node(begin, std::move(suffix));
-                } while (take(";"));
+                for (;;) {
+                    auto index = expression();
+                    if (!index)
+                        return index.error();
+                    lhs = node(begin, Subscript{*lhs, *index}, {open});
+                    if (token.text != ";")
+                        break;
+                    advance();
+                    open = previous();
+                }
+                if (token.text == ",")
+                    return expected("use ';' or successive brackets for multiple array dimensions or indices");
                 if (!take("]"))
                     return expected("expected ']'");
                 auto& suffix = parsent.nodes[static_cast<std::size_t>(*lhs)];
                 suffix.span.end = end;
-                suffix.operators = {open, previous()};
+                suffix.operators.push_back(previous());
             } else
                 break;
         }
@@ -658,7 +692,7 @@ class Parser {
         return region_after_name(begin, mut);
     }
 
-    Result<ParsentRef> region_after_name(std::size_t begin, bool mut) {
+    Result<ParsentRef> region_after_name(std::size_t begin, bool mut, Scope* enclosing = nullptr) {
         std::vector<Span> operators;
         if (token.text != "=") {
             if (!take(":"))
@@ -667,10 +701,25 @@ class Parser {
         }
         Let let{mut, {}, {}};
         if (token.text != "=") {
-            auto type = postfix(false);
-            if (!type)
-                return type.error();
-            let.type = *type;
+            if (enclosing && token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
+                auto start = token.span.begin;
+                advance();
+                auto label = name();
+                if (!label)
+                    return label.error();
+                auto type = parse_struct(start);
+                if (!type)
+                    return type.error();
+                const auto ref = ParsentRef{parsent.nodes.size()};
+                parsent.nodes.push_back({label->span, *label});
+                enclosing->statements.emplace_back(Declaration{std::move(label).value(), *type});
+                let.type = ref;
+            } else {
+                auto type = postfix(false);
+                if (!type)
+                    return type.error();
+                let.type = *type;
+            }
         }
         if (take("=")) {
             operators.push_back(previous());
@@ -694,7 +743,7 @@ class Parser {
             if (!regions && !take("="))
                 return expected("expected '='");
             auto binding_operator = regions ? std::nullopt : std::optional{previous()};
-            auto value = regions ? region_after_name(begin, mut) : expression();
+            auto value = regions ? region_after_name(begin, mut, &body) : expression();
             if (!value)
                 return value.error();
             body.statements.emplace_back(
@@ -824,14 +873,10 @@ class Parser {
                     return parsed.error();
                 parameters = std::move(parsed).value();
             }
-            if (!take("{"))
-                return expected("expected '{' after struct name");
-            auto members = block(true, true);
-            if (!members)
-                return members.error();
-            if (!take("}"))
-                return expected("expected '}'");
-            auto type = node(begin, Struct{std::move(members).value()});
+                auto structure = parse_struct(begin);
+                if (!structure)
+                    return structure.error();
+                auto type = *structure;
             if (parameters)
                 type = node(begin, Form{std::move(*parameters), Name{"type", label->span}, type});
             body.statements.emplace_back(Declaration{std::move(label).value(), type});

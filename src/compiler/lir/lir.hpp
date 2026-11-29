@@ -46,6 +46,17 @@ struct JumpFalse {
 
 struct Drop {};
 
+struct MakeArray {
+    ValueType   element;
+    std::size_t count;
+};
+
+struct ArrayGet {};
+
+struct ArraySet {
+    std::size_t depth;
+};
+
 struct Assert {};
 
 struct FnCall {
@@ -66,7 +77,7 @@ struct Return {
 };
 
 using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Jump, JumpFalse, Drop,
-                        Assert, FnCall, MarkStack, UnwindStack, Return>;
+                        Assert, FnCall, MarkStack, UnwindStack, Return, MakeArray, ArrayGet, ArraySet>;
 
 struct Lir {
     Op   op;

@@ -112,6 +112,10 @@ int run(std::span<const std::string> args) {
             std::cout << *value << '\n';
         else if (auto truth = std::get_if<bool>(&result))
             std::cout << std::boolalpha << *truth << '\n';
+        else if (auto array = std::get_if<islang::VmArrayRef>(&result)) {
+            islang::render_array(**array, *artifact, std::cout);
+            std::cout << '\n';
+        }
         else
             std::cout << "()\n";
         return 0;

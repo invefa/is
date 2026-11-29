@@ -131,6 +131,20 @@ class Projection {
         return std::monostate{};
     }
 
+    Status read(EntRef region) {
+        if (ctx.region_of(region.id)->is_static) {
+            routine.code.push_back({lir::LdStatic{static_slot(region.id)}, region.span});
+            return std::monostate{};
+        }
+        auto local = locals.find(region.id);
+        if (local == locals.end())
+            return invalid(region.span, "region has no instance in this frame");
+        if (!local->second.initialized)
+            return invalid(region.span, "read of uninitialized region");
+        routine.code.push_back({lir::LdV{local->second.slot}, region.span});
+        return std::monostate{};
+    }
+
     Status conditional(const Conditional& branch) {
         if (auto status = value(branch.condition); !status)
             return status;
@@ -280,16 +294,7 @@ class Projection {
             pending.emplace_back(binary->lhs);
         } else {
             const auto& read = std::get<Read>(expr);
-            if (ctx.region_of(read.region)->is_static) {
-                routine.code.push_back({lir::LdStatic{static_slot(read.region)}, span});
-                return std::monostate{};
-            }
-            auto local = locals.find(read.region);
-            if (local == locals.end())
-                return invalid(span, "region has no instance in this frame");
-            if (!local->second.initialized)
-                return invalid(span, "read of uninitialized region");
-            routine.code.push_back({lir::LdV{local->second.slot}, span});
+            return this->read({read.region, span});
         }
         return std::monostate{};
     }
@@ -308,11 +313,24 @@ class Projection {
             const auto& compent = ctx[operand.id];
             if (auto literal = std::get_if<Literal>(&compent)) {
                 routine.code.push_back({lir::Push{literal->value}, operand.span});
+            } else if (auto init = std::get_if<ArrayInit>(&compent)) {
+                auto element = std::get<Array>(ctx[init->type]).element;
+                pending.emplace_back(lir::Lir{
+                    lir::MakeArray{ctx.value_type_of(element), init->elements.size()}, operand.span});
+                for (auto it = init->elements.rbegin(); it != init->elements.rend(); ++it)
+                    pending.emplace_back(*it);
+            } else if (auto index = std::get_if<ArrayIndex>(&compent)) {
+                pending.emplace_back(lir::Lir{lir::ArrayGet{}, index->index.span});
+                pending.emplace_back(index->index);
+                pending.emplace_back(index->base);
             } else if (auto expr = std::get_if<Expr>(&compent)) {
                 if (auto status = project_expr(expr->as, operand.span, pending); !status)
                     return status;
             } else if (auto scope = std::get_if<Scope>(&compent)) {
                 if (auto status = body(scope->body, operand.span); !status)
+                    return status;
+            } else if (ctx.region_of(operand.id)) {
+                if (auto status = read(operand); !status)
                     return status;
             } else if (!std::holds_alternative<Unit>(compent)) {
                 return invalid(operand.span, "expected runtime value");
@@ -323,8 +341,8 @@ class Projection {
 
     Status statement(const Declare& op) {
         const auto& region = *ctx.region_of(op.region.id);
-        if (!is_scalar(ctx.value_type_of(region.type)))
-            return invalid(op.region.span, "runtime local type must be scalar");
+        if (!is_stored_value(ctx.value_type_of(region.type)))
+            return invalid(op.region.span, "runtime local type must be scalar or array");
         locals.insert_or_assign(op.region.id, Local{routine.slots++, false, false});
         if (!op.initial)
             return std::monostate{};
@@ -334,6 +352,25 @@ class Projection {
     Status statement(const Assign& op) {
         if (auto status = value(op.source); !status)
             return status;
+        if (std::holds_alternative<ArrayIndex>(ctx[op.target.id])) {
+            if (!ctx.writable(op.target.id))
+                return invalid(op.target.span, "cannot modify immutable region");
+
+            auto root = op.target;
+            std::vector<EntRef> indices;
+            while (auto element = std::get_if<ArrayIndex>(&ctx[root.id])) {
+                indices.push_back(element->index);
+                root = element->base;
+            }
+            for (auto it = indices.rbegin(); it != indices.rend(); ++it)
+                if (auto status = value(*it); !status)
+                    return status;
+            // An index expression can update the region. Read it after evaluating the indices.
+            if (auto status = read(root); !status)
+                return status;
+            routine.code.push_back({lir::ArraySet{indices.size()}, op.target.span});
+            return write(root);
+        }
         return write(op.target);
     }
 

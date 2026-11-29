@@ -29,10 +29,18 @@ const Region* Compctx::region_of(CompentRef id) const {
 }
 
 bool Compctx::writable(CompentRef id) const {
+    if (auto index = std::get_if<ArrayIndex>(&(*this)[id]))
+        return writable(index->base.id);
     if (auto place = std::get_if<FieldPlace>(&(*this)[id]))
         return writable(place->base);
     auto region = region_of(id);
     return region && region->access == RegionAccess::writable;
+}
+
+std::optional<CompentRef> Compctx::storage_root(CompentRef id) const {
+    while (auto index = std::get_if<ArrayIndex>(&(*this)[id]))
+        id = index->base.id;
+    return region_of(id) ? std::optional{id} : std::nullopt;
 }
 
 bool Compctx::is_type(CompentRef id) const {
@@ -60,6 +68,12 @@ ValueType Compctx::value_type_of(CompentRef id) const {
         return ValueType::unit;
     if (auto base = std::get_if<Basetype>(&(*this)[id]))
         return base->type;
+    if (auto array = std::get_if<Array>(&(*this)[id])) {
+        auto element = array->element;
+        while (auto nested = std::get_if<Array>(&(*this)[element]))
+            element = nested->element;
+        return is_scalar(value_type_of(element)) ? ValueType::array : ValueType::unavailable;
+    }
     return ValueType::unavailable;
 }
 
@@ -67,6 +81,10 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
     const auto& compent = (*this)[id];
     if (auto expr = std::get_if<Expr>(&compent))
         return expr->type;
+    if (auto init = std::get_if<ArrayInit>(&compent))
+        return init->type;
+    if (auto index = std::get_if<ArrayIndex>(&compent))
+        return index->type;
     if (auto literal = std::get_if<Literal>(&compent)) {
         if (std::holds_alternative<std::string>(literal->value))
             return str_type;

@@ -98,7 +98,10 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
                         "ordinary scope requires explicit const in a compile-time condition"};
         return Constructed{*entity};
     }
-    if (position == ConstructUse::entity && !std::holds_alternative<Expr>(compent))
+    const bool expression = std::holds_alternative<Expr>(compent) ||
+                            std::holds_alternative<ArrayInit>(compent) ||
+                            (std::holds_alternative<ArrayIndex>(compent) && !ctx.storage_root(*entity));
+    if (position == ConstructUse::entity && !expression)
         return Constructed{*entity};
 
     auto constant = eval_constant(as_value({*entity, node.span}));
@@ -256,6 +259,12 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
     if (form.initial) {
         auto initial = [&]() -> Result<EntRef> {
             const auto& syntax = parsent[*form.initial];
+            const auto* term = &syntax;
+            while (auto group = std::get_if<parser::Group>(&term->as)) {
+                if (!group->inner)
+                    break;
+                term = &parsent[*group->inner];
+            }
             if (auto init = std::get_if<parser::StructInit>(&syntax.as)) {
                 auto id = elaborate_struct_init(*init, env, type);
                 if (!id)
@@ -263,7 +272,8 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
                 record(syntax.span, *id, OccurrenceRole::expression);
                 return EntRef{*id, syntax.span};
             }
-            if (std::holds_alternative<parser::Literal>(syntax.as))
+            if (std::holds_alternative<parser::Literal>(term->as) ||
+                std::holds_alternative<parser::ArrayInit>(term->as))
                 return runtime_value(*form.initial, env, type);
             return use(*form.initial, env);
         }();
@@ -277,11 +287,11 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
             type        = init->type;
             initializer = *initial;
         } else {
-            auto kind = ctx.value_type(initial->id);
-            if (!is_scalar(kind) || (type && ctx.value_type_of(*type) != kind))
+            auto initial_type = ctx.type_of_value(initial->id);
+            if (!is_stored_value(ctx.value_type(initial->id)) || (type && type != initial_type))
                 return Diag{DiagId::invalid_initializer, initial->span,
                             "incompatible region initializer"};
-            type        = ctx.type_of_value(initial->id);
+            type        = initial_type;
             initializer = as_value(*initial);
         }
     }
