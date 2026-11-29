@@ -1,6 +1,6 @@
 # islang 源码库
 
-这里放了一套可以用当前 isc 执行的小库。每个 `.is` 文件提供一个 `space`。可以用 `use math = mod "lib/math.is";` 绑定模块，再通过 `math::Math::gcd(12, 18)` 调用。写 `use mod "lib/math.is"::Math;` 可直接引入 `Math`。模块路径相对于引用处的源文件。
+每个 `.is` 文件的顶层内容组成一个模块 `space`。库函数和泛式从文件顶层直接导出。仓库根目录下的脚本可以用 `use Math = mod "lib/math.is";` 为模块取名，再调用 `Math::gcd(12, 18)`。也可以写 `use mod "lib/math.is"::gcd;` 单独引入 `gcd`。模块路径相对于引用处的源文件。
 
 ## 接口
 

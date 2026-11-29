@@ -4,11 +4,11 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 
 [使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
 
-[VS Code 扩展](editors/vscode/README.md)提供 `.is` 和 `.iss` 的语法高亮、编译器诊断、实体悬停和语法树。
+[VS Code 扩展](editors/vscode/README.md)支持 `.is`、`.iss` 和 `.isp`，提供语法高亮、编译器诊断、补全、定义跳转、实体悬停和语法树。
 
 [islang 源码库](lib/README.md)提供整数算法、字符串操作和类型泛式，以及使用这些接口的例子。
 
-`.is` 文件是模块，顶层是 `space`。要直接执行顶层语句，写在 `.iss` 脚本里。模块提供无参数的 `fn main` 时也可以运行。使用 `use mod calc;` 绑定模块，再通过 `::` 访问导出成员。库示例可直接用 `isc --run examples/library/batch_plan.iss` 运行。
+每个 `.is` 文件的顶层内容共同构成模块的 `space`。在 `calc.is` 顶层写 `pub fn add(a:i32, b:i32) { a + b }`，同目录的文件就可以用 `use mod calc;` 绑定模块，再调用 `calc::add(20, 22)`。在 `.iss` 脚本里可以直接执行顶层语句。模块提供无参数的 `fn main` 时也可以运行。库示例可直接用 `isc --run examples/library/batch_plan.iss` 运行。
 
 ## 构建 isc
 
@@ -50,6 +50,7 @@ assert(result == 42);
 |---|---|
 | 运行并打印结果 | `.\build\gcc\isc.exe --run .\build\try.iss` |
 | 查看 ISVM 指令 | `.\build\gcc\isc.exe --emit-vm .\build\try.iss` |
+| 导出原语源码 | `.\build\gcc\isc.exe --emit-prim -o .\build\try.isp .\build\try.iss` |
 | 查看顶层绑定和实体编号 | `.\build\gcc\isc.exe .\build\try.iss` |
 
 修改 `.iss` 源码后直接重新执行命令即可。语法或语义诊断由 isc 打印在终端，格式包含文件名、行和列。只想试一行表达式时，可以从标准输入传入源码。
@@ -87,7 +88,7 @@ assert(x.S::count == 43);
 assert(x.S::count == x.count);
 ```
 
-`T::count` 得到位置 `1` ，`T.count` 得到类型 `i32` 。`x.S::count` 和 `x.count` 读取同一个字段。字段继承实例的可写性，`let mut x` 足以允许改写。当前可以运行标量程序以及含标量字段的局部结构体。复合值的整体传递、数组及元组实例存取仍待实现。
+`T::count` 得到位置 `1` ，`T.count` 得到类型 `i32` 。`x.S::count` 和 `x.count` 读取同一个字段。字段继承实例的可写性，`let mut x` 足以允许改写。结构体、数组和元组的实例都可整体传参和返回，也可以按各自的规则存取分量。
 
 ## 在 islang 里写断言
 

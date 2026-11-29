@@ -1,8 +1,6 @@
-pub use Types = space {
-    pub use Pair = form<A:type, B:type>:type => struct {
-        first:A,
-        second:B,
-    };
-
-    pub use ArrayOf = form<T:type, N:literal>:type => T[N];
+pub use Pair = form<A:type, B:type>:type => struct {
+    first:A,
+    second:B,
 };
+
+pub use ArrayOf = form<T:type, N:literal>:type => T[N];

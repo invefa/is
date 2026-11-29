@@ -1,52 +1,50 @@
-pub use Math = space {
-    pub use min = fn(a:i32, b:i32):i32 => if(a < b) a else b;
-    pub use max = fn(a:i32, b:i32):i32 => if(a > b) a else b;
+pub use min = fn(a:i32, b:i32):i32 => if(a < b) a else b;
+pub use max = fn(a:i32, b:i32):i32 => if(a > b) a else b;
 
-    pub use clamp = fn(value:i32, lower:i32, upper:i32):i32 {
-        assert(lower <= upper);
-        value->max(lower)->min(upper)
+pub use clamp = fn(value:i32, lower:i32, upper:i32):i32 {
+    assert(lower <= upper);
+    value->max(lower)->min(upper)
+};
+
+pub use gcd = fn(a:i32, b:i32):i32 {
+    assert(a >= 0);
+    assert(b >= 0);
+
+    let mut x = a;
+    let mut y = b;
+    while y != 0 {
+        let remainder = x % y;
+        x = y;
+        y = remainder;
     };
+    x
+};
 
-    pub use gcd = fn(a:i32, b:i32):i32 {
-        assert(a >= 0);
-        assert(b >= 0);
+pub use ceil_div = fn(value:i32, divisor:i32):i32 {
+    assert(value >= 0);
+    assert(divisor > 0);
 
-        let mut x = a;
-        let mut y = b;
-        while y != 0 {
-            let remainder = x % y;
-            x = y;
-            y = remainder;
+    let quotient = value / divisor;
+    // Avoid increasing the dividend, which could overflow near the maximum i32.
+    if(value % divisor == 0) quotient else quotient + 1
+};
+
+pub use pow = fn(base:i32, exponent:i32):i32 {
+    assert(exponent >= 0);
+
+    let mut result = 1;
+    let mut factor = base;
+    let mut remaining = exponent;
+    while remaining > 0 {
+        if remaining % 2 != 0 {
+            result = result * factor;
         };
-        x
-    };
+        remaining = remaining / 2;
 
-    pub use ceil_div = fn(value:i32, divisor:i32):i32 {
-        assert(value >= 0);
-        assert(divisor > 0);
-
-        let quotient = value / divisor;
-        // Avoid increasing the dividend, which could overflow near the maximum i32.
-        if(value % divisor == 0) quotient else quotient + 1
-    };
-
-    pub use pow = fn(base:i32, exponent:i32):i32 {
-        assert(exponent >= 0);
-
-        let mut result = 1;
-        let mut factor = base;
-        let mut remaining = exponent;
-        while remaining > 0 {
-            if remaining % 2 != 0 {
-                result = result * factor;
-            };
-            remaining = remaining / 2;
-
-            // Square only if another iteration needs this factor.
-            if remaining > 0 {
-                factor = factor * factor;
-            };
+        // Square only if another iteration needs this factor.
+        if remaining > 0 {
+            factor = factor * factor;
         };
-        result
     };
+    result
 };

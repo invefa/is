@@ -29,9 +29,9 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.iss') {
 - [operators.iss](operators.iss) 检查单语句作用域、短路、固定宽度位运算和更新时的求值顺序。
 - [composite_values.iss](composite_values.iss) 检查元组值、结构体数组、切片、指针数组、枚举匹配和联合体的重叠读写。
 - [arrays.iss](arrays.iss) 检查多维数组构造、整数索引、元素改写、值复制和传参，以及编译期浮点数组。
-- [form_entities.iss](form_entities.iss) 应用泛式生成结构体、数组类型、名义类型和 fn，并检查结构归并、词法捕获及重新构造的身份。
+- [form_entities.iss](form_entities.iss) 应用泛式生成复合类型和 fn，验证结构归并、词法环境和身份。示例还包含嵌套尖括号、分组形参及存入 region 后的间接调用。
 - [region_initialization.iss](region_initialization.iss) 验证两条分支分别初始化同一个 region，以及循环在初始化后用 `break` 退出。
-- [bindings.iss](bindings.iss) 验证 `use` 别名会写入同一个 region，块在每个使用位置执行一次，块内的名称在定义处解析。
+- [bindings.iss](bindings.iss) 验证 `use` 别名共享 region，同名的具名 `let` 可以绑定到新 region。块在每个使用位置执行，块内的名称在定义处解析。
 - [constscope.iss](constscope.iss) 用 `(@Build)!` 取得 constscope 实体，用 `BuildRef!` 取得生成的 space，再通过编译期断言检查导出值。另一个 constscope 用 `done` 交付一个类型实体。
 - [recursive_fn.iss](recursive_fn.iss) 在 VM 中调用通过 space 内别名递归的 fn。
 - [tuple_instance.iss](tuple_instance.iss) 构造具名元组值，并通过分量名称读取。
@@ -43,7 +43,7 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.iss') {
 
 ### 使用源码库
 
-[批处理计划](library/batch_plan.iss) 调用整数算法、字符串操作和类型泛式。运行命令见[源码库说明](../lib/README.md#运行示例)。
+[批处理计划](library/batch_plan.iss) 为三个模块分别绑定调用处使用的名称，再调用直接从文件顶层导出的整数算法、字符串操作和类型泛式。运行命令见[源码库说明](../lib/README.md#运行示例)。
 
 ## 观察诊断
 
