@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include <algorithm>
 #include "eval.hpp"
 #include "compiler/source/sources.hpp"
 #include <charconv>
@@ -49,14 +50,21 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
 
 void Elaborator::record(Span range, CompentRef entity, OccurrenceRole role,
                          std::optional<Span> declaration) const {
-    if (occurrences)
-        occurrences->push_back({range, entity, role, declaration});
+    if (trace) {
+        const auto instantiated = std::any_of(form_definitions.begin(), form_definitions.end(),
+            [&](Span definition) { return definition.begin <= range.begin && range.end <= definition.end; });
+        trace->occurrences.push_back({range, entity, role, declaration, instantiated});
+    }
+}
+
+Result<CompentRef> Elaborator::eval_constant(EntRef value) {
+    return evaluate(value, ctx, trace ? &trace->evaluations : nullptr);
 }
 
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
                                                 Access access, bool* constructed_region) {
     auto result = elaborate_node(ref, env, access, constructed_region);
-    if (occurrences && result) {
+    if (trace && result) {
         const auto& node = parsent[ref];
         if (std::holds_alternative<parser::Name>(node.as))
             return result;
@@ -205,7 +213,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return resolve_name(*target, node.span);
         if (std::holds_alternative<ConstScope>(ctx[*target]))
             return evaluate_constscope(*target, node.span);
-        return evaluate({*target, node.span}, ctx);
+        return eval_constant({*target, node.span});
     }
     semantic::Scope local{&env};
     if (auto def = std::get_if<parser::Space>(&node.as))
@@ -354,8 +362,12 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
         record(node.span, *result, OccurrenceRole::expression);
         return EntRef{*result, node.span};
     }
-    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
-        return runtime_value(*group->inner, env, expected);
+    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner) {
+        auto result = runtime_value(*group->inner, env, expected);
+        if (result)
+            record(node.span, result->id, OccurrenceRole::expression);
+        return result;
+    }
 
     auto value = use(ref, env);
     if (!value)
@@ -365,7 +377,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     return as_value(*value);
 }
 
-Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences,
+Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
                          const Sources* sources, std::vector<Diag>* diagnostics,
                          std::vector<Diag>* warnings) {
     Module          module;
@@ -383,7 +395,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrence
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
-    auto            entry  = Elaborator(source, module.ctx, occurrences, sources, builtins, warnings)
+    auto            entry  = Elaborator(source, module.ctx, trace, sources, builtins, warnings)
                                 .body(source->root, root, diagnostics);
     if (!entry)
         return entry.error();

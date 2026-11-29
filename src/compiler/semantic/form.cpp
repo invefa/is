@@ -60,10 +60,11 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
     return false;
 }
 
-Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx) {
+Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx,
+                                      Evaluations* trace) {
     if (ctx.value_type(condition.id) != ValueType::boolean)
         return Diag{DiagId::invalid_operation, condition.span, "assert_const requires bool"};
-    auto result = evaluate(condition, ctx);
+    auto result = evaluate(condition, ctx, trace);
     if (!result)
         return result.error();
     if (*result == Compctx::boolean(false))
@@ -102,6 +103,8 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
 Result<CompentRef> Elaborator::run_form(const FormBody& body,
                                        const std::vector<EntRef>& arguments, Span span) {
     const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
+    if (trace)
+        form_definitions.push_back((*body.source)[body.definition].span);
     semantic::Scope captured{nullptr, body.captures};
     semantic::Scope local{&captured};
     for (std::size_t i = 0; i < arguments.size(); ++i) {
@@ -112,12 +115,18 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
         }
     }
 
-    if (auto expr = std::get_if<parser::ParsentRef>(&definition.body))
-        return elaborate_compent(*expr, local);
-    auto result = construct(std::get<parser::Scope>(definition.body), local, span, Construction::form);
-    if (!result)
-        return result.error();
-    return result->entity;
+    auto result = [&]() -> Result<CompentRef> {
+        if (auto expr = std::get_if<parser::ParsentRef>(&definition.body))
+            return elaborate_compent(*expr, local);
+        auto constructed = construct(std::get<parser::Scope>(definition.body), local, span,
+                                     Construction::form);
+        if (!constructed)
+            return constructed.error();
+        return constructed->entity;
+    }();
+    if (trace)
+        form_definitions.pop_back();
+    return result;
 }
 
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,
@@ -156,7 +165,8 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
         [&](const auto& body) -> Result<CompentRef> {
             using Body = std::decay_t<decltype(body)>;
             if constexpr (std::is_same_v<Body, BuiltinForm>)
-                return compile_time_assert(arguments.front(), span, ctx);
+                return compile_time_assert(arguments.front(), span, ctx,
+                                           trace ? &trace->evaluations : nullptr);
             else
                 return run_form(body, arguments, span);
         },

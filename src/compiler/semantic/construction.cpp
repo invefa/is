@@ -40,7 +40,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         if (!entity)
             return entity.error();
         if (position == ConstructUse::statement) {
-            auto result = evaluate(*entity, ctx);
+            auto result = eval_constant(*entity);
             if (!result)
                 return result.error();
         }
@@ -101,7 +101,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     if (position == ConstructUse::entity && !std::holds_alternative<Expr>(compent))
         return Constructed{*entity};
 
-    auto constant = evaluate(as_value({*entity, node.span}), ctx);
+    auto constant = eval_constant(as_value({*entity, node.span}));
     if (constant)
         return Constructed{*constant};
 

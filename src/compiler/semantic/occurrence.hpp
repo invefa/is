@@ -1,7 +1,11 @@
 #pragma once
 #include "compent_ref.hpp"
 #include "compiler/lexer/location.hpp"
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <string>
+#include <variant>
 #include <vector>
 
 namespace islang {
@@ -12,7 +16,17 @@ struct Occurrence {
     CompentRef     entity;
     OccurrenceRole role;
     std::optional<Span> declaration;
+    bool           instantiated{};
 };
 
 using Occurrences = std::vector<Occurrence>;
+
+using EvalValue = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string>;
+// A null value marks a site whose repeated evaluations produced different results.
+using Evaluations = std::map<CompentRef, std::optional<EvalValue>>;
+
+struct SemanticTrace {
+    Occurrences occurrences;
+    Evaluations evaluations;
+};
 } // namespace islang

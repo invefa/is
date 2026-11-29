@@ -2,7 +2,13 @@
 
 namespace islang {
 namespace {
-using Constant = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string>;
+using Constant = EvalValue;
+
+void observe(Evaluations& trace, CompentRef entity, const std::optional<EvalValue>& value) {
+    auto [entry, first] = trace.try_emplace(entity, value);
+    if (!first && entry->second != value)
+        entry->second.reset();
+}
 
 struct Outcome {
     Constant              value;
@@ -26,6 +32,7 @@ struct Frame {
 
 class Evaluator {
     const Compctx& ctx;
+    Evaluations*   trace;
     std::size_t    remaining_steps = 100'000;
 
     static Diag error(Span span, std::string message) {
@@ -159,7 +166,7 @@ class Evaluator {
     }
 
 public:
-    explicit Evaluator(const Compctx& store) : ctx(store) {}
+    Evaluator(const Compctx& store, Evaluations* trace) : ctx(store), trace(trace) {}
 
     Result<Outcome> eval(EntRef use, Frame& frame) {
         if (remaining_steps == 0)
@@ -171,23 +178,32 @@ public:
             return std::visit([](auto value) { return Outcome{Constant{value}}; }, literal->value);
         if (std::holds_alternative<Unit>(entity))
             return Outcome{};
-        if (auto scope = std::get_if<Scope>(&entity))
-            return block(scope->body, frame);
-        if (auto expr = std::get_if<Expr>(&entity))
-            return eval_expr(expr->as, use.span, frame);
-        return error(use.span, "expected a compile-time constant");
+        auto outcome = [&]() -> Result<Outcome> {
+            if (auto scope = std::get_if<Scope>(&entity))
+                return block(scope->body, frame);
+            if (auto expr = std::get_if<Expr>(&entity))
+                return eval_expr(expr->as, use.span, frame);
+            return error(use.span, "expected a compile-time constant");
+        }();
+        if (trace && outcome && !outcome->target)
+            observe(*trace, use.id, outcome->value);
+        return outcome;
     }
 };
 } // namespace
 
-Result<CompentRef> evaluate(EntRef use, Compctx& ctx) {
+Result<CompentRef> evaluate(EntRef use, Compctx& ctx, Evaluations* trace) {
     Frame frame;
-    auto  value = Evaluator(ctx).eval(use, frame);
+    Evaluations evaluations;
+    auto value = Evaluator(ctx, trace ? &evaluations : nullptr).eval(use, frame);
     if (!value)
         return value.error();
     if (value->target)
         return Diag{DiagId::invalid_operation, use.span,
                     "control transfer escapes compile-time evaluation"};
+    if (trace)
+        for (const auto& [entity, result] : evaluations)
+            observe(*trace, entity, result);
     if (auto n = std::get_if<std::int32_t>(&value->value))
         return ctx.intern_literal(*n);
     if (auto n = std::get_if<std::int64_t>(&value->value))

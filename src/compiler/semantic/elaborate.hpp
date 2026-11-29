@@ -13,7 +13,7 @@ struct Module {
     SemTree  entry;
 };
 
-Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences = nullptr,
+Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace = nullptr,
                          const Sources* sources = nullptr,
                          std::vector<Diag>* diagnostics = nullptr,
                          std::vector<Diag>* warnings = nullptr);

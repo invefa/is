@@ -180,6 +180,60 @@ async function checkInspection() {
     }
 }
 
+async function checkTokenHover() {
+    const text = [
+        "use x = 3; use y = 5;",
+        "const folded = (x + 2) == y;",
+        "assert(x == y);",
+        "form Vector<T:type, N:literal>:type {",
+        "    use length = const N + 1;",
+        "    done T[length];",
+        "}",
+        "use Short = Vector<i32, 2>;",
+        "use Long = Vector<i32, 7>;",
+    ].join("\n");
+    const doc = await vscode.workspace.openTextDocument({ content: text, language: "islang" });
+    const hover = async (line, column) => {
+        const result = await vscode.commands.executeCommand(
+            "vscode.executeHoverProvider", doc.uri, new vscode.Position(line, column),
+        );
+        const content = result.flatMap(item => item.contents).map(item => item.value ?? item)
+            .join("\n").replaceAll("&nbsp;", " ").replaceAll("\\#", "#");
+        return { content, token: result[0]?.range && doc.getText(result[0].range) };
+    };
+    for (const [name, column, expected] of [["x", 16, 3], ["y", 26, 5]]) {
+        const result = await hover(1, column);
+        assert.equal(result.token, name);
+        assert.match(result.content, /literal #\d+/);
+        assert.ok(result.content.includes(name + " = " + expected));
+    }
+    const eqColumn = doc.lineAt(1).text.indexOf("==");
+    const first = await hover(1, eqColumn);
+    assert.equal(first.token, "==");
+    assert.deepEqual(await hover(1, eqColumn + 1), first);
+    assert.match(first.content, /Equality comparison/);
+    assert.match(first.content, /Expression #\d+/);
+    assert.match(first.content, /Expression type[\s\S]*bool/);
+    assert.match(first.content, /Compile-time result[\s\S]*true/);
+    assert.ok(!(await hover(2, doc.lineAt(2).text.indexOf("=="))).content.includes("Compile-time result"));
+    assert.match((await hover(1, doc.lineAt(1).text.indexOf("+"))).content,
+        /Addition[\s\S]*Expression type[\s\S]*i32[\s\S]*Compile-time result[\s\S]*5/);
+
+    for (const line of [4, 5]) {
+        const result = await hover(line, doc.lineAt(line).text.indexOf("length") + 1);
+        assert.equal(result.token, "length");
+        assert.match(result.content, /Compile-time expression binding/);
+        assert.ok(result.content.includes("length = const N + 1"));
+        assert.ok(!/literal #|i32 = [38]/.test(result.content), result.content);
+    }
+    for (const [line, size] of [[7, 3], [8, 8]]) {
+        const result = await hover(line, doc.lineAt(line).text.indexOf(">"));
+        assert.equal(result.token, ">");
+        assert.match(result.content, /Form application/);
+        assert.ok(result.content.includes("i32[" + size + "]"), result.content);
+    }
+}
+
 async function run() {
     const extension = vscode.extensions.getExtension("invefa.islang");
     assert.ok(extension);
@@ -247,6 +301,7 @@ async function run() {
     await checkModules();
     await checkExamples();
     await checkInspection();
+    await checkTokenHover();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");
     if (process.env.ISLANG_TEST_RESULT) {
         await fs.writeFile(process.env.ISLANG_TEST_RESULT, "passed\n");

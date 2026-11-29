@@ -3,6 +3,30 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 
+const binaryOperators = new Map([
+    ["==", "Equality comparison"], ["!=", "Inequality comparison"],
+    ["<", "Less-than comparison"], ["<=", "Less-than-or-equal comparison"],
+    [">", "Greater-than comparison"], [">=", "Greater-than-or-equal comparison"],
+    ["+", "Addition"], ["-", "Subtraction"], ["*", "Multiplication"],
+    ["/", "Division"], ["%", "Remainder"],
+]);
+const comparisons = new Set(["==", "!=", "<", "<=", ">", ">="]);
+const operatorKinds = new Map([
+    ["logical not", "Logical negation"], ["retain", "Entity retention"],
+    ["retain target", "Retention of the resolved target"], ["solve", "Entity interpretation"],
+    ["dot", "Member or position selection"], ["path", "Path lookup"],
+    ["call", "Function call"], ["form application", "Form application"],
+    ["subscript", "Array type construction"], ["initializer", "Struct initialization"],
+    ["const", "Compile-time evaluation"], ["constscope", "Compile-time scope"],
+    ["group", "Expression grouping"], ["unit", "Unit"], ["tuple", "Tuple construction"],
+    ["type", "Nominal type construction"], ["assignment", "Assignment"],
+    ["if", "Conditional expression"], ["while", "Conditional loop"], ["loop", "Loop"],
+    ["return", "Return from a function"], ["done", "Finish the enclosing scope"],
+    ["break", "Exit the loop"], ["continue", "Continue the loop"],
+    ["fn", "Function body"], ["form", "Form body"],
+    ["binding", "Name binding"], ["export", "Exported binding"], ["region", "Region initialization"],
+]);
+
 function range(document, state, span) {
     const [start, end] = documentOffsets(state.offsets, span);
     return new vscode.Range(document.positionAt(start), document.positionAt(end));
@@ -34,6 +58,40 @@ function occurrencesAt(document, position, state) {
     return result.sort((a, b) => a.length - b.length || Number(isName(b)) - Number(isName(a)));
 }
 
+function indexOperators(state) {
+    const operators = [];
+    const forms = [];
+    for (const node of state.report.syntax?.nodes ?? []) {
+        if (node.kind === "form") {
+            forms.push(node.range);
+        }
+        for (const span of node.operators ?? []) {
+            const [start, end] = documentOffsets(state.offsets, span);
+            operators.push({ start, end, span, node });
+        }
+    }
+    operators.sort((a, b) => a.start - b.start);
+    state.syntaxOperators = operators;
+    state.formRanges = forms;
+}
+
+function operatorAt(document, position, state) {
+    const offset = document.offsetAt(position);
+    const operators = state.syntaxOperators;
+    let left = 0;
+    let right = operators.length;
+    while (left < right) {
+        const middle = (left + right) >>> 1;
+        if (operators[middle].start <= offset) {
+            left = middle + 1;
+        } else {
+            right = middle;
+        }
+    }
+    const operator = operators[left - 1];
+    return operator && offset < operator.end ? operator : undefined;
+}
+
 function declaredAt(document, position, state) {
     for (const hint of state.declared.values()) {
         const location = range(document, state, hint.range);
@@ -56,9 +114,9 @@ function appendType(markdown, label, type) {
     markdown.appendCodeblock(type, "islang");
 }
 
-function describe(entity, name, config, detailed) {
+function describe(entity, id, spelling, definition, config, detailed) {
     const result = new vscode.MarkdownString();
-    result.appendText(entity.kind);
+    result.appendText(entity.kind + " #" + id);
     if (entity.product) {
         const { kind, order } = entity.product;
         result.appendText(" · " + kind + (order === 1 ? " form" : " " + order + "-form"));
@@ -68,7 +126,7 @@ function describe(entity, name, config, detailed) {
     } else if (entity.valueType) {
         const label = entity.kind === "expr" ? "Expression type" : "Value type";
         const type = entity.kind === "literal" ? entity.detail : entity.valueType;
-        const display = name && detailed ? name + ": " + type : type;
+        const display = spelling && detailed ? spelling + ": " + type : type;
         appendType(result, label, display);
     } else if (entity.detail) {
         result.appendText(" · " + entity.detail);
@@ -79,39 +137,98 @@ function describe(entity, name, config, detailed) {
             owner : "type " + owner);
     }
     if (detailed && config.get("showDefinition", true)) {
-        appendDefinition(result, entity.definition);
+        appendDefinition(result, definition ?? entity.definition);
     }
     return result;
 }
 
+function hoverOperator(document, state, entry, matching, config, detailed) {
+    const location = range(document, state, entry.span);
+    const spelling = document.getText(location);
+    const { node } = entry;
+    const result = new vscode.MarkdownString();
+    const operation = spelling === "->" ? "Wrapper call" : spelling === "^" ? "Reversed form application" :
+        spelling === ":" ? "Type annotation" :
+        node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
+    result.appendText(operation ?? "Operator");
+    result.appendCodeblock(spelling, "islang");
+
+    const targetRange = ["binding", "export"].includes(node.kind) ? node.selection : node.range;
+    const occurrence = matching.find(item =>
+        item.range[0] === targetRange[0] && item.range[1] === targetRange[1]) ??
+        (node.selection && (state.report.semantics?.occurrences ?? []).find(item =>
+            item.role === "binding" && !item.instantiated &&
+            item.range[0] === targetRange[0] && item.range[1] === targetRange[1]));
+    const entity = occurrence && state.report.semantics.entities[occurrence.target];
+    const type = entity?.valueType ?? (node.kind === "binary" && comparisons.has(node.label) ?
+        "bool" : undefined);
+    if (entity) {
+        result.appendText((type ? " Expression" : " Result " + entity.kind) + " #" + occurrence.target);
+    }
+    if (type) {
+        appendType(result, "Expression type", type);
+    } else if (entity && ["array", "tuple", "type", "basetype", "fn", "fnproto", "fntype", "form"]
+        .includes(entity.kind)) {
+        appendType(result, "Result entity", entity.detail);
+    }
+    if (detailed && entity?.constant !== undefined) {
+        appendType(result, "Compile-time result", entity.constant);
+    } else if (detailed && !entity &&
+        state.formRanges.some(([begin, end]) => begin <= node.range[0] && node.range[1] <= end)) {
+        result.appendText(" In form definition. Evaluation depends on the application.");
+    }
+    if (detailed && entity && !type && config.get("showDefinition", true)) {
+        appendDefinition(result, entity.definition);
+    }
+    return new vscode.Hover(result, location);
+}
+
+function hoverDeclared(document, state, hint, config, detailed) {
+    const location = range(document, state, hint.range);
+    const entity = hint.entity;
+    const markdown = new vscode.MarkdownString();
+    if (entity.parameter) {
+        markdown.appendText("Declared kind");
+        markdown.appendCodeblock(document.getText(location) + ": " + entity.kind, "islang");
+    } else {
+        markdown.appendText(entity.kind === "constexpr" ? "Compile-time expression binding" :
+            entity.kind === "binding" ? "Binding in form definition" : entity.kind + " in form definition");
+        if (detailed && entity.definition && config.get("showDefinition", true)) {
+            markdown.appendCodeblock(document.getText(range(document, state, entity.definition)), "islang");
+        }
+    }
+    return new vscode.Hover(markdown, location);
+}
+
 function hover(document, position, state) {
-    const matching = occurrencesAt(document, position, state);
+    const config = vscode.workspace.getConfiguration("islang.hover", document.uri);
+    const detailed = config.get("detail", "detailed") === "detailed";
+    const matching = occurrencesAt(document, position, state).filter(item => !item.instantiated);
+    const operator = operatorAt(document, position, state);
+    if (operator) {
+        return hoverOperator(document, state, operator, matching, config, detailed);
+    }
     const first = matching[0];
     const hint = declaredAt(document, position, state);
-    if ((!first || !isName(first)) && hint?.entity.parameter) {
-        const location = range(document, state, hint.range);
-        const markdown = new vscode.MarkdownString();
-        markdown.appendText("Declared kind");
-        markdown.appendCodeblock(document.getText(location) + ": " + hint.entity.kind, "islang");
-        return new vscode.Hover(markdown, location);
+    if ((!first || !isName(first)) && hint?.entity.declaration) {
+        return hoverDeclared(document, state, hint, config, detailed);
     }
     if (!first) {
         return undefined;
     }
 
-    const config = vscode.workspace.getConfiguration("islang.hover", document.uri);
-    const detailed = config.get("detail", "detailed") === "detailed";
-    const entities = state.report.semantics.entities;
+    const { entities, bindingSources } = state.report.semantics;
     const targets = matching.filter(item =>
         item.length === first.length && isName(item) === isName(first));
-    const ids = [...new Set(targets.map(item => item.target))];
+    const ids = new Map(targets.map(item => [item.target, item.bindingSource]));
     const location = range(document, state, first.range);
     const spelling = isName(first) ? document.getText(location) : "";
-    const contents = ids.slice(0, detailed ? 6 : 1)
-        .map(id => describe(entities[id], spelling, config, detailed));
-    if (ids.length > contents.length) {
+    const contents = [...ids].slice(0, detailed ? 6 : 1)
+        .map(([id, binding]) => describe(entities[id], id, spelling, bindingSources[binding],
+            config, detailed));
+    if (ids.size > contents.length) {
         const more = new vscode.MarkdownString();
-        more.appendText((ids.length - contents.length) + " more entities at this source position.");
+        more.appendText((ids.size - contents.length) + " more entities at this source position.");
         contents.push(more);
     }
     if (detailed && isName(first) && config.get("showEnclosingExpression", true)) {
@@ -120,6 +237,7 @@ function hover(document, position, state) {
         if (enclosing) {
             const expression = new vscode.MarkdownString();
             appendType(expression, "Enclosing expression type", entities[enclosing.target].valueType);
+            expression.appendText(" expr #" + enclosing.target);
             contents.push(expression);
         }
     }
@@ -142,6 +260,11 @@ function definitions(document, position, state) {
             targetSelectionRange: selection,
         });
     };
+    const hint = declaredAt(document, position, state);
+    if (hint?.role === "reference" && hint.entity.declaration) {
+        add(hint.range, { range: hint.entity.declaration }, false);
+        return [...found.values()];
+    }
     const syntax = state.report.syntax;
     const isModuleDeclaration = first?.role === "binding" && syntax?.nodes.some(node =>
         node.kind === "module" && node.selection?.[0] === first.range[0]);
@@ -158,13 +281,7 @@ function definitions(document, position, state) {
             }
         }
     }
-    if (!found.size) {
-        const hint = declaredAt(document, position, state);
-        if (hint?.role === "reference" && hint.entity.declaration) {
-            add(hint.range, { range: hint.entity.declaration }, false);
-        }
-    }
     return [...found.values()];
 }
 
-module.exports = { range, sourceLocation, hover, definitions, appendDefinition, isName };
+module.exports = { range, sourceLocation, hover, definitions, appendDefinition, isName, indexOperators };

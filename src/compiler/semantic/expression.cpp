@@ -195,8 +195,12 @@ Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary
 Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
                                                    const semantic::Scope& env) {
     const auto& node = parsent[ref];
-    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
-        return elaborate_constexpr(*group->inner, env);
+    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner) {
+        auto result = elaborate_constexpr(*group->inner, env);
+        if (result)
+            record(node.span, *result, OccurrenceRole::expression);
+        return result;
+    }
     if (auto binary = std::get_if<parser::Binary>(&node.as);
         binary && (binary->op == "==" || binary->op == "!="))
     {
@@ -204,13 +208,13 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
         if (!comparison)
             return comparison.error();
         record(node.span, *comparison, OccurrenceRole::expression);
-        return evaluate({*comparison, node.span}, ctx);
+        return eval_constant({*comparison, node.span});
     }
 
     auto operand = runtime_value(ref, env);
     if (!operand)
         return operand.error();
-    return evaluate(*operand, ctx);
+    return eval_constant(*operand);
 }
 
 } // namespace islang

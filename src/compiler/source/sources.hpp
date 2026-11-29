@@ -34,6 +34,7 @@ public:
     const parser::Parsent& parsent() const { return syntax; }
     const SourceFile& entry() const { return files.front(); }
     const SourceFile& file(std::size_t id) const { return files[id]; }
+    std::size_t file_count() const { return files.size(); }
     const std::vector<Diag>& diagnostics() const { return parse_errors; }
     std::size_t entry_node_count() const { return entry_nodes; }
     const Result<std::size_t>* imported_file(parser::ParsentRef ref) const;

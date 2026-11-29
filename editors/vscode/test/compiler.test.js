@@ -166,3 +166,52 @@ test("reports declaration sites separately from entity identity and describes co
     assert.equal(field.valueType, "i64");
     assert.equal(field.ownerType, "Packet");
 });
+
+test("reports exact operator spans, types, and observed compile-time values", async () => {
+    const source = [
+        "use x = 3; use y = 5;",
+        "const folded = (x /* + == */ + 2) == y;",
+        "assert(x == y);",
+    ].join("\n");
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const operators = syntax.nodes.filter(node => node.kind === "binary");
+    assert.equal(operators.length, 3);
+    const observed = operators.map(node => {
+        const expression = semantics.occurrences.find(item =>
+            item.role === "expression" && item.range.join(":") === node.range.join(":"));
+        return [node.operators[0][0], source.slice(...node.operators[0]),
+            semantics.entities[expression.target].valueType,
+            semantics.entities[expression.target].constant];
+    }).sort((a, b) => a[0] - b[0]);
+    assert.deepEqual(observed, [
+        [source.indexOf("+ 2"), "+", "i32", "5"],
+        [source.indexOf("== y"), "==", "bool", "true"],
+        [source.lastIndexOf("== y"), "==", "bool", undefined],
+    ]);
+    const name = semantics.occurrences.find(item =>
+        item.role === "reference" && source.slice(...item.range) === "x");
+    assert.equal(semantics.bindingSources[name.bindingSource].text, "x = 3");
+});
+
+test("keeps each form application observation separate from its source declaration", async () => {
+    const source = [
+        "form Vector<T:type, N:literal>:type {",
+        "    use length = const N + 1;",
+        "    done T[length];",
+        "}",
+        "use Short = Vector<i32, 2>;",
+        "use Long = Vector<i32, 7>;",
+    ].join("\n");
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const definitions = semantics.occurrences.filter(item =>
+        item.role === "binding" && source.slice(...item.range) === "length");
+    assert.equal(definitions.length, 2);
+    assert.ok(definitions.every(item => item.instantiated));
+    assert.deepEqual(definitions.map(item => semantics.entities[item.target].constant).sort(), ["3", "8"]);
+    for (const [name, size] of [["Short", 3], ["Long", 8]]) {
+        const entity = semantics.entities[semantics.bindings.find(item => item.name === name).target];
+        assert.equal(entity.detail, "i32[" + size + "]");
+    }
+});

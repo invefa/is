@@ -7,7 +7,7 @@ class Elaborator {
     const parser::Parsent&                 parsent;
     std::shared_ptr<const parser::Parsent> source;
     Compctx&                               ctx;
-    Occurrences*                           occurrences;
+    SemanticTrace*                         trace;
     const Sources*                         sources;
     const semantic::Scope&                 builtins;
     std::vector<Diag>*                     warnings;
@@ -17,6 +17,7 @@ class Elaborator {
 
     std::size_t next_exit{};
     std::size_t form_depth{};
+    std::vector<Span> form_definitions;
 
     struct Pending {
         parser::ParsentRef     definition;
@@ -67,6 +68,7 @@ class Elaborator {
 
     void record(Span range, CompentRef entity, OccurrenceRole role,
                 std::optional<Span> declaration = {}) const;
+    Result<CompentRef> eval_constant(EntRef value);
 
     Result<CompentRef> interpret(CompentRef id, Span span, Access access,
                                  std::optional<OccurrenceRole> role = {},
@@ -145,9 +147,9 @@ class Elaborator {
                                               Admission admission = Admission::unowned);
 
 public:
-    Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, Occurrences* occurrences,
+    Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, SemanticTrace* trace,
                const Sources* sources, const semantic::Scope& builtins, std::vector<Diag>* warnings)
-        : parsent(*input), source(std::move(input)), ctx(ctx), occurrences(occurrences),
+        : parsent(*input), source(std::move(input)), ctx(ctx), trace(trace),
           sources(sources), builtins(builtins), warnings(warnings) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,

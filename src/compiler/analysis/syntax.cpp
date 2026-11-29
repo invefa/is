@@ -15,6 +15,7 @@ struct Node {
     std::optional<Span>       selection;
     std::vector<ParsentRef>   children;
     std::optional<Product>   product{};
+    std::vector<Span>        operators{};
 
     void child(std::optional<ParsentRef> ref) {
         if (ref)
@@ -37,13 +38,15 @@ class SyntaxTree {
     }
 
     void named_child(Node& parent, std::string_view kind, const Name& name,
-                     std::optional<ParsentRef> target = {}) {
+                     std::optional<ParsentRef> target = {}, std::optional<Span> op = {}) {
         Node node{name.span, kind, name.text, name.span};
         if (target) {
             auto span = parsent[*target].span;
             node.span = {std::min(span.begin, name.span.begin), std::max(span.end, name.span.end)};
             node.child(target);
         }
+        if (op)
+            node.operators.push_back(*op);
         parent.child(add(std::move(node)));
     }
 
@@ -65,6 +68,10 @@ class SyntaxTree {
             write_string(out, node.product->kind);
             out << ",\"order\":" << node.product->order << '}';
         }
+        if (!node.operators.empty()) {
+            out << ",\"operators\":";
+            write_array(out, node.operators, [&](Span span) { write_span(out, span); });
+        }
         out << ",\"children\":";
         write_array(out, node.children, [&](ParsentRef ref) { out << static_cast<std::size_t>(ref); });
         out << '}';
@@ -78,7 +85,8 @@ class SyntaxTree {
                     if (statement.label) {
                         auto kind = std::holds_alternative<Mod>(parsent[statement.target].as)
                             ? "module" : statement.exported ? "export" : "binding";
-                        named_child(parent, kind, *statement.label, statement.target);
+                        named_child(parent, kind, *statement.label, statement.target,
+                                    statement.binding_operator);
                     } else
                         parent.child(statement.target);
                 } else if constexpr (std::is_same_v<T, Import>) {
@@ -88,7 +96,9 @@ class SyntaxTree {
                 } else if constexpr (std::is_same_v<T, Assignment>) {
                     auto span = Span{parsent[statement.lhs].span.begin,
                                      parsent[statement.rhs].span.end};
-                    parent.child(add({span, "assignment", "=", {}, {statement.lhs, statement.rhs}}));
+                    Node node{span, "assignment", "=", {}, {statement.lhs, statement.rhs}};
+                    node.operators.push_back(statement.location);
+                    parent.child(add(std::move(node)));
                 } else {
                     parent.child(statement.value);
                 }
@@ -99,6 +109,7 @@ class SyntaxTree {
 
     Node describe(const AstNode& syntax) {
         Node node{syntax.span, {}};
+        node.operators = syntax.operators;
         std::visit([&]<class T>(const T& item) {
             if constexpr (std::is_same_v<T, Name>) {
                 node.kind = "name";

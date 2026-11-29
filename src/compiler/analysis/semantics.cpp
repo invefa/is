@@ -39,6 +39,23 @@ std::size_t number(CompentRef ref) {
     return static_cast<std::size_t>(ref);
 }
 
+template<class T>
+std::string value_spelling(const T& value) {
+    std::ostringstream out;
+    std::visit([&](const auto& item) {
+        using V = std::decay_t<decltype(item)>;
+        if constexpr (std::is_same_v<V, std::monostate>)
+            out << "()";
+        else if constexpr (std::is_same_v<V, std::string>)
+            write_string(out, item);
+        else if constexpr (std::is_same_v<V, std::int64_t>)
+            out << item << "i64";
+        else
+            out << std::boolalpha << item;
+    }, value);
+    return out.str();
+}
+
 std::string entity_label(std::string_view kind, CompentRef id) {
     return std::string(kind) + " #" + std::to_string(number(id));
 }
@@ -64,11 +81,11 @@ class Entities {
     std::vector<std::string_view>   type_names;
     std::vector<std::optional<CompentRef>> owners;
 
-    std::string type(CompentRef id, unsigned depth = 0) const {
+    std::string type(CompentRef id, unsigned depth = 0, bool alias = true) const {
         const auto& entity = ctx[id];
         if (auto name = value_name(ctx.value_type_of(id)); !name.empty())
             return std::string(name);
-        if (!type_names[number(id)].empty() && !std::holds_alternative<FnType>(entity))
+        if (alias && !type_names[number(id)].empty() && !std::holds_alternative<FnType>(entity))
             return std::string(type_names[number(id)]);
         if (depth >= 6)
             return entity_label("type", id);
@@ -158,7 +175,7 @@ public:
                 definitions[number(item.entity)] = item.range;
 
         for (const auto& item : occurrences) {
-            if (item.role != OccurrenceRole::binding || !ctx.is_type(item.entity) ||
+            if (item.role != OccurrenceRole::binding || item.instantiated || !ctx.is_type(item.entity) ||
                 !type_names[number(item.entity)].empty())
                 continue;
             const auto& file = sources.containing(item.range);
@@ -268,12 +285,12 @@ public:
         if (auto space = std::get_if<Space>(&entity))
             return {"space", std::to_string(space->exports.size()) + " exports", space->exports};
         if (auto tuple = std::get_if<Tuple>(&entity)) {
-            Entity result{"tuple", type(id), tuple->members};
+            Entity result{"tuple", type(id, 0, false), tuple->members};
             append_positions(result, tuple->parts, "component");
             return result;
         }
         if (auto array = std::get_if<Array>(&entity))
-            return {"array", type(id), {{"element", array->element}}};
+            return {"array", type(id, 0, false), {{"element", array->element}}};
         if (auto nominal = std::get_if<Type>(&entity))
             return {"type", "type " + type(nominal->underlying), {{"underlying", nominal->underlying}}};
         if (auto fn_type = std::get_if<FnType>(&entity)) {
@@ -303,7 +320,7 @@ public:
         return {"form", std::move(signature)};
     }
 
-    void write(std::ostream& out) const {
+    void write(std::ostream& out, const Evaluations& evaluations) const {
         out << '[';
         for (std::size_t i = 0; i < ctx.size(); ++i) {
             if (i != 0)
@@ -325,6 +342,13 @@ public:
             if (value_type) {
                 out << ",\"valueType\":";
                 write_string(out, type(*value_type));
+            }
+            if (auto value = evaluations.find(id); value != evaluations.end() && value->second) {
+                out << ",\"constant\":";
+                write_string(out, value_spelling(*value->second));
+            } else if (auto literal = std::get_if<Literal>(&compent)) {
+                out << ",\"constant\":";
+                write_string(out, value_spelling(literal->value));
             }
             auto owner = owners[i];
             if (auto place = std::get_if<FieldPlace>(&compent))
@@ -358,13 +382,14 @@ public:
 };
 } // namespace
 
-void write_semantics(std::ostream& out, const Module& module, Occurrences& occurrences,
+void write_semantics(std::ostream& out, const Module& module, SemanticTrace& trace,
                      const Sources& sources) {
+    auto& occurrences = trace.occurrences;
     auto key = [](const Occurrence& item) {
         return std::tuple(item.range.begin, item.range.end, item.role, item.entity,
                           item.declaration.has_value(),
                           item.declaration ? item.declaration->begin : 0,
-                          item.declaration ? item.declaration->end : 0);
+                          item.declaration ? item.declaration->end : 0, item.instantiated);
     };
     std::sort(occurrences.begin(), occurrences.end(), [&](const auto& a, const auto& b) {
         return key(a) < key(b);
@@ -378,6 +403,8 @@ void write_semantics(std::ostream& out, const Module& module, Occurrences& occur
     write_links(out, module.bindings);
     out << ",\"occurrences\":";
     auto end = sources.entry().text.size();
+    auto shapes = binding_sources(sources);
+    std::map<std::size_t, Span> used_shapes;
     out << '[';
     bool first = true;
     for (const auto& item : occurrences) {
@@ -396,11 +423,33 @@ void write_semantics(std::ostream& out, const Module& module, Occurrences& occur
             write_location(out, sources.containing(*item.declaration), *item.declaration);
             out << '}';
         }
+        if (item.instantiated)
+            out << ",\"instantiated\":true";
+        auto binding = item.declaration;
+        if (!binding && (item.role == OccurrenceRole::parameter || item.role == OccurrenceRole::member ||
+                         item.role == OccurrenceRole::binding))
+            binding = item.range;
+        if (binding) {
+            if (auto shape = shapes.find(binding->begin); shape != shapes.end()) {
+                out << ",\"bindingSource\":" << shape->first;
+                used_shapes.insert(*shape);
+            }
+        }
         out << '}';
     }
     out << ']';
+    out << ",\"bindingSources\":{";
+    first = true;
+    for (const auto& [key, span] : used_shapes) {
+        if (!first)
+            out << ',';
+        first = false;
+        out << '"' << key << "\":";
+        write_definition(out, sources.containing(span), span);
+    }
+    out << '}';
     out << ",\"entities\":";
-    Entities(module.ctx, sources, occurrences).write(out);
+    Entities(module.ctx, sources, occurrences).write(out, trace.evaluations);
     out << '}';
 }
 } // namespace islang::analysis

@@ -14,7 +14,7 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
         auto size = use(index, env);
         if (!size)
             return size.error();
-        auto bound = evaluate(*size, ctx);
+        auto bound = eval_constant(*size);
         if (!bound)
             return bound.error();
         auto integer = ctx.integer_value(*bound);
@@ -69,7 +69,7 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    form,
         payloads.emplace_back(name.text, payload, name.span);
     }
     auto result = ctx.intern_enum(payloads);
-    if (occurrences) {
+    if (trace) {
         const auto& variants = std::get<Enum>(ctx[result]).variants;
         for (std::size_t i = 0; i < variants.size(); ++i)
             record(form.variants[i].name.span, variants[i].target, OccurrenceRole::member);
@@ -114,7 +114,7 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::Scope& local
             if (!is_scalar(ctx.value_type(initial->id)))
                 return Diag{DiagId::invalid_initializer, initial->span,
                             "only scalar constant field initializers are supported"};
-            auto value = evaluate(*initial, ctx);
+            auto value = eval_constant(*initial);
             if (!value)
                 return value.error();
             ctx.set_region_initial(id, EntRef{*value, initial->span});

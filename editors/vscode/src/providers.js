@@ -59,6 +59,7 @@ function symbolKind(type) {
 }
 
 function collectTokens(document, state) {
+    inspection.indexOperators(state);
     const { semantics, syntax } = state.report;
     const names = new Map();
     const resolved = new Map();
@@ -71,7 +72,7 @@ function collectTokens(document, state) {
         }
     }
     for (const item of semantics?.occurrences ?? []) {
-        if (!isName(item)) {
+        if (!isName(item) || item.instantiated) {
             continue;
         }
         const key = item.range.join(":");
@@ -107,7 +108,7 @@ function collectTokens(document, state) {
             continue;
         }
         const modifiers = group.some(item => item.role !== "reference") ? ["declaration"] : [];
-        if (group.every(item => item.entity.kind === "literal")) {
+        if (group.every(item => ["literal", "constexpr"].includes(item.entity.kind))) {
             modifiers.push("readonly");
         }
         const [startOffset, endOffset] = documentOffsets(state.offsets, [begin, end]);

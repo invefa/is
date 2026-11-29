@@ -97,7 +97,7 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
         if (!initial || !is_scalar(ctx.value_type(initial->id)))
             return Diag{DiagId::invalid_initializer, node->span,
                         "module region requires a scalar constant initializer"};
-        auto constant = evaluate(*initial, ctx);
+        auto constant = eval_constant(*initial);
         if (!constant)
             return constant.error();
         ctx.set_region_initial(*value, EntRef{*constant, initial->span});

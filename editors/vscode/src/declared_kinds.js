@@ -37,6 +37,7 @@ function declaredKinds(syntax, resolved) {
         }
         switch (node.kind) {
             case "name": return lookup(env, node.label);
+            case "const": return { kind: "constexpr" };
             case "string": return { kind: "literal" };
             case "mod": return { kind: "space" };
             case "fn signature": return { kind: "fntype" };
@@ -64,7 +65,8 @@ function declaredKinds(syntax, resolved) {
         const children = node.children.map(id => nodes[id]);
         if (declarations.has(node.kind)) {
             const entity = binding(node, env, fields);
-            const target = entity && { ...entity, declaration: node.selection };
+            const target = { kind: "binding", ...entity, declaration: node.selection,
+                definition: node.range };
             visit(children[0], env, deferred);
             env.bindings.set(node.label, target);
             if (deferred) {
@@ -87,7 +89,7 @@ function declaredKinds(syntax, resolved) {
                 const declaration = nodes[child.children[0]];
                 const kind = form ? declaration.label : "region";
                 const target = {
-                    kind, declaration: child.selection,
+                    kind, declaration: child.selection, definition: child.range,
                     parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter",
                 };
                 visit(declaration, env, deferred);

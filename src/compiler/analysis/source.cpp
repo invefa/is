@@ -3,6 +3,7 @@
 #include "compiler/source/sources.hpp"
 #include "string/utf8.hpp"
 #include <algorithm>
+#include <type_traits>
 
 namespace islang::analysis {
 namespace {
@@ -56,5 +57,52 @@ void write_definition(std::ostream& out, const SourceFile& file, Span span) {
     if (size < source.size())
         out << ",\"truncated\":true";
     out << '}';
+}
+
+std::map<std::size_t, Span> binding_sources(const Sources& sources) {
+    const auto& parsent = sources.parsent();
+    std::map<std::size_t, Span> result;
+    auto remember = [&](const parser::Name& name, Span definition) {
+        result.emplace(name.span.begin, Span{std::min(name.span.begin, definition.begin),
+                                             std::max(name.span.end, definition.end)});
+    };
+    auto declarations = [&](const parser::Scope& scope) {
+        for (const auto& item : scope.statements) {
+            if (auto decl = std::get_if<parser::Declaration>(&item); decl && decl->label)
+                remember(*decl->label, parsent[decl->target].span);
+        }
+    };
+    for (std::size_t i = 0; i < sources.file_count(); ++i)
+        declarations(sources.file(i).root);
+    for (const auto& node : parsent.nodes) {
+        std::visit([&]<class T>(const T& item) {
+            if constexpr (std::is_same_v<T, parser::Scope>) {
+                declarations(item);
+            } else if constexpr (std::is_same_v<T, parser::Struct> ||
+                                 std::is_same_v<T, parser::Union> ||
+                                 std::is_same_v<T, parser::Space> ||
+                                 std::is_same_v<T, parser::ConstScope>) {
+                declarations(item.body);
+            } else if constexpr (std::is_same_v<T, parser::Form>) {
+                if (auto block = std::get_if<parser::Scope>(&item.body))
+                    declarations(*block);
+                for (const auto& param : item.parameters)
+                    remember(param.name, param.kind.span);
+            } else if constexpr (std::is_same_v<T, parser::Fn>) {
+                for (const auto& param : item.parameters)
+                    if (param.name)
+                        remember(*param.name, parsent[param.type].span);
+            } else if constexpr (std::is_same_v<T, parser::Enum>) {
+                for (const auto& variant : item.variants)
+                    remember(variant.name,
+                             variant.payload ? parsent[*variant.payload].span : variant.name.span);
+            } else if constexpr (std::is_same_v<T, parser::Tuple>) {
+                for (const auto& part : item.parts)
+                    if (part.name)
+                        remember(*part.name, parsent[part.type].span);
+            }
+        }, node.as);
+    }
+    return result;
 }
 } // namespace islang::analysis

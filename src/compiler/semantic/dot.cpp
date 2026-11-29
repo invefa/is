@@ -49,7 +49,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         if (lhs->id != *type)
             return Diag{DiagId::invalid_operation, lhs->span,
                         "tuple instances are not supported yet"};
-        auto constant = evaluate({*selector, rhs.span}, ctx);
+        auto constant = eval_constant({*selector, rhs.span});
         if (!constant)
             return constant.error();
         auto position = ctx.integer_value(*constant);

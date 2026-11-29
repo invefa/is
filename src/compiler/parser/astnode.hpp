@@ -129,6 +129,7 @@ struct Declaration {
     ParsentRef          target;
     bool                exported{};
     bool                is_static{};
+    std::optional<Span> binding_operator{};
 };
 
 struct Import {
@@ -137,6 +138,7 @@ struct Import {
 
 struct Assignment {
     ParsentRef lhs, rhs;
+    Span       location;
 };
 
 struct DoStmt {
@@ -199,6 +201,7 @@ using AstNodeAs =
 struct AstNode {
     Span      span;
     AstNodeAs as;
+    std::vector<Span> operators{};
 };
 
 struct Parsent {
