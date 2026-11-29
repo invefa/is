@@ -70,7 +70,8 @@ class AnalysisTree {
         if (diagnostics.length) {
             result.push(this.item("Diagnostics", String(diagnostics.length), "warning",
                 () => diagnostics.map(diagnostic => {
-                    const row = this.item(diagnostic.message, diagnostic.stage, "error");
+                    const row = this.item(diagnostic.message, diagnostic.stage,
+                        diagnostic.severity === "warning" ? "warning" : "error");
                     const location = sourceLocation(document, state, diagnostic);
                     row.treeItem.command = {
                         command: reveal,

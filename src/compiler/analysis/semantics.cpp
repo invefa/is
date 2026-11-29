@@ -1,5 +1,6 @@
 #include "semantics.hpp"
 #include "json.hpp"
+#include "product.hpp"
 #include "source.hpp"
 #include "compiler/source/sources.hpp"
 #include <algorithm>
@@ -45,8 +46,8 @@ std::string entity_label(std::string_view kind, CompentRef id) {
 void write_links(std::ostream& out, const Bindings& links) {
     write_array(out, links, [&](const auto& link) {
         out << "{\"name\":";
-        write_string(out, link.first);
-        out << ",\"target\":" << number(link.second) << '}';
+        write_string(out, link.name);
+        out << ",\"target\":" << number(link.target) << '}';
     });
 }
 
@@ -60,11 +61,15 @@ class Entities {
     const Compctx& ctx;
     const Sources& sources;
     std::vector<std::optional<Span>> definitions;
+    std::vector<std::string_view>   type_names;
+    std::vector<std::optional<CompentRef>> owners;
 
     std::string type(CompentRef id, unsigned depth = 0) const {
         const auto& entity = ctx[id];
         if (auto name = value_name(ctx.value_type_of(id)); !name.empty())
             return std::string(name);
+        if (!type_names[number(id)].empty() && !std::holds_alternative<FnType>(entity))
+            return std::string(type_names[number(id)]);
         if (depth >= 6)
             return entity_label("type", id);
         if (std::holds_alternative<Struct>(entity))
@@ -145,12 +150,34 @@ class Entities {
 
 public:
     Entities(const Compctx& ctx, const Sources& sources, const Occurrences& occurrences)
-        : ctx(ctx), sources(sources), definitions(ctx.size()) {
+        : ctx(ctx), sources(sources), definitions(ctx.size()), type_names(ctx.size()),
+          owners(ctx.size()) {
         for (const auto& item : occurrences)
             if (item.role == OccurrenceRole::definition && item.range.begin < item.range.end &&
                 !definitions[number(item.entity)])
                 definitions[number(item.entity)] = item.range;
 
+        for (const auto& item : occurrences) {
+            if (item.role != OccurrenceRole::binding || !ctx.is_type(item.entity) ||
+                !type_names[number(item.entity)].empty())
+                continue;
+            const auto& file = sources.containing(item.range);
+            type_names[number(item.entity)] = std::string_view(file.text).substr(
+                item.range.begin - file.origin, item.range.end - item.range.begin);
+        }
+        auto set_owner = [&](CompentRef owner, const std::vector<CompentRef>& regions) {
+            for (auto region : regions)
+                owners[number(region)] = owner;
+        };
+        for (std::size_t i = 0; i < ctx.size(); ++i) {
+            auto id = CompentRef{i};
+            if (auto structure = std::get_if<Struct>(&ctx[id])) {
+                set_owner(id, structure->fields);
+                set_owner(id, structure->static_regions);
+            } else if (auto variant = std::get_if<Union>(&ctx[id])) {
+                set_owner(id, variant->regions);
+            }
+        }
         for (const auto& item : occurrences)
             if (item.role == OccurrenceRole::expression && !definitions[number(item.entity)] &&
                 item.range.begin < item.range.end &&
@@ -201,7 +228,7 @@ public:
             for (std::size_t i = 0; i < structure->fields.size(); ++i) {
                 auto field = structure->fields[i];
                 if (std::none_of(result.links.begin(), result.links.end(),
-                                 [field](const auto& link) { return link.second == field; }))
+                                 [field](const auto& link) { return link.target == field; }))
                     result.links.emplace_back("field " + std::to_string(i), field);
             }
             return result;
@@ -288,7 +315,39 @@ public:
             write_string(out, entity.detail);
             out << ",\"links\":";
             write_links(out, entity.links);
-            if (auto definition = definitions[i]) {
+            auto id = CompentRef{i};
+            const auto& compent = ctx[id];
+            auto value_type = ctx.type_of_value(id);
+            if (auto region = ctx.region_of(id))
+                value_type = region->type;
+            else if (auto initializer = std::get_if<StructInit>(&compent))
+                value_type = initializer->type;
+            if (value_type) {
+                out << ",\"valueType\":";
+                write_string(out, type(*value_type));
+            }
+            auto owner = owners[i];
+            if (auto place = std::get_if<FieldPlace>(&compent))
+                owner = ctx.type_of_value(place->base);
+            else if (auto variant = std::get_if<EnumVariant>(&compent))
+                owner = variant->owner;
+            if (owner) {
+                out << ",\"ownerType\":";
+                write_string(out, type(*owner));
+            }
+            if (auto form = std::get_if<Form>(&compent)) {
+                if (auto product = form_product(*form, ctx)) {
+                    out << ",\"product\":{\"kind\":";
+                    write_string(out, product->kind);
+                    out << ",\"order\":" << product->order << '}';
+                }
+            }
+            auto definition = definitions[i];
+            if (!definition) {
+                if (auto place = std::get_if<FieldPlace>(&compent))
+                    definition = definitions[number(place->field)];
+            }
+            if (definition) {
                 out << ",\"definition\":";
                 write_definition(out, sources.containing(*definition), *definition);
             }
@@ -302,7 +361,10 @@ public:
 void write_semantics(std::ostream& out, const Module& module, Occurrences& occurrences,
                      const Sources& sources) {
     auto key = [](const Occurrence& item) {
-        return std::tuple(item.range.begin, item.range.end, item.role, item.entity);
+        return std::tuple(item.range.begin, item.range.end, item.role, item.entity,
+                          item.declaration.has_value(),
+                          item.declaration ? item.declaration->begin : 0,
+                          item.declaration ? item.declaration->end : 0);
     };
     std::sort(occurrences.begin(), occurrences.end(), [&](const auto& a, const auto& b) {
         return key(a) < key(b);
@@ -328,7 +390,13 @@ void write_semantics(std::ostream& out, const Module& module, Occurrences& occur
         write_span(out, item.range);
         out << ",\"role\":";
         write_string(out, role_name(item.role));
-        out << ",\"target\":" << number(item.entity) << '}';
+        out << ",\"target\":" << number(item.entity);
+        if (item.declaration) {
+            out << ",\"declaration\":{";
+            write_location(out, sources.containing(*item.declaration), *item.declaration);
+            out << '}';
+        }
+        out << '}';
     }
     out << ']';
     out << ",\"entities\":";

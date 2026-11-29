@@ -7,7 +7,7 @@ const timeoutMs = 5000;
 
 function parseReport(json) {
     const report = JSON.parse(json);
-    if (!report || report.version !== 2 || !Array.isArray(report.diagnostics) ||
+    if (!report || report.version !== 3 || !Array.isArray(report.diagnostics) ||
         !(report.syntax === null || Array.isArray(report.syntax?.nodes)) ||
         !(report.semantics === null || (Array.isArray(report.semantics?.entities) &&
             Array.isArray(report.semantics.occurrences) && Array.isArray(report.semantics.bindings)))) {

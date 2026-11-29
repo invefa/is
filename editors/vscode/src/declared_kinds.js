@@ -41,7 +41,8 @@ function declaredKinds(syntax, resolved) {
             case "mod": return { kind: "space" };
             case "fn signature": return { kind: "fntype" };
             case "group": return entity(nodes[node.children[0]], env);
-            default: return knownKinds.has(node.kind) ? { kind: node.kind } : undefined;
+            default: return knownKinds.has(node.kind) ?
+                { kind: node.kind, product: node.product } : undefined;
         }
     }
 
@@ -62,7 +63,8 @@ function declaredKinds(syntax, resolved) {
     function visit(node, env, deferred, fields = false) {
         const children = node.children.map(id => nodes[id]);
         if (declarations.has(node.kind)) {
-            const target = binding(node, env, fields);
+            const entity = binding(node, env, fields);
+            const target = entity && { ...entity, declaration: node.selection };
             visit(children[0], env, deferred);
             env.bindings.set(node.label, target);
             if (deferred) {
@@ -84,7 +86,10 @@ function declaredKinds(syntax, resolved) {
                 }
                 const declaration = nodes[child.children[0]];
                 const kind = form ? declaration.label : "region";
-                const target = { kind, parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter" };
+                const target = {
+                    kind, declaration: child.selection,
+                    parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter",
+                };
                 visit(declaration, env, deferred);
                 local.bindings.set(child.label, target);
                 hint(child.selection, target, "parameter");

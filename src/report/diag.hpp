@@ -20,13 +20,17 @@ enum class DiagId {
     duplicate_binding,
     invalid_module,
     invalid_operation,
+    runtime_dependency,
     vm_error
 };
+
+enum class Severity { error, warning };
 
 struct Diag {
     DiagId      code;
     Span        span;
     std::string message;
+    Severity    severity{Severity::error};
 };
 
 void render_diag(const Diag& diagnostic, std::string_view path, std::string_view source,

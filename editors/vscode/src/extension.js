@@ -81,6 +81,12 @@ function activate(context) {
                 return state && providers.hover(document, position, state);
             },
         }),
+        vscode.languages.registerDefinitionProvider(selector, {
+            async provideDefinition(document, position, token) {
+                const state = await ready(document, token);
+                return state && providers.definitions(document, position, state);
+            },
+        }),
         vscode.languages.registerDocumentSymbolProvider(selector, {
             async provideDocumentSymbols(document, token) {
                 const state = await ready(document, token);

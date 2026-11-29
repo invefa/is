@@ -46,7 +46,7 @@ bool compent_shape() {
         return false;
 
     const auto& ctx     = module->ctx;
-    auto        literal = std::get_if<Literal>(&ctx[module->bindings.front().second]);
+    auto        literal = std::get_if<Literal>(&ctx[module->bindings.front().target]);
     auto        expr    = std::get_if<Expr>(&ctx[module->entry.tail->id]);
     return literal && std::holds_alternative<bool>(literal->value) && expr &&
            expr->type == Compctx::bool_type && std::holds_alternative<Comparison>(expr->as);
@@ -60,8 +60,8 @@ bool enum_compents() {
     if (!module || module->bindings.size() != 2)
         return false;
 
-    auto owner   = module->bindings[0].second;
-    auto variant = std::get_if<EnumVariant>(&module->ctx[module->bindings[1].second]);
+    auto owner   = module->bindings[0].target;
+    auto variant = std::get_if<EnumVariant>(&module->ctx[module->bindings[1].target]);
     return variant && variant->owner == owner && variant->index == 2 &&
            variant->payload == Compctx::bool_type;
 }

@@ -335,7 +335,28 @@ assert(input * 7 == 42);
 
 ### constscope 和实体结果
 
-`const { ... }` 构造 constscope，它组织编译期声明和构造。尾置实体或直接写在该块中的 `done` 提供结果，可交付类型、region、space、函数或表达式等实体。`done` 结束当前构造，之后的语句不再处理。省略结果时交付 unit。
+`const { ... }` 构造 constscope，它组织编译期声明和构造。尾置实体或 `done` 提供结果，可交付类型、region、space、函数或表达式等实体。`done` 结束当前构造，之后的语句不再处理。省略结果时交付 unit。
+
+直接处于 constscope 中的表达式默认尝试编译期求值。直接出现的 `if` 要求条件能在编译期求得 bool，只构造选中的分支。分支的花括号继承当前构造阶段，分支中的 `done` 可以结束整个 constscope。命名位置引用 region 时仍保留 region 实体。
+
+~~~is
+const Answer = {
+    use sum = 20 + 22;
+    if sum == 42 {
+        done sum;
+    };
+    0
+};
+assert_const<Answer == 42>;
+~~~
+
+命名或交付表达式时，若求值依赖运行时输入或普通 fn，编译器会警告并保留表达式。需要立即得到结果的位置会报告错误，包括 `if` 条件和直接执行的语句。除零等求值错误也会报错。独立作为实体使用的 `{ ... }` 形成普通 scope，可以显式保留待运行的代码及其结果。
+
+~~~is
+fn read(): i32 { 42 }
+const Later = { { read() } };
+assert(Later == 42);
+~~~
 
 交付表达式与求值该表达式是两步。`const { 20 + 22 }` 交付算术表达式描述。需要在这里得到字面量时，可以写 `const { const 20 + 22 }`。对于需要使用 region 和控制流进行标量计算的普通块，可显式写 `const ({ ... })`，括号里的普通块作为 `const` 的操作数。
 

@@ -26,11 +26,11 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
             return Diag{DiagId::duplicate_binding, name.span,
                         "duplicate binding '" + name.text + "'"};
         auto slot = ctx.add(Name{name.text, {}});
-        local.bindings.emplace_back(name.text, slot);
+        local.bindings.emplace_back(name.text, slot, name.span);
         declarations.push_back(decl);
     }
     for (std::size_t i = 0; i < declarations.size(); ++i) {
-        auto slot = local.bindings[i].second;
+        auto slot = local.bindings[i].target;
         pending.emplace(slot, Pending{declarations[i]->target, &local, false, file_scope});
     }
 
@@ -44,17 +44,17 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
         Space result;
         for (std::size_t i = 0; i < declarations.size(); ++i) {
             const auto& decl = *declarations[i];
-            auto slot = local.bindings[i].second;
+            auto slot = local.bindings[i].target;
             auto id = complete_binding(slot, decl.label->span);
             if (!id)
                 return id.error();
             record(decl.label->span, *id, OccurrenceRole::binding);
             if (decl.exported)
-                result.exports.emplace_back(decl.label->text, *id);
+                result.exports.emplace_back(decl.label->text, *id, decl.label->span);
         }
         // Finish unused fns too, while the space environment is still available.
         for (std::size_t i = 0; i < declarations.size(); ++i) {
-            auto target = std::get<Name>(ctx[local.bindings[i].second]).target;
+            auto target = std::get<Name>(ctx[local.bindings[i].target]).target;
             if (auto status = complete_fn(*target); !status)
                 return status.error();
         }
@@ -63,7 +63,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
     auto result = complete_space();
     if (!result) {
         for (std::size_t i = 0; i < declarations.size(); ++i)
-            pending.erase(local.bindings[i].second);
+            pending.erase(local.bindings[i].target);
     }
     return result;
 }
@@ -125,44 +125,44 @@ Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const se
         if (!target)
             return Diag{DiagId::unknown_member, name.span, "unknown member '" + name.text + "'"};
         if (i + 1 == path.names.size()) {
-            record(name.span, *target, OccurrenceRole::reference);
-            return *target;
+            record(name.span, target->target, OccurrenceRole::reference, target->declaration);
+            return target->target;
         }
-        auto resolved = interpret(*target, name.span, Access::normal);
+        auto resolved = interpret(target->target, name.span, Access::normal,
+                                  OccurrenceRole::reference, target->declaration);
         if (!resolved)
             return resolved.error();
         current = *resolved;
-        record(name.span, current, OccurrenceRole::reference);
     }
     return current;
 }
 
 Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access,
-                                         std::optional<OccurrenceRole> role) {
+                                         std::optional<OccurrenceRole> role,
+                                         std::optional<Span> declaration) {
     auto resolved = resolve_name(id, span);
     if (!resolved)
         return resolved.error();
     if (role)
-        record(span, *resolved, *role);
+        record(span, *resolved, *role, declaration);
     if (access == Access::normal && std::holds_alternative<ConstScope>(ctx[*resolved]))
         return evaluate_constscope(*resolved, span);
     return resolved;
 }
 
-std::optional<CompentRef> Elaborator::lookup_member(CompentRef       parent,
-                                                    std::string_view name) const {
+const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view name) const {
     const auto& compent = ctx[parent];
     if (auto structure = std::get_if<Struct>(&compent))
-        return lookup(structure->members, name);
+        return find_binding(structure->members, name);
     if (auto union_type = std::get_if<Union>(&compent))
-        return lookup(union_type->members, name);
+        return find_binding(union_type->members, name);
     if (auto enum_type = std::get_if<Enum>(&compent))
-        return lookup(enum_type->variants, name);
+        return find_binding(enum_type->variants, name);
     if (auto tuple = std::get_if<Tuple>(&compent))
-        return lookup(tuple->members, name);
+        return find_binding(tuple->members, name);
     if (auto space = std::get_if<Space>(&compent))
-        return lookup(space->exports, name);
-    return {};
+        return find_binding(space->exports, name);
+    return nullptr;
 }
 
 Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {
@@ -191,15 +191,15 @@ Status Elaborator::import(const parser::Import& item, semantic::Scope& local) {
     auto space = std::get_if<Space>(&ctx[(*target).id]);
     if (!space)
         return Diag{DiagId::invalid_operation, (*target).span, "expected space for import"};
-    for (const auto& [name, id] : space->exports) {
-        auto previous = lookup(local.bindings, name);
-        if (previous && *previous != id)
+    for (const auto& binding : space->exports) {
+        auto previous = lookup(local.bindings, binding.name);
+        if (previous && *previous != binding.target)
             return Diag{DiagId::duplicate_binding, (*target).span,
-                        "conflicting import '" + name + "'"};
+                        "conflicting import '" + binding.name + "'"};
     }
-    for (const auto& [name, id] : space->exports) {
-        if (!lookup(local.bindings, name))
-            local.bindings.emplace_back(name, id);
+    for (const auto& binding : space->exports) {
+        if (!lookup(local.bindings, binding.name))
+            local.bindings.push_back(binding);
     }
     return std::monostate{};
 }

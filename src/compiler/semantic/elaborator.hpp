@@ -10,8 +10,10 @@ class Elaborator {
     Occurrences*                           occurrences;
     const Sources*                         sources;
     const semantic::Scope&                 builtins;
+    std::vector<Diag>*                     warnings;
     std::map<std::size_t, Result<CompentRef>> modules;
     std::set<CompentRef>                   owned;
+    std::set<CompentRef>                   deferred_expressions;
 
     std::size_t next_exit{};
     std::size_t form_depth{};
@@ -46,6 +48,8 @@ class Elaborator {
 
     Result<CompentRef> elaborate_dot(const parser::Dot& dot, const semantic::Scope& env);
     Result<CompentRef> elaborate_constexpr(parser::ParsentRef ref, const semantic::Scope& env);
+    Result<CompentRef> constexpr_comparison(const parser::Binary& binary,
+                                            const semantic::Scope& env);
     void               declare_region(SemTree& scope, EntRef region, std::optional<EntRef> initial);
     Result<CompentRef> elaborate_struct_init(const parser::StructInit& form,
                                              const semantic::Scope&    env,
@@ -61,10 +65,12 @@ class Elaborator {
     enum class Access { normal, raw };
     enum class Admission { unowned, constructed_here };
 
-    void record(Span range, CompentRef entity, OccurrenceRole role) const;
+    void record(Span range, CompentRef entity, OccurrenceRole role,
+                std::optional<Span> declaration = {}) const;
 
     Result<CompentRef> interpret(CompentRef id, Span span, Access access,
-                                 std::optional<OccurrenceRole> role = {});
+                                 std::optional<OccurrenceRole> role = {},
+                                 std::optional<Span> declaration = {});
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
 
@@ -113,7 +119,18 @@ class Elaborator {
     Result<CompentRef> elaborate_fn(const parser::Fn& form, const semantic::Scope& env, Span span,
                                     bool defer_body = false);
 
-    Result<CompentRef> construct(const parser::Scope& block, semantic::Scope& local, Span span);
+    enum class Construction { form, constscope };
+    enum class ConstructUse { entity, statement, condition };
+
+    struct Constructed {
+        CompentRef entity;
+        bool       done{};
+    };
+
+    Result<Constructed> construct(const parser::Scope& block, semantic::Scope& local, Span span,
+                                   Construction mode, ConstructUse tail_use = ConstructUse::entity);
+    Result<Constructed> construct_expression(parser::ParsentRef ref, const semantic::Scope& env,
+                                              Construction mode, ConstructUse use);
 
     Status import(const parser::Import& item, semantic::Scope& local);
 
@@ -122,16 +139,16 @@ class Elaborator {
                                                       semantic::Scope& local, Span span,
                                                       std::vector<CompentRef>* static_regions);
 
-    std::optional<CompentRef> lookup_member(CompentRef parent, std::string_view name) const;
+    const Binding* lookup_member(CompentRef parent, std::string_view name) const;
 
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::Scope& env,
                                               Admission admission = Admission::unowned);
 
 public:
     Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, Occurrences* occurrences,
-               const Sources* sources, const semantic::Scope& builtins)
+               const Sources* sources, const semantic::Scope& builtins, std::vector<Diag>* warnings)
         : parsent(*input), source(std::move(input)), ctx(ctx), occurrences(occurrences),
-          sources(sources), builtins(builtins) {}
+          sources(sources), builtins(builtins), warnings(warnings) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
                          std::vector<Diag>* diagnostics = nullptr);

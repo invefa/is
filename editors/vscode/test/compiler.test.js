@@ -130,3 +130,39 @@ test("a superseded analysis can be canceled", async () => {
     cancel.abort();
     assert.equal(await running, null);
 });
+
+test("reports compile-time staging warnings without suppressing projection", async () => {
+    const result = await report(
+        "fn runtime():i32 { 42 } const Deferred = { runtime() }; let n:i32; n + Deferred",
+    );
+    const warning = result.diagnostics.find(item => item.severity === "warning");
+    assert.match(warning.message, /expression will execute at runtime/);
+    assert.ok(result.diagnostics.some(item => item.stage === "project" && !item.severity));
+    assert.deepEqual((await report("fn runtime():i32 { 42 } const Deferred = { { runtime() } }; Deferred")).diagnostics, []);
+});
+
+test("reports declaration sites separately from entity identity and describes construction products", async () => {
+    const source = [
+        "use First = 42; use Second = First;",
+        "struct Packet { value:i64 }",
+        "use Make = form<T:type>:type => struct { value:T };",
+        "use Lift = form<>:form => form<T:type>:struct => struct { value:T };",
+        "use Alias = Lift; let p = Packet{42};",
+        "let n = p.value; Second",
+    ].join("\n");
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const entities = new Map(semantics.bindings.map(item => [item.name, semantics.entities[item.target]]));
+    for (const [name, order] of [["Make", 1], ["Lift", 2], ["Alias", 2]]) {
+        assert.deepEqual(entities.get(name).product, { kind: "struct", order });
+    }
+    const reference = name => semantics.occurrences.find(item =>
+        item.role === "reference" && source.slice(...item.range) === name);
+    const second = reference("Second");
+    assert.equal(second.target, semantics.bindings.find(item => item.name === "First").target);
+    assert.deepEqual(second.declaration.range,
+        [source.indexOf("Second"), source.indexOf("Second") + "Second".length]);
+    const field = semantics.entities[reference("value").target];
+    assert.equal(field.valueType, "i64");
+    assert.equal(field.ownerType, "Packet");
+});

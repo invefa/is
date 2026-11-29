@@ -10,19 +10,116 @@ Result<CompentRef> Elaborator::evaluate_constscope(CompentRef id, Span span) {
         return Diag{DiagId::invalid_operation, span, "cyclic constscope evaluation"};
     semantic::Scope captured{nullptr, scope.captures};
     semantic::Scope local{&captured};
-    const auto&     block     = std::get<parser::ConstScope>((*scope.source)[scope.definition].as);
+    const auto& definition = (*scope.source)[scope.definition];
+    const auto& block = std::get<parser::ConstScope>(definition.as);
     ctx.constscope(id).active = true;
-    auto result               = construct(block.body, local, span);
+    auto result = construct(block.body, local, definition.span, Construction::constscope);
     // Construction can grow the entity table and invalidate the original reference.
     auto& completed  = ctx.constscope(id);
     completed.active = false;
-    if (result)
-        completed.result = *result;
-    return result;
+    if (!result)
+        return result.error();
+    completed.result = result->entity;
+    return result->entity;
 }
 
-Result<CompentRef> Elaborator::construct(const parser::Scope& block, semantic::Scope& local,
-                                         Span span) {
+Result<Elaborator::Constructed> Elaborator::construct_expression(
+    parser::ParsentRef ref, const semantic::Scope& env, Construction mode, ConstructUse position) {
+    const auto& node = parsent[ref];
+    if (auto exit = std::get_if<parser::Exit>(&node.as); exit && exit->kind == ExitKind::done) {
+        if (!exit->value)
+            return Constructed{Compctx::unit, true};
+        auto result = construct_expression(*exit->value, env, mode, ConstructUse::entity);
+        if (!result)
+            return result.error();
+        return Constructed{result->entity, true};
+    }
+
+    if (mode == Construction::form) {
+        auto entity = use(ref, env);
+        if (!entity)
+            return entity.error();
+        if (position == ConstructUse::statement) {
+            auto result = evaluate(*entity, ctx);
+            if (!result)
+                return result.error();
+        }
+        return Constructed{entity->id};
+    }
+
+    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
+        return construct_expression(*group->inner, env, mode, position);
+
+    if (auto branch = std::get_if<parser::Conditional>(&node.as)) {
+        auto condition = construct_expression(branch->condition, env, mode, ConstructUse::condition);
+        if (!condition || condition->done)
+            return condition;
+        if (condition->entity != Compctx::boolean(true) &&
+            condition->entity != Compctx::boolean(false))
+            return Diag{DiagId::invalid_operation, parsent[branch->condition].span,
+                        "expected bool condition"};
+
+        auto selected = condition->entity == Compctx::boolean(true)
+            ? std::optional{branch->consequent} : branch->alternative;
+        if (!selected)
+            return Constructed{Compctx::unit};
+
+        const auto& body = parsent[*selected];
+        auto result = [&]() -> Result<Constructed> {
+            if (auto block = std::get_if<parser::Scope>(&body.as)) {
+                semantic::Scope local{&env};
+                return construct(*block, local, body.span, mode, position);
+            }
+            return construct_expression(*selected, env, mode, position);
+        }();
+        if (result && !result->done)
+            record(node.span, result->entity, OccurrenceRole::expression);
+        return result;
+    }
+
+    auto entity = [&]() -> Result<CompentRef> {
+        if (auto binary = std::get_if<parser::Binary>(&node.as);
+            binary && (binary->op == "==" || binary->op == "!="))
+        {
+            auto comparison = constexpr_comparison(*binary, env);
+            if (comparison)
+                record(node.span, *comparison, OccurrenceRole::expression);
+            return comparison;
+        }
+        return elaborate_compent(ref, env);
+    }();
+    if (!entity)
+        return entity.error();
+
+    const auto& compent = ctx[*entity];
+    if (std::holds_alternative<Scope>(compent)) {
+        if (position == ConstructUse::condition)
+            return Diag{DiagId::runtime_dependency, node.span,
+                        "ordinary scope requires explicit const in a compile-time condition"};
+        return Constructed{*entity};
+    }
+    if (position == ConstructUse::entity && !std::holds_alternative<Expr>(compent))
+        return Constructed{*entity};
+
+    auto constant = evaluate(as_value({*entity, node.span}), ctx);
+    if (constant)
+        return Constructed{*constant};
+
+    const bool can_defer = position == ConstructUse::entity &&
+                           !std::holds_alternative<parser::While>(node.as);
+    if (!can_defer || constant.error().code != DiagId::runtime_dependency)
+        return constant.error();
+    if (warnings && deferred_expressions.insert(*entity).second) {
+        auto warning = constant.error();
+        warning.severity = Severity::warning;
+        warning.message += "; expression will execute at runtime when used";
+        warnings->push_back(std::move(warning));
+    }
+    return Constructed{*entity};
+}
+
+Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,
+    semantic::Scope& local, Span span, Construction mode, ConstructUse tail_use) {
     for (const auto& item : block.statements) {
         if (auto include = std::get_if<parser::Import>(&item)) {
             if (auto status = import(*include, local); !status)
@@ -30,45 +127,27 @@ Result<CompentRef> Elaborator::construct(const parser::Scope& block, semantic::S
             continue;
         }
         if (auto expr = std::get_if<parser::DoStmt>(&item)) {
-            if (auto exit = std::get_if<parser::Exit>(&parsent[expr->value].as);
-                exit && exit->kind == ExitKind::done)
-            {
-                if (exit->value)
-                    return elaborate_compent(*exit->value, local);
-                return Compctx::unit;
-            }
-            auto value = use(expr->value, local);
-            if (!value)
-                return value.error();
-            auto result = evaluate(*value, ctx);
-            if (!result)
-                return result.error();
+            auto value = construct_expression(expr->value, local, mode, ConstructUse::statement);
+            if (!value || value->done)
+                return value;
             continue;
         }
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl)
             return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
-        auto binding = use(decl->target, local);
-        if (!binding)
-            return binding.error();
+        if (decl->label && lookup(local.bindings, decl->label->text))
+            return Diag{DiagId::duplicate_binding, decl->label->span, "duplicate binding"};
+        auto binding = construct_expression(decl->target, local, mode, ConstructUse::entity);
+        if (!binding || binding->done)
+            return binding;
         if (decl->label) {
-            if (lookup(local.bindings, decl->label->text))
-                return Diag{DiagId::duplicate_binding, decl->label->span, "duplicate binding"};
-            local.bindings.emplace_back(decl->label->text, (*binding).id);
-            record(decl->label->span, binding->id, OccurrenceRole::binding);
+            local.bindings.emplace_back(decl->label->text, binding->entity, decl->label->span);
+            record(decl->label->span, binding->entity, OccurrenceRole::binding);
         }
     }
-    if (block.tail) {
-        if (auto exit = std::get_if<parser::Exit>(&parsent[*block.tail].as);
-            exit && exit->kind == ExitKind::done)
-        {
-            if (exit->value)
-                return elaborate_compent(*exit->value, local);
-            return Compctx::unit;
-        }
-        return elaborate_compent(*block.tail, local);
-    }
-    return Compctx::unit;
+    if (block.tail)
+        return construct_expression(*block.tail, local, mode, tail_use);
+    return Constructed{Compctx::unit};
 }
 
 Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& decl,
@@ -82,7 +161,7 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
         return target.error();
     auto id = *target;
     if (decl.label) {
-        env.bindings.emplace_back(decl.label->text, id);
+        env.bindings.emplace_back(decl.label->text, id, decl.label->span);
         record(decl.label->span, id, OccurrenceRole::binding);
     }
     std::optional<EntRef> effect;
@@ -148,6 +227,7 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
                 return id.error();
             value      = {*id, parsent[arg].span};
             value_type = std::get<StructInit>(ctx[*id]).type;
+            record(value.span, value.id, OccurrenceRole::expression);
         } else {
             auto operand = runtime_value(arg, env, field_type);
             if (!operand)
@@ -175,18 +255,16 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
     std::optional<EntRef> initializer;
     if (form.initial) {
         auto initial = [&]() -> Result<EntRef> {
-            if (auto init = std::get_if<parser::StructInit>(&parsent[*form.initial].as)) {
+            const auto& syntax = parsent[*form.initial];
+            if (auto init = std::get_if<parser::StructInit>(&syntax.as)) {
                 auto id = elaborate_struct_init(*init, env, type);
                 if (!id)
                     return id.error();
-                return EntRef{*id, parsent[*form.initial].span};
+                record(syntax.span, *id, OccurrenceRole::expression);
+                return EntRef{*id, syntax.span};
             }
-            if (auto literal = std::get_if<parser::Literal>(&parsent[*form.initial].as)) {
-                auto id = elaborate_literal(*literal, parsent[*form.initial].span, type);
-                if (!id)
-                    return id.error();
-                return EntRef{*id, parsent[*form.initial].span};
-            }
+            if (std::holds_alternative<parser::Literal>(syntax.as))
+                return runtime_value(*form.initial, env, type);
             return use(*form.initial, env);
         }();
         if (!initial)

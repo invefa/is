@@ -50,6 +50,27 @@
     "language": {
       "patterns": [
         {
+          "match": "\\b(fn|form)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*[\u0028<])",
+          "captures": {
+            "1": { "name": "storage.type.islang" },
+            "2": { "name": "entity.name.function.islang" }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|union|type)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*(?:[{<]|$))",
+          "captures": {
+            "1": { "name": "storage.type.islang" },
+            "2": { "name": "entity.name.type.islang" }
+          }
+        },
+        {
+          "match": "(?<![:@])(:)(?!:)\\s*([\\p{L}_][\\p{L}\\p{N}_]*)(?=\\s*(?:::|[\\[<,;=)}{>]|$))",
+          "captures": {
+            "1": { "name": "punctuation.separator.islang" },
+            "2": { "name": "entity.name.type.islang" }
+          }
+        },
+        {
           "name": "keyword.control.islang",
           "match": "\\b(if|else|while|loop|return|done|break|continue)\\b"
         },

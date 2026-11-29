@@ -110,17 +110,17 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
     }
 
     for (std::size_t i = 0; i < left_names.size(); ++i) {
-        const auto& [left_name, left_target]   = left_names[i];
-        const auto& [right_name, right_target] = right_names[i];
-        if (left_name != right_name)
+        const auto& left = left_names[i];
+        const auto& right = right_names[i];
+        if (left.name != right.name)
             return false;
 
         // Internal aliases correspond by field position. External references retain their identity.
-        auto expected = left_target;
-        auto field    = std::find(left_regions.begin(), left_regions.end(), left_target);
+        auto expected = left.target;
+        auto field    = std::find(left_regions.begin(), left_regions.end(), left.target);
         if (field != left_regions.end())
             expected = right_regions[field - left_regions.begin()];
-        if (expected != right_target)
+        if (expected != right.target)
             return false;
     }
     return true;
@@ -161,9 +161,9 @@ CompentRef Compctx::intern_enum(const Bindings& payloads) {
 
         if (std::equal(payloads.begin(), payloads.end(), other->variants.begin(),
                        [this](const auto& declared, const auto& interned) {
-                           const auto& variant = std::get<EnumVariant>((*this)[interned.second]);
-                           return declared.first == interned.first &&
-                                  declared.second == variant.payload;
+                           const auto& variant = std::get<EnumVariant>((*this)[interned.target]);
+                           return declared.name == interned.name &&
+                                  declared.target == variant.payload;
                        }))
             return CompentRef{i};
     }
@@ -171,9 +171,9 @@ CompentRef Compctx::intern_enum(const Bindings& payloads) {
     // Create variants only after deciding that the enclosing enum has a new identity.
     auto     owner = add(Enum{});
     Bindings variants;
-    for (const auto& [name, payload] : payloads) {
-        auto variant = add(EnumVariant{owner, variants.size(), payload});
-        variants.emplace_back(name, variant);
+    for (const auto& binding : payloads) {
+        auto variant = add(EnumVariant{owner, variants.size(), binding.target});
+        variants.emplace_back(binding.name, variant, binding.declaration);
     }
     std::get<Enum>(compents[static_cast<std::size_t>(owner)]).variants = std::move(variants);
     return owner;

@@ -107,14 +107,17 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const auto& parameter = definition.parameters[i].name;
         if (parameter.text != "_") {
-            local.bindings.emplace_back(parameter.text, arguments[i].id);
+            local.bindings.emplace_back(parameter.text, arguments[i].id, parameter.span);
             record(parameter.span, arguments[i].id, OccurrenceRole::parameter);
         }
     }
 
     if (auto expr = std::get_if<parser::ParsentRef>(&definition.body))
         return elaborate_compent(*expr, local);
-    return construct(std::get<parser::Scope>(definition.body), local, span);
+    auto result = construct(std::get<parser::Scope>(definition.body), local, span, Construction::form);
+    if (!result)
+        return result.error();
+    return result->entity;
 }
 
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,

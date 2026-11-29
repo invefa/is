@@ -23,7 +23,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
         if (parameter.name && parameter.name->text != "_") {
             if (lookup(local.bindings, parameter.name->text))
                 return Diag{DiagId::duplicate_binding, parameter.name->span, "duplicate parameter"};
-            local.bindings.emplace_back(parameter.name->text, slot);
+            local.bindings.emplace_back(parameter.name->text, slot, parameter.name->span);
             record(parameter.name->span, slot, OccurrenceRole::parameter);
         }
     }

@@ -83,8 +83,14 @@ int run(std::span<const std::string> args) {
         islang::analyze(text, std::cout);
         return 0;
     }
+    std::vector<islang::Diag> warnings;
+    auto render_warnings = [&] {
+        for (const auto& warning : warnings)
+            text.render(warning, std::cerr);
+    };
     if (!mode.empty()) {
-        auto artifact = islang::compile(text);
+        auto artifact = islang::compile(text, &warnings);
+        render_warnings();
         if (!artifact) {
             text.render(artifact.error(), std::cerr);
             return 1;
@@ -110,7 +116,9 @@ int run(std::span<const std::string> args) {
             std::cout << "()\n";
         return 0;
     }
-    if (auto diagnostic = islang::inspect(text, std::cout)) {
+    auto diagnostic = islang::inspect(text, std::cout, &warnings);
+    render_warnings();
+    if (diagnostic) {
         text.render(*diagnostic, std::cerr);
         return 1;
     }

@@ -16,7 +16,9 @@ class Problems {
         }
         const reports = (state?.report?.diagnostics ?? []).map(item => {
             const { uri, range } = sourceLocation(document, state, item);
-            const diagnostic = new vscode.Diagnostic(range, item.message, vscode.DiagnosticSeverity.Error);
+            const severity = item.severity === "warning" ? vscode.DiagnosticSeverity.Warning :
+                vscode.DiagnosticSeverity.Error;
+            const diagnostic = new vscode.Diagnostic(range, item.message, severity);
             diagnostic.source = "isc";
             diagnostic.code = item.stage;
             return { uri, diagnostic };

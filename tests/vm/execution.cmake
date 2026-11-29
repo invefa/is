@@ -219,7 +219,7 @@ check(--run "let x:i32; loop { x = 42; continue; }" 1 "loop can initialize an im
 check(--run "struct Pair<T> { a:T, b:T }; let p:Pair<i32> = _{20,22}; p.a + p.b" 0 "42")
 check(--run "use Make = form<T:type>:fn => fn(n:T):T => n; Make<i32>(42)" 0 "42")
 check(--run "use f = fn():i32 => 42; form Call<F:fn>:expr => F(); Call<f>" 0 "42")
-check(--run "use f = fn():i32 => 42; use call = const { f() }; call" 0 "42")
+check(--run "use f = fn():i32 => 42; use call = const { { f() } }; call" 0 "42")
 check(--run "use f = fn():i32 => 42; form Call<F:fn>:expr => F(); const (Call<f>)" 1 "fn calls are only allowed at runtime")
 check(--run "use f = fn():bool => true; assert_const<f()>;" 1 "fn calls are only allowed at runtime")
 check(--run "use Make = form<>:region => let:i32; use S = struct { use x = Make<>; use y = Make<>; use alias = x; }; let mut s = S{1,22}; s.alias = 20; s.x + s.y" 0 "42")
@@ -264,3 +264,41 @@ const From = { const n = 40 + 2; n };
 assert(From == 42);
 ]=] 0 "()")
 check(--run "fn once():i32 { 1 } const now = once(); now" 1 "fn calls are only allowed at runtime")
+check(--run [=[
+const Answer = {
+    use x = 20 + 22;
+    assert_const<const x == 42>;
+    if x == 42 {
+        done x;
+    } else {
+        done missing;
+    };
+    0
+};
+const Choice = { if true { i32 } else { str } };
+let result:Choice = Answer;
+result
+]=] 0 "42")
+check(--run [=[
+fn read():i32 { 42 }
+const Later = { { read() } };
+Later
+]=] 0 "42")
+check(--run "fn test():bool { true } const Choice = { if test() { 42 } else { 0 } }; Choice"
+  1 "fn calls are only allowed at runtime")
+check(--run "const Broken = { 1 / 0 }; Broken" 1 "division by zero")
+check(--run "fn read():i32 { 42 } const Lost = { read(); 0 }; Lost"
+  1 "fn calls are only allowed at runtime")
+
+set(warning_source "${CMAKE_CURRENT_BINARY_DIR}/constscope_runtime_dependency.is")
+file(WRITE "${warning_source}" [=[
+fn read():i32 { 42 }
+const Deferred = { read() + 1 };
+Deferred
+]=])
+execute_process(COMMAND "${PROGRAM}" --run "${warning_source}"
+  RESULT_VARIABLE warning_status OUTPUT_VARIABLE warning_out ERROR_VARIABLE warning_err)
+if(NOT warning_status EQUAL 0 OR NOT warning_out STREQUAL "43\n" OR
+   NOT warning_err MATCHES ":2:[0-9]+: warning: fn calls are only allowed at runtime")
+  message(FATAL_ERROR "Expected deferred expression and nonfatal warning: ${warning_out}${warning_err}")
+endif()

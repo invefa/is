@@ -6,6 +6,9 @@ namespace islang {
 void render_diag(const Diag& diagnostic, std::string_view path, std::string_view source,
                  std::ostream& output) {
     auto [line, column] = locate(source, diagnostic.span.begin);
-    output << path << ':' << line << ':' << column << ": " << diagnostic.message << '\n';
+    output << path << ':' << line << ':' << column << ": ";
+    if (diagnostic.severity == Severity::warning)
+        output << "warning: ";
+    output << diagnostic.message << '\n';
 }
 } // namespace islang

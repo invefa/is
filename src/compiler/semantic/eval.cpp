@@ -46,8 +46,8 @@ class Evaluator {
             } else if (auto assign = std::get_if<Assign>(&stmt)) {
                 auto slot = local.slot(assign->target.id);
                 if (!slot)
-                    return error(assign->target.span,
-                                 "cannot write runtime region at compile time");
+                    return Diag{DiagId::runtime_dependency, assign->target.span,
+                                "cannot write runtime region at compile time"};
                 if (*slot && !ctx.writable(assign->target.id))
                     return error(assign->target.span, "cannot modify immutable region");
                 auto value = eval(assign->source, local);
@@ -81,7 +81,7 @@ class Evaluator {
                         frame);
         }
         if (std::holds_alternative<FnCall>(as) || std::holds_alternative<Assert>(as))
-            return error(span, "fn calls are only allowed at runtime");
+            return Diag{DiagId::runtime_dependency, span, "fn calls are only allowed at runtime"};
         if (auto exit = std::get_if<Exit>(&as)) {
             auto outcome = eval(exit->value, frame);
             if (!outcome || outcome->target)
@@ -132,7 +132,7 @@ class Evaluator {
         if (auto read = std::get_if<Read>(&as)) {
             auto slot = frame.slot(read->region);
             if (!slot)
-                return error(span, "expected a compile-time constant");
+                return Diag{DiagId::runtime_dependency, span, "expected a compile-time constant"};
             if (!*slot)
                 return error(span, "read of uninitialized region");
             return Outcome{Constant{**slot}};

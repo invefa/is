@@ -47,9 +47,10 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
     return id;
 }
 
-void Elaborator::record(Span range, CompentRef entity, OccurrenceRole role) const {
+void Elaborator::record(Span range, CompentRef entity, OccurrenceRole role,
+                         std::optional<Span> declaration) const {
     if (occurrences)
-        occurrences->push_back({range, entity, role});
+        occurrences->push_back({range, entity, role, declaration});
 }
 
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
@@ -116,7 +117,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         auto target = env.resolve(name->text);
         if (!target)
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
-        return interpret(*target, node.span, access, OccurrenceRole::reference);
+        return interpret(target->target, node.span, access, OccurrenceRole::reference,
+                         target->declaration);
     }
     if (auto form = std::get_if<parser::Path>(&node.as)) {
         auto target = elaborate_path(*form, env);
@@ -138,11 +140,14 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         auto name = std::get_if<parser::Name>(&parsent[inner].as);
         if (!retain->resolve && name) {
             const auto& spelling = name->text;
-            auto target = env.resolve(spelling);
-            if (target) {
+            auto binding = env.resolve(spelling);
+            std::optional<CompentRef> target;
+            if (binding) {
+                target = binding->target;
                 const auto* slot = std::get_if<Name>(&ctx[*target]);
                 if (!slot || slot->target)
-                    record(name->span, slot ? *slot->target : *target, OccurrenceRole::reference);
+                    record(name->span, slot ? *slot->target : *target, OccurrenceRole::reference,
+                           binding->declaration);
             }
             auto id = ctx.add(Name{spelling, target});
             record(node.span, id, OccurrenceRole::definition);
@@ -346,6 +351,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
         auto result = elaborate_literal(*literal, node.span, expected);
         if (!result)
             return result.error();
+        record(node.span, *result, OccurrenceRole::expression);
         return EntRef{*result, node.span};
     }
     if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
@@ -360,7 +366,8 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
 }
 
 Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences,
-                         const Sources* sources, std::vector<Diag>* diagnostics) {
+                         const Sources* sources, std::vector<Diag>* diagnostics,
+                         std::vector<Diag>* warnings) {
     Module          module;
     semantic::Scope builtins{nullptr,
                              {{"i32", Compctx::i32_type},
@@ -376,7 +383,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrence
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
-    auto            entry  = Elaborator(source, module.ctx, occurrences, sources, builtins)
+    auto            entry  = Elaborator(source, module.ctx, occurrences, sources, builtins, warnings)
                                 .body(source->root, root, diagnostics);
     if (!entry)
         return entry.error();

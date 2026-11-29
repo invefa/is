@@ -17,6 +17,8 @@ void write_diagnostic(std::ostream& out, const Sources& sources, std::string_vie
     analysis::write_location(out, file, diagnostic.span);
     out << ",\"message\":";
     analysis::write_string(out, diagnostic.message);
+    if (diagnostic.severity == Severity::warning)
+        out << ",\"severity\":\"warning\"";
     out << '}';
 }
 } // namespace
@@ -28,7 +30,7 @@ void analyze(std::string_view source, std::ostream& out) {
 void analyze(const Sources& sources, std::ostream& out) {
     const auto& entry = sources.entry();
     const auto& parsent = sources.parsent();
-    out << "{\"version\":2,\"syntax\":";
+    out << "{\"version\":3,\"syntax\":";
     if (entry.error) {
         out << "null,\"semantics\":null,\"diagnostics\":[";
         write_diagnostic(out, sources, "parse", *entry.error);
@@ -40,7 +42,8 @@ void analyze(const Sources& sources, std::ostream& out) {
     out << ",\"semantics\":";
     Occurrences occurrences;
     std::vector<Diag> elab_errors;
-    auto module = elaborate(parsent, &occurrences, &sources, &elab_errors);
+    std::vector<Diag> warnings;
+    auto module = elaborate(parsent, &occurrences, &sources, &elab_errors, &warnings);
     if (module) {
         analysis::write_semantics(out, *module, occurrences, sources);
     } else {
@@ -69,6 +72,8 @@ void analyze(const Sources& sources, std::ostream& out) {
         if (!lir)
             emit("project", lir.error());
     }
+    for (const auto& warning : warnings)
+        emit("elab", warning);
     out << "]}\n";
 }
 } // namespace islang

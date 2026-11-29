@@ -9,7 +9,18 @@
 #include <vector>
 
 namespace islang {
-using Bindings = std::vector<std::pair<std::string, CompentRef>>;
+struct Binding {
+    std::string         name;
+    CompentRef          target;
+    std::optional<Span> declaration{};
+
+    bool operator==(const Binding& other) const {
+        return name == other.name && target == other.target;
+    }
+};
+
+using Bindings = std::vector<Binding>;
+const Binding* find_binding(const Bindings& bindings, std::string_view key);
 std::optional<CompentRef> lookup(const Bindings& bindings, std::string_view key);
 
 namespace semantic {
@@ -25,7 +36,7 @@ struct Scope {
     const Scope*              parent{};
     Bindings                  bindings;
     ExitTarget*               exit_target{};
-    std::optional<CompentRef> resolve(std::string_view key) const;
+    const Binding* resolve(std::string_view key) const;
     Bindings capture() const;
 };
 

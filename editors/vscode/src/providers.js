@@ -3,6 +3,8 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 const { declaredKinds } = require("./declared_kinds");
+const inspection = require("./inspection");
+const { range, isName } = inspection;
 
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
@@ -11,11 +13,6 @@ const tokenTypes = [
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
 
-function range(document, state, span) {
-    const [start, end] = documentOffsets(state.offsets, span);
-    return new vscode.Range(document.positionAt(start), document.positionAt(end));
-}
-
 function tokenType(entity, role) {
     if (entity.parameter) {
         return entity.parameter;
@@ -23,7 +20,7 @@ function tokenType(entity, role) {
     if (role === "parameter") {
         return "parameter";
     }
-    switch (entity.kind) {
+    switch (entity.product?.kind ?? entity.kind) {
         case "basetype":
         case "type":
         case "array":
@@ -59,68 +56,6 @@ function symbolKind(type) {
         case "property": return vscode.SymbolKind.Field;
         default: return vscode.SymbolKind.Variable;
     }
-}
-
-function hover(document, position, state) {
-    const cursor = document.offsetAt(position);
-    let best;
-    const matching = [];
-    const semantics = state.report.semantics;
-    for (const occurrence of semantics?.occurrences ?? []) {
-        const [begin, end] = documentOffsets(state.offsets, occurrence.range);
-        if (begin > cursor) {
-            break;
-        }
-        if (cursor >= end) {
-            continue;
-        }
-        const length = end - begin;
-        const priority = isName(occurrence) ? 0 : 1;
-        if (!best || length < best.length || (length === best.length && priority < best.priority)) {
-            best = { length, priority, span: occurrence.range };
-            matching.length = 0;
-        }
-        if (length === best.length && priority === best.priority) {
-            matching.push(occurrence.target);
-        }
-    }
-    if (!best || best.priority !== 0) {
-        for (const hint of state.declared.values()) {
-            const [start, end] = documentOffsets(state.offsets, hint.range);
-            if (start <= cursor && cursor < end && hint.entity.parameter) {
-                return new vscode.Hover("Declared form kind: `" + hint.entity.kind + "`",
-                    range(document, state, hint.range));
-            }
-        }
-    }
-    if (!best) {
-        return undefined;
-    }
-
-    const ids = [...new Set(matching)];
-    const contents = ids.slice(0, 6).map(id => {
-        const entity = semantics.entities[id];
-        const result = new vscode.MarkdownString();
-        result.appendText(entity.kind + " #" + id + (entity.detail ? " · " + entity.detail : ""));
-        appendDefinition(result, entity.definition);
-        return result;
-    });
-    if (ids.length > contents.length) {
-        const more = new vscode.MarkdownString();
-        more.appendText((ids.length - contents.length) + " more entities at this source position.");
-        contents.push(more);
-    }
-    return new vscode.Hover(contents, range(document, state, best.span));
-}
-
-function appendDefinition(markdown, definition) {
-    if (definition?.text) {
-        markdown.appendCodeblock(definition.text + (definition.truncated ? "\n…" : ""), "islang");
-    }
-}
-
-function isName(occurrence) {
-    return occurrence.role !== "expression" && occurrence.role !== "definition";
 }
 
 function collectTokens(document, state) {
@@ -246,13 +181,4 @@ function symbols(document, state) {
     return result;
 }
 
-function sourceLocation(document, state, item) {
-    if (item.file && item.position) {
-        return { uri: vscode.Uri.file(item.file), range: new vscode.Range(...item.position) };
-    }
-    return { uri: document.uri, range: range(document, state, item.range) };
-}
-
-module.exports = {
-    legend, range, hover, symbols, collectTokens, semanticTokens, sourceLocation, appendDefinition,
-};
+module.exports = { legend, symbols, collectTokens, semanticTokens, ...inspection };

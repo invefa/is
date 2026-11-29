@@ -1,5 +1,6 @@
 #include "syntax.hpp"
 #include "json.hpp"
+#include "product.hpp"
 #include <algorithm>
 #include <type_traits>
 
@@ -13,6 +14,7 @@ struct Node {
     std::string               label;
     std::optional<Span>       selection;
     std::vector<ParsentRef>   children;
+    std::optional<Product>   product{};
 
     void child(std::optional<ParsentRef> ref) {
         if (ref)
@@ -57,6 +59,11 @@ class SyntaxTree {
         if (node.selection) {
             out << ",\"selection\":";
             write_span(out, *node.selection);
+        }
+        if (node.product) {
+            out << ",\"product\":{\"kind\":";
+            write_string(out, node.product->kind);
+            out << ",\"order\":" << node.product->order << '}';
         }
         out << ",\"children\":";
         write_array(out, node.children, [&](ParsentRef ref) { out << static_cast<std::size_t>(ref); });
@@ -187,8 +194,9 @@ class SyntaxTree {
                 }
                 node.child(item.result);
                 node.child(item.body);
-            } else if constexpr (std::is_same_v<T, Form>) {
+            } else if constexpr (std::is_same_v<T, parser::Form>) {
                 node.kind = "form";
+                node.product = form_product(parsent, item);
                 for (const auto& parameter : item.parameters) {
                     Node param{parameter.name.span, "parameter", parameter.name.text,
                                parameter.name.span};

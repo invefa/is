@@ -86,7 +86,7 @@ async function checkExamples() {
     const types = await open("lib/types.is");
     const formTokens = await tokensByName(types);
     for (const [name, type, count] of [
-        ["Pair", "macro", 1], ["A", "typeParameter", 2], ["B", "typeParameter", 2],
+        ["Pair", "struct", 1], ["A", "typeParameter", 2], ["B", "typeParameter", 2],
         ["first", "property", 1], ["second", "property", 1], ["T", "typeParameter", 2],
         ["N", "parameter", 2], ["literal", "keyword", 1],
     ]) {
@@ -104,6 +104,80 @@ async function checkExamples() {
     const aliasTokens = await tokensByName(alias);
     assert.equal(aliasTokens.filter(([name, type]) => name === "alias" && type === "function").length, 2);
     assert.equal(aliasTokens.filter(([name, type]) => name === "n" && type === "parameter").length, 2);
+}
+
+async function checkInspection() {
+    const text = [
+        "struct Packet { value:i32 }",
+        "let p = Packet{40};",
+        "use First = 1; use Second = 1;",
+        "use Make = form<T:type>:type => struct { value:T };",
+        "use Lift = form<>:form => Make;",
+        "use Alias = Lift;",
+        "p.value + 2 + Second",
+    ].join("\n");
+    const document = await vscode.workspace.openTextDocument({ content: text, language: "islang" });
+    const hover = async (line, column) => {
+        const hovers = await vscode.commands.executeCommand(
+            "vscode.executeHoverProvider", document.uri, new vscode.Position(line, column),
+        );
+        return hovers.flatMap(item => item.contents).map(item => item.value ?? item)
+            .join("\n").replaceAll("&nbsp;", " ");
+    };
+    const definition = async (doc, line, column) => {
+        const links = await vscode.commands.executeCommand(
+            "vscode.executeDefinitionProvider", doc.uri, new vscode.Position(line, column),
+        );
+        assert.equal(links.length, 1, JSON.stringify(links));
+        return {
+            uri: links[0].targetUri ?? links[0].uri,
+            range: links[0].targetSelectionRange ?? links[0].range,
+        };
+    };
+
+    const field = await hover(6, 4);
+    assert.match(field, /Value type/);
+    assert.match(field, /value: i32/);
+    assert.match(field, /Enclosing expression type/);
+    assert.match(field, /Enclosing type/);
+    assert.match(field, /type Packet/);
+    assert.ok(field.includes("```islang"), field);
+    assert.match(await hover(6, 8), /Expression type/);
+    assert.match(await hover(5, 8), /struct 2\\?-form/);
+
+    const fieldDef = await definition(document, 6, 4);
+    assert.equal(fieldDef.range.start.line, 0);
+    assert.equal(document.getText(fieldDef.range), "value");
+    const aliasDef = await definition(document, 6, 16);
+    assert.equal(document.getText(aliasDef.range), "Second");
+    const parameterDef = await definition(document, 3, 47);
+    assert.equal(document.getText(parameterDef.range), "T");
+    const tokens = await tokensByName(document);
+    assert.ok(tokens.some(([name, type]) => name === "Alias" && type === "struct"));
+    assert.ok(tokens.some(([name, type]) => name === "Lift" && type === "struct"));
+
+    const repo = path.resolve(__dirname, "../../..");
+    const batch = await vscode.workspace.openTextDocument(vscode.Uri.file(
+        path.join(repo, "examples/library/batch_plan.is")));
+    const gcdLine = batch.getText().split("\n").findIndex(line => line.includes("Math::gcd"));
+    const gcd = await definition(batch, gcdLine, batch.lineAt(gcdLine).text.indexOf("gcd") + 1);
+    assert.equal(path.normalize(gcd.uri.fsPath), path.join(repo, "lib", "math.is"));
+    const math = await vscode.workspace.openTextDocument(gcd.uri);
+    assert.equal(math.getText(gcd.range), "gcd");
+    const module = await definition(batch, 0, 5);
+    assert.equal(module.uri.fsPath, gcd.uri.fsPath);
+
+    const config = vscode.workspace.getConfiguration("islang.hover");
+    const global = vscode.ConfigurationTarget.Global;
+    const before = config.inspect("detail").globalValue;
+    await config.update("detail", "summary", global);
+    try {
+        const summary = await hover(6, 4);
+        assert.ok(!summary.includes("Enclosing type"));
+        assert.ok(summary.includes("i32"));
+    } finally {
+        await config.update("detail", before, global);
+    }
 }
 
 async function run() {
@@ -172,6 +246,7 @@ async function run() {
     )).data.length >= 5);
     await checkModules();
     await checkExamples();
+    await checkInspection();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");
     if (process.env.ISLANG_TEST_RESULT) {
         await fs.writeFile(process.env.ISLANG_TEST_RESULT, "passed\n");

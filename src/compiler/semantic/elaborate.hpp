@@ -15,5 +15,6 @@ struct Module {
 
 Result<Module> elaborate(const parser::Parsent& parsent, Occurrences* occurrences = nullptr,
                          const Sources* sources = nullptr,
-                         std::vector<Diag>* diagnostics = nullptr);
+                         std::vector<Diag>* diagnostics = nullptr,
+                         std::vector<Diag>* warnings = nullptr);
 } // namespace islang

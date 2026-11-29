@@ -170,35 +170,41 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
     return ctx.add(Expr{*ctx.type_of_value(lhs->id), BinaryExpr{op, form.location, *lhs, *rhs}});
 }
 
-Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef     ref,
-                                                   const semantic::Scope& env) {
-    if (auto group = std::get_if<parser::Group>(&parsent[ref].as); group && group->inner)
-        return elaborate_constexpr(*group->inner, env);
+Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary,
+                                                     const semantic::Scope& env) {
+    auto lhs = use(binary.lhs, env);
+    if (!lhs)
+        return lhs.error();
+    auto rhs = use(binary.rhs, env);
+    if (!rhs)
+        return rhs.error();
 
-    if (auto binary = std::get_if<parser::Binary>(&parsent[ref].as);
+    bool equality = binary.op == "==";
+    bool types    = ctx.is_type(lhs->id) && ctx.is_type(rhs->id);
+    bool places   = ctx.region_of(lhs->id) && ctx.region_of(rhs->id);
+    if (types || places)
+        return Compctx::boolean((lhs->id == rhs->id) == equality);
+
+    auto kind = ctx.value_type(lhs->id);
+    if (!is_scalar(kind) || kind != ctx.value_type(rhs->id))
+        return Diag{DiagId::invalid_operation, binary.location, "incompatible comparison operands"};
+    return ctx.add(Expr{Compctx::bool_type, Comparison{equality ? Relation::equal : Relation::unequal,
+                                                      as_value(*lhs), as_value(*rhs)}});
+}
+
+Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
+                                                   const semantic::Scope& env) {
+    const auto& node = parsent[ref];
+    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
+        return elaborate_constexpr(*group->inner, env);
+    if (auto binary = std::get_if<parser::Binary>(&node.as);
         binary && (binary->op == "==" || binary->op == "!="))
     {
-        auto lhs = use(binary->lhs, env);
-        if (!lhs)
-            return lhs.error();
-        auto rhs = use(binary->rhs, env);
-        if (!rhs)
-            return rhs.error();
-
-        bool equality = binary->op == "==";
-        bool types    = ctx.is_type(lhs->id) && ctx.is_type(rhs->id);
-        bool places   = ctx.region_of(lhs->id) && ctx.region_of(rhs->id);
-        if (types || places)
-            return Compctx::boolean((lhs->id == rhs->id) == equality);
-
-        auto kind = ctx.value_type(lhs->id);
-        if (!is_scalar(kind) || kind != ctx.value_type(rhs->id))
-            return Diag{DiagId::invalid_operation, binary->location,
-                        "incompatible comparison operands"};
-        auto comparison = ctx.add(
-            Expr{Compctx::bool_type, Comparison{equality ? Relation::equal : Relation::unequal,
-                                                as_value(*lhs), as_value(*rhs)}});
-        return evaluate({comparison, binary->location}, ctx);
+        auto comparison = constexpr_comparison(*binary, env);
+        if (!comparison)
+            return comparison.error();
+        record(node.span, *comparison, OccurrenceRole::expression);
+        return evaluate({*comparison, node.span}, ctx);
     }
 
     auto operand = runtime_value(ref, env);

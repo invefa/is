@@ -7,17 +7,17 @@
 
 namespace islang {
 namespace {
-Result<Module> elaborate_source(const Sources& sources) {
+Result<Module> elaborate_source(const Sources& sources, std::vector<Diag>* warnings) {
     if (sources.entry().error)
         return *sources.entry().error;
     if (!sources.diagnostics().empty())
         return sources.diagnostics().front();
-    return elaborate(sources.parsent(), nullptr, &sources);
+    return elaborate(sources.parsent(), nullptr, &sources, nullptr, warnings);
 }
 } // namespace
 
-Result<Artifact> compile(const Sources& sources) {
-    auto result = elaborate_source(sources);
+Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings) {
+    auto result = elaborate_source(sources, warnings);
     if (!result)
         return result.error();
     const auto& module = *result;
@@ -28,12 +28,15 @@ Result<Artifact> compile(const Sources& sources) {
     return codegen(*lir);
 }
 
-std::optional<Diag> inspect(const Sources& sources, std::ostream& output) {
-    auto result = elaborate_source(sources);
+std::optional<Diag> inspect(const Sources& sources, std::ostream& output,
+                            std::vector<Diag>* warnings) {
+    auto result = elaborate_source(sources, warnings);
     if (!result)
         return result.error();
     const auto& module = *result;
-    for (const auto& [name, id] : module.bindings) {
+    for (const auto& binding : module.bindings) {
+        const auto& name = binding.name;
+        const auto  id   = binding.target;
         output << name << " = #" << static_cast<std::size_t>(id);
         if (auto structure = std::get_if<Struct>(&module.ctx[id]))
             output << " struct fields=" << structure->fields.size();

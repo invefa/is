@@ -12,10 +12,13 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         return Diag{DiagId::invalid_operation, lhs->span, "dot requires a type or typed operand"};
 
     const auto& rhs      = parsent[dot.rhs];
+    std::optional<Span> declaration;
     auto        selector = [&]() -> Result<CompentRef> {
         if (auto name = std::get_if<parser::Name>(&rhs.as)) {
-            if (auto member = lookup_member(*type, name->text))
-                return interpret(*member, rhs.span, Access::normal);
+            if (auto member = lookup_member(*type, name->text)) {
+                declaration = member->declaration;
+                return interpret(member->target, rhs.span, Access::normal);
+            }
         }
 
         // Parentheses keep a name lexical. They can also surround a qualified selector.
@@ -38,7 +41,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
 
     auto applied = [&](CompentRef result) {
         if (std::holds_alternative<parser::Name>(rhs.as))
-            record(rhs.span, result, OccurrenceRole::reference);
+            record(rhs.span, result, OccurrenceRole::reference, declaration);
         return result;
     };
 
