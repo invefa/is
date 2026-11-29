@@ -3,15 +3,28 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 const { declaredKinds } = require("./declared_kinds");
+const { mergeTokens } = require("./coloring");
 const inspection = require("./inspection");
 const { range, isName } = inspection;
 
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
     "variable", "parameter", "typeParameter", "macro", "keyword",
+    "islangBuiltinOperator", "islangConst",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
+
+const builtinSpellings = new Set([
+    "+", "-", "*", "/", "%", "++", "--", "==", "!=", "<=", ">=",
+    "&&", "||", "&", "|", "xor", "~", "!", "<<", ">>",
+    "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "xor=", "<<=", ">>=",
+    ".", "::", "..", "@", "@:", "->", "^",
+]);
+
+function constantName(entity) {
+    return entity.constexpr || entity.kind === "literal" || entity.kind === "constexpr";
+}
 
 function tokenType(entity, role) {
     if (entity.parameter) {
@@ -19,6 +32,9 @@ function tokenType(entity, role) {
     }
     if (role === "parameter") {
         return "parameter";
+    }
+    if (constantName(entity)) {
+        return "islangConst";
     }
     switch (entity.product?.kind ?? entity.kind) {
         case "basetype":
@@ -110,7 +126,7 @@ function collectTokens(document, state) {
             continue;
         }
         const modifiers = group.some(item => item.role !== "reference") ? ["declaration"] : [];
-        if (group.every(item => ["literal", "constexpr"].includes(item.entity.kind))) {
+        if (group.every(item => constantName(item.entity))) {
             modifiers.push("readonly");
         }
         const [startOffset, endOffset] = documentOffsets(state.offsets, [begin, end]);
@@ -120,7 +136,18 @@ function collectTokens(document, state) {
             lastEnd = end;
         }
     }
-    return result;
+    const source = document.getText();
+    const operators = [];
+    for (const { start, end, node } of state.syntaxOperators) {
+        const spelling = source.slice(start, end);
+        const comparison = node.kind === "binary" && (spelling === "<" || spelling === ">");
+        const colon = (node.kind === "assignment" || node.kind === "retain target") && spelling === ":";
+        if ((builtinSpellings.has(spelling) || comparison || colon) &&
+            start >= (operators.at(-1)?.end ?? 0)) {
+            operators.push({ start, end, type: "islangBuiltinOperator", modifiers: [] });
+        }
+    }
+    return mergeTokens(result, operators);
 }
 
 function semanticTokens(document, tokens) {

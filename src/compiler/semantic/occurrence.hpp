@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 #include <vector>
@@ -29,5 +30,7 @@ using Evaluations = std::map<CompentRef, std::optional<EvalValue>>;
 struct SemanticTrace {
     Occurrences occurrences;
     Evaluations evaluations;
+    // Result entities have fixed values, even if their source spans were evaluated repeatedly.
+    std::set<CompentRef> materialized_values;
 };
 } // namespace islang

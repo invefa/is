@@ -2,7 +2,7 @@
   "name": "islang",
   "displayName": "islang",
   "description": "Syntax highlighting and compiler analysis for islang.",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "publisher": "invefa",
   "engines": {
     "vscode": "^1.85.0"
@@ -38,6 +38,25 @@
         "editor.semanticHighlighting.enabled": true
       }
     },
+    "semanticTokenTypes": [
+      {
+        "id": "islangBuiltinOperator",
+        "description": "Operator provided by the language."
+      },
+      {
+        "id": "islangConst",
+        "description": "Name of a compile-time value."
+      }
+    ],
+    "semanticTokenScopes": [
+      {
+        "language": "islang",
+        "scopes": {
+          "islangBuiltinOperator": ["keyword.control.operator.islang"],
+          "islangConst": ["constant.numeric.islang"]
+        }
+      }
+    ],
     "languages": [
       {
         "id": "islang",

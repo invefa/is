@@ -53,7 +53,10 @@ void Elaborator::record(Span range, CompentRef entity, OccurrenceRole role,
 }
 
 Result<CompentRef> Elaborator::eval_constant(EntRef value) {
-    return evaluate(value, ctx, trace ? &trace->evaluations : nullptr);
+    auto result = evaluate(value, ctx, trace ? &trace->evaluations : nullptr);
+    if (trace && result && *result != Compctx::unit)
+        trace->materialized_values.insert(*result);
+    return result;
 }
 
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,

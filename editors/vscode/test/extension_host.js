@@ -107,6 +107,34 @@ async function checkExamples() {
     assert.equal(aliasTokens.filter(([name, type]) => name === "n" && type === "parameter").length, 2);
 }
 
+async function checkLanguageColors() {
+    const document = await vscode.workspace.openTextDocument({
+        language: "islang",
+        content: [
+            "use dynamic = 20 + 22;",
+            "use fixed = const dynamic;",
+            "use array = const [20,22];",
+            "use alias = array;",
+            "let mut state = fixed;",
+            "state += alias[0];",
+            "form Id<T:type>:type => T;",
+            "use Scalar = Id<i32>;",
+            "assert(state > fixed);",
+        ].join("\n"),
+    });
+    const tokens = await tokensByName(document);
+    const count = (name, type) => tokens.filter(item => item[0] === name && item[1] === type).length;
+    for (const [name, expected] of [["fixed", 3], ["array", 2], ["alias", 2]]) {
+        assert.equal(count(name, "islangConst"), expected, JSON.stringify(tokens));
+    }
+    assert.equal(count("dynamic", "variable"), 2, JSON.stringify(tokens));
+    assert.equal(count("state", "variable"), 3, JSON.stringify(tokens));
+    for (const spelling of ["+", "+=", ">"]) {
+        assert.equal(count(spelling, "islangBuiltinOperator"), 1, JSON.stringify(tokens));
+    }
+    assert.equal(count("<", "islangBuiltinOperator"), 0, JSON.stringify(tokens));
+}
+
 async function checkInspection() {
     const text = [
         "struct Packet { value:i32 }",
@@ -308,6 +336,7 @@ async function run() {
     )).data.length >= 5);
     await checkModules();
     await checkExamples();
+    await checkLanguageColors();
     await checkInspection();
     await checkTokenHover();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");

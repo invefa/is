@@ -399,7 +399,8 @@ public:
         return {"form", std::move(signature)};
     }
 
-    void write(std::ostream& out, const Evaluations& evaluations) const {
+    void write(std::ostream& out, const SemanticTrace& trace) const {
+        const auto& evaluations = trace.evaluations;
         out << '[';
         for (std::size_t i = 0; i < ctx.size(); ++i) {
             if (i != 0)
@@ -422,6 +423,8 @@ public:
                 out << ",\"valueType\":";
                 write_string(out, type(*value_type));
             }
+            if (std::holds_alternative<Literal>(compent) || trace.materialized_values.contains(id))
+                out << ",\"constexpr\":true";
             if (auto value = evaluations.find(id); value != evaluations.end() && value->second) {
                 out << ",\"constant\":";
                 write_string(out, value_spelling(*value->second));
@@ -537,7 +540,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     }
     out << '}';
     out << ",\"entities\":";
-    Entities(module.ctx, sources, occurrences, bodies).write(out, trace.evaluations);
+    Entities(module.ctx, sources, occurrences, bodies).write(out, trace);
     out << '}';
 }
 } // namespace islang::analysis

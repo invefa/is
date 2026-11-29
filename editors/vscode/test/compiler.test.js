@@ -289,3 +289,22 @@ test("analyzes initializer subjects, scoped bindings and unary inversion", async
         item.role === "reference" && item.range[0] === source.indexOf("x:20"));
     assert.equal(semantics.entities[field.target].ownerType, "Point");
 });
+
+test("distinguishes compile-time values from expressions observed during evaluation", async () => {
+    const { diagnostics, semantics } = await report([
+        "use expression = 20 + 22;",
+        "use scalar = const expression;",
+        "use array = const [20,22];",
+        "use alias = array;",
+        "let region = scalar;",
+        "region",
+    ].join("\n"));
+    assert.deepEqual(diagnostics, []);
+    const entities = new Map(semantics.bindings.map(item => [item.name, semantics.entities[item.target]]));
+    assert.equal(entities.get("expression").constant, "42");
+    assert.equal(entities.get("expression").constexpr, undefined);
+    assert.equal(entities.get("scalar").constexpr, true);
+    assert.equal(entities.get("array").constexpr, true);
+    assert.equal(entities.get("alias"), entities.get("array"));
+    assert.equal(entities.get("region").constexpr, undefined);
+});
