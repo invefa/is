@@ -34,7 +34,9 @@ enum class Opcode {
     make_array,
     array_get,
     array_set,
-    ret_array
+    ret_array,
+    ret_number,
+    constant_bits
 };
 
 struct Instruction {

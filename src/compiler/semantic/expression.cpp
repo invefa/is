@@ -129,7 +129,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
             return rhs.error();
         auto kind     = ctx.value_type(lhs->id);
         bool equality = it->second == Relation::equal || it->second == Relation::unequal;
-        if (kind != ctx.value_type(rhs->id) || !(is_integer(kind) || (is_scalar(kind) && equality)))
+        if (kind != ctx.value_type(rhs->id) || !(is_number(kind) || (is_scalar(kind) && equality)))
             return Diag{DiagId::invalid_operation, form.location,
                         "incompatible comparison operands"};
         return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
@@ -142,8 +142,8 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
     if (!rhs)
         return rhs.error();
     auto kind = ctx.value_type(lhs->id);
-    if (!is_integer(kind))
-        return Diag{DiagId::invalid_operation, lhs->span, "expected i32 operand or i64 operand"};
+    if (!is_number(kind))
+        return Diag{DiagId::invalid_operation, lhs->span, "expected numeric operand"};
     if (kind != ctx.value_type(rhs->id))
         return Diag{DiagId::invalid_operation, rhs->span, "arithmetic operand types differ"};
 

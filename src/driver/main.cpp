@@ -1,4 +1,5 @@
 #include "compiler/compiler.hpp"
+#include "base/arithmetic.hpp"
 #include "compiler/analysis/analysis.hpp"
 #include "compiler/source/sources.hpp"
 #ifdef _WIN32
@@ -112,6 +113,8 @@ int run(std::span<const std::string> args) {
             std::cout << *value << '\n';
         else if (auto truth = std::get_if<bool>(&result))
             std::cout << std::boolalpha << *truth << '\n';
+        else if (auto number = std::get_if<islang::Number>(&result))
+            std::cout << islang::number_text(*number) << '\n';
         else if (auto array = std::get_if<islang::VmArrayRef>(&result)) {
             islang::render_array(**array, *artifact, std::cout);
             std::cout << '\n';

@@ -101,6 +101,7 @@ test("resolves a library from a buffer and places errors in the dependency file"
         const definition = semantics.entities[next.target].definition;
         assert.equal(path.normalize(definition.file), lib);
         assert.match(definition.text, /^fn next\(n:i32\):i32 \{ n \+ 1 \}$/);
+        assert.equal(definition.preview, "fn next(n:i32):i32 { … }");
         assert.deepEqual(definition.position, [0, 4, 0, 32]);
         assert.ok(semantics.occurrences.every(item => item.range[1] <= Buffer.byteLength(source)));
 
@@ -232,4 +233,13 @@ test("reports inline struct bindings, grouped calls and array initializers", asy
     const element = semantics.bindings.find(item => item.name === "Element");
     assert.equal(semantics.entities[element.target].product, undefined);
     assert.equal(semantics.entities[semantics.entryType].detail, "i32");
+});
+test("analyzes typed numbers and compile-time floating results", async () => {
+    const { diagnostics, semantics } = await report("const sum = 1.5f32 + 2.25f32; let n:u64 = 18446744073709551615; sum");
+    assert.deepEqual(diagnostics, []);
+    const sum = semantics.bindings.find(item => item.name === "sum").target;
+    assert.equal(semantics.entities[sum].valueType, "f32");
+    assert.equal(semantics.entities[sum].constant, "3.75f32");
+    const n = semantics.bindings.find(item => item.name === "n").target;
+    assert.equal(semantics.entities[n].valueType, "u64");
 });

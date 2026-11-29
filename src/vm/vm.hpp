@@ -19,7 +19,7 @@ struct VmArray {
 };
 
 using RunResult = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string,
-                               VmArrayRef, Diag>;
+                               VmArrayRef, Number, Diag>;
 [[nodiscard]] RunResult execute(const Artifact& artifact);
 void                    disassemble(const Artifact& artifact, std::ostream& output);
 void                    render_array(const VmArray& array, const Artifact& artifact,

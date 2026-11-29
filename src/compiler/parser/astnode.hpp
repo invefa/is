@@ -1,6 +1,7 @@
 #pragma once
 #include "report/diag.hpp"
 #include "base/control.hpp"
+#include "base/value.hpp"
 #include <optional>
 #include <variant>
 #include <vector>
@@ -24,7 +25,8 @@ struct Dot {
 
 struct Literal {
     std::variant<std::string, bool> value;
-    bool                            wide{};
+    std::optional<ValueType>        suffix{};
+    bool                            real{};
 };
 
 struct StringLiteral {
@@ -205,6 +207,7 @@ struct AstNode {
     Span      span;
     AstNodeAs as;
     std::vector<Span> operators{};
+    std::optional<std::size_t> body_start{};
 };
 
 struct Parsent {

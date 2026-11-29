@@ -120,6 +120,28 @@ public:
                 do {
                     advance();
                 } while (current && digit(current->value));
+                if (offset + 1 < source.size() && source[offset] == '.' &&
+                    digit(source[offset + 1]) && (tokens.empty() || tokens.back().text != "."))
+                {
+                    kind = TokenKind::real;
+                    do {
+                        advance();
+                    } while (current && digit(current->value));
+                }
+                if (current && (current->value == U'e' || current->value == U'E')) {
+                    auto exponent = offset + 1;
+                    if (exponent < source.size() &&
+                        (source[exponent] == '+' || source[exponent] == '-'))
+                        ++exponent;
+                    if (exponent < source.size() && digit(source[exponent])) {
+                        kind = TokenKind::real;
+                        while (offset < exponent)
+                            advance();
+                        do {
+                            advance();
+                        } while (current && digit(current->value));
+                    }
+                }
             } else {
                 auto c = current->value;
                 advance();

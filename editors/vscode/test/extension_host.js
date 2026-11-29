@@ -33,8 +33,9 @@ async function checkModules() {
         );
         const signatures = hovers.flatMap(hover => hover.contents)
             .map(item => (typeof item === "string" ? item : item.value).replaceAll("\\", ""));
-        assert.ok(signatures.some(text => text.includes("fn(i32)")), JSON.stringify(signatures));
-        assert.ok(signatures.some(text => text.includes("fn step(n:i32):i32 { n + 1 }")));
+        assert.ok(signatures.some(text => text.includes("fn step(n:i32):i32 { … }")),
+            JSON.stringify(signatures));
+        assert.ok(signatures.every(text => !text.includes("n + 1")));
 
         const libDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(library));
         const editor = await vscode.window.showTextDocument(libDoc);
@@ -160,6 +161,13 @@ async function checkInspection() {
     const batch = await vscode.workspace.openTextDocument(vscode.Uri.file(
         path.join(repo, "examples/library/batch_plan.is")));
     const gcdLine = batch.getText().split("\n").findIndex(line => line.includes("Math::gcd"));
+    const clampOffset = batch.getText().indexOf("::clamp") + 3;
+    const clamp = await vscode.commands.executeCommand(
+        "vscode.executeHoverProvider", batch.uri, batch.positionAt(clampOffset),
+    );
+    const clampText = clamp.flatMap(hover => hover.contents).map(item => item.value ?? item).join("\n");
+    assert.ok(clampText.includes("clamp = fn(value:i32, lower:i32, upper:i32):i32 { … }"));
+    assert.ok(!clampText.includes("assert(lower"));
     const gcd = await definition(batch, gcdLine, batch.lineAt(gcdLine).text.indexOf("gcd") + 1);
     assert.equal(path.normalize(gcd.uri.fsPath), path.join(repo, "lib", "math.is"));
     const math = await vscode.workspace.openTextDocument(gcd.uri);

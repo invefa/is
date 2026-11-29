@@ -40,7 +40,7 @@ check(--run "use x = let mut:i32 = 1; use f = { x = 8; }; x" 0 "1")
 check(--run "use x = let mut:i32 = 1; use f = { x = 8; }; f; x" 0 "8")
 check(--run "use f = { 1; }; { f }" 0 "()")
 check(--run "{ 2 } * { { 3 } }" 0 "6")
-check(--run "{} + 1" 1 "expected i32 operand")
+check(--run "{} + 1" 1 "expected numeric operand")
 
 check(--run "use 初值 = 20; use 变量 = let mut:=初值 + 1; 变量 = 变量 * 2; 变量" 0 "42")
 check(--run "use 甲 = let:=1; 甲 = 2;" 1 "immutable region")
@@ -319,7 +319,7 @@ check(--run "let list = [1,true];" 1 "array element type mismatch")
 check(--run "let list:i32[3] = [1,2];" 1 "array initializer length mismatch")
 check(--run "let list = [];" 1 "empty array initializer requires an array type")
 check(--run "let list = [1,2]; list[0,1]" 1 "use ';' or successive brackets")
-check(--run "let list = [1,2]; list[true]" 1 "array index requires i32 or i64")
+check(--run "let list = [1,2]; list[true]" 1 "array index requires an integer")
 check(--run "let list = [1,2]; list[-1]" 1 "array index out of bounds")
 check(--run "let mut list = [[1,2]]; list[0;2] = 42;" 1 "array index out of bounds")
 check(--run "let list = [1,2]; list[0] = 42;" 1 "cannot modify immutable region")
@@ -359,3 +359,41 @@ form Outer<N:literal>:form => form<M:literal>:literal => const N + M;
 assert_const<(Outer<20>)<22> == 42>;
 Sum<10><20><12>
 ]=] 0 "42")
+# Numeric types share range checking and operations across eval and ISVM.
+check(--run [=[
+assert_const<127i8 + -128i8 == -1i8>;
+assert_const<-32768i16 < 32767i16>;
+assert_const<255u8 - 1u8 == 254u8>;
+assert_const<(65535u16 > 0u16)>;
+assert_const<(4294967295u32 > 0u32)>;
+assert_const<(18446744073709551615u64 > 0u64)>;
+assert_const<-9223372036854775808isize < 0isize>;
+assert_const<(18446744073709551615usize > 0usize)>;
+assert_const<1.5f32 + 2.25f32 == 3.75f32>;
+assert(18446744073709551615u64 > 0u64);
+assert(-32768i16 / 2i16 == -16384i16);
+assert(1.5f32 + 2.25f32 == 3.75f32);
+assert(1e2 + 2.5 == 102.5);
+assert(0.0 == -0.0);
+assert(0.0 / 0.0 != 0.0 / 0.0);
+18446744073709551615u64
+]=] 0 "18446744073709551615")
+check(--run "128i8" 1 "invalid i8 literal")
+check(--run "const 127i8 + 1i8" 1 "i8 overflow")
+check(--run "255u8 + 1u8" 1 "u8 overflow")
+check(--run "0u32 - 1u32" 1 "u32 overflow")
+check(--run "18446744073709551616u64" 1 "invalid u64 literal")
+check(--run "1.0i8" 1 "invalid i8 literal")
+check(--run "3.5e38f32" 1 "invalid f32 literal")
+check(--run "1u8 + 1u16" 1 "arithmetic operand types differ")
+check(--run [=[
+fn twice(value:f32):f32 { value * 2f32 }
+struct S { static mut value:u8 = 10 };
+S::value = S::value + 1u8;
+assert(S::value == 11u8);
+let mut a:f32[2usize] = [1.25,2.5];
+a[0u16] = twice(a[1u32]);
+a
+]=] 0 "[5, 2.5]")
+check(--run "let a = [1,2]; a[18446744073709551615usize]" 1 "array index out of bounds")
+check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")

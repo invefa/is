@@ -5,7 +5,7 @@
 namespace islang {
 namespace {
 struct ConstantArray;
-using Constant = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string,
+using Constant = std::variant<std::monostate, Number, bool, std::string,
                               std::shared_ptr<const ConstantArray>>;
 
 struct ConstantArray {
@@ -14,14 +14,11 @@ struct ConstantArray {
 };
 
 std::optional<std::size_t> checked_index(const Constant& value, std::size_t size) {
-    auto narrow = std::get_if<std::int32_t>(&value);
-    auto wide = std::get_if<std::int64_t>(&value);
-    if (!narrow && !wide)
+    auto number = std::get_if<Number>(&value);
+    auto index = number ? integer_value(*number) : std::nullopt;
+    if (!index || *index < 0 || static_cast<std::uint64_t>(*index) >= size)
         return {};
-    auto index = narrow ? static_cast<std::int64_t>(*narrow) : *wide;
-    if (index < 0 || static_cast<std::uint64_t>(index) >= size)
-        return {};
-    return static_cast<std::size_t>(index);
+    return static_cast<std::size_t>(*index);
 }
 
 Result<Constant> replace_element(const Constant& value, std::span<const EntRef> indices,
@@ -205,12 +202,8 @@ class Evaluator {
             if (auto truth = std::get_if<bool>(&lhs->value))
                 return Outcome{
                     Constant{compare(comparison->relation, *truth, std::get<bool>(rhs->value))}};
-            if (auto wide = std::get_if<std::int64_t>(&lhs->value))
-                return Outcome{Constant{
-                    compare(comparison->relation, *wide, std::get<std::int64_t>(rhs->value))}};
-            return Outcome{
-                Constant{compare(comparison->relation, std::get<std::int32_t>(lhs->value),
-                                 std::get<std::int32_t>(rhs->value))}};
+            return Outcome{compare(comparison->relation, std::get<Number>(lhs->value),
+                                   std::get<Number>(rhs->value))};
         }
         if (auto access = std::get_if<Read>(&as))
             return read({access->region, span}, frame);
@@ -222,15 +215,11 @@ class Evaluator {
             if (!rhs || rhs->target)
                 return rhs;
 
-            auto arithmetic = [&](auto left) -> Result<Outcome> {
-                auto result = calculate(expr->op, left, std::get<decltype(left)>(rhs->value));
-                if (auto message = std::get_if<const char*>(&result))
-                    return error(expr->location, *message);
-                return Outcome{Constant{std::get<decltype(left)>(result)}};
-            };
-            if (auto wide = std::get_if<std::int64_t>(&lhs->value))
-                return arithmetic(*wide);
-            return arithmetic(std::get<std::int32_t>(lhs->value));
+            auto result = calculate(expr->op, std::get<Number>(lhs->value),
+                                    std::get<Number>(rhs->value));
+            if (auto message = std::get_if<std::string>(&result))
+                return error(expr->location, *message);
+            return Outcome{std::get<Number>(result)};
         }
         return error(span, "expected a compile-time expression");
     }

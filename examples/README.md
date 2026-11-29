@@ -24,7 +24,8 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 ## 可运行的示例
 
 - [control.is](control.is) 演示两种 `if` 和 `while` 写法，检查 `break`、`continue`、`return` 和 `done` 的结果。
-- [scalar_values.is](scalar_values.is) 检查 `i64` 算术、UTF-8 字符串、转义符和字符串比较，包含编译期算术、运行时 fn 调用以及结构体字段。
+- [scalar_values.is](scalar_values.is) 检查不同宽度的整数、浮点数和 UTF-8 字符串，包含编译期算术、运行时 fn 调用以及结构体字段。
+- [arrays.is](arrays.is) 检查多维数组构造、整数索引、元素改写、值复制和传参，以及编译期浮点数组。
 - [form_entities.is](form_entities.is) 应用泛式生成结构体、数组类型、名义类型和 fn，并检查结构归并、词法捕获及重新构造的身份。
 - [region_initialization.is](region_initialization.is) 验证两条分支分别初始化同一个 region，以及循环在初始化后用 `break` 退出。
 - [bindings.is](bindings.is) 验证 `use` 别名会写入同一个 region，块在每个使用位置执行一次，块内的名称在定义处解析。

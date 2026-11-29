@@ -1,12 +1,15 @@
 #pragma once
+#include "value.hpp"
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <variant>
 
 namespace islang {
 enum class Relation { equal, unequal, less, greater, less_equal, greater_equal };
 
-constexpr bool compare(Relation op, std::int64_t left, std::int64_t right) {
+template<class T>
+constexpr bool compare(Relation op, T left, T right) {
     switch (op) {
         case Relation::equal:
             return left == right;
@@ -25,8 +28,8 @@ constexpr bool compare(Relation op, std::int64_t left, std::int64_t right) {
 }
 enum class BinaryOp { add, subtract, multiply, divide, remainder };
 
-template <class Int> std::variant<Int, const char*> calculate(BinaryOp op, Int a, Int b) {
-    const char* overflow = sizeof(Int) == sizeof(std::int64_t) ? "i64 overflow" : "i32 overflow";
+template <class Int> std::variant<Int, std::string_view> calculate(
+    BinaryOp op, Int a, Int b, std::string_view overflow) {
     Int         result{};
     switch (op) {
         case BinaryOp::add:
@@ -44,16 +47,24 @@ template <class Int> std::variant<Int, const char*> calculate(BinaryOp op, Int a
         case BinaryOp::divide:
             if (!b)
                 return "division by zero";
-            if (a == std::numeric_limits<Int>::min() && b == -1)
-                return overflow;
+            if constexpr (std::numeric_limits<Int>::is_signed)
+                if (a == std::numeric_limits<Int>::min() && b == -1)
+                    return overflow;
             return static_cast<Int>(a / b);
         case BinaryOp::remainder:
             if (!b)
                 return "remainder by zero";
-            if (b == -1)
-                return Int{0};
+            if constexpr (std::numeric_limits<Int>::is_signed)
+                if (b == -1)
+                    return Int{0};
             return static_cast<Int>(a % b);
     }
     return "invalid arithmetic operation";
 }
+
+std::optional<Number> parse_number(std::string_view text, ValueType type);
+std::variant<Number, std::string> calculate(BinaryOp op, Number left, Number right);
+bool compare(Relation op, Number left, Number right);
+std::optional<std::int64_t> integer_value(Number value);
+std::string number_text(Number value);
 } // namespace islang

@@ -14,6 +14,10 @@ class Compctx {
                                   Basetype{ValueType::never},
                                   Basetype{ValueType::str}};
     std::map<Scalar, CompentRef>                            literals;
+    std::map<ValueType, CompentRef>                         basetypes{
+        {ValueType::i32, CompentRef{0}}, {ValueType::i64, CompentRef{5}},
+        {ValueType::boolean, CompentRef{2}}, {ValueType::str, CompentRef{7}}
+    };
     std::map<std::pair<CompentRef, CompentRef>, CompentRef> field_places;
     bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
                             const std::vector<CompentRef>& right_regions,
@@ -26,6 +30,9 @@ public:
     static constexpr CompentRef i64_type{5};
     static constexpr CompentRef never_type{6};
     static constexpr CompentRef str_type{7};
+
+    Compctx();
+    CompentRef basetype(ValueType type) const { return basetypes.at(type); }
 
     static constexpr CompentRef boolean(bool value) {
         return value ? CompentRef{4} : CompentRef{3};

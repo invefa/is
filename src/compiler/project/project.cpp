@@ -284,7 +284,8 @@ class Projection {
             return project_exit(*exit, span);
 
         if (auto comparison = std::get_if<Comparison>(&expr)) {
-            pending.emplace_back(lir::Lir{lir::Compare{comparison->relation}, span});
+            pending.emplace_back(lir::Lir{
+                lir::Compare{comparison->relation, ctx.value_type(comparison->lhs.id)}, span});
             pending.emplace_back(comparison->rhs);
             pending.emplace_back(comparison->lhs);
         } else if (auto binary = std::get_if<BinaryExpr>(&expr)) {

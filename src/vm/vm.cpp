@@ -1,5 +1,6 @@
 #include "vm.hpp"
 #include "base/arithmetic.hpp"
+#include <bit>
 #include <ostream>
 #include <span>
 
@@ -19,6 +20,8 @@ std::string_view mnemonic(Opcode op) {
             return "const.i64";
         case Opcode::constant_str:
             return "const.str";
+        case Opcode::constant_bits:
+            return "const.bits";
         case Opcode::load:
             return "load";
         case Opcode::store:
@@ -71,6 +74,8 @@ std::string_view mnemonic(Opcode op) {
             return "array.set";
         case Opcode::ret_array:
             return "ret.array";
+        case Opcode::ret_number:
+            return "ret";
     }
     return "invalid";
 }
@@ -79,14 +84,16 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
     output << "slots " << routine.slots << '\n';
     for (const auto& ins : routine.instream) {
         output << mnemonic(ins.opcode);
-        if (ins.operand == 1 &&
-            (ins.opcode == Opcode::add || ins.opcode == Opcode::sub || ins.opcode == Opcode::mul ||
-             ins.opcode == Opcode::div || ins.opcode == Opcode::rem))
-            output << ".i64";
+        if (ins.opcode == Opcode::ret_number ||
+            (ins.operand != 0 &&
+             (ins.opcode == Opcode::add || ins.opcode == Opcode::sub || ins.opcode == Opcode::mul ||
+              ins.opcode == Opcode::div || ins.opcode == Opcode::rem)))
+            output << '.' << number_name(static_cast<ValueType>(ins.operand));
         if (ins.opcode == Opcode::make_array)
             output << ' ' << ArrayOperand::decode(ins.operand).count;
         else if (ins.opcode == Opcode::constant || ins.opcode == Opcode::constant_i64 ||
-            ins.opcode == Opcode::constant_str || ins.opcode == Opcode::load ||
+                 ins.opcode == Opcode::constant_str || ins.opcode == Opcode::constant_bits ||
+                 ins.opcode == Opcode::load ||
             ins.opcode == Opcode::store || ins.opcode == Opcode::load_static ||
             ins.opcode == Opcode::store_static || ins.opcode == Opcode::jump ||
             ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare ||
@@ -170,7 +177,7 @@ void render_array(const VmArray& array, const Artifact& artifact, std::ostream& 
                 }
                 output << '"';
             } else {
-                output << scalar;
+                output << number_text({array.element, std::bit_cast<std::uint64_t>(scalar)});
             }
         }
     }
@@ -210,6 +217,7 @@ RunResult execute(const Artifact& artifact) {
                 [[fallthrough]];
             case Opcode::constant:
             case Opcode::constant_i64:
+            case Opcode::constant_bits:
                 stack.push_back(ins.operand);
                 break;
             case Opcode::load:
@@ -309,18 +317,15 @@ RunResult execute(const Artifact& artifact) {
                     op = BinaryOp::multiply;
                 else if (ins.opcode == Opcode::rem)
                     op = BinaryOp::remainder;
-                auto arithmetic = [&](auto left, auto right) -> std::optional<Diag> {
-                    auto result = calculate(op, left, right);
-                    if (auto message = std::get_if<const char*>(&result))
-                        return trap(ins.span, *message);
-                    stack.back() = std::get<decltype(left)>(result);
-                    return {};
-                };
-                auto error = ins.operand == 1 ? arithmetic(lhs, rhs)
-                                              : arithmetic(static_cast<std::int32_t>(lhs),
-                                                           static_cast<std::int32_t>(rhs));
-                if (error)
-                    return *error;
+                auto type = static_cast<ValueType>(ins.operand);
+                if (ins.operand < 0 || ins.operand > static_cast<std::int64_t>(ValueType::f64) ||
+                    !is_number(type))
+                    return trap(ins.span, "invalid arithmetic type");
+                auto result = calculate(op, {type, std::bit_cast<std::uint64_t>(lhs)},
+                                       {type, std::bit_cast<std::uint64_t>(rhs)});
+                if (auto message = std::get_if<std::string>(&result))
+                    return trap(ins.span, *message);
+                stack.back() = std::bit_cast<std::int64_t>(std::get<Number>(result).bits);
                 break;
             }
             case Opcode::jump:
@@ -339,14 +344,24 @@ RunResult execute(const Artifact& artifact) {
                 frame.pc = static_cast<std::size_t>(ins.operand);
                 break;
             case Opcode::compare: {
-                if (stack.size() < 2 || ins.operand < 0 ||
-                    ins.operand > static_cast<int>(Relation::greater_equal))
+                auto relation = ins.operand & 0xff;
+                auto kind = ins.operand >> 8;
+                if (stack.size() < 2 || kind < 0 ||
+                    kind > static_cast<std::int64_t>(ValueType::f64) ||
+                    relation > static_cast<int>(Relation::greater_equal))
                     return trap(ins.span, "invalid comparison");
                 auto lhs = std::get_if<std::int64_t>(&stack[stack.size() - 2]);
                 auto rhs = std::get_if<std::int64_t>(&stack.back());
                 if (!lhs || !rhs)
                     return trap(ins.span, "comparison requires scalar operands");
-                auto result = compare(static_cast<Relation>(ins.operand), *lhs, *rhs);
+                auto type = static_cast<ValueType>(kind);
+                if (!is_scalar(type))
+                    return trap(ins.span, "invalid comparison type");
+                auto op = static_cast<Relation>(relation);
+                auto result = is_number(type)
+                    ? compare(op, {type, std::bit_cast<std::uint64_t>(*lhs)},
+                                  {type, std::bit_cast<std::uint64_t>(*rhs)})
+                    : compare(op, *lhs, *rhs);
                 stack.pop_back();
                 stack.back() = static_cast<std::int64_t>(result);
                 break;
@@ -407,6 +422,7 @@ RunResult execute(const Artifact& artifact) {
             case Opcode::ret_i64:
             case Opcode::ret_str:
             case Opcode::ret_array:
+            case Opcode::ret_number:
             case Opcode::ret_unit: {
                 bool has_result = ins.opcode != Opcode::ret_unit;
                 if (stack.size() != static_cast<std::size_t>(has_result))
@@ -414,12 +430,19 @@ RunResult execute(const Artifact& artifact) {
                 if (has_result && (ins.opcode == Opcode::ret_array) !=
                     (array_of(stack.back()) != nullptr))
                     return trap(ins.span, "invalid return value");
+                auto type = static_cast<ValueType>(ins.operand);
+                if (ins.opcode == Opcode::ret_number &&
+                    (ins.operand < 0 || ins.operand > static_cast<std::int64_t>(ValueType::f64) ||
+                     !is_number(type)))
+                    return trap(ins.span, "invalid return type");
                 if (frames.size() == 1) {
                     if (!has_result)
                         return std::monostate{};
                     if (ins.opcode == Opcode::ret_array)
                         return std::get<VmArrayRef>(stack.back());
                     auto scalar = std::get<std::int64_t>(stack.back());
+                    if (ins.opcode == Opcode::ret_number)
+                        return Number{type, std::bit_cast<std::uint64_t>(scalar)};
                     if (ins.opcode == Opcode::ret_bool)
                         return scalar != 0;
                     if (ins.opcode == Opcode::ret_i64)

@@ -20,6 +20,7 @@ std::string_view value_name(ValueType type) {
         case ValueType::unit:        return "()";
         case ValueType::never:       return "never";
         case ValueType::unavailable: return "";
+        default:                     return number_name(type);
     }
     return "";
 }
@@ -49,8 +50,11 @@ std::string value_spelling(const T& value) {
             out << "()";
         else if constexpr (std::is_same_v<V, std::string>)
             write_string(out, item);
-        else if constexpr (std::is_same_v<V, std::int64_t>)
-            out << item << "i64";
+        else if constexpr (std::is_same_v<V, Number>) {
+            out << number_text(item);
+            if (item.type != ValueType::i32)
+                out << number_name(item.type);
+        }
         else
             out << std::boolalpha << item;
     }, value);
@@ -78,6 +82,7 @@ struct Entity {
 class Entities {
     const Compctx& ctx;
     const Sources& sources;
+    const DefinitionBodies& bodies;
     std::vector<std::optional<Span>> definitions;
     std::vector<std::string_view>   type_names;
     std::vector<std::optional<CompentRef>> owners;
@@ -160,8 +165,9 @@ class Entities {
     }
 
 public:
-    Entities(const Compctx& ctx, const Sources& sources, const Occurrences& occurrences)
-        : ctx(ctx), sources(sources), definitions(ctx.size()), type_names(ctx.size()),
+    Entities(const Compctx& ctx, const Sources& sources, const Occurrences& occurrences,
+             const DefinitionBodies& bodies)
+        : ctx(ctx), sources(sources), bodies(bodies), definitions(ctx.size()), type_names(ctx.size()),
           owners(ctx.size()) {
         for (const auto& item : occurrences)
             if (item.role == OccurrenceRole::definition && item.range.begin < item.range.end &&
@@ -209,6 +215,8 @@ public:
                 using T = std::decay_t<decltype(literal)>;
                 if constexpr (std::is_same_v<T, std::string>)
                     write_string(value, literal);
+                else if constexpr (std::is_same_v<T, Number>)
+                    value << number_text(literal);
                 else
                     value << std::boolalpha << literal;
             }, literal->value);
@@ -378,7 +386,7 @@ public:
             }
             if (definition) {
                 out << ",\"definition\":";
-                write_definition(out, sources.containing(*definition), *definition);
+                write_definition(out, sources.containing(*definition), *definition, bodies);
             }
             out << '}';
         }
@@ -409,6 +417,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     out << ",\"occurrences\":";
     auto end = sources.entry().text.size();
     auto shapes = binding_sources(sources);
+    auto bodies = definition_bodies(sources);
     std::map<std::size_t, Span> used_shapes;
     out << '[';
     bool first = true;
@@ -450,11 +459,11 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
             out << ',';
         first = false;
         out << '"' << key << "\":";
-        write_definition(out, sources.containing(span), span);
+        write_definition(out, sources.containing(span), span, bodies);
     }
     out << '}';
     out << ",\"entities\":";
-    Entities(module.ctx, sources, occurrences).write(out, trace.evaluations);
+    Entities(module.ctx, sources, occurrences, bodies).write(out, trace.evaluations);
     out << '}';
 }
 } // namespace islang::analysis

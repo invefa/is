@@ -34,7 +34,7 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
     if (!index)
         return index.error();
     if (!is_integer(ctx.value_type(index->id)))
-        return Diag{DiagId::invalid_operation, index->span, "array index requires i32 or i64"};
+        return Diag{DiagId::invalid_operation, index->span, "array index requires an integer"};
     return ctx.add(ArrayIndex{element, *base, *index});
 }
 
@@ -83,7 +83,7 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple&   form,
                 return Diag{DiagId::invalid_operation, name.span,
                             "tuple position exceeds i32 range"};
             type.members.emplace_back(
-                name.text, ctx.intern_literal(static_cast<std::int32_t>(type.parts.size())), name.span);
+                name.text, ctx.intern_literal(Number{ValueType::i32, type.parts.size()}), name.span);
             record(name.span, type.members.back().target, OccurrenceRole::member);
         }
         auto id = elaborate_type(part.type, env);

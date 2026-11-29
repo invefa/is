@@ -34,6 +34,7 @@ struct BinOp {
 
 struct Compare {
     Relation op;
+    ValueType type;
 };
 
 struct Jump {

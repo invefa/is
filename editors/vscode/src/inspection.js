@@ -104,7 +104,9 @@ function declaredAt(document, position, state) {
 }
 
 function appendDefinition(markdown, definition) {
-    if (definition?.text) {
+    if (definition?.preview) {
+        markdown.appendCodeblock(definition.preview, "islang");
+    } else if (definition?.text) {
         markdown.appendCodeblock(definition.text + (definition.truncated ? "\n…" : ""), "islang");
     }
 }
@@ -122,8 +124,10 @@ function describe(entity, id, spelling, definition, config, detailed) {
         const { kind, order } = entity.product;
         result.appendText(" · " + kind + (order === 1 ? " form" : " " + order + "-form"));
     }
-    if (["fn", "fnproto", "fntype", "form"].includes(entity.kind)) {
-        result.appendCodeblock(entity.detail, "islang");
+    const signature = ["fn", "fnproto", "fntype", "form"].includes(entity.kind);
+    const preview = detailed && config.get("showDefinition", true) ? definition ?? entity.definition : undefined;
+    if (signature) {
+        result.appendCodeblock(preview?.preview ?? entity.detail, "islang");
     } else if (entity.valueType) {
         const label = entity.kind === "expr" ? "Expression type" : "Value type";
         const type = entity.kind === "literal" ? entity.detail : entity.valueType;
@@ -137,8 +141,8 @@ function describe(entity, id, spelling, definition, config, detailed) {
         appendType(result, "Enclosing type", /^(struct|union|enum) #/.test(owner) ?
             owner : "type " + owner);
     }
-    if (detailed && config.get("showDefinition", true)) {
-        appendDefinition(result, definition ?? entity.definition);
+    if (!signature || !preview?.preview) {
+        appendDefinition(result, preview);
     }
     return result;
 }

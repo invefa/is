@@ -78,9 +78,10 @@ class Parser {
         return take_name();
     }
 
-    ParsentRef node(std::size_t begin, AstNodeAs form, std::vector<Span> operators = {}) {
+    ParsentRef node(std::size_t begin, AstNodeAs form, std::vector<Span> operators = {},
+                    std::optional<std::size_t> body_start = {}) {
         ParsentRef ref{parsent.nodes.size()};
-        parsent.nodes.push_back({{begin, end}, std::move(form), std::move(operators)});
+        parsent.nodes.push_back({{begin, end}, std::move(form), std::move(operators), body_start});
         return ref;
     }
 
@@ -138,23 +139,25 @@ class Parser {
                 return operand.error();
             return node(begin, ConstExpr{*operand}, {keyword});
         }
+        const auto body_start = previous().begin;
         auto body = block(true);
         if (!body)
             return body.error();
         if (!take("}"))
             return expected("expected '}'");
-        return node(begin, ConstScope{std::move(body).value()}, {keyword});
+        return node(begin, ConstScope{std::move(body).value()}, {keyword}, body_start);
     }
 
     Result<ParsentRef> parse_struct(std::size_t begin) {
         if (!take("{"))
             return expected("expected '{'");
+        const auto body_start = previous().begin;
         auto members = block(true, true);
         if (!members)
             return members.error();
         if (!take("}"))
             return expected("expected '}'");
-        return node(begin, Struct{std::move(members).value()});
+        return node(begin, Struct{std::move(members).value()}, {}, body_start);
     }
 
     Result<ParsentRef> primary(bool allow_struct_init = true) {
@@ -271,15 +274,16 @@ class Parser {
         if (space || union_type || token.text == "{") {
             if (!take("{"))
                 return expected("expected '{'");
+            const auto body_start = previous().begin;
             auto body = block(true, union_type);
             if (!body)
                 return body.error();
             if (!take("}"))
                 return expected("expected '}'");
             if (space)
-                return node(begin, Space{std::move(body).value()});
+                return node(begin, Space{std::move(body).value()}, {}, body_start);
             if (union_type)
-                return node(begin, Union{std::move(body).value()});
+                return node(begin, Union{std::move(body).value()}, {}, body_start);
             return node(begin, std::move(body).value());
         }
         if (token.kind == TokenKind::string) {
@@ -288,14 +292,23 @@ class Parser {
             return node(begin, StringLiteral{std::move(text)});
         }
         bool negative = take("-");
-        if (negative || token.kind == TokenKind::digits) {
-            if (token.kind != TokenKind::digits)
-                return expected("expected integer digits");
+        if (negative || token.kind == TokenKind::digits || token.kind == TokenKind::real) {
+            const bool real = token.kind == TokenKind::real;
+            if (!real && token.kind != TokenKind::digits)
+                return expected("expected numeric literal");
             std::string spelling  = negative ? "-" : "";
             spelling             += token.text;
             advance();
-            bool wide = token.span.begin == end && take("i64");
-            return node(begin, Literal{std::move(spelling), wide});
+            std::optional<ValueType> suffix;
+            if (token.span.begin == end && token.kind == TokenKind::word) {
+                for (auto type : numeric_types) {
+                    if (take(number_name(type))) {
+                        suffix = type;
+                        break;
+                    }
+                }
+            }
+            return node(begin, Literal{std::move(spelling), suffix, real});
         }
         return path();
     }
@@ -348,6 +361,7 @@ class Parser {
     Result<ParsentRef> parse_enum(std::size_t begin) {
         if (!take("{"))
             return expected("expected '{' after enum");
+        const auto body_start = previous().begin;
         Enum form;
         while (token.text != "}") {
             auto label = name();
@@ -367,7 +381,7 @@ class Parser {
         }
         if (!take("}"))
             return expected("expected '}' after enum variants");
-        return node(begin, std::move(form));
+        return node(begin, std::move(form), {}, body_start);
     }
 
     Result<ParsentRef> parse_fn(std::size_t begin) {
@@ -406,19 +420,22 @@ class Parser {
             return expected("expected fn result type");
         }
         Fn form{std::move(parameters), result, {}};
+        std::optional<std::size_t> body_start;
         if (token.text == "{") {
+            body_start = token.span.begin;
             auto body = primary();
             if (!body)
                 return body.error();
             form.body = *body;
         } else if (take("=>")) {
+            body_start = previous().begin;
             operators.push_back(previous());
             auto body = expression();
             if (!body)
                 return body.error();
             form.body = *body;
         }
-        return node(begin, std::move(form), std::move(operators));
+        return node(begin, std::move(form), std::move(operators), body_start);
     }
 
     Result<std::vector<FormParameter>> form_parameters(bool default_type = false) {
@@ -462,10 +479,11 @@ class Parser {
             if (!body)
                 return body.error();
             return node(begin, Form{std::move(parameters).value(), std::move(result).value(), *body},
-                        {arrow});
+                        {arrow}, arrow.begin);
         }
         if (!take("{"))
             return expected("expected '=>' or '{' after form result kind");
+        const auto body_start = previous().begin;
         auto body = block(true);
         if (!body)
             return body.error();
@@ -473,7 +491,7 @@ class Parser {
             return expected("expected '}' after form body");
         return node(begin,
                     Form{std::move(parameters).value(), std::move(result).value(),
-                         std::move(body).value()});
+                         std::move(body).value()}, {}, body_start);
     }
 
     static int precedence(std::string_view op) {
@@ -494,7 +512,8 @@ class Parser {
             return false;
         const auto& after = tokens[*close + 1];
         if ((after.kind == TokenKind::word && after.text != "else") ||
-            after.kind == TokenKind::digits || after.kind == TokenKind::string)
+            after.kind == TokenKind::digits || after.kind == TokenKind::real ||
+            after.kind == TokenKind::string)
             return false;
 
         const auto open       = index;

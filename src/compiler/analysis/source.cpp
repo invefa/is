@@ -40,7 +40,16 @@ void write_location(std::ostream& out, const SourceFile& file, Span span) {
     }
 }
 
-void write_definition(std::ostream& out, const SourceFile& file, Span span) {
+DefinitionBodies definition_bodies(const Sources& sources) {
+    DefinitionBodies bodies;
+    for (const auto& node : sources.parsent().nodes)
+        if (node.body_start)
+            bodies.emplace(std::pair{node.span.end, node.span.begin}, *node.body_start);
+    return bodies;
+}
+
+void write_definition(std::ostream& out, const SourceFile& file, Span span,
+                      const DefinitionBodies& bodies) {
     constexpr std::size_t preview_bytes = 768;
     auto source = std::string_view(file.text).substr(span.begin - file.origin, span.end - span.begin);
     std::size_t size = 0;
@@ -56,6 +65,18 @@ void write_definition(std::ostream& out, const SourceFile& file, Span span) {
     write_string(out, source.substr(0, size));
     if (size < source.size())
         out << ",\"truncated\":true";
+
+    auto body = bodies.lower_bound(std::pair{span.end, span.begin});
+    if (body != bodies.end() && body->first.first == span.end && body->second < span.begin + size) {
+        const auto cutoff = body->second - span.begin;
+        auto preview = std::string(source.substr(0, cutoff));
+        while (!preview.empty() && std::string_view(" \t\r\n").find(preview.back()) !=
+                                    std::string_view::npos)
+            preview.pop_back();
+        preview += source[cutoff] == '{' ? " { … }" : " => …";
+        out << ",\"preview\":";
+        write_string(out, preview);
+    }
     out << '}';
 }
 

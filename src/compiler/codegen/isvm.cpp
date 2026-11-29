@@ -1,5 +1,6 @@
 #include "codegen.hpp"
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <type_traits>
 
@@ -14,7 +15,9 @@ Result<Instruction> encode_index(Opcode opcode, std::size_t index, std::size_t c
 std::int64_t encode_scalar(const Scalar& scalar, std::vector<std::string>& strings) {
     return std::visit(
         [&](const auto& value) -> std::int64_t {
-            if constexpr (std::is_integral_v<std::decay_t<decltype(value)>>) {
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, Number>) {
+                return std::bit_cast<std::int64_t>(value.bits);
+            } else if constexpr (std::is_integral_v<std::decay_t<decltype(value)>>) {
                 return static_cast<std::int64_t>(value);
             } else {
                 auto existing = std::find(strings.begin(), strings.end(), value);
@@ -37,8 +40,8 @@ class Codegen {
 
     Result<Instruction> encode(const lir::Push& op, Span span) const {
         auto opcode = Opcode::constant;
-        if (std::holds_alternative<std::int64_t>(op.value))
-            opcode = Opcode::constant_i64;
+        if (auto number = std::get_if<Number>(&op.value); number && number->type != ValueType::i32)
+            opcode = number->type == ValueType::i64 ? Opcode::constant_i64 : Opcode::constant_bits;
         if (std::holds_alternative<std::string>(op.value))
             opcode = Opcode::constant_str;
         return Instruction{opcode, encode_scalar(op.value, strings), span};
@@ -61,27 +64,28 @@ class Codegen {
     }
 
     Result<Instruction> encode(const lir::BinOp& op, Span span) const {
-        if (!is_integer(op.type))
+        if (!is_number(op.type))
             return Diag{DiagId::invalid_operation, span,
-                        "binary operation requires an integer type"};
-        auto wide = op.type == ValueType::i64;
+                        "binary operation requires a numeric type"};
+        auto type = static_cast<std::int64_t>(op.type);
         switch (op.op) {
             case BinaryOp::add:
-                return Instruction{Opcode::add, wide, span};
+                return Instruction{Opcode::add, type, span};
             case BinaryOp::subtract:
-                return Instruction{Opcode::sub, wide, span};
+                return Instruction{Opcode::sub, type, span};
             case BinaryOp::multiply:
-                return Instruction{Opcode::mul, wide, span};
+                return Instruction{Opcode::mul, type, span};
             case BinaryOp::divide:
-                return Instruction{Opcode::div, wide, span};
+                return Instruction{Opcode::div, type, span};
             case BinaryOp::remainder:
-                return Instruction{Opcode::rem, wide, span};
+                return Instruction{Opcode::rem, type, span};
         }
         return Diag{DiagId::invalid_operation, span, "unsupported binary operation"};
     }
 
     Result<Instruction> encode(const lir::Compare& op, Span span) const {
-        return Instruction{Opcode::compare, static_cast<std::int32_t>(op.op), span};
+        auto type = static_cast<std::int64_t>(op.type);
+        return Instruction{Opcode::compare, (type << 8) | static_cast<std::int64_t>(op.op), span};
     }
 
     Result<Instruction> encode(const lir::Jump& op, Span span) const {
@@ -144,6 +148,9 @@ class Codegen {
             case ValueType::never:
             case ValueType::unavailable:
                 break;
+            default:
+                if (is_number(op.type))
+                    return Instruction{Opcode::ret_number, static_cast<std::int64_t>(op.type), span};
         }
         return Diag{DiagId::invalid_operation, span, "unsupported return type"};
     }

@@ -6,6 +6,7 @@ endif()
 add_compile_options(-fno-exceptions)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(islang_compiler STATIC
+  src/base/number.cpp
   src/compiler/analysis/analysis.cpp
   src/compiler/analysis/semantics.cpp
   src/compiler/analysis/source.cpp

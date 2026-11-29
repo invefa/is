@@ -33,7 +33,7 @@
 
 | 设置 | 内容 |
 | --- | --- |
-| `islang.hover.showDefinition` | 定义源码片段 |
+| `islang.hover.showDefinition` | 带着色的声明摘要，函数和泛式等的定义体以省略号显示 |
 | `islang.hover.showEnclosingExpression` | 名称所在表达式的类型 |
 | `islang.hover.showOwnerType` | 字段的所属复合类型 |
 

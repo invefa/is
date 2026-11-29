@@ -1,7 +1,14 @@
 #include "compctx.hpp"
+#include "base/arithmetic.hpp"
 #include <algorithm>
 
 namespace islang {
+Compctx::Compctx() {
+    for (auto type : numeric_types)
+        if (!basetypes.contains(type))
+            basetypes.emplace(type, add(Basetype{type}));
+}
+
 CompentRef Compctx::add(Compent value) {
     auto id = CompentRef{compents.size()};
     compents.push_back(std::move(value));
@@ -56,10 +63,8 @@ std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
     const auto* literal = std::get_if<Literal>(&(*this)[id]);
     if (!literal)
         return {};
-    if (const auto* narrow = std::get_if<std::int32_t>(&literal->value))
-        return *narrow;
-    if (const auto* wide = std::get_if<std::int64_t>(&literal->value))
-        return *wide;
+    if (const auto* number = std::get_if<Number>(&literal->value))
+        return islang::integer_value(*number);
     return {};
 }
 
@@ -90,9 +95,7 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
             return str_type;
         if (std::holds_alternative<bool>(literal->value))
             return bool_type;
-        if (std::holds_alternative<std::int64_t>(literal->value))
-            return i64_type;
-        return i32_type;
+        return basetype(std::get<Number>(literal->value).type);
     }
     if (auto scope = std::get_if<Scope>(&compent))
         return scope->body.result;

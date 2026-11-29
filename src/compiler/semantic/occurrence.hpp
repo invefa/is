@@ -1,5 +1,6 @@
 #pragma once
 #include "compent_ref.hpp"
+#include "base/value.hpp"
 #include "compiler/lexer/location.hpp"
 #include <cstdint>
 #include <map>
@@ -21,7 +22,7 @@ struct Occurrence {
 
 using Occurrences = std::vector<Occurrence>;
 
-using EvalValue = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string>;
+using EvalValue = std::variant<std::monostate, Number, bool, std::string>;
 // A null value marks a site whose repeated evaluations produced different results.
 using Evaluations = std::map<CompentRef, std::optional<EvalValue>>;
 

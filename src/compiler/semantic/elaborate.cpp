@@ -2,7 +2,6 @@
 #include <algorithm>
 #include "eval.hpp"
 #include "compiler/source/sources.hpp"
-#include <charconv>
 
 namespace islang {
 Result<EntRef> Elaborator::use(parser::ParsentRef ref, const semantic::Scope& env) {
@@ -17,17 +16,13 @@ Result<CompentRef> Elaborator::elaborate_literal(const parser::Literal& literal,
     if (auto truth = std::get_if<bool>(&literal.value))
         return Compctx::boolean(*truth);
 
-    const auto& text  = std::get<std::string>(literal.value);
-    auto        parse = [&](auto value, const char* message) -> Result<CompentRef> {
-        auto end    = text.data() + text.size();
-        auto parsed = std::from_chars(text.data(), end, value);
-        if (parsed.ec != std::errc{} || parsed.ptr != end)
-            return Diag{DiagId::invalid_literal, span, message};
-        return ctx.intern_literal(value);
-    };
-    if (literal.wide || expected == Compctx::i64_type)
-        return parse(std::int64_t{}, "invalid i64 literal");
-    return parse(std::int32_t{}, "invalid i32 literal");
+    auto inferred = expected ? ctx.value_type_of(*expected) : ValueType::unavailable;
+    auto type = literal.suffix.value_or(is_number(inferred) ? inferred :
+                                        literal.real ? ValueType::f64 : ValueType::i32);
+    const auto& text = std::get<std::string>(literal.value);
+    if (auto value = parse_number(text, type))
+        return ctx.intern_literal(*value);
+    return Diag{DiagId::invalid_literal, span, "invalid " + std::string(number_name(type)) + " literal"};
 }
 
 EntRef Elaborator::as_value(EntRef use) {
@@ -390,11 +385,9 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
                          const Sources* sources, std::vector<Diag>* diagnostics,
                          std::vector<Diag>* warnings) {
     Module          module;
-    semantic::Scope builtins{nullptr,
-                             {{"i32", Compctx::i32_type},
-                              {"bool", Compctx::bool_type},
-                              {"i64", Compctx::i64_type},
-                              {"str", Compctx::str_type}}};
+    semantic::Scope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
+    for (auto type : numeric_types)
+        builtins.bindings.emplace_back(std::string(number_name(type)), module.ctx.basetype(type));
     auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
     auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
     auto            assert_form = module.ctx.add(Form{{Kind::expr}, Kind::literal,
