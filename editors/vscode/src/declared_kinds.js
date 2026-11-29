@@ -1,0 +1,125 @@
+"use strict";
+
+const declarations = new Set(["binding", "export", "module"]);
+const scopes = new Set(["file", "scope", "constscope", "space", "struct", "union"]);
+const typeKinds = new Set(["type", "basetype", "tuple", "array", "fnproto", "fntype"]);
+const knownKinds = new Set([
+    ...typeKinds, "struct", "enum", "union", "literal", "expr", "region", "name",
+    "scope", "constscope", "space", "fn", "form",
+]);
+
+// A form can have a known lexical binding before its body has ever been
+// instantiated. Track those names without trying to elaborate dependent code.
+function declaredKinds(syntax, resolved) {
+    const hints = new Map();
+    if (!syntax) {
+        return hints;
+    }
+    const { nodes } = syntax;
+    const key = span => span.join(":");
+    const lookup = (env, name) => {
+        for (let scope = env; scope; scope = scope.parent) {
+            if (scope.bindings.has(name)) {
+                return scope.bindings.get(name);
+            }
+        }
+        return undefined;
+    };
+    const nested = parent => ({ bindings: new Map(), parent });
+
+    function entity(node, env) {
+        if (!node) {
+            return undefined;
+        }
+        const known = resolved.get(key(node.selection ?? node.range));
+        if (known) {
+            return known;
+        }
+        switch (node.kind) {
+            case "name": return lookup(env, node.label);
+            case "string": return { kind: "literal" };
+            case "mod": return { kind: "space" };
+            case "fn signature": return { kind: "fntype" };
+            case "group": return entity(nodes[node.children[0]], env);
+            default: return knownKinds.has(node.kind) ? { kind: node.kind } : undefined;
+        }
+    }
+
+    function binding(node, env, fields) {
+        let target = entity(node, env) ?? entity(nodes[node.children[0]], env);
+        if (fields && target?.kind === "region") {
+            target = { ...target, kind: "field position" };
+        }
+        return target;
+    }
+
+    function hint(span, value, role) {
+        if (value) {
+            hints.set(key(span), { range: span, entity: value, role });
+        }
+    }
+
+    function visit(node, env, deferred, fields = false) {
+        const children = node.children.map(id => nodes[id]);
+        if (declarations.has(node.kind)) {
+            const target = binding(node, env, fields);
+            visit(children[0], env, deferred);
+            env.bindings.set(node.label, target);
+            if (deferred) {
+                hint(node.selection, target, "binding");
+            }
+            return;
+        }
+        if (node.kind === "name" && !node.selection && deferred) {
+            hint(node.range, lookup(env, node.label), "reference");
+            return;
+        }
+        if (node.kind === "form" || node.kind === "fn" || node.kind === "fn signature") {
+            const local = nested(env);
+            const form = node.kind === "form";
+            for (const child of children) {
+                if (child.kind !== "parameter") {
+                    visit(child, local, form || deferred);
+                    continue;
+                }
+                const declaration = nodes[child.children[0]];
+                const kind = form ? declaration.label : "region";
+                const target = { kind, parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter" };
+                visit(declaration, env, deferred);
+                local.bindings.set(child.label, target);
+                hint(child.selection, target, "parameter");
+            }
+            return;
+        }
+        if (node.kind === "kind") {
+            hint(node.selection, { kind: "kind" }, "reference");
+            return;
+        }
+        if (deferred && (node.kind === "variant" || node.kind === "component")) {
+            const kind = node.kind === "variant" ? "enum variant" : "literal";
+            hint(node.selection, { kind }, "member");
+        }
+        if (node.kind === "dot") {
+            // An unqualified RHS first searches the left operand's members.
+            visit(children[0], env, deferred);
+            if (children[1].kind !== "name") {
+                visit(children[1], env, deferred);
+            }
+            return;
+        }
+        const local = scopes.has(node.kind) ? nested(env) : env;
+        if (node.kind === "space") {
+            for (const child of children.filter(child => declarations.has(child.kind))) {
+                local.bindings.set(child.label, binding(child, local, false));
+            }
+        }
+        for (const child of children) {
+            visit(child, local, deferred, node.kind === "struct" || node.kind === "union");
+        }
+    }
+
+    visit(nodes[syntax.root], nested(), false);
+    return hints;
+}
+
+module.exports = { declaredKinds };

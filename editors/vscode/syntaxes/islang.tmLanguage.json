@@ -79,7 +79,19 @@
         },
         {
           "name": "keyword.operator.islang",
-          "match": "::|->|=>|@:|==|!=|<=|>=|[=+*/%<>!@^.-]"
+          "match": "::|->|=>|==|!=|<=|>=|[=+*/%<>^.-]"
+        },
+        {
+          "name": "keyword.control.retain.islang",
+          "match": "@:?"
+        },
+        {
+          "name": "keyword.control.solve.islang",
+          "match": "(?<=[\\p{L}\\p{N}_\\)\\]\\}\"])!(?!=)"
+        },
+        {
+          "name": "keyword.operator.logical.islang",
+          "match": "!"
         },
         {
           "name": "punctuation.separator.islang",

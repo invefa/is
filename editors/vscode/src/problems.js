@@ -1,7 +1,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { diagnosticLocation } = require("./providers");
+const { sourceLocation } = require("./providers");
 
 class Problems {
     constructor() {
@@ -15,7 +15,7 @@ class Problems {
             return;
         }
         const reports = (state?.report?.diagnostics ?? []).map(item => {
-            const { uri, range } = diagnosticLocation(document, state, item);
+            const { uri, range } = sourceLocation(document, state, item);
             const diagnostic = new vscode.Diagnostic(range, item.message, vscode.DiagnosticSeverity.Error);
             diagnostic.source = "isc";
             diagnostic.code = item.stage;

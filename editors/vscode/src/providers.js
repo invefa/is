@@ -2,10 +2,11 @@
 
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
+const { declaredKinds } = require("./declared_kinds");
 
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
-    "variable", "parameter",
+    "variable", "parameter", "typeParameter", "macro", "keyword",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -16,6 +17,9 @@ function range(document, state, span) {
 }
 
 function tokenType(entity, role) {
+    if (entity.parameter) {
+        return entity.parameter;
+    }
     if (role === "parameter") {
         return "parameter";
     }
@@ -31,9 +35,11 @@ function tokenType(entity, role) {
         case "struct": return "struct";
         case "enum": return "enum";
         case "enum variant": return "enumMember";
-        case "fn":
-        case "form": return "function";
-        case "space": return "namespace";
+        case "fn": return "function";
+        case "form": return "macro";
+        case "kind": return "keyword";
+        case "space":
+        case "constscope": return "namespace";
         case "field position": return "property";
         case "region": return /^(static|inherited) /.test(entity.detail) ? "property" : "variable";
         default: return "variable";
@@ -42,11 +48,13 @@ function tokenType(entity, role) {
 
 function symbolKind(type) {
     switch (type) {
-        case "type": return vscode.SymbolKind.TypeParameter;
+        case "type":
+        case "typeParameter": return vscode.SymbolKind.TypeParameter;
         case "struct": return vscode.SymbolKind.Struct;
         case "enum": return vscode.SymbolKind.Enum;
         case "enumMember": return vscode.SymbolKind.EnumMember;
-        case "function": return vscode.SymbolKind.Function;
+        case "function":
+        case "macro": return vscode.SymbolKind.Function;
         case "namespace": return vscode.SymbolKind.Namespace;
         case "property": return vscode.SymbolKind.Field;
         default: return vscode.SymbolKind.Variable;
@@ -54,14 +62,11 @@ function symbolKind(type) {
 }
 
 function hover(document, position, state) {
-    const semantics = state.report.semantics;
-    if (!semantics) {
-        return undefined;
-    }
     const cursor = document.offsetAt(position);
     let best;
     const matching = [];
-    for (const occurrence of semantics.occurrences) {
+    const semantics = state.report.semantics;
+    for (const occurrence of semantics?.occurrences ?? []) {
         const [begin, end] = documentOffsets(state.offsets, occurrence.range);
         if (begin > cursor) {
             break;
@@ -70,13 +75,22 @@ function hover(document, position, state) {
             continue;
         }
         const length = end - begin;
-        const priority = occurrence.role === "expression" ? 1 : 0;
+        const priority = isName(occurrence) ? 0 : 1;
         if (!best || length < best.length || (length === best.length && priority < best.priority)) {
             best = { length, priority, span: occurrence.range };
             matching.length = 0;
         }
         if (length === best.length && priority === best.priority) {
             matching.push(occurrence.target);
+        }
+    }
+    if (!best || best.priority !== 0) {
+        for (const hint of state.declared.values()) {
+            const [start, end] = documentOffsets(state.offsets, hint.range);
+            if (start <= cursor && cursor < end && hint.entity.parameter) {
+                return new vscode.Hover("Declared form kind: `" + hint.entity.kind + "`",
+                    range(document, state, hint.range));
+            }
         }
     }
     if (!best) {
@@ -88,6 +102,7 @@ function hover(document, position, state) {
         const entity = semantics.entities[id];
         const result = new vscode.MarkdownString();
         result.appendText(entity.kind + " #" + id + (entity.detail ? " · " + entity.detail : ""));
+        appendDefinition(result, entity.definition);
         return result;
     });
     if (ids.length > contents.length) {
@@ -98,37 +113,66 @@ function hover(document, position, state) {
     return new vscode.Hover(contents, range(document, state, best.span));
 }
 
+function appendDefinition(markdown, definition) {
+    if (definition?.text) {
+        markdown.appendCodeblock(definition.text + (definition.truncated ? "\n…" : ""), "islang");
+    }
+}
+
+function isName(occurrence) {
+    return occurrence.role !== "expression" && occurrence.role !== "definition";
+}
+
 function collectTokens(document, state) {
-    const result = [];
-    const semantics = state.report.semantics;
-    if (!semantics) {
-        return result;
+    const { semantics, syntax } = state.report;
+    const names = new Map();
+    const resolved = new Map();
+    const parameters = new Set();
+    for (const entity of semantics?.entities ?? []) {
+        if (entity.kind === "fn") {
+            for (const link of entity.links.filter(link => link.name.startsWith("parameter "))) {
+                parameters.add(link.target);
+            }
+        }
+    }
+    for (const item of semantics?.occurrences ?? []) {
+        if (!isName(item)) {
+            continue;
+        }
+        const key = item.range.join(":");
+        let entity = semantics.entities[item.target];
+        if (parameters.has(item.target)) {
+            entity = { ...entity, parameter: "parameter" };
+        }
+        if (!names.has(key)) {
+            names.set(key, []);
+        }
+        names.get(key).push({ ...item, entity });
+    }
+    for (const [key, group] of names) {
+        if (group.every(item => item.entity.kind === group[0].entity.kind)) {
+            resolved.set(key, group[0].entity);
+        }
+    }
+    state.declared = declaredKinds(syntax, resolved);
+    for (const [key, hint] of state.declared) {
+        if (!names.has(key) || hint.entity.parameter === "typeParameter") {
+            names.set(key, [hint]);
+        }
     }
 
-    // A generic body can contribute multiple occurrences at the same source position.
-    // Color the spelling only when the elaborated occurrences agree on its category.
-    const entries = semantics.occurrences;
+    const result = [];
     let lastEnd = 0;
-    for (let i = 0; i < entries.length;) {
-        const start = i;
-        const [begin, end] = entries[i].range;
-        while (i < entries.length && entries[i].range[0] === begin && entries[i].range[1] === end) {
-            i++;
-        }
-        if (begin < lastEnd || begin === end) {
-            continue;
-        }
-        const group = entries.slice(start, i).filter(item => item.role !== "expression");
-        if (!group.length) {
-            continue;
-        }
-        const classify = item => tokenType(semantics.entities[item.target], item.role);
+    const byRange = [...names.values()].sort(([a], [b]) => a.range[0] - b.range[0]);
+    for (const group of byRange) {
+        const [begin, end] = group[0].range;
+        const classify = item => tokenType(item.entity, item.role);
         const type = classify(group[0]);
-        if (group.some(item => classify(item) !== type)) {
+        if (begin < lastEnd || begin === end || group.some(item => classify(item) !== type)) {
             continue;
         }
         const modifiers = group.some(item => item.role !== "reference") ? ["declaration"] : [];
-        if (group.every(item => semantics.entities[item.target].kind === "literal")) {
+        if (group.every(item => item.entity.kind === "literal")) {
             modifiers.push("readonly");
         }
         const [startOffset, endOffset] = documentOffsets(state.offsets, [begin, end]);
@@ -202,11 +246,13 @@ function symbols(document, state) {
     return result;
 }
 
-function diagnosticLocation(document, state, item) {
+function sourceLocation(document, state, item) {
     if (item.file && item.position) {
         return { uri: vscode.Uri.file(item.file), range: new vscode.Range(...item.position) };
     }
     return { uri: document.uri, range: range(document, state, item.range) };
 }
 
-module.exports = { legend, range, hover, symbols, collectTokens, semanticTokens, diagnosticLocation };
+module.exports = {
+    legend, range, hover, symbols, collectTokens, semanticTokens, sourceLocation, appendDefinition,
+};

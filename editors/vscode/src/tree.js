@@ -1,7 +1,7 @@
 "use strict";
 
 const vscode = require("vscode");
-const { range, diagnosticLocation } = require("./providers");
+const { range, sourceLocation, appendDefinition } = require("./providers");
 
 const reveal = "islang.revealSource";
 
@@ -71,7 +71,7 @@ class AnalysisTree {
             result.push(this.item("Diagnostics", String(diagnostics.length), "warning",
                 () => diagnostics.map(diagnostic => {
                     const row = this.item(diagnostic.message, diagnostic.stage, "error");
-                    const location = diagnosticLocation(document, state, diagnostic);
+                    const location = sourceLocation(document, state, diagnostic);
                     row.treeItem.command = {
                         command: reveal,
                         title: "Reveal Source",
@@ -111,11 +111,29 @@ class AnalysisTree {
         const entity = entities[id];
         const cycle = ancestors.includes(id);
         const description = entity.kind + " #" + id + (entity.detail ? " · " + entity.detail : "");
-        const item = this.item(name, description, "symbol-class", !cycle && entity.links.length
-            ? () => entity.links.map(link => this.entityNode(
+        const expand = !cycle && (entity.links.length || entity.definition) ? () => {
+            const links = entity.links.map(link => this.entityNode(
                 document, state, link.name, link.target, [...ancestors, id],
-            ))
-            : undefined);
+            ));
+            if (entity.definition) {
+                const definition = this.item("Definition", "", "go-to-file");
+                const source = sourceLocation(document, state, entity.definition);
+                definition.treeItem.command = {
+                    command: reveal,
+                    title: "Reveal Definition",
+                    arguments: [source.uri, entity.definition.file ? undefined : state.version, source.range],
+                };
+                links.unshift(definition);
+            }
+            return links;
+        } : undefined;
+        const item = this.item(name, description, "symbol-class", expand);
+        if (entity.definition) {
+            const tooltip = new vscode.MarkdownString();
+            tooltip.appendText(description);
+            appendDefinition(tooltip, entity.definition);
+            item.treeItem.tooltip = tooltip;
+        }
         if (span) {
             this.attachSource(item, document, state, span);
         }

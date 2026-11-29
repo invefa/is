@@ -1,47 +1,20 @@
 #include "analysis.hpp"
 #include "json.hpp"
 #include "semantics.hpp"
+#include "source.hpp"
 #include "syntax.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/source/sources.hpp"
-#include "string/utf8.hpp"
-#include <algorithm>
 
 namespace islang {
 namespace {
-Point editor_position(std::string_view source, std::size_t offset) {
-    Point point{0, 0};
-    for (std::size_t i = bom_width(source); i < std::min(offset, source.size());) {
-        if (source[i] == '\r' || source[i] == '\n') {
-            if (source[i++] == '\r' && i < offset && i < source.size() && source[i] == '\n')
-                ++i;
-            ++point.line;
-            point.column = 0;
-        } else {
-            auto cp = decode_utf8(source.substr(i));
-            i += cp ? cp->width : 1;
-            point.column += cp && cp->width == 4 ? 2 : 1;
-        }
-    }
-    return point;
-}
-
 void write_diagnostic(std::ostream& out, const Sources& sources, std::string_view stage,
                       const Diag& diagnostic) {
     const auto& file = sources.containing(diagnostic.span);
-    auto span = Span{diagnostic.span.begin - file.origin, diagnostic.span.end - file.origin};
     out << "{\"stage\":";
     analysis::write_string(out, stage);
-    out << ",\"range\":";
-    analysis::write_span(out, span);
-    if (file.origin != 0) {
-        out << ",\"file\":";
-        analysis::write_string(out, path_text(file.path));
-        auto start = editor_position(file.text, span.begin);
-        auto end = editor_position(file.text, span.end);
-        out << ",\"position\":[" << start.line << ',' << start.column << ','
-            << end.line << ',' << end.column << ']';
-    }
+    out << ',';
+    analysis::write_location(out, file, diagnostic.span);
     out << ",\"message\":";
     analysis::write_string(out, diagnostic.message);
     out << '}';
@@ -55,7 +28,7 @@ void analyze(std::string_view source, std::ostream& out) {
 void analyze(const Sources& sources, std::ostream& out) {
     const auto& entry = sources.entry();
     const auto& parsent = sources.parsent();
-    out << "{\"version\":1,\"syntax\":";
+    out << "{\"version\":2,\"syntax\":";
     if (entry.error) {
         out << "null,\"semantics\":null,\"diagnostics\":[";
         write_diagnostic(out, sources, "parse", *entry.error);
@@ -69,10 +42,7 @@ void analyze(const Sources& sources, std::ostream& out) {
     std::vector<Diag> elab_errors;
     auto module = elaborate(parsent, &occurrences, &sources, &elab_errors);
     if (module) {
-        std::erase_if(occurrences, [&](const Occurrence& item) {
-            return item.range.end > entry.text.size();
-        });
-        analysis::write_semantics(out, *module, occurrences);
+        analysis::write_semantics(out, *module, occurrences, sources);
     } else {
         out << "null";
         elab_errors.push_back(module.error());

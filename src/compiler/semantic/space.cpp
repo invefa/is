@@ -137,10 +137,13 @@ Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const se
     return current;
 }
 
-Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access) {
+Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access,
+                                         std::optional<OccurrenceRole> role) {
     auto resolved = resolve_name(id, span);
     if (!resolved)
         return resolved.error();
+    if (role)
+        record(span, *resolved, *role);
     if (access == Access::normal && std::holds_alternative<ConstScope>(ctx[*resolved]))
         return evaluate_constscope(*resolved, span);
     return resolved;

@@ -98,6 +98,10 @@ test("resolves a library from a buffer and places errors in the dependency file"
         const next = semantics.occurrences.find(item => item.role === "reference" &&
             Buffer.from(source).subarray(...item.range).toString() === "next");
         assert.equal(semantics.entities[next.target].kind, "fn");
+        const definition = semantics.entities[next.target].definition;
+        assert.equal(path.normalize(definition.file), lib);
+        assert.match(definition.text, /^fn next\(n:i32\):i32 \{ n \+ 1 \}$/);
+        assert.deepEqual(definition.position, [0, 4, 0, 32]);
         assert.ok(semantics.occurrences.every(item => item.range[1] <= Buffer.byteLength(source)));
 
         await fs.writeFile(lib, 'use text = "🙂"; pub use answer = missing;');
@@ -107,6 +111,17 @@ test("resolves a library from a buffer and places errors in the dependency file"
     } finally {
         await fs.rm(dir, { recursive: true, force: true });
     }
+});
+
+test("keeps a form definition before application and resolves retained names", async () => {
+    const source = "use Keep = form<T:type>:type => T; use Build = @const { 42 }; use R = (@Build)!;";
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const bindings = new Map(semantics.bindings.map(binding => [binding.name, binding.target]));
+    assert.equal(semantics.entities[bindings.get("Keep")].definition.text, "form<T:type>:type => T");
+    assert.equal(semantics.entities[bindings.get("Build")].definition.text, "const { 42 }");
+    assert.ok(semantics.occurrences.some(item => item.role === "reference" &&
+        item.target === bindings.get("Build")));
 });
 
 test("a superseded analysis can be canceled", async () => {

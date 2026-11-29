@@ -1,5 +1,7 @@
 #include "semantics.hpp"
 #include "json.hpp"
+#include "source.hpp"
+#include "compiler/source/sources.hpp"
 #include <algorithm>
 #include <sstream>
 #include <tuple>
@@ -27,6 +29,7 @@ std::string_view role_name(OccurrenceRole role) {
         case OccurrenceRole::member:     return "member";
         case OccurrenceRole::reference:  return "reference";
         case OccurrenceRole::expression: return "expression";
+        case OccurrenceRole::definition: return "definition";
     }
     return "";
 }
@@ -55,6 +58,8 @@ struct Entity {
 
 class Entities {
     const Compctx& ctx;
+    const Sources& sources;
+    std::vector<std::optional<Span>> definitions;
 
     std::string type(CompentRef id, unsigned depth = 0) const {
         const auto& entity = ctx[id];
@@ -105,8 +110,54 @@ class Entities {
             entity.links.emplace_back(std::string(label) + ' ' + std::to_string(i), refs[i]);
     }
 
+    Entity expression(const Expr& expr) const {
+        Entity result{"expr", type(expr.type), {{"type", expr.type}}};
+        auto link = [&](std::string name, EntRef ref) {
+            result.links.emplace_back(std::move(name), ref.id);
+        };
+        std::visit([&]<class T>(const T& op) {
+            if constexpr (std::is_same_v<T, Read>) {
+                result.links.emplace_back("region", op.region);
+            } else if constexpr (std::is_same_v<T, BinaryExpr> || std::is_same_v<T, Comparison>) {
+                link("left", op.lhs);
+                link("right", op.rhs);
+            } else if constexpr (std::is_same_v<T, Conditional>) {
+                link("condition", op.condition);
+                link("then", op.consequent);
+                link("else", op.alternative);
+            } else if constexpr (std::is_same_v<T, Assert>) {
+                link("condition", op.condition);
+            } else if constexpr (std::is_same_v<T, While>) {
+                if (op.condition)
+                    link("condition", *op.condition);
+                link("body", op.body);
+                link("else", op.alternative);
+            } else if constexpr (std::is_same_v<T, Exit>) {
+                link("result", op.value);
+            } else if constexpr (std::is_same_v<T, FnCall>) {
+                result.links.emplace_back("fn", op.fn);
+                for (std::size_t i = 0; i < op.arguments.size(); ++i)
+                    link("argument " + std::to_string(i), op.arguments[i]);
+            }
+        }, expr.as);
+        return result;
+    }
+
 public:
-    explicit Entities(const Compctx& ctx) : ctx(ctx) {}
+    Entities(const Compctx& ctx, const Sources& sources, const Occurrences& occurrences)
+        : ctx(ctx), sources(sources), definitions(ctx.size()) {
+        for (const auto& item : occurrences)
+            if (item.role == OccurrenceRole::definition && item.range.begin < item.range.end &&
+                !definitions[number(item.entity)])
+                definitions[number(item.entity)] = item.range;
+
+        for (const auto& item : occurrences)
+            if (item.role == OccurrenceRole::expression && !definitions[number(item.entity)] &&
+                item.range.begin < item.range.end &&
+                (std::holds_alternative<Expr>(ctx[item.entity]) ||
+                 std::holds_alternative<StructInit>(ctx[item.entity])))
+                definitions[number(item.entity)] = item.range;
+    }
 
     Entity describe(CompentRef id) const {
         const auto& entity = ctx[id];
@@ -143,7 +194,7 @@ public:
             return result;
         }
         if (auto expr = std::get_if<Expr>(&entity))
-            return {"expr", type(expr->type), {{"type", expr->type}}};
+            return expression(*expr);
         if (auto structure = std::get_if<Struct>(&entity)) {
             Entity result{"struct", std::to_string(structure->fields.size()) + " fields",
                           structure->members};
@@ -155,8 +206,12 @@ public:
             }
             return result;
         }
-        if (auto init = std::get_if<StructInit>(&entity))
-            return {"struct initializer", type(init->type), {{"type", init->type}}};
+        if (auto init = std::get_if<StructInit>(&entity)) {
+            Entity result{"struct initializer", type(init->type), {{"type", init->type}}};
+            for (std::size_t i = 0; i < init->arguments.size(); ++i)
+                result.links.emplace_back("argument " + std::to_string(i), init->arguments[i].id);
+            return result;
+        }
         if (auto choice = std::get_if<Union>(&entity))
             return {"union", std::to_string(choice->regions.size()) + " regions", choice->members};
         if (auto enumeration = std::get_if<Enum>(&entity))
@@ -165,8 +220,12 @@ public:
         if (auto variant = std::get_if<EnumVariant>(&entity))
             return {"enum variant", type(variant->owner) + " · " + type(variant->payload),
                     {{"enum", variant->owner}, {"payload", variant->payload}}};
-        if (auto scope = std::get_if<Scope>(&entity))
-            return {"scope", type(scope->body.result), {{"result type", scope->body.result}}};
+        if (auto scope = std::get_if<Scope>(&entity)) {
+            Entity result{"scope", type(scope->body.result), {{"result type", scope->body.result}}};
+            if (scope->body.tail)
+                result.links.emplace_back("tail", scope->body.tail->id);
+            return result;
+        }
         if (auto name = std::get_if<Name>(&entity)) {
             Entity result{"name", name->spelling};
             if (name->target)
@@ -197,8 +256,13 @@ public:
         }
         if (auto prototype = std::get_if<FnProto>(&entity))
             return {"fnproto", type(prototype->signature), {{"signature", prototype->signature}}};
-        if (auto fn = std::get_if<Fn>(&entity))
-            return {"fn", type(fn->signature), {{"signature", fn->signature}}};
+        if (auto fn = std::get_if<Fn>(&entity)) {
+            Entity result{"fn", type(fn->signature), {{"signature", fn->signature}}};
+            append_positions(result, fn->parameters, "parameter");
+            if (fn->body)
+                result.links.emplace_back("body", fn->body->id);
+            return result;
+        }
 
         const auto& form = std::get<Form>(entity);
         std::string signature = "form<";
@@ -224,6 +288,10 @@ public:
             write_string(out, entity.detail);
             out << ",\"links\":";
             write_links(out, entity.links);
+            if (auto definition = definitions[i]) {
+                out << ",\"definition\":";
+                write_definition(out, sources.containing(*definition), *definition);
+            }
             out << '}';
         }
         out << ']';
@@ -231,7 +299,8 @@ public:
 };
 } // namespace
 
-void write_semantics(std::ostream& out, const Module& module, Occurrences& occurrences) {
+void write_semantics(std::ostream& out, const Module& module, Occurrences& occurrences,
+                     const Sources& sources) {
     auto key = [](const Occurrence& item) {
         return std::tuple(item.range.begin, item.range.end, item.role, item.entity);
     };
@@ -246,15 +315,24 @@ void write_semantics(std::ostream& out, const Module& module, Occurrences& occur
     out << "{\"entryType\":" << number(module.entry.result) << ",\"bindings\":";
     write_links(out, module.bindings);
     out << ",\"occurrences\":";
-    write_array(out, occurrences, [&](const Occurrence& item) {
+    auto end = sources.entry().text.size();
+    out << '[';
+    bool first = true;
+    for (const auto& item : occurrences) {
+        if (item.range.end > end)
+            break;
+        if (!first)
+            out << ',';
+        first = false;
         out << "{\"range\":";
         write_span(out, item.range);
         out << ",\"role\":";
         write_string(out, role_name(item.role));
         out << ",\"target\":" << number(item.entity) << '}';
-    });
+    }
+    out << ']';
     out << ",\"entities\":";
-    Entities(module.ctx).write(out);
+    Entities(module.ctx, sources, occurrences).write(out);
     out << '}';
 }
 } // namespace islang::analysis

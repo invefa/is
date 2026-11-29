@@ -27,14 +27,24 @@ async function compilerPath(context, document) {
     }
 
     const executable = process.platform === "win32" ? "isc.exe" : "isc";
-    const locations = [];
+    // The packaged compiler implements this extension's analysis protocol.
+    const locations = [context.asAbsolutePath(path.join("bin", executable))];
     if (folder) {
-        for (const root of [folder.uri.fsPath, path.join(folder.uri.fsPath, "Ispl")]) {
-            locations.push(path.join(root, "build", "gcc", executable));
-            locations.push(path.join(root, "build", "gcc-release", executable));
+        const workspace = folder.uri.fsPath;
+        const relative = path.relative(workspace, path.dirname(document.uri.fsPath));
+        if (!path.isAbsolute(relative) && !relative.split(path.sep).includes("..")) {
+            let root = workspace;
+            const roots = [root];
+            for (const part of relative.split(path.sep).filter(Boolean)) {
+                root = path.join(root, part);
+                roots.unshift(root);
+            }
+            for (const root of roots) {
+                locations.push(path.join(root, "build", "gcc", executable));
+                locations.push(path.join(root, "build", "gcc-release", executable));
+            }
         }
     }
-    locations.push(context.asAbsolutePath(path.join("bin", executable)));
     for (const candidate of locations) {
         try {
             if ((await fs.stat(candidate)).isFile()) {

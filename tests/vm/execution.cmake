@@ -253,3 +253,14 @@ check(--run "use Keep = form<N:literal>:literal => N; 41^Keep < 42" 0 "true")
 check(--run "use Keep = form<T:type>:type => T; 42^Keep" 1 "form argument must be of kind 'type'")
 check(--run "use Keep = form<T:type>:type => T; i32->Keep" 1 "form application requires '<...>'")
 check(--run "use f = fn(n:i32):i32 => n; 42^f" 1 "form application requires a form")
+check(--run [=[
+const Answer = if true { 40 + 2 } else { 0 };
+const Build = { done i64; };
+let number:Build = 4294967296;
+assert(number == 4294967296i64);
+use S = space { pub const answer = 21 * 2; };
+assert(const Answer == S::answer);
+const From = { const n = 40 + 2; n };
+assert(From == 42);
+]=] 0 "()")
+check(--run "fn once():i32 { 1 } const now = once(); now" 1 "fn calls are only allowed at runtime")

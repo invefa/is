@@ -5,6 +5,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const vscode = require("vscode");
+const { legend } = require("../src/providers");
 
 async function waitFor(operation, timeout = 8000) {
     const deadline = Date.now() + timeout;
@@ -33,6 +34,7 @@ async function checkModules() {
         const signatures = hovers.flatMap(hover => hover.contents)
             .map(item => (typeof item === "string" ? item : item.value).replaceAll("\\", ""));
         assert.ok(signatures.some(text => text.includes("fn(i32)")), JSON.stringify(signatures));
+        assert.ok(signatures.some(text => text.includes("fn step(n:i32):i32 { n + 1 }")));
 
         const libDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(library));
         const editor = await vscode.window.showTextDocument(libDoc);
@@ -53,6 +55,55 @@ async function checkModules() {
     } finally {
         await fs.rm(dir, { recursive: true, force: true });
     }
+}
+
+async function tokensByName(document) {
+    const tokens = await vscode.commands.executeCommand(
+        "vscode.provideDocumentSemanticTokens", document.uri,
+    );
+    const result = [];
+    let line = 0;
+    let column = 0;
+    for (let i = 0; i < tokens.data.length; i += 5) {
+        const [lines, columns, length, type] = tokens.data.slice(i, i + 4);
+        line += lines;
+        column = lines ? columns : column + columns;
+        const name = document.getText(new vscode.Range(line, column, line, column + length));
+        result.push([name, legend.tokenTypes[type]]);
+    }
+    return result;
+}
+
+async function checkExamples() {
+    const repo = path.resolve(__dirname, "../../..");
+    const open = file => vscode.workspace.openTextDocument(vscode.Uri.file(path.join(repo, file)));
+    const batch = await open("examples/library/batch_plan.is");
+    const batchTokens = await tokensByName(batch);
+    assert.ok(batchTokens.some(([name, type]) => name === "Math" && type === "namespace"));
+    assert.ok(batchTokens.some(([name, type]) => name === "gcd" && type === "function"));
+    assert.deepEqual(vscode.languages.getDiagnostics(batch.uri), []);
+
+    const types = await open("lib/types.is");
+    const formTokens = await tokensByName(types);
+    for (const [name, type, count] of [
+        ["Pair", "macro", 1], ["A", "typeParameter", 2], ["B", "typeParameter", 2],
+        ["first", "property", 1], ["second", "property", 1], ["T", "typeParameter", 2],
+        ["N", "parameter", 2], ["literal", "keyword", 1],
+    ]) {
+        assert.equal(formTokens.filter(token => token[0] === name && token[1] === type).length,
+            count, JSON.stringify(formTokens));
+    }
+
+    const retained = await open("examples/constscope.is");
+    const retainedTokens = await tokensByName(retained);
+    assert.equal(retainedTokens.filter(([name, type]) => name === "Build" && type === "namespace").length, 2);
+
+    const alias = await vscode.workspace.openTextDocument({
+        language: "islang", content: "fn Step(n:i32):i32 { n } use alias = Step; alias(42)",
+    });
+    const aliasTokens = await tokensByName(alias);
+    assert.equal(aliasTokens.filter(([name, type]) => name === "alias" && type === "function").length, 2);
+    assert.equal(aliasTokens.filter(([name, type]) => name === "n" && type === "parameter").length, 2);
 }
 
 async function run() {
@@ -120,6 +171,7 @@ async function run() {
         "vscode.provideDocumentSemanticTokens", document.uri,
     )).data.length >= 5);
     await checkModules();
+    await checkExamples();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");
     if (process.env.ISLANG_TEST_RESULT) {
         await fs.writeFile(process.env.ISLANG_TEST_RESULT, "passed\n");

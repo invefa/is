@@ -32,9 +32,13 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
         return result.error();
     signature.result = *result;
     auto type        = ctx.intern_type(std::move(signature));
-    if (!form.body)
-        return named ? ctx.add(FnProto{type, std::move(names)}) : type;
+    if (!form.body) {
+        auto id = named ? ctx.add(FnProto{type, std::move(names)}) : type;
+        record(span, id, OccurrenceRole::definition);
+        return id;
+    }
     auto   id = ctx.add(Fn{type, std::move(parameters), {}});
+    record(span, id, OccurrenceRole::definition);
     FnBody body{*form.body, std::move(local)};
     if (defer_body) {
         // The surrounding space can resolve aliases as soon as it has the signature.

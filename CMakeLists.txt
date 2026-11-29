@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(islang_compiler STATIC
   src/compiler/analysis/analysis.cpp
   src/compiler/analysis/semantics.cpp
+  src/compiler/analysis/source.cpp
   src/compiler/analysis/syntax.cpp
   src/compiler/compiler.cpp
   src/compiler/compctx.cpp

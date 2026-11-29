@@ -63,7 +63,8 @@ class Elaborator {
 
     void record(Span range, CompentRef entity, OccurrenceRole role) const;
 
-    Result<CompentRef> interpret(CompentRef id, Span span, Access access);
+    Result<CompentRef> interpret(CompentRef id, Span span, Access access,
+                                 std::optional<OccurrenceRole> role = {});
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
 

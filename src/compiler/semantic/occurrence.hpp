@@ -4,7 +4,7 @@
 #include <vector>
 
 namespace islang {
-enum class OccurrenceRole { binding, parameter, member, reference, expression };
+enum class OccurrenceRole { binding, parameter, member, reference, expression, definition };
 
 struct Occurrence {
     Span           range;

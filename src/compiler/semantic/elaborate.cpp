@@ -58,8 +58,19 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
     if (occurrences && result) {
         const auto& node = parsent[ref];
         if (std::holds_alternative<parser::Name>(node.as))
-            record(node.span, *result, OccurrenceRole::reference);
-        else
+            return result;
+        if (std::holds_alternative<parser::Struct>(node.as) ||
+                   std::holds_alternative<parser::Union>(node.as) ||
+                   std::holds_alternative<parser::Enum>(node.as) ||
+                   std::holds_alternative<parser::Tuple>(node.as) ||
+                   std::holds_alternative<parser::Subscript>(node.as) ||
+                   std::holds_alternative<parser::Type>(node.as) ||
+                   std::holds_alternative<parser::Space>(node.as) ||
+                   std::holds_alternative<parser::Scope>(node.as) ||
+                   std::holds_alternative<parser::Let>(node.as) ||
+                   std::holds_alternative<parser::Form>(node.as)) {
+            record(node.span, *result, OccurrenceRole::definition);
+        } else
             record(node.span, *result, OccurrenceRole::expression);
     }
     return result;
@@ -105,7 +116,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         auto target = env.resolve(name->text);
         if (!target)
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
-        return interpret(*target, node.span, access);
+        return interpret(*target, node.span, access, OccurrenceRole::reference);
     }
     if (auto form = std::get_if<parser::Path>(&node.as)) {
         auto target = elaborate_path(*form, env);
@@ -127,7 +138,15 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         auto name = std::get_if<parser::Name>(&parsent[inner].as);
         if (!retain->resolve && name) {
             const auto& spelling = name->text;
-            return ctx.add(Name{spelling, env.resolve(spelling)});
+            auto target = env.resolve(spelling);
+            if (target) {
+                const auto* slot = std::get_if<Name>(&ctx[*target]);
+                if (!slot || slot->target)
+                    record(name->span, slot ? *slot->target : *target, OccurrenceRole::reference);
+            }
+            auto id = ctx.add(Name{spelling, target});
+            record(node.span, id, OccurrenceRole::definition);
+            return id;
         }
         if (retain->resolve && !name && !std::holds_alternative<parser::Path>(parsent[inner].as))
             return Diag{DiagId::invalid_operation, node.span, "expected a name after @:"};
@@ -188,6 +207,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return space(def->body, local, node.span);
     if (std::holds_alternative<parser::ConstScope>(node.as)) {
         auto id = ctx.add(ConstScope{source, ref, env.capture(), {}, false});
+        record(node.span, id, OccurrenceRole::definition);
         return access == Access::raw ? Result<CompentRef>{id} : evaluate_constscope(id, node.span);
     }
     if (auto block = std::get_if<parser::Scope>(&node.as)) {
@@ -228,6 +248,8 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
         return *file.error;
     semantic::Scope local{&builtins};
     auto result = space(file.root, local, {file.origin, file.origin + file.text.size()}, true);
+    if (result)
+        record({file.origin, file.origin + file.text.size()}, *result, OccurrenceRole::definition);
     modules.emplace(id, result);
     return result;
 }

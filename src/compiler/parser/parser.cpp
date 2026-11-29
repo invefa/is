@@ -125,6 +125,22 @@ class Parser {
         return ref;
     }
 
+    Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true) {
+        if (!take("{")) {
+            // Parentheses within the operand group terms; they do not end const.
+            auto operand = expression(1, allow_struct_init);
+            if (!operand)
+                return operand.error();
+            return node(begin, ConstExpr{*operand});
+        }
+        auto body = block(true);
+        if (!body)
+            return body.error();
+        if (!take("}"))
+            return expected("expected '}'");
+        return node(begin, ConstScope{std::move(body).value()});
+    }
+
     Result<ParsentRef> primary(bool allow_struct_init = true) {
         auto begin = token.span.begin;
         if (take("!")) {
@@ -203,17 +219,11 @@ class Parser {
             }
             return node(begin, group);
         }
-        bool constant = take("const");
-        if (constant && token.text != "{") {
-            // Parentheses within the operand group terms; they do not end const.
-            auto operand = expression(1, allow_struct_init);
-            if (!operand)
-                return operand.error();
-            return node(begin, ConstExpr{*operand});
-        }
-        bool space      = !constant && take("space");
-        bool structure  = !constant && !space && take("struct");
-        bool union_type = !constant && !space && !structure && take("union");
+        if (take("const"))
+            return parse_const(begin, allow_struct_init);
+        bool space      = take("space");
+        bool structure  = !space && take("struct");
+        bool union_type = !space && !structure && take("union");
         if (space || structure || union_type || token.text == "{") {
             if (!take("{"))
                 return expected("expected '{'");
@@ -224,8 +234,6 @@ class Parser {
                 return expected("expected '}'");
             if (space)
                 return node(begin, Space{std::move(body).value()});
-            if (constant)
-                return node(begin, ConstScope{std::move(body).value()});
             if (structure)
                 return node(begin, Struct{std::move(body).value()});
             if (union_type)
@@ -703,8 +711,25 @@ class Parser {
             body.statements.emplace_back(Declaration{std::move(label).value(), *fn, exported});
             return true;
         }
+        if (token.text == "const" && tokens[index + 1].kind == TokenKind::word &&
+            tokens[index + 2].text == "=")
+        {
+            const auto begin = token.span.begin;
+            advance();
+            auto label = name();
+            if (!label)
+                return label.error();
+            advance();
+            auto target = parse_const(begin);
+            if (!target)
+                return target.error();
+            if (!take(";"))
+                return expected("expected ';' after const binding");
+            body.statements.emplace_back(Declaration{std::move(label).value(), *target, exported});
+            return true;
+        }
         if (exported && token.text != "use")
-            return expected("expected use, mod or named fn after pub");
+            return expected("expected use, mod, const binding or named fn after pub");
         if (take("use")) {
             if (token.text != "{" &&
                 !(token.kind == TokenKind::word && tokens[index + 1].text == "="))
@@ -825,7 +850,7 @@ class Parser {
             if (i > start && i >= index && braces == 0 &&
                 (spelling == "use" || spelling == "pub" || spelling == "mod" ||
                  spelling == "let" || spelling == "fn" || spelling == "form" ||
-                 spelling == "struct"))
+                 spelling == "struct" || spelling == "const"))
             {
                 while (index < i)
                     advance();
