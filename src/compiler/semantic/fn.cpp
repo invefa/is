@@ -55,6 +55,31 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     return id;
 }
 
+Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition definition,
+                                             const semantic::Scope& env, Span span) {
+    const auto description = proto;
+    const auto signature = std::get<FnType>(ctx[description.signature]);
+    semantic::Scope local{&env};
+    std::vector<CompentRef> parameters;
+    for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
+        auto type = signature.parameters[i];
+        if (!is_stored_value(ctx.value_type_of(type)))
+            return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
+        auto slot = ctx.add(Region{type, RegionAccess::immutable, {}});
+        owned.insert(slot);
+        parameters.push_back(slot);
+        const auto& name = description.names[i];
+        if (!name.empty() && name != "_")
+            local.bindings.emplace_back(name, slot);
+    }
+    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}});
+    pending_fns.emplace(id, FnBody{std::move(definition), std::move(local), false, span});
+    if (auto status = complete_fn(id); !status)
+        return status.error();
+    record(span, id, OccurrenceRole::definition);
+    return id;
+}
+
 Status Elaborator::complete_fn(CompentRef id) {
     auto pending = pending_fns.extract(id);
     if (pending.empty())
@@ -73,7 +98,16 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};
     auto                 env = description.environment;
     env.exit_target          = &target;
-    auto body                = runtime_value(description.definition, env, expected);
+    auto body                = [&]() -> Result<EntRef> {
+        if (auto ref = std::get_if<parser::ParsentRef>(&description.definition))
+            return runtime_value(*ref, env, expected);
+        semantic::Scope local{&env};
+        auto scope = this->body(std::get<parser::Scope>(description.definition), local, nullptr, expected);
+        if (!scope)
+            return scope.error();
+        auto result = ctx.add(Scope{std::move(scope).value()});
+        return EntRef{result, description.location};
+    }();
     if (!body)
         return body.error();
 
@@ -97,6 +131,21 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     if (!callee)
         return callee.error();
     const auto& target = ctx[callee->id];
+    if (auto signature = std::get_if<FnType>(&target)) {
+        if (signature->parameters.size() != form.arguments.size())
+            return Diag{DiagId::invalid_operation, span, "wrong number of fnproto parameter names"};
+        std::vector<std::string> names;
+        std::set<std::string_view> used;
+        for (auto argument : form.arguments) {
+            auto name = std::get_if<parser::Name>(&parsent[argument].as);
+            if (!name)
+                return Diag{DiagId::expected_name, parsent[argument].span, "expected a parameter name"};
+            if (name->text != "_" && !used.insert(name->text).second)
+                return Diag{DiagId::duplicate_binding, name->span, "duplicate parameter"};
+            names.push_back(name->text);
+        }
+        return ctx.add(FnProto{callee->id, std::move(names)});
+    }
     if (std::holds_alternative<EnumVariant>(target))
         return construct_variant(callee->id, form, env, span);
     if (std::holds_alternative<Form>(target))

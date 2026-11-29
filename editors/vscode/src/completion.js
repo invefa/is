@@ -14,7 +14,7 @@ const basetypes = [
     "isize", "usize", "f32", "f64",
 ];
 const keywords = [
-    "use", "let", "const", "scope", "space", "fn", "form", "struct", "union", "enum", "type", "mod",
+    "use", "let", "const", "space", "fn", "form", "struct", "union", "enum", "type", "mod",
     "if", "else", "while", "loop", "match", "return", "done", "break", "continue", "true", "false",
 ];
 

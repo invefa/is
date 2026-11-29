@@ -551,7 +551,7 @@ check(--run [=[
 fn answer() { 42 }
 use selected = const if (true) { answer() } else { 0 };
 assert(selected == 42);
-use retained = const { if (true) scope { answer() } else scope { 0 } };
+use retained = const { if (true) { answer() } else { 0 } };
 retained
 ]=] 0 "42")
 check(--run "const if true { 42 } else { 1 / 0 }" 0 "42")

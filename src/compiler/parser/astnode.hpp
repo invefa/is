@@ -98,6 +98,10 @@ struct Fn {
     std::optional<ParsentRef> body;
 };
 
+struct FnFromProto {
+    ParsentRef prototype, body;
+};
+
 struct Call {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
@@ -248,6 +252,7 @@ struct StructInit {
     ParsentRef              type;
     std::vector<ParsentRef> arguments;
     std::optional<Scope>    body;
+    std::optional<ParsentRef> fn_tail{};
 };
 
 struct Union {
@@ -266,7 +271,8 @@ struct Enum {
 using AstNodeAs =
     std::variant<Name, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
-                 Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
+                 FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
+                 Retain, ConstScope, Form, Mod>;
 
 struct AstNode {
     Span      span;

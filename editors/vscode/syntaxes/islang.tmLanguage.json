@@ -86,7 +86,7 @@
         },
         {
           "name": "storage.type.islang",
-          "match": "\\b(fn|form|struct|enum|union|scope|space|mod|type)\\b"
+          "match": "\\b(fn|form|struct|enum|union|space|mod|type)\\b"
         },
         {
           "name": "storage.modifier.islang",

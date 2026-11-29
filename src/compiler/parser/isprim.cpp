@@ -144,6 +144,7 @@ std::string Isprim::operand(ParsentRef ref) const {
     const auto& node = parsent[ref].as;
     auto result = expression(ref);
     if (std::holds_alternative<Fn>(node) || std::holds_alternative<Form>(node) ||
+        std::holds_alternative<FnFromProto>(node) ||
         std::holds_alternative<ConstExpr>(node) || std::holds_alternative<Conditional>(node) ||
         std::holds_alternative<While>(node) || std::holds_alternative<Unary>(node) ||
         std::holds_alternative<LogicalNot>(node) || std::holds_alternative<Indirect>(node) ||
@@ -318,7 +319,12 @@ std::string Isprim::expression(ParsentRef ref) const {
             auto output = operand(item.type);
             if (!item.body)
                 return output + "{" + expression_list(item.arguments, ", ") + "}";
-            auto body = block(*item.body);
+            auto syntax = *item.body;
+            if (item.fn_tail) {
+                syntax.tail = item.fn_tail;
+                syntax.statements.pop_back();
+            }
+            auto body = block(syntax);
             if (!item.arguments.empty()) {
                 const auto arguments = expression_list(item.arguments, ", ");
                 body.insert(1, arguments + ",");
@@ -344,6 +350,8 @@ std::string Isprim::expression(ParsentRef ref) const {
             if (auto value = std::get_if<ParsentRef>(&item.body))
                 return output + " => " + expression(*value);
             return output + " " + block(std::get<Scope>(item.body));
+        } else if constexpr (std::is_same_v<T, FnFromProto>) {
+            return operand(item.prototype) + " => " + expression(item.body);
         } else if constexpr (std::is_same_v<T, Call>) {
             return operand(item.callee) + "(" + expression_list(item.arguments, ", ") + ")";
         } else if constexpr (std::is_same_v<T, FormApplication>) {

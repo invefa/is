@@ -386,10 +386,27 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
                 return Diag{DiagId::expected_type, name->span, "cannot infer struct type for '_'"};
             return *expected;
         }
-        return elaborate_type(form.type, env);
+        return elaborate_compent(form.type, env);
     }();
     if (!type)
         return type.error();
+    if (auto proto = std::get_if<FnProto>(&ctx[*type])) {
+        const auto span = parsent[form.type].span;
+        auto definition = form.body.value_or(parser::Scope{});
+        definition.introduces_done = true;
+        if (form.fn_tail) {
+            definition.tail = form.fn_tail;
+            definition.statements.pop_back();
+        }
+        if (!form.arguments.empty()) {
+            if (form.body || form.arguments.size() != 1)
+                return Diag{DiagId::invalid_initializer, span, "expected a fn body after the prototype"};
+            definition.tail = form.arguments.front();
+        }
+        return fn_from_proto(*proto, std::move(definition), env, span);
+    }
+    if (!ctx.is_type(*type))
+        return Diag{DiagId::expected_type, parsent[form.type].span, "expected type"};
     if (form.body)
         return elaborate_instance(form, env, *type);
     if (std::holds_alternative<Union>(ctx[*type])) {

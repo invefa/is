@@ -184,6 +184,15 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_fn(*fn, env, node.span);
     if (std::holds_alternative<parser::Mod>(node.as))
         return elaborate_mod(ref, node.span);
+    if (auto constructor = std::get_if<parser::FnFromProto>(&node.as)) {
+        auto prototype = use(constructor->prototype, env);
+        if (!prototype)
+            return prototype.error();
+        auto proto = std::get_if<FnProto>(&ctx[prototype->id]);
+        if (!proto)
+            return Diag{DiagId::invalid_operation, prototype->span, "expected fnproto before '=>'"};
+        return fn_from_proto(*proto, constructor->body, env, node.span);
+    }
     if (auto invocation = std::get_if<parser::Call>(&node.as))
         return call_fn(*invocation, env, node.span);
     if (auto application = std::get_if<parser::FormApplication>(&node.as))

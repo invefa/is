@@ -86,7 +86,7 @@ class Parser {
 
     static bool is_name(const Token& token) {
         constexpr std::string_view reserved[]{
-            "let", "mut", "enum", "union", "static", "use", "struct", "const", "space", "scope",
+            "let", "mut", "enum", "union", "static", "use", "struct", "const", "space",
             "pub", "type", "as", "mod", "in", "xor", "fn", "form", "if", "match", "while", "loop",
             "return", "done", "break", "continue", "else", "true", "false",
         };
@@ -279,6 +279,20 @@ class Parser {
         auto result = std::move(body).value();
         result.label = label;
         return node(begin, ConstScope{std::move(result)}, {keyword}, body_start);
+    }
+
+    Result<ParsentRef> parse_container(std::size_t begin, bool space) {
+        if (!take("{"))
+            return expected("expected '{'");
+        const auto body_start = previous().begin;
+        auto body = block(true, !space);
+        if (!body)
+            return body.error();
+        if (!take("}"))
+            return expected("expected '}'");
+        if (space)
+            return node(begin, Space{std::move(body).value()}, {}, body_start);
+        return node(begin, Union{std::move(body).value()}, {}, body_start);
     }
 
     Result<ParsentRef> parse_struct(std::size_t begin) {
@@ -556,26 +570,14 @@ class Parser {
                 return expected("expected ',' or ']' after array element");
             return node(begin, std::move(init), {open, previous()});
         }
-        bool space      = take("space");
-        if (!space && take("struct"))
+        if (take("space"))
+            return parse_container(begin, true);
+        if (take("struct"))
             return parse_struct(begin);
-        bool union_type = !space && take("union");
-        bool scope      = !space && !union_type && take("scope");
-        if (space || union_type || scope || token.text == "{") {
-            if (!take("{"))
-                return expected("expected '{'");
-            const auto body_start = previous().begin;
-            auto body = block(true, union_type);
-            if (!body)
-                return body.error();
-            if (!take("}"))
-                return expected("expected '}'");
-            if (space)
-                return node(begin, Space{std::move(body).value()}, {}, body_start);
-            if (union_type)
-                return node(begin, Union{std::move(body).value()}, {}, body_start);
-            return node(begin, std::move(body).value());
-        }
+        if (take("union"))
+            return parse_container(begin, false);
+        if (token.text == "{")
+            return scope_block(begin);
         if (token.kind == TokenKind::string) {
             std::string text(token.text);
             advance();
@@ -1033,7 +1035,8 @@ class Parser {
             return tokens[start].text != ":";
         }
         return word && (token.text == "fn" || token.text == "form" ||
-                        token.text == "struct" ||
+                        token.text == "struct" || token.text == "enum" || token.text == "union" ||
+                        token.text == "space" || (token.text == "type" && tokens[index + 2].text == "=") ||
                         (token.text == "const" && tokens[index + 2].text == "="));
     }
 
@@ -1053,7 +1056,7 @@ class Parser {
         bool scoped = false;
         while (token.text != "}") {
             scoped |= starts_binding();
-            if (token.kind == TokenKind::word && tokens[index + 1].text == ":") {
+            if (is_name(token) && tokens[index + 1].text == ":") {
                 auto label = name();
                 if (!label)
                     return label.error();
@@ -1087,6 +1090,8 @@ class Parser {
                     body.statements.emplace_back(std::move(item).value());
                     scoped = true;
                 } else if ((scoped || token.text == ";")) {
+                    if (token.text == "}")
+                        init.fn_tail = *arg;
                     body.statements.emplace_back(DoStmt{*arg});
                     scoped = true;
                 } else {
@@ -1190,6 +1195,13 @@ class Parser {
             if (!rhs)
                 return rhs.error();
             lhs = node(begin, Binary{std::string(op.text), op.span, *lhs, *rhs}, {op.span});
+        }
+        if (minimum == 1 && index != angle_end && take("=>")) {
+            const auto arrow = previous();
+            auto body = expression(1, allow_struct_init);
+            if (!body)
+                return body.error();
+            return node(begin, FnFromProto{*lhs, *body}, {arrow}, arrow.begin);
         }
         return lhs;
     }
@@ -1407,15 +1419,25 @@ class Parser {
             auto label = name();
             if (!label)
                 return label.error();
+            std::optional<std::vector<FormParameter>> parameters;
+            if (token.text == "<") {
+                auto parsed = form_parameters(true);
+                if (!parsed)
+                    return parsed.error();
+                parameters = std::move(parsed).value();
+            }
             auto fn = parse_fn(begin);
             if (!fn)
                 return fn.error();
-            auto fn_body = std::get<Fn>(parsent[*fn].as).body;
-            if (!fn_body)
-                return expected("expected body for named fn");
-            const bool block_body = std::holds_alternative<Scope>(parsent[*fn_body].as);
-            auto constraint = binding_kind("fn", begin);
-            body.statements.emplace_back(Declaration{std::move(*label), *fn, exported, false, {}, constraint});
+            const auto& syntax = std::get<Fn>(parsent[*fn].as);
+            const bool block_body = syntax.body && std::holds_alternative<Scope>(parsent[*syntax.body].as);
+            const auto named = std::ranges::any_of(syntax.parameters,
+                [](const auto& parameter) { return parameter.name.has_value(); });
+            const auto kind = syntax.body ? "fn" : named ? "fnproto" : "fntype";
+            auto value = parameters ? node(begin, Form{std::move(*parameters), Name{kind, label->span}, *fn}) :
+                *fn;
+            auto constraint = binding_kind(parameters ? "form" : kind, begin);
+            body.statements.emplace_back(Declaration{std::move(*label), value, exported, false, {}, constraint});
             if (take("in")) {
                 auto status = single_statement_scope(body, first, start, exported, operand);
                 if (!status)
@@ -1449,8 +1471,6 @@ class Parser {
             }
             return true;
         }
-        if (exported && token.text != "use")
-            return expected("expected use, mod, const binding or named fn after pub");
         if (take("use")) {
             const auto grouped = token.text == "{" && tokens[index + 1].kind == TokenKind::word &&
                 (tokens[index + 2].text == "=" || tokens[index + 2].text == ":");
@@ -1490,9 +1510,9 @@ class Parser {
             if (!form)
                 return form.error();
             const auto constraint = binding_kind("form", begin);
-            body.statements.emplace_back(Declaration{std::move(*label), *form, false, false, {}, constraint});
+            body.statements.emplace_back(Declaration{std::move(*label), *form, exported, false, {}, constraint});
             if (take("in")) {
-                auto status = single_statement_scope(body, first, start, false, operand);
+                auto status = single_statement_scope(body, first, start, exported, operand);
                 if (!status)
                     return status.error();
                 return true;
@@ -1504,7 +1524,13 @@ class Parser {
                 take(";");
             return true;
         }
-        if (token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
+        const auto constructor = token.text;
+        if (is_name(tokens[index + 1]) &&
+            (constructor == "struct" || constructor == "enum" || constructor == "union" ||
+             constructor == "space" || (constructor == "type" &&
+                 (tokens[index + 2].text == "=" ||
+                  (tokens[index + 2].text == "<" && angle_closes[index + 2] &&
+                   tokens[*angle_closes[index + 2] + 1].text == "="))))) {
             auto begin = token.span.begin;
             advance();
             auto label = name();
@@ -1517,20 +1543,35 @@ class Parser {
                     return parsed.error();
                 parameters = std::move(parsed).value();
             }
-            auto structure = parse_struct(begin);
-            if (!structure)
-                return structure.error();
-            auto type = *structure;
+            auto value = [&]() -> Result<ParsentRef> {
+                if (constructor == "struct")
+                    return parse_struct(begin);
+                if (constructor == "enum")
+                    return parse_enum(begin);
+                if (constructor == "type") {
+                    if (!take("="))
+                        return expected("expected '=' in named type declaration");
+                    auto base = postfix(false);
+                    if (!base)
+                        return base.error();
+                    return node(begin, Type{*base});
+                }
+                return parse_container(begin, constructor == "space");
+            }();
+            if (!value)
+                return value.error();
+            auto target = *value;
             if (parameters)
-                type = node(begin, Form{std::move(*parameters), Name{"type", label->span}, type});
-            const auto constraint = binding_kind(parameters ? "form" : "struct", begin);
-            body.statements.emplace_back(Declaration{std::move(*label), type, false, false, {}, constraint});
+                target = node(begin, Form{std::move(*parameters), Name{std::string(constructor), label->span}, target});
+            const auto constraint = binding_kind(parameters ? "form" : std::string(constructor), begin);
+            body.statements.emplace_back(Declaration{std::move(*label), target, exported, false, {}, constraint});
             if (take("in")) {
-                auto status = single_statement_scope(body, first, start, false, operand);
+                auto status = single_statement_scope(body, first, start, exported, operand);
                 if (!status)
                     return status.error();
-            } else if (!operand) {
-                take(";");
+            } else if (!operand && !take(";") && constructor == "type" &&
+                       token.kind != TokenKind::end && token.text != "}") {
+                return expected("expected ';' after type declaration");
             }
             return true;
         }
@@ -1543,11 +1584,13 @@ class Parser {
                 return postposed_region(body, first, start, operand);
             if (next.kind == TokenKind::word || next.text == "{") {
                 advance();
-                if (auto status = declaration_list(body, true, false, false, false, start, operand); !status)
+                if (auto status = declaration_list(body, true, false, exported, false, start, operand); !status)
                     return status.error();
                 return true;
             }
         }
+        if (exported)
+            return expected("expected a binding or named constructor after pub");
         if (members && take("static")) {
             if (auto status = declaration_list(body, true, true, false, true); !status)
                 return status.error();

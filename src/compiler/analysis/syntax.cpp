@@ -147,6 +147,9 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, Group>) {
                 node.kind = item.inner ? "group" : "unit";
                 node.child(item.inner);
+            } else if constexpr (std::is_same_v<T, FnFromProto>) {
+                node.kind = "fn";
+                node.children = {item.prototype, item.body};
             } else if constexpr (std::is_same_v<T, Match>) {
                 node.kind = "match";
                 node.child(item.subject);

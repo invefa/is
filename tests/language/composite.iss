@@ -60,3 +60,14 @@ let first = Bits{word: 256, .low = 42u8;};
 let second = Bits{_.word = 256; low: 42u8};
 assert(first.word == 298u16);
 assert(second.word == first.word);
+
+enum Optional<T> { none, some(T) };
+union NamedBits { word:u32, first:u8 };
+space Toolkit { pub enum Status { ready }; }
+type Distinct = i32;
+assert_const<const Distinct != i32>;
+assert_const<const Optional<i32> == enum { none, some(i32) }>;
+let bits:NamedBits = _{word: 42};
+assert(bits.first == 42u8);
+use scope = 42;
+assert(scope == 42);

@@ -30,16 +30,21 @@ class Elaborator {
 
     std::map<CompentRef, Pending> pending;
 
+    using FnDefinition = std::variant<parser::ParsentRef, parser::Scope>;
+
     struct FnBody {
-        parser::ParsentRef definition;
-        semantic::Scope    environment;
-        bool               infer_result;
+        FnDefinition    definition;
+        semantic::Scope environment;
+        bool            infer_result;
+        Span            location{};
     };
 
     std::map<CompentRef, FnBody> pending_fns;
     std::set<CompentRef> inferring_fns;
 
     Status complete_fn(CompentRef id);
+    Result<CompentRef> fn_from_proto(const FnProto& proto, FnDefinition definition,
+                                    const semantic::Scope& env, Span span);
     Status elaborate_fn_body(CompentRef id, const FnBody& body);
 
     Result<CompentRef> elaborate_mod(parser::ParsentRef ref, Span span);
