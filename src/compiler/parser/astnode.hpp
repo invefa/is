@@ -218,6 +218,7 @@ struct Scope {
     bool                     introduces_done{true};
     std::optional<std::size_t> in_bindings;
     std::optional<ParsentRef>  label{};
+    bool                      compiletime_bindings{};
 };
 
 struct ConstScope {

@@ -465,6 +465,15 @@ class Parser {
             return parse_exit(begin, ExitKind::break_);
         if (take("continue"))
             return parse_exit(begin, ExitKind::continue_);
+        if (token.text == "use") {
+            Scope operand;
+            auto parsed = statement(operand, true, false, true);
+            if (!parsed)
+                return parsed.error();
+            if (!operand.tail)
+                return expected("expected 'in' in binding expression");
+            return *operand.tail;
+        }
         if (take("mod"))
             return parse_mod(begin);
         if (take("enum"))
@@ -785,6 +794,13 @@ class Parser {
             return node(begin, Form{std::move(parameters).value(), std::move(result), *body},
                         {arrow}, arrow.begin);
         }
+        std::optional<ParsentRef> label;
+        if (labeled_block()) {
+            auto marker = control_label();
+            if (!marker)
+                return marker.error();
+            label = *marker;
+        }
         if (!take("{"))
             return expected("expected '=>' or '{' for form body");
         const auto body_start = previous().begin;
@@ -793,9 +809,11 @@ class Parser {
             return body.error();
         if (!take("}"))
             return expected("expected '}' after form body");
+        auto scope = std::move(body).value();
+        scope.label = label;
         return node(begin,
                     Form{std::move(parameters).value(), std::move(result),
-                         std::move(body).value()}, {}, body_start);
+                         std::move(scope)}, {}, body_start);
     }
 
     static bool assignment(std::string_view op) {
@@ -1227,7 +1245,7 @@ class Parser {
     }
 
     Status single_statement_scope(Scope& body, std::size_t first, std::size_t begin,
-                                  bool exported) {
+                                  bool exported, bool operand) {
         auto keyword = previous();
         if (exported)
             return Diag{DiagId::expected_token, keyword, "scoped binding cannot be exported"};
@@ -1240,14 +1258,30 @@ class Parser {
         for (auto i = first; i < body.statements.size(); ++i)
             local.statements.push_back(std::move(body.statements[i]));
         body.statements.resize(first);
-        auto statement_result = statement(local, true, false);
+        auto statement_result = statement(local, true, false, true);
         if (!statement_result)
             return statement_result.error();
         if (local.tail) {
-            local.statements.emplace_back(DoStmt{*local.tail});
-            local.tail.reset();
+            auto ref = *local.tail;
+            while (auto group = std::get_if<Group>(&parsent[ref].as)) {
+                if (!group->inner)
+                    break;
+                ref = *group->inner;
+            }
+            const auto& value = parsent[ref].as;
+            auto nested = std::get_if<Scope>(&value);
+            local.compiletime_bindings = std::holds_alternative<ConstExpr>(value) ||
+                                         std::holds_alternative<ConstScope>(value) ||
+                                         (nested && nested->compiletime_bindings);
         }
-        body.statements.emplace_back(DoStmt{node(begin, std::move(local), {keyword})});
+        auto value = node(begin, std::move(local), {keyword});
+        if (!operand && take(";"))
+            body.statements.emplace_back(DoStmt{value});
+        else {
+            if (!operand && token.kind != TokenKind::end && token.text != "}")
+                return expected("expected ';' after scoped binding");
+            body.tail = value;
+        }
         return std::monostate{};
     }
 
@@ -1275,7 +1309,8 @@ class Parser {
     }
 
     Status declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported = false,
-                            bool is_static = false, std::optional<std::size_t> binding_begin = {}) {
+                            bool is_static = false, std::optional<std::size_t> binding_begin = {},
+                            bool operand = false) {
         auto first = body.statements.size();
         bool grouped = !implicit_fields && take("{");
         do {
@@ -1315,7 +1350,10 @@ class Parser {
                 return expected("expected '}'");
         }
         if (!implicit_fields && take("in"))
-            return single_statement_scope(body, first, binding_begin.value_or(previous().begin), exported);
+            return single_statement_scope(body, first, binding_begin.value_or(previous().begin),
+                                          exported, operand);
+        if (operand)
+            return std::monostate{};
         if (grouped)
             take(";");
         else if (!(implicit_fields && token.text == "}") && !take(";"))
@@ -1323,15 +1361,16 @@ class Parser {
         return std::monostate{};
     }
 
-    Status finish_binding(Scope& body, std::size_t first, std::size_t start, bool exported) {
+    Status finish_binding(Scope& body, std::size_t first, std::size_t start, bool exported,
+                          bool operand) {
         if (take("in"))
-            return single_statement_scope(body, first, start, exported);
-        if (!take(";"))
+            return single_statement_scope(body, first, start, exported, operand);
+        if (!operand && !take(";"))
             return expected("expected ';' after binding");
         return std::monostate{};
     }
 
-    Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start) {
+    Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand) {
         advance(); // let
         auto mut = take("mut");
         auto initial = expression();
@@ -1353,12 +1392,12 @@ class Parser {
         const auto constraint = binding_kind("region", start);
         body.statements.emplace_back(Declaration{std::move(*label), target, false, false,
                                                   {}, constraint});
-        if (auto status = finish_binding(body, first, start, false); !status)
+        if (auto status = finish_binding(body, first, start, false, operand); !status)
             return status.error();
         return true;
     }
 
-    Result<bool> statement(Scope& body, bool braced, bool members) {
+    Result<bool> statement(Scope& body, bool braced, bool members, bool operand = false) {
         const auto first = body.statements.size();
         const auto start = token.span.begin;
         bool exported = take("pub");
@@ -1378,10 +1417,10 @@ class Parser {
             auto constraint = binding_kind("fn", begin);
             body.statements.emplace_back(Declaration{std::move(*label), *fn, exported, false, {}, constraint});
             if (take("in")) {
-                auto status = single_statement_scope(body, first, start, exported);
+                auto status = single_statement_scope(body, first, start, exported, operand);
                 if (!status)
                     return status.error();
-            } else if (!take(";") && !block_body && token.kind != TokenKind::end && token.text != "}") {
+            } else if (!operand && !take(";") && !block_body && token.kind != TokenKind::end && token.text != "}") {
                 return expected("expected ';' after fn definition");
             }
             return true;
@@ -1402,10 +1441,10 @@ class Parser {
             body.statements.emplace_back(
                 Declaration{std::move(label).value(), *target, exported, false, equal, BindingConstraint{}});
             if (take("in")) {
-                auto status = single_statement_scope(body, first, start, exported);
+                auto status = single_statement_scope(body, first, start, exported, operand);
                 if (!status)
                     return status.error();
-            } else if (!take(";")) {
+            } else if (!operand && !take(";")) {
                 return expected("expected ';' after const binding");
             }
             return true;
@@ -1433,11 +1472,11 @@ class Parser {
                         false, {}, postposed ? std::nullopt : std::optional{BindingConstraint{}}});
                 else
                     body.statements.emplace_back(Import{*target, exported});
-                if (auto status = finish_binding(body, first, start, exported); !status)
+                if (auto status = finish_binding(body, first, start, exported, operand); !status)
                     return status.error();
                 return true;
             }
-            if (auto status = declaration_list(body, false, false, exported, false, start); !status)
+            if (auto status = declaration_list(body, false, false, exported, false, start, operand); !status)
                 return status.error();
             return true;
         }
@@ -1453,15 +1492,16 @@ class Parser {
             const auto constraint = binding_kind("form", begin);
             body.statements.emplace_back(Declaration{std::move(*label), *form, false, false, {}, constraint});
             if (take("in")) {
-                auto status = single_statement_scope(body, first, start, false);
+                auto status = single_statement_scope(body, first, start, false, operand);
                 if (!status)
                     return status.error();
                 return true;
             }
-            if (!std::holds_alternative<Scope>(std::get<Form>(parsent[*form].as).body) &&
+            if (!operand && !std::holds_alternative<Scope>(std::get<Form>(parsent[*form].as).body) &&
                 token.kind != TokenKind::end && token.text != "}" && token.text != ";")
                 return expected("expected ';' after form definition");
-            take(";");
+            if (!operand)
+                take(";");
             return true;
         }
         if (token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
@@ -1486,10 +1526,10 @@ class Parser {
             const auto constraint = binding_kind(parameters ? "form" : "struct", begin);
             body.statements.emplace_back(Declaration{std::move(*label), type, false, false, {}, constraint});
             if (take("in")) {
-                auto status = single_statement_scope(body, first, start, false);
+                auto status = single_statement_scope(body, first, start, false, operand);
                 if (!status)
                     return status.error();
-            } else {
+            } else if (!operand) {
                 take(";");
             }
             return true;
@@ -1500,10 +1540,10 @@ class Parser {
             if (next.kind != TokenKind::end && next.text != ":" && next.text != "{" &&
                 !(next.kind == TokenKind::word &&
                   (tokens[start_of_region + 1].text == ":" || tokens[start_of_region + 1].text == "=")))
-                return postposed_region(body, first, start);
+                return postposed_region(body, first, start, operand);
             if (next.kind == TokenKind::word || next.text == "{") {
                 advance();
-                if (auto status = declaration_list(body, true, false, false, false, start); !status)
+                if (auto status = declaration_list(body, true, false, false, false, start, operand); !status)
                     return status.error();
                 return true;
             }
@@ -1531,6 +1571,9 @@ class Parser {
                 if (!item)
                     return item.error();
                 body.statements.emplace_back(std::move(item).value());
+            } else if (operand) {
+                body.tail = *lhs;
+                return false;
             } else if (token.text == ";") {
                 if (std::holds_alternative<Let>(parsent[*lhs].as))
                     body.statements.emplace_back(Declaration{std::nullopt, *lhs});
@@ -1543,7 +1586,7 @@ class Parser {
                 return false;
             }
         }
-        if (!take(";"))
+        if (!operand && !take(";"))
             return expected("expected ';'");
         return true;
     }

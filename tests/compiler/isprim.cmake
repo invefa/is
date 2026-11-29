@@ -34,6 +34,10 @@ if(NOT constrained MATCHES "use alias:region = number;" OR
   message(FATAL_ERROR "binding constraints must emit the term directly after ':'")
 endif()
 
+if(constrained MATCHES "[ ]in[ ]" OR NOT constrained MATCHES "done:@__exit")
+  message(FATAL_ERROR "scoped bindings must expand and preserve the outer done target")
+endif()
+
 file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
 execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
   RESULT_VARIABLE status ERROR_VARIABLE error)

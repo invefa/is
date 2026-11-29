@@ -163,7 +163,7 @@ assert(later == 11);
 
 ### 单语句作用域
 
-`use ... in stmt` 将绑定或导入放进只包住一条语句的词法作用域。具名 `let`、`const`、`fn`、`form`、`struct` 可以沿用这种写法，模块引用也可以用 `use mod name in stmt` 引入。普通 region 的可写性继续适用。语句对外层存储的修改会保留，局部名称在该语句结束后失效。控制转移沿用外层目标，例如 `use result = 42 in done result;` 结束外层的普通块。
+`use ... in` 将绑定或导入放进只覆盖一个后件的词法环境。正常完成时交付后件的语义值，例如 `use T = i32 in T` 交付 `i32` 类型。后件自身显式要求编译期执行时，局部绑定按 constscope 处理。具名 `let`、`const`、`fn`、`form`、`struct` 和模块绑定沿用这条规则。控制转移沿用原来所属的目标，例如 `use result = 42 in done result;` 结束外层块。原语输出用块表达局部绑定，必要时给退出目标生成标记。
 
 ~~~is
 let mut answer = 20;
@@ -460,7 +460,7 @@ assert(a == 42);
 | 写法 | 当前行为 |
 | --- | --- |
 | `@name` | 取得名称实体，保留它的绑定关系 |
-| `@:name` | 解析名称链并保留目标实体。若目标是 constscope，保留该 constscope |
+| `@:name` | 取名称或路径末段直接绑定的实体。结果可以仍是名称，也可以是 constscope 等实体 |
 | `@const { ... }` | 保留 constscope，延迟索取结果 |
 | `operand!` | 根据操作数的类别解语义。名称实体解析至目标，constscope 取得构造结果，普通表达式尝试编译期求值 |
 | `!condition` | 前置布尔取反 |

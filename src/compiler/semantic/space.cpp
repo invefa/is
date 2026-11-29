@@ -169,7 +169,13 @@ Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<cons
 Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access,
                                          std::optional<OccurrenceRole> role,
                                          std::optional<Span> declaration) {
-    auto resolved = resolve_name(id, span);
+    auto resolved = [&]() -> Result<CompentRef> {
+        if (access != Access::direct)
+            return resolve_name(id, span);
+        if (pending.contains(id))
+            return complete_binding(id, span);
+        return id;
+    }();
     if (!resolved)
         return resolved.error();
     if (role)

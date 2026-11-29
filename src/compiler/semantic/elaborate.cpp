@@ -173,7 +173,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         }
         if (retain->resolve && !name && !std::holds_alternative<parser::Path>(parsent[inner].as))
             return Diag{DiagId::invalid_operation, node.span, "expected a name after @:"};
-        return elaborate_compent(inner, env, Access::raw);
+        return elaborate_compent(inner, env, retain->resolve ? Access::direct : Access::raw);
     }
     if (auto group = std::get_if<parser::Group>(&node.as)) {
         if (group->inner)
@@ -252,9 +252,21 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return access == Access::raw ? Result<CompentRef>{id} : evaluate_constscope(id, node.span);
     }
     if (auto block = std::get_if<parser::Scope>(&node.as)) {
-        auto scope = body(*block, local);
+        if (block->compiletime_bindings) {
+            auto result = construct(*block, local, node.span, Construction::constscope);
+            if (!result)
+                return result.error();
+            if (result->done)
+                return Diag{DiagId::runtime_dependency, node.span,
+                            "compile-time scoped binding cannot exit a runtime scope"};
+            return result->entity;
+        }
+        std::optional<CompentRef> entity;
+        auto scope = body(*block, local, nullptr, {}, &entity);
         if (!scope)
             return scope.error();
+        if (entity)
+            return *entity;
         return ctx.add(Scope{std::move(scope).value()});
     }
     if (auto form = std::get_if<parser::Enum>(&node.as))
@@ -309,7 +321,8 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
 
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
                                  std::vector<Diag>* diagnostics,
-                                 std::optional<CompentRef> expected) {
+                                 std::optional<CompentRef> expected,
+                                 std::optional<CompentRef>* entity_result) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.expected = expected;
     if (auto status = bind_exit_label(target, block.label, enclosing); !status)
@@ -380,8 +393,14 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         auto tail = hint ? runtime_value(*block.tail, env, hint) : use(*block.tail, env);
         if (!tail)
             return tail.error();
-        if (!ctx.type_of_value(tail->id))
-            return Diag{DiagId::invalid_operation, tail->span, "expected runtime value"};
+        if (!ctx.type_of_value(tail->id)) {
+            if (entity_result && scope.statements.empty() && !target.used) {
+                *entity_result = tail->id;
+                return std::monostate{};
+            }
+            return Diag{DiagId::invalid_operation, tail->span,
+                        "scope with runtime work must produce a runtime value"};
+        }
         if (falls_through)
             scope.tail = as_value(*tail);
         return std::monostate{};
@@ -443,7 +462,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     }
     auto compound = [&]() -> std::optional<Result<CompentRef>> {
         if (expected) {
-            if (auto block = std::get_if<parser::Scope>(&node.as)) {
+            if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->compiletime_bindings) {
                 semantic::Scope local{&env};
                 auto scope = body(*block, local, nullptr, expected);
                 if (!scope)

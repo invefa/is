@@ -69,7 +69,7 @@ class Elaborator {
 
     EntRef as_value(EntRef use);
 
-    enum class Access { normal, raw };
+    enum class Access { normal, raw, direct };
     enum class Admission { unowned, constructed_here };
 
     void record(Span range, CompentRef entity, OccurrenceRole role,
@@ -190,7 +190,8 @@ public:
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
                          std::vector<Diag>* diagnostics = nullptr,
-                         std::optional<CompentRef> expected = {});
+                         std::optional<CompentRef> expected = {},
+                         std::optional<CompentRef>* entity_result = nullptr);
 
 private:
     Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,

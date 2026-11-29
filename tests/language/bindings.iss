@@ -26,6 +26,30 @@ use code:is = 42;
 assert(const same == alias);
 assert(code == 42);
 
+let scoped_value = (use input = 20 in input + 22);
+assert(scoped_value == 42);
+use ScopedType = use Inner = i32 in Inner;
+let scoped_typed:ScopedType = 42;
+assert(scoped_typed == 42);
+const scoped_constant = use a = 20 in use b = a + 2 in const a + b;
+assert_const<scoped_constant == 42>;
+use scoped_done = const {
+    use x = 42 in if true { done x; };
+    0
+};
+assert_const<scoped_done == 42>;
+
+use Target = @const { done 42; };
+use Indirection = @Target;
+use Direct:name = @:Indirection;
+assert_const<@:Indirection!! == 42>;
+assert_const<@Indirection!! == 42>;
+use Labels = space {
+    pub use local = @Target;
+};
+use PathTarget:name = @:Labels::local;
+assert_const<@:Labels::local!! == 42>;
+
 use 41 + 1 as computed;
 let computed as result:i32;
 assert(result == 42);

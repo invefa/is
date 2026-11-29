@@ -3,6 +3,7 @@
 #include "compiler/semantic/occurrence.hpp"
 #include "compiler/parser/astnode.hpp"
 #include <map>
+#include <set>
 
 namespace islang {
 class Compctx;
@@ -16,11 +17,21 @@ class Isprim {
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> resolved;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
 
+    struct DoneFrame {
+        const Scope* scope;
+        bool inserted;
+    };
+    mutable std::vector<DoneFrame> done_frames;
+    mutable std::map<const Scope*, std::string> exit_labels;
+    mutable std::set<std::string> occupied_names;
+    mutable std::size_t next_label{};
+    mutable bool const_arms{};
+
     std::optional<CompentRef> entity(ParsentRef ref) const;
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
-    std::string block(const Scope& scope) const;
-    std::string scoped_binding(const Scope& scope) const;
+    std::string block(const Scope& scope, bool arm = false) const;
+    std::string exit_label() const;
     std::string binary(const Binary& binary, int minimum) const;
     std::string dot(const Dot& dot) const;
     std::string subscript(ParsentRef ref) const;

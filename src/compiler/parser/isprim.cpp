@@ -35,6 +35,9 @@ std::string indent(std::string_view text) {
 
 Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace)
     : parsent(parsent), ctx(ctx) {
+    for (const auto& node : parsent.nodes)
+        if (auto name = std::get_if<Name>(&node.as))
+            occupied_names.insert(name->text);
     if (!trace)
         return;
     for (const auto& item : trace->occurrences) {
@@ -83,52 +86,54 @@ std::string Isprim::statement(const Statement& statement) const {
         return std::string(import->exported ? "pub use " : "use ") + expression(import->space) + ";";
     if (auto assign = std::get_if<Assignment>(&statement))
         return expression(assign->lhs) + " " + assign->compound + "= " + expression(assign->rhs) + ";";
-    const auto value = std::get<DoStmt>(statement).value;
-    if (auto scope = std::get_if<Scope>(&parsent[value].as); scope && scope->in_bindings)
-        return scoped_binding(*scope);
-    return expression(value) + ";";
+    return expression(std::get<DoStmt>(statement).value) + ";";
 }
 
-std::string Isprim::scoped_binding(const Scope& scope) const {
-    // An in-block shares the outer done target. An ordinary scope would introduce its own.
-    const auto count = *scope.in_bindings;
-    const auto remaining = scope.statements.size() - count;
-    std::string body;
-    if (remaining == 1)
-        body = statement(scope.statements.back());
-    else {
-        body = "use { ";
-        for (std::size_t i = count; i < scope.statements.size(); ++i) {
-            if (i != count)
-                body += ", ";
-            body += binding(std::get<Declaration>(scope.statements[i]));
+std::string Isprim::exit_label() const {
+    bool crosses_inserted_block = false;
+    for (auto frame = done_frames.rbegin(); frame != done_frames.rend(); ++frame) {
+        if (frame->inserted) {
+            crosses_inserted_block = true;
+            continue;
         }
-        body += " };";
+        if (!crosses_inserted_block)
+            return {};
+        if (frame->scope->label)
+            return expression(*frame->scope->label);
+        auto [label, fresh] = exit_labels.try_emplace(frame->scope);
+        if (fresh) {
+            std::string candidate;
+            do {
+                candidate = "__exit" + std::to_string(next_label++);
+            } while (!occupied_names.insert(candidate).second);
+            label->second = "@" + candidate;
+        }
+        return label->second;
     }
-    if (count == 1 && std::holds_alternative<Import>(scope.statements.front())) {
-        auto prefix = statement(scope.statements.front());
-        prefix.pop_back();
-        return prefix + " in " + body;
-    }
-    std::string prefix;
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto& declaration = std::get<Declaration>(scope.statements[i]);
-        if (i != 0)
-            prefix += ", ";
-        prefix += binding(declaration);
-    }
-    return "use { " + prefix + " } in " + body;
+    return {};
 }
 
-std::string Isprim::block(const Scope& scope) const {
-    if (scope.statements.empty() && !scope.tail)
-        return "{}";
-    std::string output = "{\n";
-    for (const auto& item : scope.statements)
-        output += indent(statement(item)) + "\n";
-    if (scope.tail)
-        output += indent(expression(*scope.tail)) + "\n";
-    return output + "}";
+std::string Isprim::block(const Scope& scope, bool arm) const {
+    const auto inserted = scope.in_bindings.has_value();
+    const auto owns_done = scope.label || (scope.introduces_done && !(arm && const_arms));
+    if (inserted || owns_done)
+        done_frames.push_back({&scope, inserted});
+    std::string output = "{";
+    if (!scope.statements.empty() || scope.tail) {
+        output += "\n";
+        for (const auto& item : scope.statements)
+            output += indent(statement(item)) + "\n";
+        if (scope.tail)
+            output += indent(expression(*scope.tail)) + "\n";
+    }
+    output += "}";
+    if (inserted || owns_done)
+        done_frames.pop_back();
+    if (scope.label)
+        return expression(*scope.label) + " " + output;
+    if (auto label = exit_labels.find(&scope); label != exit_labels.end())
+        return label->second + " " + output;
+    return output;
 }
 
 std::string Isprim::expression_list(const std::vector<ParsentRef>& refs, std::string_view separator) const {
@@ -287,11 +292,18 @@ std::string Isprim::expression(ParsentRef ref) const {
         } else if constexpr (std::is_same_v<T, ConstExpr>) {
             return "const (" + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, Scope>) {
-            return (item.label ? expression(*item.label) + " " : "scope ") + block(item);
+            const bool compiletime = item.in_bindings && (item.compiletime_bindings || const_arms);
+            auto previous = std::exchange(const_arms, compiletime);
+            auto output = block(item);
+            const_arms = previous;
+            return compiletime ? "const " + output : output;
         } else if constexpr (std::is_same_v<T, Space>) {
             return "space " + block(item.body);
         } else if constexpr (std::is_same_v<T, ConstScope>) {
-            return "const " + (item.body.label ? expression(*item.body.label) + " " : "") + block(item.body);
+            auto previous = std::exchange(const_arms, true);
+            auto output = block(item.body);
+            const_arms = previous;
+            return "const " + output;
         } else if constexpr (std::is_same_v<T, Struct>) {
             return "struct " + block(item.body);
         } else if constexpr (std::is_same_v<T, Union>) {
@@ -341,7 +353,7 @@ std::string Isprim::expression(ParsentRef ref) const {
             auto arm = [&](auto value) {
                 if (item.block_arms) {
                     if (const auto* scope = std::get_if<Scope>(&parsent[value].as); scope && !scope->label)
-                        return block(*scope);
+                        return block(*scope, true);
                 }
                 return expression(value);
             };
@@ -375,8 +387,10 @@ std::string Isprim::expression(ParsentRef ref) const {
                 case ExitKind::break_:    output = "break"; break;
                 case ExitKind::continue_: output = "continue"; break;
             }
-            if (item.label)
-                output += ":" + expression(*item.label);
+            auto label = item.label ? expression(*item.label) :
+                item.kind == ExitKind::done ? exit_label() : std::string{};
+            if (!label.empty())
+                output += ":" + label;
             if (item.value)
                 output += " " + expression(*item.value);
             return output;
@@ -396,10 +410,15 @@ std::string Isprim::expression(ParsentRef ref) const {
 
 std::string Isprim::file(bool module) const {
     std::string output = module ? "// isprim module\n" : "// isprim script\n";
+    done_frames.push_back({&parsent.root, false});
+    std::string body;
     for (const auto& item : parsent.root.statements)
-        output += statement(item) + "\n";
+        body += statement(item) + "\n";
     if (parsent.root.tail)
-        output += expression(*parsent.root.tail) + "\n";
-    return output;
+        body += expression(*parsent.root.tail) + "\n";
+    done_frames.pop_back();
+    if (auto label = exit_labels.find(&parsent.root); label != exit_labels.end())
+        return output + label->second + " {\n" + indent(body) + "}\n";
+    return output + body;
 }
 } // namespace islang::parser
