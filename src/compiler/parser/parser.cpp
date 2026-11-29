@@ -71,7 +71,7 @@ class Parser {
             token.text == "space" || token.text == "pub" || token.text == "type" ||
             token.text == "mod" ||
             token.text == "fn" || token.text == "form" || token.text == "if" ||
-            token.text == "while" || token.text == "loop" || token.text == "return" ||
+            token.text == "match" || token.text == "while" || token.text == "loop" || token.text == "return" ||
             token.text == "done" || token.text == "break" || token.text == "continue" ||
             token.text == "else" || token.text == "true" || token.text == "false")
             return Diag{DiagId::expected_name, token.span, "expected identifier"};
@@ -111,10 +111,10 @@ class Parser {
             label = std::move(parsed).value();
             advance();
         }
-        auto type = expression();
-        if (!type)
-            return type.error();
-        return TuplePart{std::move(label), *type};
+        auto operand = expression();
+        if (!operand)
+            return operand.error();
+        return TuplePart{std::move(label), *operand};
     }
 
     Result<ParsentRef> path() {
@@ -160,8 +160,62 @@ class Parser {
         return node(begin, Struct{std::move(members).value()}, {}, body_start);
     }
 
+    Result<ParsentRef> parse_match(std::size_t begin, Span keyword) {
+        auto subject = expression(1, false);
+        if (!subject)
+            return subject.error();
+        if (!take("{"))
+            return expected("expected '{' after match subject");
+        auto body_start = previous().begin;
+        Match match{*subject, {}};
+        std::vector<Span> operators{keyword, previous()};
+        while (token.text != "}") {
+            std::optional<ParsentRef> variant;
+            std::optional<Name> payload;
+            if (!take("_")) {
+                auto label = path();
+                if (!label)
+                    return label.error();
+                variant = *label;
+                if (take("(")) {
+                    if (token.text != ")") {
+                        auto binding = name();
+                        if (!binding)
+                            return binding.error();
+                        payload = std::move(binding).value();
+                    }
+                    if (!take(")"))
+                        return expected("expected ')' after match binding");
+                }
+            }
+            if (!take("=>"))
+                return expected("expected '=>' after match pattern");
+            operators.push_back(previous());
+            auto value = expression();
+            if (!value)
+                return value.error();
+            match.arms.push_back({variant, std::move(payload), *value});
+            if (!take(",") && !take(";"))
+                break;
+        }
+        if (!take("}"))
+            return expected("expected '}' after match arms");
+        operators.push_back(previous());
+        return node(begin, std::move(match), std::move(operators), body_start);
+    }
+
     Result<ParsentRef> primary(bool allow_struct_init = true) {
         auto begin = token.span.begin;
+        if (token.text == "&" || token.text == "*") {
+            auto op = token;
+            advance();
+            auto operand = postfix(allow_struct_init);
+            if (!operand)
+                return operand.error();
+            return node(begin, Indirect{*operand, op.text == "&"}, {op.span});
+        }
+        if (take("match"))
+            return parse_match(begin, previous());
         if (take("!")) {
             auto op = previous();
             // Postfix calls, indexing and solving bind before the prefix operation.
@@ -244,7 +298,7 @@ class Parser {
                         return expected("expected ')'");
                     return node(begin, std::move(tuple), {open, previous()});
                 }
-                group.inner = first->type;
+                group.inner = first->operand;
                 if (!take(")"))
                     return expected("expected ')'");
             }
@@ -604,6 +658,57 @@ class Parser {
         return node(begin, FormApplication{*callee, {first}}, {op});
     }
 
+    bool pointer_suffix() const {
+        const auto& next = tokens[index + 1];
+        auto after = next.text;
+        return next.kind == TokenKind::end || after == "[" || after == "*" ||
+               after == "]" || after == ")" || after == "}" || after == ";" ||
+               after == "," || after == "=" || after == ">" || after == "=>" || after == "{";
+    }
+
+    Result<ParsentRef> parse_subscript(ParsentRef base, std::size_t begin, Span open) {
+        if (take("]"))
+            return node(begin, Slice{base, {}, {}, false}, {open, previous()});
+
+        std::optional<ParsentRef> lower;
+        if (token.text != "..") {
+            auto index = expression();
+            if (!index)
+                return index.error();
+            lower = *index;
+        }
+        if (take("..")) {
+            auto range = previous();
+            std::optional<ParsentRef> upper;
+            if (token.text != "]") {
+                auto index = expression();
+                if (!index)
+                    return index.error();
+                upper = *index;
+            }
+            if (!take("]"))
+                return expected("expected ']' after slice bounds");
+            return node(begin, Slice{base, lower, upper, true}, {open, range, previous()});
+        }
+
+        auto result = node(begin, Subscript{base, *lower}, {open});
+        while (take(";")) {
+            auto separator = previous();
+            auto index = expression();
+            if (!index)
+                return index.error();
+            result = node(begin, Subscript{result, *index}, {separator});
+        }
+        if (token.text == ",")
+            return expected("use ';' or successive brackets for multiple array dimensions or indices");
+        if (!take("]"))
+            return expected("expected ']'");
+        auto& suffix = parsent.nodes[static_cast<std::size_t>(result)];
+        suffix.span.end = end;
+        suffix.operators.push_back(previous());
+        return result;
+    }
+
     Result<ParsentRef> postfix(bool allow_struct_init = true) {
         auto begin = token.span.begin;
         auto lhs   = primary(allow_struct_init);
@@ -642,6 +747,13 @@ class Parser {
             } else if (allow_struct_init && take("{")) {
                 auto open = previous();
                 StructInit init{*lhs, {}};
+                if (token.kind == TokenKind::word && tokens[index + 1].text == "=") {
+                    auto member = name();
+                    if (!member)
+                        return member.error();
+                    init.member = std::move(member).value();
+                    advance();
+                }
                 while (token.text != "}") {
                     auto arg = expression();
                     if (!arg)
@@ -653,25 +765,13 @@ class Parser {
                 if (!take("}"))
                     return expected("expected '}' after struct initializer");
                 lhs = node(begin, std::move(init), {open, previous()});
+            } else if (token.text == "*" && token.span.begin == end && pointer_suffix()) {
+                advance();
+                lhs = node(begin, Pointer{*lhs}, {previous()});
             } else if (take("[")) {
-                auto open = previous();
-                for (;;) {
-                    auto index = expression();
-                    if (!index)
-                        return index.error();
-                    lhs = node(begin, Subscript{*lhs, *index}, {open});
-                    if (token.text != ";")
-                        break;
-                    advance();
-                    open = previous();
-                }
-                if (token.text == ",")
-                    return expected("use ';' or successive brackets for multiple array dimensions or indices");
-                if (!take("]"))
-                    return expected("expected ']'");
-                auto& suffix = parsent.nodes[static_cast<std::size_t>(*lhs)];
-                suffix.span.end = end;
-                suffix.operators.push_back(previous());
+                lhs = parse_subscript(*lhs, begin, previous());
+                if (!lhs)
+                    return lhs.error();
             } else
                 break;
         }

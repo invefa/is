@@ -17,6 +17,7 @@ struct Artifact {
     std::vector<VmFn>         fns;
     std::vector<std::int64_t> static_initializers;
     std::vector<std::string>  strings;
+    std::vector<std::vector<ValueType>> products;
 };
 
 } // namespace islang

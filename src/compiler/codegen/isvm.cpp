@@ -36,7 +36,7 @@ class Codegen {
     std::size_t    fn_count;
     std::size_t    static_count;
 
-    std::vector<std::string>& strings;
+    Artifact& artifact;
 
     Result<Instruction> encode(const lir::Push& op, Span span) const {
         auto opcode = Opcode::constant;
@@ -44,7 +44,7 @@ class Codegen {
             opcode = number->type == ValueType::i64 ? Opcode::constant_i64 : Opcode::constant_bits;
         if (std::holds_alternative<std::string>(op.value))
             opcode = Opcode::constant_str;
-        return Instruction{opcode, encode_scalar(op.value, strings), span};
+        return Instruction{opcode, encode_scalar(op.value, artifact.strings), span};
     }
 
     Result<Instruction> encode(const lir::LdV& op, Span span) const {
@@ -110,6 +110,55 @@ class Codegen {
         return Instruction{Opcode::make_array, ArrayOperand{op.count, op.element}.encode(), span};
     }
 
+    Result<Instruction> encode(const lir::MakeProduct& op, Span span) const {
+        auto& products = artifact.products;
+        auto found = std::ranges::find(products, op.parts);
+        auto index = static_cast<std::size_t>(found - products.begin());
+        if (found == products.end())
+            products.push_back(op.parts);
+        return encode_index(Opcode::make_product, index, products.size(), span);
+    }
+
+    Result<Instruction> encode(const lir::MakeSlice& op, Span span) const {
+        return Instruction{Opcode::make_slice, op.lower | (op.upper << 1), span};
+    }
+
+    Result<Instruction> encode(const lir::Length&, Span span) const {
+        return Instruction{Opcode::length, 0, span};
+    }
+
+    Result<Instruction> encode(const lir::Address& op, Span span) const {
+        auto count = op.is_static ? static_count : fn.slots;
+        if (op.slot >= count || op.slot > 0x7fffffff || op.depth > 0x3fffffff)
+            return Diag{DiagId::invalid_operation, span, "address operand exceeds ISVM range"};
+        AddressOperand operand{static_cast<std::uint32_t>(op.slot),
+                               static_cast<std::uint32_t>(op.depth), op.writable, op.is_static};
+        return Instruction{Opcode::address, operand.encode(), span};
+    }
+
+    Result<Instruction> encode(const lir::OffsetAddress& op, Span span) const {
+        return Instruction{Opcode::offset_address, static_cast<std::int64_t>(op.depth), span};
+    }
+
+    Result<Instruction> encode(const lir::UnionAccess& op, Span span) const {
+        constexpr Opcode operations[] = {Opcode::make_union, Opcode::read_union,
+                                          Opcode::write_union, Opcode::write_union_pointer};
+        auto opcode = operations[static_cast<std::size_t>(op.operation)];
+        return Instruction{opcode, ArrayOperand{op.depth, op.member}.encode(), span};
+    }
+
+    Result<Instruction> encode(const lir::ReadPointer&, Span span) const {
+        return Instruction{Opcode::read_pointer, 0, span};
+    }
+
+    Result<Instruction> encode(const lir::WritePointer&, Span span) const {
+        return Instruction{Opcode::write_pointer, 0, span};
+    }
+
+    Result<Instruction> encode(const lir::CloseLocal& op, Span span) const {
+        return encode_index(Opcode::close_local, op.slot, fn.slots, span);
+    }
+
     Result<Instruction> encode(const lir::ArrayGet&, Span span) const {
         return Instruction{Opcode::array_get, 0, span};
     }
@@ -142,7 +191,13 @@ class Codegen {
             case ValueType::str:
                 return Instruction{Opcode::ret_str, 0, span};
             case ValueType::array:
+            case ValueType::product:
+            case ValueType::slice:
                 return Instruction{Opcode::ret_array, 0, span};
+            case ValueType::union_:
+                return Instruction{Opcode::ret_union, 0, span};
+            case ValueType::pointer:
+                return Instruction{Opcode::ret_pointer, 0, span};
             case ValueType::unit:
                 return Instruction{Opcode::ret_unit, 0, span};
             case ValueType::never:
@@ -156,9 +211,9 @@ class Codegen {
     }
 
 public:
-    Codegen(const lir::Fn& fn, const lir::Module& module, std::vector<std::string>& strings)
+    Codegen(const lir::Fn& fn, const lir::Module& module, Artifact& artifact)
         : fn(fn), fn_count(module.fns.size()), static_count(module.static_initializers.size()),
-          strings(strings) {}
+          artifact(artifact) {}
 
     Result<VmFn> generate() const {
         VmFn vm_fn{fn.slots, {}, fn.parameters};
@@ -179,7 +234,7 @@ public:
 
 Result<Artifact> codegen(const lir::Module& module) {
     Artifact artifact;
-    auto     entry = Codegen(module.entry, module, artifact.strings).generate();
+    auto     entry = Codegen(module.entry, module, artifact).generate();
     if (!entry)
         return entry.error();
 
@@ -189,7 +244,7 @@ Result<Artifact> codegen(const lir::Module& module) {
 
     artifact.fns.reserve(module.fns.size());
     for (const auto& fn : module.fns) {
-        auto vm_fn = Codegen(fn, module, artifact.strings).generate();
+        auto vm_fn = Codegen(fn, module, artifact).generate();
         if (!vm_fn)
             return vm_fn.error();
         artifact.fns.push_back(std::move(vm_fn).value());

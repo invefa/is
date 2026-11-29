@@ -25,12 +25,14 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 
 - [control.is](control.is) 演示两种 `if` 和 `while` 写法，检查 `break`、`continue`、`return` 和 `done` 的结果。
 - [scalar_values.is](scalar_values.is) 检查不同宽度的整数、浮点数和 UTF-8 字符串，包含编译期算术、运行时 fn 调用以及结构体字段。
+- [composite_values.is](composite_values.is) 检查元组值、结构体数组、切片、指针数组、枚举匹配和联合体的重叠读写。
 - [arrays.is](arrays.is) 检查多维数组构造、整数索引、元素改写、值复制和传参，以及编译期浮点数组。
 - [form_entities.is](form_entities.is) 应用泛式生成结构体、数组类型、名义类型和 fn，并检查结构归并、词法捕获及重新构造的身份。
 - [region_initialization.is](region_initialization.is) 验证两条分支分别初始化同一个 region，以及循环在初始化后用 `break` 退出。
 - [bindings.is](bindings.is) 验证 `use` 别名会写入同一个 region，块在每个使用位置执行一次，块内的名称在定义处解析。
 - [constscope.is](constscope.is) 用 `(@Build)!` 取得 constscope 实体，用 `BuildRef!` 取得生成的 space，再通过编译期断言检查导出值。另一个 constscope 用 `done` 交付一个类型实体。
 - [recursive_fn.is](recursive_fn.is) 在 VM 中调用通过 space 内别名递归的 fn。
+- [tuple_instance.is](tuple_instance.is) 构造具名元组值，并通过分量名称读取。
 - [tuple_selection.is](tuple_selection.is) 验证 `T.count` 使用元组内部绑定，`T.(count)` 使用外层绑定，并用 `T::count` 取得位置。
 - [struct_fields.is](struct_fields.is) 验证字段别名、默认初值、字段位置身份，以及嵌套字段继承实例的可写性。
 - [inline_struct_name.is](probes/inline_struct_name.is) 验证在 `let` 的类型位置构造并绑定具名结构体，使同一条声明的初值能引用它。
@@ -49,4 +51,3 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 - [compile_time_fn.is](probes/compile_time_fn.is) 在第 2 行报告 `fn calls are only allowed at runtime`。即使实参都是常量，`const` 内也不能执行普通 fn 调用。
 - [nested_const_equality.is](probes/nested_const_equality.is) 报告 `expected a compile-time constant`。文件末尾的注释给出了当前可以通过的断言。
 - [immutable_field_write.is](probes/immutable_field_write.is) 报告 `cannot modify immutable region`。已初始化字段的改写要求访问路径可写。把实例声明改为 `let mut x` 后，末尾的断言可以通过。
-- [tuple_instance.is](probes/tuple_instance.is) 报告 `expected type`。当前括号分量列表可以构造元组类型，元组值写法仍待实现。

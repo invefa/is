@@ -26,6 +26,8 @@ function tokenType(entity, role) {
         case "array":
         case "tuple":
         case "union":
+        case "slice":
+        case "pointer":
         case "fntype":
         case "fnproto":
         case "unit": return "type";

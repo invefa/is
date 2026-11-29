@@ -16,12 +16,14 @@ const operatorKinds = new Map([
     ["retain target", "Retention of the resolved target"], ["solve", "Entity interpretation"],
     ["dot", "Member or position selection"], ["path", "Path lookup"],
     ["call", "Function call"], ["form application", "Form application"],
-    ["subscript", "Array subscript"], ["array initializer", "Array construction"],
+    ["subscript", "Array subscript"], ["slice", "Array slice"],
+    ["slice type", "Slice type"], ["pointer type", "Pointer type"],
+    ["address", "Region address"], ["dereference", "Pointer dereference"], ["array initializer", "Array construction"],
     ["initializer", "Struct initialization"],
     ["const", "Compile-time evaluation"], ["constscope", "Compile-time scope"],
     ["group", "Expression grouping"], ["unit", "Unit"], ["tuple", "Tuple construction"],
     ["type", "Nominal type construction"], ["assignment", "Assignment"],
-    ["if", "Conditional expression"], ["while", "Conditional loop"], ["loop", "Loop"],
+    ["if", "Conditional expression"], ["match", "Enum match"], ["while", "Conditional loop"], ["loop", "Loop"],
     ["return", "Return from a function"], ["done", "Finish the enclosing scope"],
     ["break", "Exit the loop"], ["continue", "Continue the loop"],
     ["fn", "Function body"], ["form", "Form body"],
@@ -172,7 +174,7 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
     }
     if (type) {
         appendType(result, "Expression type", type);
-    } else if (entity && ["array", "tuple", "type", "basetype", "fn", "fnproto", "fntype", "form"]
+    } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "fn", "fnproto", "fntype", "form"]
         .includes(entity.kind)) {
         appendType(result, "Result entity", entity.detail);
     }

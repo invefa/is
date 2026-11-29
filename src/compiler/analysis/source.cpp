@@ -120,7 +120,7 @@ std::map<std::size_t, Span> binding_sources(const Sources& sources) {
             } else if constexpr (std::is_same_v<T, parser::Tuple>) {
                 for (const auto& part : item.parts)
                     if (part.name)
-                        remember(*part.name, parsent[part.type].span);
+                        remember(*part.name, parsent[part.operand].span);
             }
         }, node.as);
     }

@@ -52,6 +52,40 @@ struct MakeArray {
     std::size_t count;
 };
 
+struct MakeProduct {
+    std::vector<ValueType> parts;
+};
+
+struct MakeSlice {
+    bool lower, upper;
+};
+
+struct Length {};
+
+struct Address {
+    std::size_t slot, depth;
+    bool        writable, is_static;
+};
+
+struct OffsetAddress {
+    std::size_t depth;
+};
+
+enum class UnionOp { make, read, write, write_pointer };
+
+struct UnionAccess {
+    UnionOp     operation;
+    ValueType   member;
+    std::size_t depth{};
+};
+
+struct ReadPointer {};
+struct WritePointer {};
+
+struct CloseLocal {
+    std::size_t slot;
+};
+
 struct ArrayGet {};
 
 struct ArraySet {
@@ -78,7 +112,9 @@ struct Return {
 };
 
 using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Jump, JumpFalse, Drop,
-                        Assert, FnCall, MarkStack, UnwindStack, Return, MakeArray, ArrayGet, ArraySet>;
+                        Assert, FnCall, MarkStack, UnwindStack, Return, MakeArray, MakeProduct, MakeSlice, Length,
+                        Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal,
+                        ArrayGet, ArraySet>;
 
 struct Lir {
     Op   op;

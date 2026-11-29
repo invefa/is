@@ -134,6 +134,15 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, Group>) {
                 node.kind = item.inner ? "group" : "unit";
                 node.child(item.inner);
+            } else if constexpr (std::is_same_v<T, Match>) {
+                node.kind = "match";
+                node.child(item.subject);
+                for (const auto& arm : item.arms) {
+                    node.child(arm.variant);
+                    if (arm.payload)
+                        named_child(node, "parameter", *arm.payload);
+                    node.child(arm.value);
+                }
             } else if constexpr (std::is_same_v<T, Conditional>) {
                 node.kind = "if";
                 node.children = {item.condition, item.consequent};
@@ -180,10 +189,21 @@ class SyntaxTree {
                 node.kind = "tuple";
                 for (const auto& part : item.parts) {
                     if (part.name)
-                        named_child(node, "component", *part.name, part.type);
+                        named_child(node, "component", *part.name, part.operand);
                     else
-                        node.child(part.type);
+                        node.child(part.operand);
                 }
+            } else if constexpr (std::is_same_v<T, Slice>) {
+                node.kind = item.range ? "slice" : "slice type";
+                node.child(item.base);
+                node.child(item.lower);
+                node.child(item.upper);
+            } else if constexpr (std::is_same_v<T, Pointer> || std::is_same_v<T, Indirect>) {
+                if constexpr (std::is_same_v<T, Pointer>)
+                    node.kind = "pointer type";
+                else
+                    node.kind = item.address ? "address" : "dereference";
+                node.child(item.operand);
             } else if constexpr (std::is_same_v<T, Subscript>) {
                 node.kind = "subscript";
                 node.child(item.base);
@@ -194,6 +214,8 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, StructInit>) {
                 node.kind = "initializer";
                 node.child(item.type);
+                if (item.member)
+                    named_child(node, "region", *item.member);
                 node.append(item.arguments);
             } else if constexpr (std::is_same_v<T, Type>) {
                 node.kind = "type";

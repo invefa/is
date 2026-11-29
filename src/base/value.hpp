@@ -10,7 +10,7 @@
 namespace islang {
 enum class ValueType {
     i32, i64, boolean, str, array, unit, never, unavailable,
-    i8, i16, u8, u16, u32, u64, isize, usize, f32, f64
+    i8, i16, u8, u16, u32, u64, isize, usize, f32, f64, product, slice, pointer, union_
 };
 
 struct Number {
@@ -54,7 +54,27 @@ constexpr bool is_scalar(ValueType type) {
     return is_number(type) || type == ValueType::boolean || type == ValueType::str;
 }
 
+constexpr unsigned representation_bytes(ValueType type) {
+    switch (type) {
+        case ValueType::boolean:
+        case ValueType::i8:
+        case ValueType::u8: return 1;
+        case ValueType::i16:
+        case ValueType::u16: return 2;
+        case ValueType::i32:
+        case ValueType::u32:
+        case ValueType::f32: return 4;
+        case ValueType::i64:
+        case ValueType::u64:
+        case ValueType::f64:
+        case ValueType::isize:
+        case ValueType::usize: return 8;
+        default: return 0;
+    }
+}
+
 constexpr bool is_stored_value(ValueType type) {
-    return is_scalar(type) || type == ValueType::array;
+    return is_scalar(type) || type == ValueType::array || type == ValueType::product ||
+           type == ValueType::slice || type == ValueType::pointer || type == ValueType::union_;
 }
 } // namespace islang

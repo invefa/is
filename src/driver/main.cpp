@@ -119,6 +119,12 @@ int run(std::span<const std::string> args) {
             islang::render_array(**array, *artifact, std::cout);
             std::cout << '\n';
         }
+        else if (auto storage = std::get_if<islang::VmUnion>(&result)) {
+            islang::render_union(*storage, std::cout);
+            std::cout << '\n';
+        }
+        else if (std::holds_alternative<islang::VmPointerRef>(result))
+            std::cout << "<pointer>\n";
         else
             std::cout << "()\n";
         return 0;

@@ -11,7 +11,24 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
     if (!type)
         return Diag{DiagId::invalid_operation, lhs->span, "dot requires a type or typed operand"};
 
+    if (auto pointer = std::get_if<Pointer>(&ctx[*type]); pointer && lhs->id != *type) {
+        type = pointer->target;
+        lhs = EntRef{ctx.add(Dereference{*type, as_value(*lhs)}), lhs->span};
+    }
+
     const auto& rhs      = parsent[dot.rhs];
+    if (auto name = std::get_if<parser::Name>(&rhs.as); name && name->text == "len" &&
+        (std::holds_alternative<Array>(ctx[*type]) || std::holds_alternative<Slice>(ctx[*type]))) {
+        if (lhs->id == *type) {
+            if (auto array = std::get_if<Array>(&ctx[*type]))
+                return ctx.intern_literal(Number{ValueType::usize,
+                                                 static_cast<std::uint64_t>(array->extent)});
+        } else {
+            auto result = ctx.add(Expr{ctx.basetype(ValueType::usize), Length{as_value(*lhs)}});
+            record(rhs.span, result, OccurrenceRole::expression);
+            return result;
+        }
+    }
     std::optional<Span> declaration;
     auto        selector = [&]() -> Result<CompentRef> {
         if (auto name = std::get_if<parser::Name>(&rhs.as)) {
@@ -46,9 +63,6 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
     };
 
     if (std::holds_alternative<Tuple>(ctx[*type]) || *type == Compctx::unit) {
-        if (lhs->id != *type)
-            return Diag{DiagId::invalid_operation, lhs->span,
-                        "tuple instances are not supported yet"};
         auto constant = eval_constant({*selector, rhs.span});
         if (!constant)
             return constant.error();
@@ -59,7 +73,20 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         auto tuple = std::get_if<Tuple>(&ctx[*type]);
         if (!tuple || *position < 0 || static_cast<std::uint64_t>(*position) >= tuple->parts.size())
             return Diag{DiagId::unknown_member, rhs.span, "tuple position is out of range"};
-        return applied(tuple->parts[static_cast<std::size_t>(*position)]);
+        auto part = tuple->parts[static_cast<std::size_t>(*position)];
+        if (lhs->id == *type)
+            return applied(part);
+        return applied(ctx.add(ArrayIndex{part, *lhs, {*constant, rhs.span}}));
+    }
+
+    if (auto choice = std::get_if<Union>(&ctx[*type])) {
+        if (lhs->id == *type)
+            return Diag{DiagId::invalid_operation, lhs->span, "union member selection requires a value"};
+        if (ctx.value_type_of(*type) != ValueType::union_)
+            return Diag{DiagId::invalid_operation, lhs->span, "union has no supported runtime layout"};
+        if (std::ranges::find(choice->regions, *selector) == choice->regions.end())
+            return Diag{DiagId::unknown_member, rhs.span, "expected a stored union member"};
+        return applied(ctx.add(UnionMember{*lhs, *selector}));
     }
 
     if (auto structure = std::get_if<Struct>(&ctx[*type])) {
@@ -67,9 +94,9 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         if (std::find(statics.begin(), statics.end(), *selector) != statics.end())
             return applied(*selector);
 
-        if (!ctx.region_of(lhs->id))
+        if (lhs->id == *type)
             return Diag{DiagId::invalid_operation, lhs->span,
-                        "field selection requires a struct region"};
+                        "field selection requires a struct value"};
         if (std::find(structure->fields.begin(), structure->fields.end(), *selector) !=
             structure->fields.end())
             return applied(ctx.field_place(lhs->id, *selector));

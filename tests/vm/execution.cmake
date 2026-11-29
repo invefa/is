@@ -396,4 +396,66 @@ a[0u16] = twice(a[1u32]);
 a
 ]=] 0 "[5, 2.5]")
 check(--run "let a = [1,2]; a[18446744073709551615usize]" 1 "array index out of bounds")
+
+# Composite values share the same checked storage and calling conventions.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/composite_values.is" composite_example)
+check(--run "${composite_example}" 0 "()")
+check(--run [=[
+use T = (left:i64, right:bool, end:());
+fn make():T { (42, true, ()) }
+let mut result = make();
+result.end = ();
+assert(result.right);
+result.left
+]=] 0 "42")
+check(--run "const ({ let mut t = (20, 0); t.1 = 22; t.0 + t.1 })" 0 "42")
+check(--run "const struct { v:(i32, bool) = (42, true) } == struct { v:(i32, bool) = (42, true) }" 0 "true")
+check(--run "struct P { v:i32 }; fn copy(a:P[1]):P { a[0] } let p = copy([P{42}]); p.v" 0 "42")
+check(--run "let list = [0,20,22]; let view = list[..][1..]; view[0] + view[1]" 0 "42")
+check(--run "const ({ let a = [10,42,30]; a[1..2][0] })" 0 "42")
+check(--run "let a = [1,2]; let s = a[1..0];" 1 "slice bounds out of range")
+check(--run "let a = [1,2]; let s = a[..1]; s[1]" 1 "array index out of bounds")
+check(--run "let a = [1,2]; let mut s = a[..1]; s[0] = 4;" 1 "assignment requires a region")
+check(--run "let mut a = [10,20]; let p = &a[1]; a = [0,40]; *p = 42; a[1]" 0 "42")
+check(--run "struct P { n:i32 }; let mut p = P{0}; let ref = &p; ref.n = 42; p.n" 0 "42")
+check(--run "let a = 0; let p = &a; *p = 3;" 1 "immutable region through pointer")
+check(--run "let p = { let local = 42; done &local; }; *p" 1 "outside its lifetime")
+check(--run "fn make():i32* { let n = 42; return &n; } let p = make(); *p" 1 "outside its lifetime")
+check(--run [=[
+let mut other = 0;
+let mut ptr = &other;
+let mut i = 0;
+while i < 2 {
+    let mut local = 42;
+    if i == 1 { *ptr; };
+    ptr = &local;
+    i = i + 1;
+    continue;
+};
+]=] 1 "outside its lifetime")
+check(--run "use E = enum { a }; fn f():i64 { match E::a() { a => { done 42; } } } f()" 0 "42")
+check(--run "use E = enum { a, b }; match E::a() { a => 42 }" 1 "non-exhaustive match")
+check(--run "use E = enum { a, b }; use Alias = E::a; match E::a() { a => 0, Alias => 42, _ => 1 }" 1 "duplicate match variant")
+check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "match arm result type mismatch")
+check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(x) => x, _ => 0 }" 0 "42")
+check(--run [=[
+use E = enum { absent, value(i32) };
+fn pick(count:i32*):E {
+    *count = *count + 1;
+    E::value(42)
+}
+let mut count = 0;
+let result:i32;
+match (pick(&count)) {
+    absent => { result = 0; },
+    value(x) => { result = x; },
+};
+assert(count == 1);
+result
+]=] 0 "42")
+check(--run "use U = union { byte:u8, word:u32 }; let mut u:U; u.byte = 1u8; u.word" 1 "uninitialized union bytes")
+check(--run "use U = union { byte:u8, flag:bool }; let u = U{byte = 2}; u.flag" 1 "invalid union member representation")
+check(--run "use U = union { byte:u8, word:u16 }; let mut a = [U{word = 256}]; a[0].byte = 42; a[0].word" 0 "298")
+check(--run "use U = union { byte:u8, word:u16 }; const ({ let mut u:U; u.word = 256; u.byte = 42; u.word })" 0 "298")
+check(--run "use U = union { byte:u8, word:u16 }; let mut u = U{word = 256}; let p = &u; p.byte = 42; u.word" 0 "298")
 check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")

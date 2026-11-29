@@ -36,7 +36,21 @@ enum class Opcode {
     array_set,
     ret_array,
     ret_number,
-    constant_bits
+    constant_bits,
+    make_product,
+    make_slice,
+    length,
+    address,
+    offset_address,
+    read_pointer,
+    write_pointer,
+    close_local,
+    ret_pointer,
+    make_union,
+    read_union,
+    write_union,
+    write_union_pointer,
+    ret_union
 };
 
 struct Instruction {
@@ -60,6 +74,23 @@ struct ArrayOperand {
         constexpr auto element_mask = (1u << element_bits) - 1;
         return {static_cast<std::uint64_t>(operand) >> element_bits,
                 static_cast<ValueType>(operand & element_mask)};
+    }
+};
+
+struct AddressOperand {
+    std::uint32_t slot, depth;
+    bool writable, is_static;
+
+    std::int64_t encode() const {
+        return (static_cast<std::int64_t>(depth) << 33) |
+               (static_cast<std::int64_t>(slot) << 2) |
+               (static_cast<std::int64_t>(is_static) << 1) | static_cast<std::int64_t>(writable);
+    }
+
+    static AddressOperand decode(std::int64_t operand) {
+        return {static_cast<std::uint32_t>((operand >> 2) & 0x7fffffff),
+                static_cast<std::uint32_t>(operand >> 33),
+                (operand & 1) != 0, (operand & 2) != 0};
     }
 };
 

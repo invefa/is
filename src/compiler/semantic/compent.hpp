@@ -66,9 +66,29 @@ struct Array {
     bool                      operator==(const Array&) const = default;
 };
 
+struct Slice {
+    CompentRef element;
+    bool operator==(const Slice&) const = default;
+};
+
+struct Pointer {
+    CompentRef target;
+    bool operator==(const Pointer&) const = default;
+};
+
+struct Dereference {
+    CompentRef type;
+    EntRef     pointer;
+};
+
 struct ArrayInit {
     CompentRef          type;
     std::vector<EntRef> elements;
+};
+
+struct TupleInit {
+    CompentRef          type;
+    std::vector<EntRef> parts;
 };
 
 struct ArrayIndex {
@@ -117,10 +137,25 @@ struct Union {
     Bindings                members;
 };
 
+struct UnionInit {
+    CompentRef           type;
+    std::optional<EntRef> initial;
+};
+
+struct UnionMember {
+    EntRef     base;
+    CompentRef member;
+};
+
 struct EnumVariant {
     CompentRef  owner;
     std::size_t index;
     CompentRef  payload;
+};
+
+struct EnumInit {
+    CompentRef           variant;
+    std::optional<EntRef> payload;
 };
 
 struct Enum {
@@ -132,7 +167,7 @@ struct Scope {
 };
 
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit,
-                             Union, Enum, EnumVariant, Scope, Name, ConstScope, Space, Tuple, Array,
-                             ArrayInit, ArrayIndex,
+                             Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
+                             ArrayInit, TupleInit, ArrayIndex,
                              Type, FnType, FnProto, Fn, Form>;
 } // namespace islang

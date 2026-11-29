@@ -14,6 +14,7 @@ class Compctx {
                                   Basetype{ValueType::never},
                                   Basetype{ValueType::str}};
     std::map<Scalar, CompentRef>                            literals;
+    std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
     std::map<ValueType, CompentRef>                         basetypes{
         {ValueType::i32, CompentRef{0}}, {ValueType::i64, CompentRef{5}},
         {ValueType::boolean, CompentRef{2}}, {ValueType::str, CompentRef{7}}
@@ -83,7 +84,10 @@ public:
     }
 
     CompentRef    intern_literal(Scalar value);
+    CompentRef    intern_constant(CompentRef type, std::vector<CompentRef> parts, Compent value);
     bool          is_type(CompentRef id) const;
+    std::optional<CompentRef> find_field_place(CompentRef base, CompentRef field) const;
+    std::size_t field_position(const FieldPlace& place) const;
     CompentRef    field_place(CompentRef base, CompentRef field);
     const Region* region_of(CompentRef id) const;
     std::optional<CompentRef> storage_root(CompentRef id) const;

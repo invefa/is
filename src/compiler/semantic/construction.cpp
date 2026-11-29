@@ -1,5 +1,6 @@
 #include "elaborator.hpp"
 #include "eval.hpp"
+#include <algorithm>
 
 namespace islang {
 Result<CompentRef> Elaborator::evaluate_constscope(CompentRef id, Span span) {
@@ -100,6 +101,11 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     }
     const bool expression = std::holds_alternative<Expr>(compent) ||
                             std::holds_alternative<ArrayInit>(compent) ||
+                            std::holds_alternative<TupleInit>(compent) ||
+                            std::holds_alternative<StructInit>(compent) ||
+                            std::holds_alternative<EnumInit>(compent) ||
+                            std::holds_alternative<UnionInit>(compent) ||
+                            (std::holds_alternative<UnionMember>(compent) && !ctx.storage_root(*entity)) ||
                             (std::holds_alternative<ArrayIndex>(compent) && !ctx.storage_root(*entity));
     if (position == ConstructUse::entity && !expression)
         return Constructed{*entity};
@@ -176,9 +182,33 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
     return effect;
 }
 
+namespace {
+bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit* initial) {
+    for (std::size_t i = 0; i < type.fields.size(); ++i) {
+        auto value = initial && i < initial->arguments.size()
+            ? std::optional{initial->arguments[i]} : ctx.region_of(type.fields[i])->initial;
+        if (!value)
+            return false;
+        if (auto nested = std::get_if<StructInit>(&ctx[value->id]);
+            nested && !complete_struct(ctx, std::get<Struct>(ctx[nested->type]), nested))
+            return false;
+    }
+    return true;
+}
+} // namespace
+
 void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntRef> initial) {
     const auto* region = ctx.region_of(place.id);
-    if (auto structure = std::get_if<Struct>(&ctx[region->type])) {
+    if (auto structure = std::get_if<Struct>(&ctx[region->type]);
+        structure && (!initial || std::holds_alternative<StructInit>(ctx[initial->id]))) {
+        const auto* init = initial ? std::get_if<StructInit>(&ctx[initial->id]) : nullptr;
+        if (complete_struct(ctx, *structure, init)) {
+            if (!initial)
+                initial = EntRef{ctx.add(StructInit{region->type, {}}), place.span};
+            scope.statements.emplace_back(Declare{place, initial});
+            return;
+        }
+        scope.statements.emplace_back(Declare{place, {}, true});
         // Copy references out before emitting field places, which can grow Compctx.
         auto                fields = structure->fields;
         std::vector<EntRef> arguments;
@@ -191,6 +221,10 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
             declare_region(scope, {ctx.field_place(place.id, field), place.span}, value);
         }
         return;
+    }
+    if (!initial && ctx.value_type_of(region->type) == ValueType::union_) {
+        auto type = region->type;
+        initial = EntRef{ctx.add(UnionInit{type, {}}), place.span};
     }
     scope.statements.emplace_back(Declare{place, initial});
 }
@@ -209,6 +243,31 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
     }();
     if (!type)
         return type.error();
+    if (auto choice = std::get_if<Union>(&ctx[*type])) {
+        if (ctx.value_type_of(*type) != ValueType::union_)
+            return Diag{DiagId::invalid_initializer, parsent[form.type].span,
+                        "union storage requires numeric or bool members"};
+        if (!form.member && form.arguments.empty())
+            return ctx.add(UnionInit{*type, {}});
+        if (!form.member || form.arguments.size() != 1)
+            return Diag{DiagId::invalid_initializer, parsent[form.type].span,
+                        "union initializer requires a selected member and one value"};
+
+        auto member = lookup(choice->members, form.member->text);
+        if (!member || std::ranges::find(choice->regions, *member) == choice->regions.end())
+            return Diag{DiagId::unknown_member, form.member->span, "unknown stored union member"};
+        auto field_type = ctx.region_of(*member)->type;
+        record(form.member->span, *member, OccurrenceRole::reference);
+        auto value = runtime_value(form.arguments.front(), env, field_type);
+        if (!value)
+            return value.error();
+        if (ctx.type_of_value(value->id) != field_type)
+            return Diag{DiagId::invalid_initializer, value->span, "union initializer type mismatch"};
+        return ctx.add(UnionInit{*type, *value});
+    }
+    if (form.member)
+        return Diag{DiagId::invalid_initializer, form.member->span,
+                    "named initializer requires a union type"};
     const auto* structure = std::get_if<Struct>(&ctx[*type]);
     if (!structure)
         return Diag{DiagId::expected_type, parsent[form.type].span, "expected struct type"};
@@ -229,7 +288,7 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
             if (!id)
                 return id.error();
             value      = {*id, parsent[arg].span};
-            value_type = std::get<StructInit>(ctx[*id]).type;
+            value_type = ctx.type_of_value(*id);
             record(value.span, value.id, OccurrenceRole::expression);
         } else {
             auto operand = runtime_value(arg, env, field_type);
@@ -273,7 +332,12 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
                 return EntRef{*id, syntax.span};
             }
             if (std::holds_alternative<parser::Literal>(term->as) ||
-                std::holds_alternative<parser::ArrayInit>(term->as))
+                std::holds_alternative<parser::ArrayInit>(term->as) ||
+                std::holds_alternative<parser::Tuple>(term->as) ||
+                std::holds_alternative<parser::StructInit>(term->as) ||
+                std::holds_alternative<parser::Match>(term->as) ||
+                (type && (std::holds_alternative<parser::Scope>(term->as) ||
+                          std::holds_alternative<parser::Conditional>(term->as))))
                 return runtime_value(*form.initial, env, type);
             return use(*form.initial, env);
         }();

@@ -27,9 +27,10 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
 
     auto type = ctx.type_of_value(base->id);
     auto array = type ? std::get_if<Array>(&ctx[*type]) : nullptr;
-    if (!array)
+    auto slice = type ? std::get_if<Slice>(&ctx[*type]) : nullptr;
+    if (!array && !slice)
         return Diag{DiagId::invalid_operation, base->span, "subscript requires a type or array value"};
-    const auto element = array->element;
+    const auto element = array ? array->element : slice->element;
     auto index = runtime_value(form.index, env);
     if (!index)
         return index.error();
@@ -70,28 +71,59 @@ Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& for
     return ctx.add(ArrayInit{type, std::move(values)});
 }
 
-Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple&   form,
-                                               const semantic::Scope& env) {
-    Tuple type;
-    for (const auto& part : form.parts) {
-        if (part.name) {
-            const auto& name = *part.name;
-            if (lookup(type.members, name.text))
-                return Diag{DiagId::duplicate_binding, name.span,
-                            "duplicate tuple member '" + name.text + "'"};
-            if (type.parts.size() > std::numeric_limits<std::int32_t>::max())
-                return Diag{DiagId::invalid_operation, name.span,
-                            "tuple position exceeds i32 range"};
-            type.members.emplace_back(
-                name.text, ctx.intern_literal(Number{ValueType::i32, type.parts.size()}), name.span);
-            record(name.span, type.members.back().target, OccurrenceRole::member);
-        }
-        auto id = elaborate_type(part.type, env);
-        if (!id)
-            return id.error();
-        type.parts.push_back(*id);
+Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& form,
+    const semantic::Scope& env, std::optional<CompentRef> expected) {
+    std::optional<Tuple> shape;
+    if (expected) {
+        if (auto expected_tuple = std::get_if<Tuple>(&ctx[*expected]))
+            shape = *expected_tuple;
     }
-    return ctx.intern_type(std::move(type));
+    if (shape && shape->parts.size() != form.parts.size())
+        return Diag{DiagId::invalid_initializer, parsent[form.parts.front().operand].span,
+                    "tuple initializer length mismatch"};
+
+    std::vector<EntRef> parts;
+    bool values = shape.has_value();
+    for (std::size_t i = 0; i < form.parts.size(); ++i) {
+        auto ref = form.parts[i].operand;
+        auto part = shape ? runtime_value(ref, env, shape->parts[i]) : use(ref, env);
+        if (!part)
+            return part.error();
+        values |= !ctx.is_type(part->id) && !std::holds_alternative<FnProto>(ctx[part->id]);
+        parts.push_back(*part);
+    }
+    Tuple type;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        auto& part = parts[i];
+        if (values) {
+            auto component = ctx.type_of_value(part.id);
+            if (!component || (*component != Compctx::unit && !is_stored_value(ctx.value_type(part.id))) ||
+                (shape && shape->parts[i] != *component))
+                return Diag{DiagId::invalid_initializer, part.span, "invalid tuple component value"};
+            type.parts.push_back(*component);
+            part = as_value(part);
+        } else {
+            auto proto = std::get_if<FnProto>(&ctx[part.id]);
+            type.parts.push_back(proto ? proto->signature : part.id);
+        }
+
+        if (const auto& name = form.parts[i].name) {
+            if (lookup(type.members, name->text))
+                return Diag{DiagId::duplicate_binding, name->span, "duplicate tuple member"};
+            if (i > std::numeric_limits<std::int32_t>::max())
+                return Diag{DiagId::invalid_operation, name->span, "tuple position exceeds i32 range"};
+            auto position = ctx.intern_literal(Number{ValueType::i32, i});
+            if (shape && lookup(shape->members, name->text) != position)
+                return Diag{DiagId::invalid_initializer, name->span, "tuple member does not match its type"};
+            type.members.emplace_back(name->text, position, name->span);
+            record(name->span, position, OccurrenceRole::member);
+        }
+    }
+
+    auto tuple = shape ? *expected : ctx.intern_type(std::move(type));
+    if (values)
+        return ctx.add(TupleInit{tuple, std::move(parts)});
+    return tuple;
 }
 
 Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    form,

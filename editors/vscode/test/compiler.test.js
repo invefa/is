@@ -243,3 +243,27 @@ test("analyzes typed numbers and compile-time floating results", async () => {
     const n = semantics.bindings.find(item => item.name === "n").target;
     assert.equal(semantics.entities[n].valueType, "u64");
 });
+
+test("reports composite value types, field owners and slice operators", async () => {
+    const source = [
+        "use T = (count:i32, ready:bool);",
+        "let record:T = (42, true); let n = record.count;",
+        "let a = [20,42]; let view:i32[] = a[1..]; let p:i32* = &a[1];",
+        "use E = enum { none, value(i32) };",
+        "use Bits = union { byte:u8, word:u32 };",
+        "let bits = Bits{byte = 1}; let byte = bits.byte;",
+        "match E::value(*p) { none => 0, value(payload) => payload }",
+    ].join("\n");
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const entityFor = (name, role) => semantics.entities[semantics.occurrences.find(item =>
+        item.role === role && source.slice(...item.range) === name).target];
+    assert.equal(entityFor("count", "reference").ownerType, "T");
+    assert.equal(entityFor("count", "reference").valueType, "i32");
+    assert.equal(entityFor("byte", "reference").ownerType, "Bits");
+    assert.equal(entityFor("payload", "reference").valueType, "i32");
+    assert.equal(entityFor("p", "binding").valueType, "i32*");
+    assert.equal(entityFor("view", "binding").valueType, "i32[]");
+    const slice = syntax.nodes.find(item => item.kind === "slice");
+    assert.deepEqual(slice.operators.map(span => source.slice(...span)), ["[", "..", "]"]);
+});

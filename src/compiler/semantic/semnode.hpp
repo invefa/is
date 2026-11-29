@@ -16,6 +16,7 @@ struct EntRef {
 struct Declare {
     EntRef                region;
     std::optional<EntRef> initial;
+    bool                 components{};
 };
 
 struct Assign {

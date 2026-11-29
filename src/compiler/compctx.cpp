@@ -22,11 +22,30 @@ CompentRef Compctx::intern_literal(Scalar value) {
     return entry->second;
 }
 
+CompentRef Compctx::intern_constant(CompentRef type, std::vector<CompentRef> parts, Compent value) {
+    auto [entry, fresh] = constants.try_emplace(std::pair{type, std::move(parts)});
+    if (fresh)
+        entry->second = add(std::move(value));
+    return entry->second;
+}
+
 CompentRef Compctx::field_place(CompentRef base, CompentRef field) {
     auto [entry, fresh] = field_places.try_emplace({base, field});
     if (fresh)
         entry->second = add(FieldPlace{base, field});
     return entry->second;
+}
+
+std::optional<CompentRef> Compctx::find_field_place(CompentRef base, CompentRef field) const {
+    auto found = field_places.find({base, field});
+    if (found == field_places.end())
+        return {};
+    return found->second;
+}
+
+std::size_t Compctx::field_position(const FieldPlace& place) const {
+    const auto& fields = std::get<Struct>((*this)[*type_of_value(place.base)]).fields;
+    return std::find(fields.begin(), fields.end(), place.field) - fields.begin();
 }
 
 const Region* Compctx::region_of(CompentRef id) const {
@@ -36,8 +55,14 @@ const Region* Compctx::region_of(CompentRef id) const {
 }
 
 bool Compctx::writable(CompentRef id) const {
-    if (auto index = std::get_if<ArrayIndex>(&(*this)[id]))
-        return writable(index->base.id);
+    if (auto index = std::get_if<ArrayIndex>(&(*this)[id])) {
+        auto type = type_of_value(index->base.id);
+        return type && !std::holds_alternative<Slice>((*this)[*type]) && writable(index->base.id);
+    }
+    if (std::holds_alternative<Dereference>((*this)[id]))
+        return true;
+    if (auto member = std::get_if<UnionMember>(&(*this)[id]))
+        return writable(member->base.id);
     if (auto place = std::get_if<FieldPlace>(&(*this)[id]))
         return writable(place->base);
     auto region = region_of(id);
@@ -45,9 +70,18 @@ bool Compctx::writable(CompentRef id) const {
 }
 
 std::optional<CompentRef> Compctx::storage_root(CompentRef id) const {
-    while (auto index = std::get_if<ArrayIndex>(&(*this)[id]))
-        id = index->base.id;
-    return region_of(id) ? std::optional{id} : std::nullopt;
+    if (auto index = std::get_if<ArrayIndex>(&(*this)[id])) {
+        auto type = type_of_value(index->base.id);
+        if (type && std::holds_alternative<Slice>((*this)[*type]))
+            return {};
+        return storage_root(index->base.id);
+    }
+    if (auto field = std::get_if<FieldPlace>(&(*this)[id]))
+        return storage_root(field->base);
+    if (auto member = std::get_if<UnionMember>(&(*this)[id]))
+        return storage_root(member->base.id);
+    return region_of(id) || std::holds_alternative<Dereference>((*this)[id]) ?
+        std::optional{id} : std::nullopt;
 }
 
 bool Compctx::is_type(CompentRef id) const {
@@ -56,6 +90,7 @@ bool Compctx::is_type(CompentRef id) const {
            std::holds_alternative<Enum>(type) || std::holds_alternative<Union>(type) ||
            std::holds_alternative<Struct>(type) || std::holds_alternative<Tuple>(type) ||
            std::holds_alternative<Array>(type) || std::holds_alternative<Type>(type) ||
+           std::holds_alternative<Slice>(type) || std::holds_alternative<Pointer>(type) ||
            std::holds_alternative<FnType>(type);
 }
 
@@ -77,7 +112,36 @@ ValueType Compctx::value_type_of(CompentRef id) const {
         auto element = array->element;
         while (auto nested = std::get_if<Array>(&(*this)[element]))
             element = nested->element;
-        return is_scalar(value_type_of(element)) ? ValueType::array : ValueType::unavailable;
+        return is_stored_value(value_type_of(element)) ? ValueType::array : ValueType::unavailable;
+    }
+    if (auto slice = std::get_if<Slice>(&(*this)[id]))
+        return is_stored_value(value_type_of(slice->element)) ? ValueType::slice : ValueType::unavailable;
+    if (std::holds_alternative<Pointer>((*this)[id]))
+        return ValueType::pointer;
+    if (auto choice = std::get_if<Union>(&(*this)[id])) {
+        if (std::ranges::all_of(choice->regions, [this](auto member) {
+                return representation_bytes(value_type_of(region_of(member)->type)) != 0;
+            }))
+            return ValueType::union_;
+    }
+    if (auto enumeration = std::get_if<Enum>(&(*this)[id])) {
+        if (std::ranges::all_of(enumeration->variants, [this](const auto& binding) {
+                auto payload = std::get<EnumVariant>((*this)[binding.target]).payload;
+                return payload == unit || is_stored_value(value_type_of(payload));
+            }))
+            return ValueType::product;
+    }
+    if (auto tuple = std::get_if<Tuple>(&(*this)[id])) {
+        if (std::ranges::all_of(tuple->parts, [this](auto part) {
+                return part == unit || is_stored_value(value_type_of(part));
+            }))
+            return ValueType::product;
+    }
+    if (auto structure = std::get_if<Struct>(&(*this)[id])) {
+        if (std::ranges::all_of(structure->fields, [this](auto field) {
+                return is_stored_value(value_type_of(region_of(field)->type));
+            }))
+            return ValueType::product;
     }
     return ValueType::unavailable;
 }
@@ -86,10 +150,22 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
     const auto& compent = (*this)[id];
     if (auto expr = std::get_if<Expr>(&compent))
         return expr->type;
+    if (auto init = std::get_if<UnionInit>(&compent))
+        return init->type;
+    if (auto member = std::get_if<UnionMember>(&compent))
+        return region_of(member->member)->type;
+    if (auto init = std::get_if<EnumInit>(&compent))
+        return std::get<EnumVariant>((*this)[init->variant]).owner;
+    if (auto init = std::get_if<TupleInit>(&compent))
+        return init->type;
+    if (auto init = std::get_if<StructInit>(&compent))
+        return init->type;
     if (auto init = std::get_if<ArrayInit>(&compent))
         return init->type;
     if (auto index = std::get_if<ArrayIndex>(&compent))
         return index->type;
+    if (auto place = std::get_if<Dereference>(&compent))
+        return place->type;
     if (auto literal = std::get_if<Literal>(&compent)) {
         if (std::holds_alternative<std::string>(literal->value))
             return str_type;

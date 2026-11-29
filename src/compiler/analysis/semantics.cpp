@@ -101,6 +101,10 @@ class Entities {
             return entity_label("enum", id);
         if (std::holds_alternative<Union>(entity))
             return entity_label("union", id);
+        if (auto pointer = std::get_if<Pointer>(&entity))
+            return type(pointer->target, depth + 1) + '*';
+        if (auto slice = std::get_if<Slice>(&entity))
+            return type(slice->element, depth + 1) + "[]";
         if (auto array = std::get_if<Array>(&entity))
             return type(array->element, depth + 1) + '[' + std::to_string(array->extent) + ']';
         if (auto tuple = std::get_if<Tuple>(&entity)) {
@@ -146,6 +150,23 @@ class Entities {
                 link("condition", op.condition);
                 link("then", op.consequent);
                 link("else", op.alternative);
+            } else if constexpr (std::is_same_v<T, Match>) {
+                link("subject", op.subject);
+                for (const auto& arm : op.arms) {
+                    if (arm.binding)
+                        result.links.emplace_back("payload binding", *arm.binding);
+                    link("arm", arm.value);
+                }
+            } else if constexpr (std::is_same_v<T, SliceRange>) {
+                link("base", op.base);
+                if (op.lower)
+                    link("lower", *op.lower);
+                if (op.upper)
+                    link("upper", *op.upper);
+            } else if constexpr (std::is_same_v<T, Length>) {
+                link("operand", op.operand);
+            } else if constexpr (std::is_same_v<T, Address>) {
+                link("region", op.place);
             } else if constexpr (std::is_same_v<T, Assert>) {
                 link("condition", op.condition);
             } else if constexpr (std::is_same_v<T, While>) {
@@ -201,6 +222,10 @@ public:
                 (std::holds_alternative<Expr>(ctx[item.entity]) ||
                  std::holds_alternative<StructInit>(ctx[item.entity]) ||
                  std::holds_alternative<ArrayInit>(ctx[item.entity]) ||
+                 std::holds_alternative<TupleInit>(ctx[item.entity]) ||
+                 std::holds_alternative<EnumInit>(ctx[item.entity]) ||
+                 std::holds_alternative<UnionInit>(ctx[item.entity]) ||
+                 std::holds_alternative<Dereference>(ctx[item.entity]) ||
                  std::holds_alternative<ArrayIndex>(ctx[item.entity])))
                 definitions[number(item.entity)] = item.range;
     }
@@ -266,9 +291,40 @@ public:
                 result.links.emplace_back("element " + std::to_string(i), init->elements[i].id);
             return result;
         }
-        if (auto index = std::get_if<ArrayIndex>(&entity))
-            return {"array index", type(index->type),
+        if (auto init = std::get_if<TupleInit>(&entity)) {
+            Entity result{"tuple initializer", type(init->type), {{"type", init->type}}};
+            for (std::size_t i = 0; i < init->parts.size(); ++i)
+                result.links.emplace_back("component " + std::to_string(i), init->parts[i].id);
+            return result;
+        }
+        if (auto init = std::get_if<EnumInit>(&entity)) {
+            auto owner = std::get<EnumVariant>(ctx[init->variant]).owner;
+            Entity result{"enum initializer", type(owner), {{"type", owner}, {"variant", init->variant}}};
+            if (init->payload)
+                result.links.emplace_back("payload", init->payload->id);
+            return result;
+        }
+        if (auto init = std::get_if<UnionInit>(&entity)) {
+            Entity result{"union initializer", type(init->type), {{"type", init->type}}};
+            if (init->initial)
+                result.links.emplace_back("initializer", init->initial->id);
+            return result;
+        }
+        if (auto member = std::get_if<UnionMember>(&entity)) {
+            auto value_type = *ctx.type_of_value(id);
+            return {"field position", type(value_type),
+                    {{"type", value_type}, {"base", member->base.id}, {"field", member->member}}};
+        }
+        if (auto dereference = std::get_if<Dereference>(&entity))
+            return {"dereference", type(dereference->type),
+                    {{"type", dereference->type}, {"pointer", dereference->pointer.id}}};
+        if (auto index = std::get_if<ArrayIndex>(&entity)) {
+            auto base = ctx.type_of_value(index->base.id);
+            auto kind = base && std::holds_alternative<Tuple>(ctx[*base]) ?
+                            "field position" : "array index";
+            return {kind, type(index->type),
                     {{"type", index->type}, {"base", index->base.id}, {"index", index->index.id}}};
+        }
         if (auto choice = std::get_if<Union>(&entity))
             return {"union", std::to_string(choice->regions.size()) + " regions", choice->members};
         if (auto enumeration = std::get_if<Enum>(&entity))
@@ -304,6 +360,10 @@ public:
         }
         if (auto array = std::get_if<Array>(&entity))
             return {"array", type(id, 0, false), {{"element", array->element}}};
+        if (auto pointer = std::get_if<Pointer>(&entity))
+            return {"pointer", type(id, 0, false), {{"target", pointer->target}}};
+        if (auto slice = std::get_if<Slice>(&entity))
+            return {"slice", type(id, 0, false), {{"element", slice->element}}};
         if (auto nominal = std::get_if<Type>(&entity))
             return {"type", "type " + type(nominal->underlying), {{"underlying", nominal->underlying}}};
         if (auto fn_type = std::get_if<FnType>(&entity)) {
@@ -366,7 +426,13 @@ public:
             auto owner = owners[i];
             if (auto place = std::get_if<FieldPlace>(&compent))
                 owner = ctx.type_of_value(place->base);
-            else if (auto variant = std::get_if<EnumVariant>(&compent))
+            else if (auto member = std::get_if<UnionMember>(&compent))
+                owner = ctx.type_of_value(member->base.id);
+            else if (auto index = std::get_if<ArrayIndex>(&compent)) {
+                auto base = ctx.type_of_value(index->base.id);
+                if (base && std::holds_alternative<Tuple>(ctx[*base]))
+                    owner = base;
+            } else if (auto variant = std::get_if<EnumVariant>(&compent))
                 owner = variant->owner;
             if (owner) {
                 out << ",\"ownerType\":";
@@ -383,6 +449,8 @@ public:
             if (!definition) {
                 if (auto place = std::get_if<FieldPlace>(&compent))
                     definition = definitions[number(place->field)];
+                else if (auto member = std::get_if<UnionMember>(&compent))
+                    definition = definitions[number(member->member)];
             }
             if (definition) {
                 out << ",\"definition\":";

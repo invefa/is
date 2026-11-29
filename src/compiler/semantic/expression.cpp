@@ -4,7 +4,8 @@
 namespace islang {
 
 Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
-                                           const semantic::Scope& env, Span span) {
+                                           const semantic::Scope& env, Span span,
+                                           std::optional<CompentRef> expected) {
     auto condition = runtime_value(form.condition, env);
     if (!condition)
         return condition.error();
@@ -12,13 +13,13 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
         return Diag{DiagId::invalid_operation, condition->span, "expected bool condition"};
 
     // Both arms must type-check, even when the condition is known at compile time.
-    auto consequent = runtime_value(form.consequent, env);
+    auto consequent = runtime_value(form.consequent, env, expected);
     if (!consequent)
         return consequent.error();
 
     EntRef alternative{Compctx::unit, span};
     if (form.alternative) {
-        auto value = runtime_value(*form.alternative, env);
+        auto value = runtime_value(*form.alternative, env, expected);
         if (!value)
             return value.error();
         alternative = *value;
@@ -52,7 +53,7 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
 
     EntRef result{Compctx::unit, span};
     if (form.value) {
-        auto value = runtime_value(*form.value, env, target->type);
+        auto value = runtime_value(*form.value, env, target->type ? target->type : target->expected);
         if (!value)
             return value.error();
         result = *value;

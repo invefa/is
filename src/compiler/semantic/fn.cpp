@@ -14,7 +14,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
             return type.error();
         signature.parameters.push_back(*type);
         if (form.body && !is_stored_value(ctx.value_type_of(*type)))
-            return Diag{DiagId::invalid_operation, span, "fn execution requires scalar or array parameters"};
+            return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
         auto slot = ctx.add(Region{*type, RegionAccess::immutable, {}});
@@ -81,6 +81,8 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     if (!callee)
         return callee.error();
     const auto& target = ctx[callee->id];
+    if (std::holds_alternative<EnumVariant>(target))
+        return construct_variant(callee->id, form, env, span);
     if (std::holds_alternative<Form>(target))
         return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
     auto fn = std::get_if<Fn>(&target);

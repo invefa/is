@@ -30,6 +30,7 @@ struct ExitTarget {
     std::optional<CompentRef> type;
     bool                      used{};
     std::optional<Span>       first_result;
+    std::optional<CompentRef> expected;
 };
 
 struct Scope {

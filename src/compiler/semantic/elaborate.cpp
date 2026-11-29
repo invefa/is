@@ -67,7 +67,9 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
                    std::holds_alternative<parser::Union>(node.as) ||
                    std::holds_alternative<parser::Enum>(node.as) ||
                    std::holds_alternative<parser::Tuple>(node.as) ||
-                   (std::holds_alternative<parser::Subscript>(node.as) && ctx.is_type(*result)) ||
+                   ((std::holds_alternative<parser::Subscript>(node.as) ||
+                     std::holds_alternative<parser::Slice>(node.as) ||
+                     std::holds_alternative<parser::Pointer>(node.as)) && ctx.is_type(*result)) ||
                    std::holds_alternative<parser::Type>(node.as) ||
                    std::holds_alternative<parser::Space>(node.as) ||
                    std::holds_alternative<parser::Scope>(node.as) ||
@@ -183,10 +185,22 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return id.error();
         return ctx.add(Type{*id});
     }
+    if (auto pointer = std::get_if<parser::Pointer>(&node.as)) {
+        auto target = elaborate_type(pointer->operand, env);
+        if (!target)
+            return target.error();
+        return ctx.intern_type(Pointer{*target});
+    }
+    if (auto indirect = std::get_if<parser::Indirect>(&node.as))
+        return elaborate_indirect(*indirect, env, node.span);
+    if (auto slice = std::get_if<parser::Slice>(&node.as))
+        return elaborate_slice(*slice, env, node.span);
     if (auto suffix = std::get_if<parser::Subscript>(&node.as))
         return elaborate_array(*suffix, env);
     if (auto init = std::get_if<parser::ArrayInit>(&node.as))
         return elaborate_array_init(*init, env, node.span);
+    if (auto match = std::get_if<parser::Match>(&node.as))
+        return elaborate_match(*match, env, node.span);
     if (auto branch = std::get_if<parser::Conditional>(&node.as))
         return conditional(*branch, env, node.span);
     if (auto exit = std::get_if<parser::Exit>(&node.as))
@@ -265,8 +279,10 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
 }
 
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
-                                 std::vector<Diag>* diagnostics) {
+                                 std::vector<Diag>* diagnostics,
+                                 std::optional<CompentRef> expected) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
+    target.expected = expected;
     semantic::Scope      env{enclosing.parent, std::move(enclosing.bindings), &target};
     SemTree              scope;
     bool                 falls_through = true;
@@ -304,7 +320,8 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         return std::monostate{};
     };
     auto elaborate_tail = [&]() -> Status {
-        auto tail = use(*block.tail, env);
+        auto hint = target.type ? target.type : expected;
+        auto tail = hint ? runtime_value(*block.tail, env, hint) : use(*block.tail, env);
         if (!tail)
             return tail.error();
         if (!ctx.type_of_value(tail->id))
@@ -365,6 +382,37 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
             return result.error();
         record(node.span, *result, OccurrenceRole::expression);
         return EntRef{*result, node.span};
+    }
+    auto compound = [&]() -> std::optional<Result<CompentRef>> {
+        if (expected) {
+            if (auto block = std::get_if<parser::Scope>(&node.as)) {
+                semantic::Scope local{&env};
+                auto scope = body(*block, local, nullptr, expected);
+                if (!scope)
+                    return scope.error();
+                auto id = ctx.add(Scope{std::move(scope).value()});
+                record(node.span, id, OccurrenceRole::definition);
+                return id;
+            }
+            if (auto branch = std::get_if<parser::Conditional>(&node.as))
+                return conditional(*branch, env, node.span, expected);
+        }
+        if (auto match = std::get_if<parser::Match>(&node.as))
+            return elaborate_match(*match, env, node.span, expected);
+        if (auto tuple = std::get_if<parser::Tuple>(&node.as))
+            return elaborate_tuple(*tuple, env, expected);
+        if (auto structure = std::get_if<parser::StructInit>(&node.as))
+            return elaborate_struct_init(*structure, env, expected);
+        return {};
+    }();
+    if (compound) {
+        if (!*compound)
+            return compound->error();
+        auto id = **compound;
+        if (ctx.value_type(id) == ValueType::unavailable)
+            return Diag{DiagId::invalid_operation, node.span, "expected runtime value"};
+        record(node.span, id, OccurrenceRole::expression);
+        return EntRef{id, node.span};
     }
     if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner) {
         auto result = runtime_value(*group->inner, env, expected);

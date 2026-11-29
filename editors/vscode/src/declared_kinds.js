@@ -2,7 +2,7 @@
 
 const declarations = new Set(["binding", "export", "module"]);
 const scopes = new Set(["file", "scope", "constscope", "space", "struct", "union"]);
-const typeKinds = new Set(["type", "basetype", "tuple", "array", "fnproto", "fntype"]);
+const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "fnproto", "fntype"]);
 const knownKinds = new Set([
     ...typeKinds, "struct", "enum", "union", "literal", "expr", "region", "name",
     "scope", "constscope", "space", "fn", "form",

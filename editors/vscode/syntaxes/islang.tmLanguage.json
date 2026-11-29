@@ -82,7 +82,7 @@
         },
         {
           "name": "keyword.control.islang",
-          "match": "\\b(if|else|while|loop|return|done|break|continue)\\b"
+          "match": "\\b(if|else|match|while|loop|return|done|break|continue)\\b"
         },
         {
           "name": "storage.type.islang",
@@ -110,7 +110,7 @@
         },
         {
           "name": "keyword.operator.islang",
-          "match": "::|->|=>|==|!=|<=|>=|[=+*/%<>^.-]"
+          "match": "::|->|=>|==|!=|<=|>=|\\.\\.|[=+*/%<>^.&-]"
         },
         {
           "name": "keyword.control.retain.islang",

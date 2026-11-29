@@ -20,6 +20,7 @@ add_library(islang_compiler STATIC
   src/compiler/source/sources.cpp
   src/compiler/semantic/elaborate.cpp
   src/compiler/semantic/eval.cpp
+  src/compiler/semantic/enum.cpp
   src/compiler/semantic/construction.cpp
   src/compiler/semantic/dot.cpp
   src/compiler/semantic/expression.cpp
@@ -27,11 +28,13 @@ add_library(islang_compiler STATIC
   src/compiler/semantic/fn.cpp
   src/compiler/semantic/scope.cpp
   src/compiler/semantic/space.cpp
+  src/compiler/semantic/storage.cpp
   src/compiler/semantic/type.cpp
   src/compiler/project/project.cpp
   src/compiler/codegen/isvm.cpp
   src/report/diag.cpp
   src/string/utf8.cpp
+  src/vm/storage.cpp
   src/vm/vm.cpp)
 target_include_directories(islang_compiler PUBLIC src)
 target_compile_features(islang_compiler PUBLIC cxx_std_20)

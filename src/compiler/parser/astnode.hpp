@@ -45,11 +45,26 @@ struct Retain {
 
 struct TuplePart {
     std::optional<Name> name;
-    ParsentRef          type;
+    ParsentRef          operand;
 };
 
 struct Tuple {
     std::vector<TuplePart> parts;
+};
+
+struct Slice {
+    ParsentRef                base;
+    std::optional<ParsentRef> lower, upper;
+    bool                      range;
+};
+
+struct Pointer {
+    ParsentRef operand;
+};
+
+struct Indirect {
+    ParsentRef operand;
+    bool       address;
 };
 
 struct Subscript {
@@ -99,6 +114,17 @@ struct Solve {
 
 struct Group {
     std::optional<ParsentRef> inner;
+};
+
+struct MatchArm {
+    std::optional<ParsentRef> variant;
+    std::optional<Name>       payload;
+    ParsentRef                 value;
+};
+
+struct Match {
+    ParsentRef           subject;
+    std::vector<MatchArm> arms;
 };
 
 struct Conditional {
@@ -183,6 +209,7 @@ struct Struct {
 struct StructInit {
     ParsentRef              type;
     std::vector<ParsentRef> arguments;
+    std::optional<Name>     member;
 };
 
 struct Union {
@@ -199,8 +226,8 @@ struct Enum {
 };
 
 using AstNodeAs =
-    std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, While, Exit,
-                 Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, ArrayInit, Type, Fn,
+    std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
+                 Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
                  Call, FormApplication, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
 
 struct AstNode {

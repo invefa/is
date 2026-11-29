@@ -98,7 +98,7 @@ class Elaborator {
     Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span);
 
     Result<CompentRef> conditional(const parser::Conditional& form, const semantic::Scope& env,
-                                   Span span);
+                                   Span span, std::optional<CompentRef> expected = {});
 
     Result<CompentRef> elaborate_exit(const parser::Exit& form, const semantic::Scope& env,
                                       Span span);
@@ -119,7 +119,12 @@ class Elaborator {
                                             const semantic::Scope& env, Span span,
                                             std::optional<CompentRef> expected = {});
 
-    Result<CompentRef> elaborate_tuple(const parser::Tuple& form, const semantic::Scope& env);
+    Result<CompentRef> elaborate_slice(const parser::Slice& form, const semantic::Scope& env,
+                                        Span span);
+    Result<CompentRef> elaborate_indirect(const parser::Indirect& form, const semantic::Scope& env,
+                                           Span span);
+    Result<CompentRef> elaborate_tuple(const parser::Tuple& form, const semantic::Scope& env,
+                                       std::optional<CompentRef> expected = {});
 
     Result<CompentRef> elaborate_fn(const parser::Fn& form, const semantic::Scope& env, Span span,
                                     bool defer_body = false);
@@ -139,6 +144,10 @@ class Elaborator {
 
     Status import(const parser::Import& item, semantic::Scope& local);
 
+    Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
+                                          const semantic::Scope& env, Span span);
+    Result<CompentRef> elaborate_match(const parser::Match& form, const semantic::Scope& env,
+                                        Span span, std::optional<CompentRef> expected = {});
     Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env);
     Result<std::vector<CompentRef>> elaborate_regions(const parser::Scope& block,
                                                       semantic::Scope& local, Span span,
@@ -156,7 +165,8 @@ public:
           sources(sources), builtins(builtins), warnings(warnings) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
-                         std::vector<Diag>* diagnostics = nullptr);
+                         std::vector<Diag>* diagnostics = nullptr,
+                         std::optional<CompentRef> expected = {});
 
 private:
     Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,
