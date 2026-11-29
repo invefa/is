@@ -169,16 +169,12 @@ Status Elaborator::check_constraint(const std::optional<parser::BindingConstrain
         return std::monostate{};
     const auto term = *constraint->term;
     const auto& node = parsent[term];
-    if (constraint->relation != parser::BindingRelation::fit) {
-        auto name = std::get_if<parser::Name>(&node.as);
-        if (auto kind = name ? find_kind(name->text) : std::nullopt) {
-            if (!fits_kind(target, *kind, ctx))
-                return Diag{DiagId::invalid_operation, node.span,
-                            "binding requires an entity of kind '" + name->text + "'"};
-            return std::monostate{};
-        }
-        if (constraint->relation == parser::BindingRelation::is)
-            return Diag{DiagId::invalid_operation, node.span, "unknown entity kind"};
+    auto name = std::get_if<parser::Name>(&node.as);
+    if (auto kind = name ? find_kind(name->text) : std::nullopt) {
+        if (!fits_kind(target, *kind, ctx))
+            return Diag{DiagId::invalid_operation, node.span,
+                        "binding requires an entity of kind '" + name->text + "'"};
+        return std::monostate{};
     }
     auto type = elaborate_type(term, env);
     if (!type)

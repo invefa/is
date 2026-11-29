@@ -130,6 +130,9 @@ async function checkLanguageColors() {
             "assert((bits << 1) >= 4);",
             "assert(bits <= 4);",
             "bits <<= 1;",
+            "use fit = i32;",
+            "let is:fit = 42;",
+            "assert(is == 42);",
         ].join("\n"),
     });
     const tokens = await tokensByName(document);
@@ -143,6 +146,8 @@ async function checkLanguageColors() {
         assert.equal(count(spelling, "islangBuiltinOperator"), 1, JSON.stringify(tokens));
     }
     assert.equal(count("<", "islangBuiltinOperator"), 0, JSON.stringify(tokens));
+    assert.equal(count("fit", "type"), 2, JSON.stringify(tokens));
+    assert.equal(count("is", "variable"), 2, JSON.stringify(tokens));
 }
 
 async function checkInspection() {

@@ -179,10 +179,7 @@ struct Let {
     std::optional<ParsentRef> initial;
 };
 
-enum class BindingRelation { automatic, is, fit };
-
 struct BindingConstraint {
-    BindingRelation           relation{};
     std::optional<ParsentRef> term;
 };
 

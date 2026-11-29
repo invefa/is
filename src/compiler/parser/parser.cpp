@@ -1164,29 +1164,23 @@ class Parser {
         const auto ref = ParsentRef{parsent.nodes.size()};
         const auto span = Span{position, position};
         parsent.nodes.push_back({span, Name{std::move(spelling), span}});
-        return {BindingRelation::is, ref};
+        return {ref};
     }
 
     Result<BindingConstraint> binding_constraint() {
-        auto relation = BindingRelation::automatic;
-        if (take("is"))
-            relation = BindingRelation::is;
-        else if (take("fit"))
-            relation = BindingRelation::fit;
-        if (relation == BindingRelation::automatic &&
-            (token.text == "=" || (token.text == "_" && tokens[index + 1].text == "="))) {
+        if (token.text == "=" || (token.text == "_" && tokens[index + 1].text == "=")) {
             take("_");
             return BindingConstraint{};
         }
-        if (relation != BindingRelation::fit && token.kind == TokenKind::word &&
-            (relation == BindingRelation::is || tokens[index + 1].text == "=")) {
+        // A bare kind can use a spelling that starts a constructor in expressions.
+        if (token.kind == TokenKind::word && tokens[index + 1].text == "=") {
             auto begin = token.span.begin;
-            return BindingConstraint{relation, node(begin, take_name())};
+            return BindingConstraint{node(begin, take_name())};
         }
         auto term = postfix(false);
         if (!term)
             return term.error();
-        return BindingConstraint{relation, *term};
+        return BindingConstraint{*term};
     }
 
     Status declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported = false,

@@ -90,7 +90,7 @@
         },
         {
           "name": "storage.modifier.islang",
-          "match": "\\b(use|let|mut|static|pub|const|as|is|fit)\\b"
+          "match": "\\b(use|let|mut|static|pub|const|as)\\b"
         },
         {
           "name": "support.type.primitive.islang",

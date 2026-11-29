@@ -58,8 +58,6 @@ std::string Isprim::binding(const Declaration& declaration) const {
     if (declaration.constraint) {
         const auto& constraint = *declaration.constraint;
         output += ":";
-        if (constraint.relation == BindingRelation::fit)
-            output += "fit ";
         output += constraint.term ? expression(*constraint.term) : "_";
     }
     return output + " = " + expression(declaration.target);

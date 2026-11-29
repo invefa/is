@@ -28,6 +28,12 @@ if(NOT bindings MATCHES "use value:region = let:i32 = 42;")
   message(FATAL_ERROR "named let did not emit the region constraint")
 endif()
 
+file(READ "${case_dir}/tests/language/bindings.isp" constrained)
+if(NOT constrained MATCHES "use alias:region = number;" OR
+   NOT constrained MATCHES "use alias:i64 = alias;")
+  message(FATAL_ERROR "binding constraints must emit the term directly after ':'")
+endif()
+
 file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
 execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
   RESULT_VARIABLE status ERROR_VARIABLE error)

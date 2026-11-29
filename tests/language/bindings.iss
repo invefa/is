@@ -5,7 +5,7 @@ assert(seed == 100);
 assert(deferred == 42);
 
 use number:region = let mut:i64 = 20;
-use alias:is region = number;
+use alias:region = number;
 use before = alias + 1i64;
 let saved:i64 = alias + 1i64;
 alias += 21i64;
@@ -16,8 +16,15 @@ assert(saved == 21i64);
 let number:str = "other";
 assert(number == "other");
 assert(const alias == (@:alias));
-use alias:fit i64 = alias;
+use alias:i64 = alias;
 assert(alias == 41i64);
+
+use fit = i64;
+use is = i32;
+use same:fit = alias;
+use code:is = 42;
+assert(const same == alias);
+assert(code == 42);
 
 use 41 + 1 as computed;
 let computed as result:i32;

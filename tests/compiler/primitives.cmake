@@ -38,8 +38,10 @@ check("use A = struct { use x = let:i32 = 1; }; use B = struct { use x = let:i32
 check("use x = absent;" 1 ":1:9: unknown name")
 check("use x = 1; use x = 2;" 0 ":1:16: warning: replacing binding")
 check("use S = space { use x = 1; use x := 2; };" 1 "duplicate binding")
-check("use x:is literal = 1 + 1;" 1 "binding requires an entity of kind 'literal'")
-check("use x:fit i64 = 42;" 1 "binding does not fit its type")
+check("use x:literal = 1 + 1;" 1 "binding requires an entity of kind 'literal'")
+check("use x:i64 = 42;" 1 "binding does not fit its type")
+check("use x:is region = let:=1;" 1 "expected '='")
+check("use x:fit i64 = 42i64;" 1 "expected '='")
 check([=[let value:i32 = 1; use previous = value; let value:str = "next";]=] 0
   "^value = @value\nprevious = @previous\n$")
 check("use x = 1; use previous = x; use x:_ = previous;" 0

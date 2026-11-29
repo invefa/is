@@ -516,7 +516,7 @@ use old:region = a;
 let a:str = "some";
 assert(a == "some");
 use a:_= old;
-use a:fit i32 = a;
+use a:i32 = a;
 a
 ]=] 0 "42")
 check(--run "let n:_=42; n" 0 "42")
