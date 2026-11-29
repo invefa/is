@@ -249,6 +249,22 @@ loop {
 assert(first == 7);
 ~~~
 
+### 带标记的退出
+
+`@name { ... }` 为块提供标记，`const @name { ... }` 为编译期块提供标记。`while@name` 和 `loop@name` 标记整个循环，`while cond @name { ... }` 标记循环体的块。`if@name` 和 `match@name` 标记整个表达式。
+
+`done:@name value` 交付标记处的结果。`break:@name value` 和 `continue:@name` 的标记需要指向循环。循环上的带值退出跳过 `else`，交付值仍与循环的其他正常结果同型。标记按词法范围查找，内层同名标记遮蔽外层标记，普通名称绑定照常解析。
+
+~~~is
+let answer = @out {
+    {
+        if (true) done:@out 42;
+    };
+    0
+};
+assert(answer == 42);
+~~~
+
 ## 函数与命名空间
 
 ### fn、fntype 和 fnproto

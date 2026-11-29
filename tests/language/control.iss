@@ -31,3 +31,46 @@ assert(ticks == 0);
 assert(retained == 1);
 assert(retained == 2);
 assert((const if false { 1 / 0 } else { 42 }) == 42);
+
+let labeled_result = @out {
+    { if (true) done:@out 42 else (); };
+    0
+};
+assert(labeled_result == 42);
+
+let labeled_while = while@search true {
+    done:@search 42;
+} else {
+    0
+};
+assert(labeled_while == 42);
+
+let mut rounds = 0;
+while@outer rounds < 2 @iteration {
+    rounds += 1;
+    if (rounds == 1) done:@iteration;
+    loop { continue:@outer; };
+    assert(false);
+};
+assert(rounds == 2);
+
+let labeled_loop = loop@outer {
+    loop { break:@outer 42; };
+};
+assert(labeled_loop == 42);
+
+let labeled_if = if@choice (true) (done:@choice 42) else 0;
+assert(labeled_if == 42);
+
+use Selected = enum { missing, present };
+let labeled_match = match@selection Selected::present() {
+    missing => 0,
+    present => done:@selection 42,
+};
+assert(labeled_match == 42);
+
+use const_label = const @out {
+    const @inner { done:@out 42; };
+    0
+};
+assert_const<const_label == 42>;

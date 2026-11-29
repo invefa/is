@@ -34,16 +34,65 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
     return ctx.add(Expr{type, Conditional{*condition, *consequent, alternative}});
 }
 
+Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
+                                  std::optional<parser::ParsentRef> label,
+                                  const semantic::Scope& env) {
+    if (!label)
+        return std::monostate{};
+    auto entity = use(*label, env);
+    if (!entity)
+        return entity.error();
+    if (!std::holds_alternative<Name>(ctx[entity->id]))
+        return Diag{DiagId::invalid_operation, entity->span, "control label requires a name entity"};
+    target.label = entity->id;
+    target.label_span = entity->span;
+    record(entity->span, entity->id, OccurrenceRole::definition);
+    return std::monostate{};
+}
+
+Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef label,
+                                                         const semantic::Scope& env,
+                                                         bool compiletime) {
+    auto entity = use(label, env);
+    if (!entity)
+        return entity.error();
+    const auto* name = std::get_if<Name>(&ctx[entity->id]);
+    if (!name)
+        return Diag{DiagId::invalid_operation, entity->span, "control label requires a name entity"};
+    for (auto scope = &env; scope; scope = scope->parent) {
+        auto target = scope->exit_target;
+        if (target && target->kind == ExitKind::return_)
+            break;
+        if (!target || !target->label)
+            continue;
+        if (std::get<Name>(ctx[*target->label]).spelling != name->spelling)
+            continue;
+        if (target->compiletime != compiletime)
+            return Diag{DiagId::runtime_dependency, entity->span, "control label targets a different execution stage"};
+        record(entity->span, *target->label, OccurrenceRole::reference, target->label_span);
+        return target;
+    }
+    return Diag{DiagId::invalid_operation, entity->span, "unknown control label '" + name->spelling + "'"};
+}
+
 Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const semantic::Scope& env,
                                               Span span) {
     auto                  kind   = form.kind == ExitKind::continue_ ? ExitKind::break_ : form.kind;
     semantic::ExitTarget* target = nullptr;
+    if (form.label) {
+        auto labeled = find_exit_label(*form.label, env);
+        if (!labeled)
+            return labeled.error();
+        target = *labeled;
+        if (kind == ExitKind::break_ && target->kind != ExitKind::break_)
+            return Diag{DiagId::invalid_operation, span, "break and continue labels must mark a loop"};
+    }
     bool reachable = true;
     for (auto scope = &env; scope; scope = scope->parent) {
         reachable &= !scope->unreachable;
-        if (!scope->exit_target)
+        if (!scope->exit_target || scope->exit_target->compiletime)
             continue;
-        if (scope->exit_target->kind == kind) {
+        if (form.label ? scope->exit_target == target : scope->exit_target->kind == kind) {
             target = scope->exit_target;
             break;
         }
@@ -71,7 +120,8 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
         target->type = type;
     }
     target->used |= reachable;
-    return ctx.add(Expr{Compctx::never_type, Exit{form.kind, target->id, result}});
+    const auto transfer = form.kind == ExitKind::done ? target->kind : form.kind;
+    return ctx.add(Expr{Compctx::never_type, Exit{transfer, target->id, result}});
 }
 
 Result<CompentRef> Elaborator::elaborate_while(const parser::While&   form,
@@ -97,6 +147,8 @@ Result<CompentRef> Elaborator::elaborate_while(const parser::While&   form,
     semantic::ExitTarget target{ExitKind::break_, ExitId{next_exit++}, {}};
     if (condition && normal_type != Compctx::never_type)
         target.type = normal_type;
+    if (auto status = bind_exit_label(target, form.label, env); !status)
+        return status.error();
     semantic::Scope local{&env, {}, &target};
     auto            repeated = runtime_value(form.body, local);
     if (!repeated)

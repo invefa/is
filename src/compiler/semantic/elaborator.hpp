@@ -106,6 +106,10 @@ class Elaborator {
     Result<CompentRef> conditional(const parser::Conditional& form, const semantic::Scope& env,
                                    Span span, std::optional<CompentRef> expected = {});
 
+    Status bind_exit_label(semantic::ExitTarget& target, std::optional<parser::ParsentRef> label,
+                           const semantic::Scope& env);
+    Result<semantic::ExitTarget*> find_exit_label(parser::ParsentRef label, const semantic::Scope& env,
+                                                  bool compiletime = false);
     Result<CompentRef> elaborate_exit(const parser::Exit& form, const semantic::Scope& env,
                                       Span span);
 
@@ -145,7 +149,8 @@ class Elaborator {
 
     struct Constructed {
         CompentRef entity;
-        bool       done{};
+        bool                  done{};
+        std::optional<ExitId> destination{};
     };
 
     Result<Constructed> construct(const parser::Scope& block, semantic::Scope& local, Span span,

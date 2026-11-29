@@ -84,17 +84,18 @@ class Parser {
         return take_name();
     }
 
+    static bool is_name(const Token& token) {
+        constexpr std::string_view reserved[]{
+            "let", "mut", "enum", "union", "static", "use", "struct", "const", "space", "scope",
+            "pub", "type", "as", "mod", "in", "xor", "fn", "form", "if", "match", "while", "loop",
+            "return", "done", "break", "continue", "else", "true", "false",
+        };
+        return token.kind == TokenKind::word &&
+               std::ranges::find(reserved, token.text) == std::end(reserved);
+    }
+
     Result<Name> name() {
-        if (token.kind != TokenKind::word || token.text == "let" || token.text == "mut" ||
-            token.text == "enum" || token.text == "union" || token.text == "static" ||
-            token.text == "use" || token.text == "struct" || token.text == "const" ||
-            token.text == "space" || token.text == "scope" || token.text == "pub" ||
-            token.text == "type" || token.text == "as" ||
-            token.text == "mod" || token.text == "in" || token.text == "xor" ||
-            token.text == "fn" || token.text == "form" || token.text == "if" ||
-            token.text == "match" || token.text == "while" || token.text == "loop" || token.text == "return" ||
-            token.text == "done" || token.text == "break" || token.text == "continue" ||
-            token.text == "else" || token.text == "true" || token.text == "false")
+        if (!is_name(token))
             return Diag{DiagId::expected_name, token.span, "expected identifier"};
         return take_name();
     }
@@ -195,7 +196,7 @@ class Parser {
 
     Result<TuplePart> tuple_part() {
         std::optional<Name> label;
-        if (token.kind == TokenKind::word && tokens[index + 1].text == ":") {
+        if (is_name(token) && tokens[index + 1].text == ":") {
             auto parsed = name();
             if (!parsed)
                 return parsed.error();
@@ -221,8 +222,47 @@ class Parser {
         return ref;
     }
 
+    Result<ParsentRef> control_label() {
+        const auto begin = token.span.begin;
+        if (!take("@"))
+            return expected("expected a name entity for the control label");
+        const auto marker = previous();
+        auto spelling = name();
+        if (!spelling)
+            return spelling.error();
+        const auto operand_start = spelling->span.begin;
+        auto operand = node(operand_start, std::move(spelling).value());
+        return node(begin, Retain{operand, false}, {marker});
+    }
+
+    bool labeled_block() const {
+        return token.text == "@" && is_name(tokens[index + 1]) &&
+               tokens[index + 2].text == "{";
+    }
+
+    Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {}) {
+        if (!take("{"))
+            return expected("expected '{'");
+        const auto body_start = previous().begin;
+        auto body = block(true);
+        if (!body)
+            return body.error();
+        if (!take("}"))
+            return expected("expected '}'");
+        auto result = std::move(body).value();
+        result.label = label;
+        return node(begin, std::move(result), {}, body_start);
+    }
+
     Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true) {
         const Span keyword{begin, begin + 5};
+        std::optional<ParsentRef> label;
+        if (labeled_block()) {
+            auto marker = control_label();
+            if (!marker)
+                return marker.error();
+            label = *marker;
+        }
         if (!take("{")) {
             // Parentheses within the operand group terms; they do not end const.
             auto operand = expression(1, allow_struct_init);
@@ -236,7 +276,9 @@ class Parser {
             return body.error();
         if (!take("}"))
             return expected("expected '}'");
-        return node(begin, ConstScope{std::move(body).value()}, {keyword}, body_start);
+        auto result = std::move(body).value();
+        result.label = label;
+        return node(begin, ConstScope{std::move(result)}, {keyword}, body_start);
     }
 
     Result<ParsentRef> parse_struct(std::size_t begin) {
@@ -252,6 +294,13 @@ class Parser {
     }
 
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword) {
+        std::optional<ParsentRef> marker;
+        if (token.text == "@" && is_name(tokens[index + 1])) {
+            auto label = control_label();
+            if (!label)
+                return label.error();
+            marker = *label;
+        }
         auto subject = expression(1, false);
         if (!subject)
             return subject.error();
@@ -292,7 +341,13 @@ class Parser {
         if (!take("}"))
             return expected("expected '}' after match arms");
         operators.push_back(previous());
-        return node(begin, std::move(match), std::move(operators), body_start);
+        auto result = node(begin, std::move(match), std::move(operators), body_start);
+        if (!marker)
+            return result;
+        Scope marked;
+        marked.label = marker;
+        marked.tail = result;
+        return node(begin, std::move(marked));
     }
 
     static bool is_update(std::string_view op) {
@@ -388,12 +443,19 @@ class Parser {
             return parse_control(begin, true);
         if (take("loop")) {
             auto keyword = previous();
+            std::optional<ParsentRef> label;
+            if (token.text == "@") {
+                auto marker = control_label();
+                if (!marker)
+                    return marker.error();
+                label = *marker;
+            }
             if (token.text != "{" && token.text != "(")
                 return expected("expected '{' or '(' after loop");
             auto body = primary();
             if (!body)
                 return body.error();
-            return node(begin, While{{}, *body, {}}, {keyword});
+            return node(begin, While{{}, *body, {}, false, label}, {keyword});
         }
         if (take("return"))
             return parse_exit(begin, ExitKind::return_);
@@ -402,7 +464,7 @@ class Parser {
         if (take("break"))
             return parse_exit(begin, ExitKind::break_);
         if (take("continue"))
-            return node(begin, Exit{ExitKind::continue_, {}});
+            return parse_exit(begin, ExitKind::continue_);
         if (take("mod"))
             return parse_mod(begin);
         if (take("enum"))
@@ -417,6 +479,12 @@ class Parser {
             if (!underlying)
                 return underlying.error();
             return node(begin, Type{*underlying}, {keyword});
+        }
+        if (labeled_block()) {
+            auto marker = control_label();
+            if (!marker)
+                return marker.error();
+            return scope_block(begin, *marker);
         }
         if (take("@")) {
             std::vector<Span> operators{previous()};
@@ -529,6 +597,14 @@ class Parser {
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind) {
         auto keyword = previous();
         Exit exit{kind, {}};
+        if (kind != ExitKind::return_ && take(":")) {
+            auto marker = control_label();
+            if (!marker)
+                return marker.error();
+            exit.label = *marker;
+        }
+        if (kind == ExitKind::continue_)
+            return node(begin, exit, {keyword});
         if (token.kind != TokenKind::end && token.text != ";" && token.text != "}" &&
             token.text != ")" && token.text != "," && token.text != "else" && index != angle_end)
         {
@@ -542,6 +618,13 @@ class Parser {
 
     Result<ParsentRef> parse_control(std::size_t begin, bool is_while) {
         std::vector<Span> operators{previous()};
+        std::optional<ParsentRef> label;
+        if (token.text == "@" && is_name(tokens[index + 1])) {
+            auto marker = control_label();
+            if (!marker)
+                return marker.error();
+            label = *marker;
+        }
         bool parenthesized = take("(");
         // A brace immediately after an unparenthesized condition starts the arm.
         auto condition = expression(1, parenthesized);
@@ -549,7 +632,7 @@ class Parser {
             return condition.error();
         if (parenthesized && !take(")"))
             return expected("expected ')' after condition");
-        if (!parenthesized && token.text != "{")
+        if (!parenthesized && token.text != "{" && !labeled_block())
             return expected("expected '{' after condition");
 
         auto body = parenthesized ? expression() : primary();
@@ -559,7 +642,7 @@ class Parser {
         std::optional<ParsentRef> alternative;
         if (take("else")) {
             operators.push_back(previous());
-            if (!parenthesized && token.text != "{" && token.text != "if")
+            if (!parenthesized && token.text != "{" && token.text != "if" && !labeled_block())
                 return expected("expected '{' or if after else");
             auto arm = parenthesized ? expression() : primary();
             if (!arm)
@@ -567,8 +650,16 @@ class Parser {
             alternative = *arm;
         }
         if (is_while)
-            return node(begin, While{*condition, *body, alternative, !parenthesized}, std::move(operators));
-        return node(begin, Conditional{*condition, *body, alternative, !parenthesized}, std::move(operators));
+            return node(begin, While{*condition, *body, alternative, !parenthesized, label},
+                        std::move(operators));
+        auto result = node(begin, Conditional{*condition, *body, alternative, !parenthesized},
+                           std::move(operators));
+        if (!label)
+            return result;
+        Scope labeled;
+        labeled.label = label;
+        labeled.tail = result;
+        return node(begin, std::move(labeled));
     }
 
     Result<ParsentRef> parse_enum(std::size_t begin) {

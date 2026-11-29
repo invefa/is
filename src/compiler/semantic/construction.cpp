@@ -28,12 +28,19 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     parser::ParsentRef ref, const semantic::Scope& env, Construction mode, ConstructUse position) {
     const auto& node = parsent[ref];
     if (auto exit = std::get_if<parser::Exit>(&node.as); exit && exit->kind == ExitKind::done) {
+        std::optional<ExitId> destination;
+        if (exit->label) {
+            auto target = find_exit_label(*exit->label, env, true);
+            if (!target)
+                return target.error();
+            destination = (*target)->id;
+        }
         if (!exit->value)
-            return Constructed{Compctx::unit, true};
+            return Constructed{Compctx::unit, true, destination};
         auto result = construct_expression(*exit->value, env, mode, ConstructUse::entity);
-        if (!result)
-            return result.error();
-        return Constructed{result->entity, true};
+        if (!result || result->done)
+            return result;
+        return Constructed{result->entity, true, destination};
     }
 
     if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done) {
@@ -85,7 +92,19 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return result;
     }
 
+    std::optional<CompentRef> nested_result;
+    if (auto nested = std::get_if<parser::ConstScope>(&node.as)) {
+        // A directly evaluated constscope shares lexical access to compile-time labels.
+        semantic::Scope local{&env};
+        auto result = construct(nested->body, local, node.span, Construction::constscope);
+        if (!result || result->destination)
+            return result;
+        nested_result = result->entity;
+    }
+
     auto entity = [&]() -> Result<CompentRef> {
+        if (nested_result)
+            return *nested_result;
         if (auto binary = std::get_if<parser::Binary>(&node.as);
             binary && (binary->op == "==" || binary->op == "!="))
         {
@@ -137,30 +156,44 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
 
 Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,
     semantic::Scope& local, Span span, Construction mode, ConstructUse tail_use) {
-    for (const auto& item : block.statements) {
-        if (auto include = std::get_if<parser::Import>(&item)) {
-            if (auto status = import(*include, local); !status)
+    semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
+    target.compiletime = true;
+    if (auto status = bind_exit_label(target, block.label, local); !status)
+        return status.error();
+    auto previous = local.exit_target;
+    if (block.label)
+        local.exit_target = &target;
+    auto construct_body = [&]() -> Result<Constructed> {
+        for (const auto& item : block.statements) {
+            if (auto include = std::get_if<parser::Import>(&item)) {
+                if (auto status = import(*include, local); !status)
+                    return status.error();
+                continue;
+            }
+            if (auto expr = std::get_if<parser::DoStmt>(&item)) {
+                auto value = construct_expression(expr->value, local, mode, ConstructUse::statement);
+                if (!value || value->done)
+                    return value;
+                continue;
+            }
+            auto decl = std::get_if<parser::Declaration>(&item);
+            if (!decl)
+                return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
+            auto binding = construct_expression(decl->target, local, mode, ConstructUse::entity);
+            if (!binding || binding->done)
+                return binding;
+            if (auto status = establish_binding(*decl, binding->entity, local); !status)
                 return status.error();
-            continue;
         }
-        if (auto expr = std::get_if<parser::DoStmt>(&item)) {
-            auto value = construct_expression(expr->value, local, mode, ConstructUse::statement);
-            if (!value || value->done)
-                return value;
-            continue;
-        }
-        auto decl = std::get_if<parser::Declaration>(&item);
-        if (!decl)
-            return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
-        auto binding = construct_expression(decl->target, local, mode, ConstructUse::entity);
-        if (!binding || binding->done)
-            return binding;
-        if (auto status = establish_binding(*decl, binding->entity, local); !status)
-            return status.error();
-    }
-    if (block.tail)
-        return construct_expression(*block.tail, local, mode, tail_use);
-    return Constructed{Compctx::unit};
+        if (block.tail)
+            return construct_expression(*block.tail, local, mode, tail_use);
+        return Constructed{Compctx::unit};
+    };
+    auto result = construct_body();
+    local.exit_target = previous;
+    if (result && result->destination == target.id)
+        return Constructed{result->entity};
+    return result;
 }
 
 Status Elaborator::check_constraint(const std::optional<parser::BindingConstraint>& constraint,

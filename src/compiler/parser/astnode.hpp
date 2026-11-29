@@ -160,11 +160,13 @@ struct While {
     ParsentRef                body;
     std::optional<ParsentRef> alternative;
     bool                      block_arms{};
+    std::optional<ParsentRef>  label{};
 };
 
 struct Exit {
     ExitKind                  kind;
     std::optional<ParsentRef> value;
+    std::optional<ParsentRef> label{};
 };
 
 struct Binary {
@@ -215,6 +217,7 @@ struct Scope {
     std::optional<ParsentRef> tail;
     bool                     introduces_done{true};
     std::optional<std::size_t> in_bindings;
+    std::optional<ParsentRef>  label{};
 };
 
 struct ConstScope {

@@ -277,17 +277,21 @@ std::string Isprim::expression(ParsentRef ref) const {
             auto target = "(" + expression(item.operand) + ")";
             return item.prefix ? op + target : target + op;
         } else if constexpr (std::is_same_v<T, Retain>) {
-            return std::string(item.resolve ? "@:(" : "@(") + expression(item.operand) + ")";
+            const auto prefix = item.resolve ? "@:" : "@";
+            const auto& value = parsent[item.operand].as;
+            if (std::holds_alternative<Name>(value) || std::holds_alternative<Path>(value))
+                return prefix + expression(item.operand);
+            return prefix + ("(" + expression(item.operand) + ")");
         } else if constexpr (std::is_same_v<T, Solve>) {
             return operand(item.operand) + "!";
         } else if constexpr (std::is_same_v<T, ConstExpr>) {
             return "const (" + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, Scope>) {
-            return "scope " + block(item);
+            return (item.label ? expression(*item.label) + " " : "scope ") + block(item);
         } else if constexpr (std::is_same_v<T, Space>) {
             return "space " + block(item.body);
         } else if constexpr (std::is_same_v<T, ConstScope>) {
-            return "const " + block(item.body);
+            return "const " + (item.body.label ? expression(*item.body.label) + " " : "") + block(item.body);
         } else if constexpr (std::is_same_v<T, Struct>) {
             return "struct " + block(item.body);
         } else if constexpr (std::is_same_v<T, Union>) {
@@ -336,7 +340,7 @@ std::string Isprim::expression(ParsentRef ref) const {
             auto condition = expression(item.condition);
             auto arm = [&](auto value) {
                 if (item.block_arms) {
-                    if (const auto* scope = std::get_if<Scope>(&parsent[value].as))
+                    if (const auto* scope = std::get_if<Scope>(&parsent[value].as); scope && !scope->label)
                         return block(*scope);
                 }
                 return expression(value);
@@ -349,13 +353,16 @@ std::string Isprim::expression(ParsentRef ref) const {
         } else if constexpr (std::is_same_v<T, While>) {
             auto arm = [&](ParsentRef ref) {
                 auto scope = std::get_if<Scope>(&parsent[ref].as);
-                return scope && (item.block_arms || !item.condition) ? block(*scope) : expression(ref);
+                return scope && !scope->label && (item.block_arms || !item.condition) ?
+                    block(*scope) : expression(ref);
             };
             auto body = arm(item.body);
+            auto label = item.label ? expression(*item.label) : "";
             if (!item.condition)
-                return "loop " + body;
+                return "loop" + label + " " + body;
             auto condition = expression(*item.condition);
-            auto output = item.block_arms ? "while " + condition : "while(" + condition + ")";
+            auto output = item.block_arms ? "while" + label + " " + condition :
+                "while" + label + "(" + condition + ")";
             output += " " + body;
             if (item.alternative)
                 output += " else " + arm(*item.alternative);
@@ -368,6 +375,8 @@ std::string Isprim::expression(ParsentRef ref) const {
                 case ExitKind::break_:    output = "break"; break;
                 case ExitKind::continue_: output = "continue"; break;
             }
+            if (item.label)
+                output += ":" + expression(*item.label);
             if (item.value)
                 output += " " + expression(*item.value);
             return output;

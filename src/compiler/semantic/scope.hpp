@@ -31,6 +31,9 @@ struct ExitTarget {
     bool                      used{};
     std::optional<Span>       first_result;
     std::optional<CompentRef> expected;
+    std::optional<CompentRef> label{};
+    std::optional<Span>       label_span{};
+    bool                      compiletime{};
 };
 
 struct Scope {

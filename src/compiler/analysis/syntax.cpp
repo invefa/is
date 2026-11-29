@@ -78,6 +78,7 @@ class SyntaxTree {
     }
 
     void scope(Node& parent, const Scope& scope) {
+        parent.child(scope.label);
         for (const auto& statement : scope.statements) {
             std::visit([&](const auto& statement) {
                 using T = std::decay_t<decltype(statement)>;
@@ -164,6 +165,7 @@ class SyntaxTree {
                 node.child(item.condition);
                 node.child(item.body);
                 node.child(item.alternative);
+                node.child(item.label);
             } else if constexpr (std::is_same_v<T, Exit>) {
                 switch (item.kind) {
                     case ExitKind::return_:   node.kind = "return"; break;
@@ -172,6 +174,7 @@ class SyntaxTree {
                     case ExitKind::continue_: node.kind = "continue"; break;
                 }
                 node.child(item.value);
+                node.child(item.label);
             } else if constexpr (std::is_same_v<T, Let>) {
                 node.kind = "region";
                 if (item.mut)
