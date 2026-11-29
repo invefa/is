@@ -16,11 +16,12 @@ const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
 
 const builtinSpellings = new Set([
-    "+", "-", "*", "/", "%", "++", "--", "==", "!=", "<=", ">=",
-    "&&", "||", "&", "|", "xor", "~", "!", "<<", ">>",
-    "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "xor=", "<<=", ">>=",
+    "+", "-", "*", "/", "%", "++", "--", "==", "!=",
+    "&&", "||", "&", "|", "xor", "~", "!",
+    "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "xor=",
     ".", "::", "..", "@", "@:", "->", "^",
 ]);
+const angleOperators = new Set(["<", "<=", ">", ">=", "<<", ">>", "<<=", ">>="]);
 
 function constantName(entity) {
     return entity.constexpr || entity.kind === "literal" || entity.kind === "constexpr";
@@ -140,8 +141,9 @@ function collectTokens(document, state) {
     const operators = [];
     for (const { start, end, node } of state.syntaxOperators) {
         const spelling = source.slice(start, end);
-        const comparison = node.kind === "binary" && (spelling === "<" || spelling === ">");
-        if ((builtinSpellings.has(spelling) || comparison) &&
+        const angleOperator = angleOperators.has(spelling) &&
+            (node.kind === "binary" || node.kind === "assignment");
+        if ((builtinSpellings.has(spelling) || angleOperator) &&
             start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type: "islangBuiltinOperator", modifiers: [] });
         }

@@ -123,6 +123,13 @@ async function checkLanguageColors() {
             "form Id<T:type>:type => T;",
             "use Scalar = Id<i32>;",
             "assert(state > fixed);",
+            "assert_const<const Id<i32> == Id<Id<i32>>>;",
+            "let mut bits = 8;",
+            "bits >>= 1;",
+            "assert((bits >> 1) == 2);",
+            "assert((bits << 1) >= 4);",
+            "assert(bits <= 4);",
+            "bits <<= 1;",
         ].join("\n"),
     });
     const tokens = await tokensByName(document);
@@ -132,7 +139,7 @@ async function checkLanguageColors() {
     }
     assert.equal(count("dynamic", "variable"), 2, JSON.stringify(tokens));
     assert.equal(count("state", "variable"), 3, JSON.stringify(tokens));
-    for (const spelling of ["+", "+=", ">"]) {
+    for (const spelling of ["+", "+=", ">", ">>", ">>=", "<<", "<<=", ">=", "<="]) {
         assert.equal(count(spelling, "islangBuiltinOperator"), 1, JSON.stringify(tokens));
     }
     assert.equal(count("<", "islangBuiltinOperator"), 0, JSON.stringify(tokens));
