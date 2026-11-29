@@ -97,3 +97,13 @@ answer
 check(selection.iss 0 "^42\n$")
 file(WRITE "${case_dir}/not_a_script.is" "42")
 check(not_a_script.is 1 "space has no tail result")
+
+file(WRITE "${case_dir}/selected_private.iss" [=[
+use mod lib::core::{add};
+]=])
+check(selected_private.iss 1 "unknown member 'add'")
+
+file(WRITE "${case_dir}/conflicting_selection.iss" [=[
+use mod lib::core::{increment as item, state as item};
+]=])
+check(conflicting_selection.iss 1 "conflicting selection 'item'")

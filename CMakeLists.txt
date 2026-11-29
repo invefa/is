@@ -55,6 +55,10 @@ if(BUILD_TESTING)
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/isprim.cmake)
   add_test(NAME modules COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/modules.cmake)
+  foreach(case IN ITEMS bindings calls composite control modules operators unicode)
+    add_test(NAME language_${case} COMMAND isc --run
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${case}.iss)
+  endforeach()
   add_executable(utf8_test tests/lexer/utf8.cpp)
   target_link_libraries(utf8_test PRIVATE islang_compiler)
   add_test(NAME utf8_source COMMAND utf8_test)

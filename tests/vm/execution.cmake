@@ -567,3 +567,28 @@ value.first
 ]=] 0 "42")
 
 check(--run "form F<T:type> => T; use F<i32> as T; use T* as Ptr; let n:T = 42; let p:Ptr = &n; *p" 0 "42")
+
+# Alternate spellings still perform the same semantic and runtime checks.
+check(--run "let f = fn(a:i32; b:i32) => a + b; f(20)(true)" 1
+  "argument type mismatch")
+check(--run "let apply:fn(i64):i32 = fn(x:i32) => x;" 1
+  "incompatible region initializer")
+check(--run "form F<X:literal; Y:type> => Y; use T = F<1><2>;" 1
+  "form argument must be of kind 'type'")
+check(--run "form F<X:literal; Y:literal> => const X + Y; F<1>" 1
+  "wrong form argument count")
+check(--run "fn f(flag:bool) { if flag { return; }; 42 } f(false)" 1
+  "fn result type mismatch")
+check(--run "while false { break 42; } else { false }" 1
+  "control transfer result type mismatch")
+check(--run "let mut result = 0; use outer=20 in let 22 as local in result = outer + local; local" 1
+  "unknown name 'local'")
+check(--run "struct Box { value:i32; use other=value; }; let box=Box{_.value=20;other:22};" 1
+  "field may already be initialized")
+check(--run "let t:(i32, bool) = (42, 1);" 1 "invalid tuple component value")
+check(--run "let grid:i32[2;3] = [[1,2],[3,4],[5,6]];" 1
+  "array initializer length mismatch")
+check(--run "let grid = [[20,22]]; grid^[0;1]" 1 "array index out of bounds")
+check(--run "let x = [1,2]; x^[..1]" 1 "cannot reverse slice bounds")
+check(--run "fn addr():i32* { let local = 42; &local } *addr()" 1
+  "pointer refers to a region outside its lifetime")

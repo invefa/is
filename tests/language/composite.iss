@@ -1,0 +1,62 @@
+struct Point {
+    x:i32,
+    y:i32 = 22,
+    use horizontal = x;
+};
+use FromPrimitive = struct {
+    use x:region = let:i32;
+    use y:region = let:i32 = 22;
+    use horizontal = x;
+};
+assert_const<const Point == FromPrimitive>;
+assert_const<const Point::x == Point::horizontal>;
+
+let positional = Point{20, 22};
+let named = Point{horizontal: 20};
+let explicit = Point{_.x = 20; .y = _.x + 2;};
+assert(positional.x + positional.y == 42);
+assert(named.x + named.y == 42);
+assert(explicit.Point::x + explicit._::y == 42);
+
+use Entry = (point:Point, ready:bool);
+let mut entry:Entry = (named, true);
+assert(entry.point.x == entry.0.x);
+assert(entry.(const 0).y == 22);
+assert(entry.1 == entry.ready);
+entry.0.x = 40;
+assert(entry.point.x == 40);
+assert(named.x == 20);
+
+use Grid = i32[2;3];
+assert_const<const Grid == i32[2][3]>;
+assert_const<const Grid == (i32[3])[2]>;
+assert_const<const Grid == i32^[3;2]>;
+let mut rows:Grid = [[0, 1, 2], [10, 20, 42]];
+assert(rows[1;2] == rows[1][2]);
+let mut order = 0;
+let cell = rows^[{ order = order * 10 + 2; 2 }; { order = order * 10 + 1; 1 }];
+assert(cell == 42);
+assert(order == 12);
+let saved = rows[1][..];
+let ptr = &rows;
+(*ptr)[1;2] = 100;
+assert(rows[1;2] == 100);
+assert(saved[2] == 42);
+assert(saved[1..2].len == 1usize);
+
+use Reading = enum { missing, ready(i32, bool) };
+fn read(r:Reading) {
+    match r {
+        missing => 0,
+        ready(payload) => if(payload.1) payload.0 else 0,
+    }
+}
+assert(read(Reading::ready(42, true)) == 42);
+assert(read(Reading::ready((42, true))) == 42);
+assert(read(Reading::missing()) == 0);
+
+use Bits = union { word:u16, low:u8; };
+let first = Bits{word: 256, .low = 42u8;};
+let second = Bits{_.word = 256; low: 42u8};
+assert(first.word == 298u16);
+assert(second.word == first.word);
