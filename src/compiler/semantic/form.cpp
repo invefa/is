@@ -42,6 +42,7 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
         case Kind::expr:
             return std::holds_alternative<Expr>(entity) || std::holds_alternative<Scope>(entity) ||
                    std::holds_alternative<StructInit>(entity) ||
+                   std::holds_alternative<InstanceInit>(entity) ||
                    std::holds_alternative<ArrayInit>(entity) ||
                    std::holds_alternative<TupleInit>(entity) ||
                    std::holds_alternative<EnumInit>(entity) ||

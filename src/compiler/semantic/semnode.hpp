@@ -21,13 +21,22 @@ struct Declare {
 
 struct Assign {
     EntRef target, source;
+    bool   initializing{};
+};
+
+struct Default {
+    EntRef target, source;
+};
+
+struct Finish {
+    EntRef instance;
 };
 
 struct DoStmt {
     EntRef value;
 };
 
-using SemNode = std::variant<Declare, Assign, DoStmt>;
+using SemNode = std::variant<Declare, Assign, Default, Finish, DoStmt>;
 
 struct SemTree {
     std::vector<SemNode>  statements;

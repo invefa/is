@@ -31,6 +31,7 @@ Sources::Sources(std::string_view text, fs::path path, bool recover) {
 
 void Sources::parse_file(std::size_t index, bool recover) {
     auto& file = files[index];
+    auto first_node = syntax.nodes.size();
     auto root = parse_into(file.text, file.origin, syntax, recover ? &parse_errors : nullptr);
     if (!root) {
         file.error = root.error();
@@ -41,11 +42,9 @@ void Sources::parse_file(std::size_t index, bool recover) {
         entry_nodes = syntax.nodes.size();
 
     std::vector<parser::ParsentRef> declarations;
-    for (const auto& item : file.root.statements) {
-        auto declaration = std::get_if<parser::Declaration>(&item);
-        if (declaration && std::holds_alternative<parser::Mod>(syntax[declaration->target].as))
-            declarations.push_back(declaration->target);
-    }
+    for (auto i = first_node; i < syntax.nodes.size(); ++i)
+        if (std::holds_alternative<parser::Mod>(syntax.nodes[i].as))
+            declarations.push_back(parser::ParsentRef{i});
     loading.insert(index);
     for (auto ref : declarations) {
         auto imported = resolve(files[index], syntax[ref]);

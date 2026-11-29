@@ -459,3 +459,52 @@ check(--run "use U = union { byte:u8, word:u16 }; let mut a = [U{word = 256}]; a
 check(--run "use U = union { byte:u8, word:u16 }; const ({ let mut u:U; u.word = 256; u.byte = 42; u.word })" 0 "298")
 check(--run "use U = union { byte:u8, word:u16 }; let mut u = U{word = 256}; let p = &u; p.byte = 42; u.word" 0 "298")
 check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")
+
+# Scoped initialization, local bindings and checked updates.
+foreach(example IN ITEMS construction_scope operators)
+  file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/${example}.is" scoped_example)
+  check(--run "${scoped_example}" 0 "()")
+endforeach()
+check(--run "struct P { x:i32, y:i32 }; let p = P{20, _.x+22}; p.y" 0 "42")
+check(--run "struct P { x:i32=21, y:i32 }; let p = P{y:.x+1,x:42}; p.y" 1 "read of uninitialized region")
+check(--run "struct P { x:i32=21, y:i32 }; let p = P{if false { .x=10; }; y:21 }; p.x+p.y" 0 "42")
+check(--run "struct P { x:i32=21, y:i32 }; let p = P{if true { .x=10; }; y:32 }; p.x+p.y" 0 "42")
+check(--run "struct P { x:i32=21, y:i32 }; const ({ let p = P{if false { .x=10; }; y:21 }; p.x+p.y })" 0 "42")
+check(--run "struct P { x:i32, use alias=x; }; let mut p=P{x:20, alias:22}; p.x" 1 "already be initialized")
+check(--run "struct P { static mut count:i32=0, x:i32 }; let p = P{count:20, x:22};" 1 "field of the current instance")
+check(--run "struct P { x:i32, y:i32 }; let p=P{x:20}; p.y=22; p.x+p.y" 0 "42")
+check(--run "struct P { x:i32, y:i32 }; let p=(P{x:20}); p.y=22; p.x+p.y" 0 "42")
+check(--run "struct Q { x:i32 }; struct P { x:i32, q:Q }; let p=P{x:1,q:Q{x:42}}; p.q.x" 0 "42")
+check(--run "struct Q { x:i32 }; struct P { x:i32, q:Q }; let p=P{x:1,q:Q{x:.x}}; p.q.x" 1 "read of uninitialized region")
+check(--run "use U = union { byte:u8 }; let b = U{byte: .byte}; b.byte" 1 "read of uninitialized union bytes")
+check(--run "struct P { x:i32 }; let p = P{x:20, let ptr = &_.x;};" 1 "address of a region under construction")
+check(--run ".x" 1 "no construction subject")
+check(--run "let mut x=20; use { a=10,b=12 } in x+=a+b; x" 0 "42")
+check(--run "let mut x=20; use a=22 in x+=a; a" 1 "unknown name")
+check(--run "let a=1 in a+=1;" 1 "cannot modify immutable region")
+check(--run "let mut x=20; use S=space { pub use addend=22; }; use S in x+=addend; x" 0 "42")
+check(--run "let mut x=20; fn plus(a:i32):i32 { a+22 } in x=plus(x); x" 0 "42")
+check(--run "let v={ use a=42 in done a; }; v" 0 "42")
+check(--run "use C=const { use a=42 in done a; }; C" 0 "42")
+check(--run "use F=form<X:literal>:literal => X; const F<const 8 >> 1> + F<F<38>>" 0 "42")
+check(--run "let a=2; assert(-a == -2); let mut b=16u8; b >>= 2; b <<= 1; b xor= 34u8; b" 0 "42")
+check(--run "let mut x = 255u8; ++x" 1 "u8 overflow")
+check(--run "let mut x = -128i8; x--" 1 "i8 overflow")
+check(--run "let mut x:i32; x++" 1 "initialized")
+check(--run "1u32 << 32" 1 "shift count out of range")
+check(--run "const (1u32 >> -1)" 1 "shift count out of range")
+check(--run "const ({let mut a=[10,22]; let mut i=0; a[i++] += a[1]; a[0]+i})" 0 "33")
+check(--run "const ({let mut x=20; x++ + ++x})" 0 "42")
+check(--run "let mut x=20; x^++ + ++^x" 0 "42")
+check(--run "let mut x=21; x += x++; x" 0 "42")
+check(--run "let mut a=[19,21]; let mut i=0; a[i++] += { a[1]++; 1 }; a[0]+a[1]" 0 "42")
+check(--run [=[
+fn identity(p:i32[2]*, state:i32*):i32[2]* {
+    *state = 1;
+    p
+}
+let mut state = 0;
+let mut row = [20,21];
+(*identity(&row, &state))[state] += 1;
+row[0]+row[1]
+]=] 0 "42")

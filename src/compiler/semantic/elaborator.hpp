@@ -51,7 +51,11 @@ class Elaborator {
     Result<CompentRef> elaborate_constexpr(parser::ParsentRef ref, const semantic::Scope& env);
     Result<CompentRef> constexpr_comparison(const parser::Binary& binary,
                                             const semantic::Scope& env);
-    void               declare_region(SemTree& scope, EntRef region, std::optional<EntRef> initial);
+    void declare_region(SemTree& scope, EntRef region, std::optional<EntRef> initial,
+                        bool use_defaults = true);
+    void finish_fields(SemTree& program, EntRef place, std::optional<EntRef> initial);
+    Result<CompentRef> elaborate_instance(const parser::StructInit& form,
+                                           const semantic::Scope& env, CompentRef type);
     Result<CompentRef> elaborate_struct_init(const parser::StructInit& form,
                                              const semantic::Scope&    env,
                                              std::optional<CompentRef> expected = {});
@@ -109,6 +113,11 @@ class Elaborator {
     Result<CompentRef> logical_not(const parser::LogicalNot& form, const semantic::Scope& env,
                                    Span span);
 
+    Result<CompentRef> unary_expression(const parser::Unary& form, const semantic::Scope& env,
+                                         Span span);
+    Result<CompentRef> update(EntRef target, EntRef operand, BinaryOp op, bool old_value, Span span);
+    Result<CompentRef> elaborate_update(const parser::Update& form, const semantic::Scope& env,
+                                         Span span);
     Result<CompentRef> binary_expression(const parser::Binary& form, const semantic::Scope& env);
 
     Result<CompentRef> region(const parser::Let& form, const semantic::Scope& env, Span span,

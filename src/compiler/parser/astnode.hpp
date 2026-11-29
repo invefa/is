@@ -100,6 +100,16 @@ struct Type {
     ParsentRef type;
 };
 
+struct Unary {
+    ParsentRef  operand;
+    std::string op;
+};
+
+struct Update {
+    ParsentRef operand;
+    bool       increment, prefix;
+};
+
 struct LogicalNot {
     ParsentRef operand;
 };
@@ -170,6 +180,8 @@ struct Import {
 struct Assignment {
     ParsentRef lhs, rhs;
     Span       location;
+    std::string compound;
+    bool        field_initializer{};
 };
 
 struct DoStmt {
@@ -181,6 +193,7 @@ using Statement = std::variant<Declaration, Assignment, DoStmt, Import>;
 struct Scope {
     std::vector<Statement>    statements;
     std::optional<ParsentRef> tail;
+    bool                     introduces_done{true};
 };
 
 struct ConstScope {
@@ -210,6 +223,7 @@ struct StructInit {
     ParsentRef              type;
     std::vector<ParsentRef> arguments;
     std::optional<Name>     member;
+    std::optional<Scope>    body;
 };
 
 struct Union {
@@ -228,7 +242,7 @@ struct Enum {
 using AstNodeAs =
     std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
-                 Call, FormApplication, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
+                 Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
 
 struct AstNode {
     Span      span;

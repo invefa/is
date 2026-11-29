@@ -4,7 +4,16 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const semantic::Scope& env) {
-    auto lhs = use(dot.lhs, env);
+    auto lhs = [&]() -> Result<EntRef> {
+        const auto& syntax = parsent[dot.lhs];
+        if (auto name = std::get_if<parser::Name>(&syntax.as); name && name->text == "_") {
+            if (auto instance = env.construction_subject())
+                return EntRef{*instance, syntax.span};
+            return Diag{DiagId::invalid_operation, syntax.span,
+                        "no construction subject for implicit field access"};
+        }
+        return use(dot.lhs, env);
+    }();
     if (!lhs)
         return lhs.error();
     auto type = ctx.is_type(lhs->id) ? std::optional{lhs->id} : ctx.type_of_value(lhs->id);

@@ -65,6 +65,10 @@ public:
         std::get<Region>(compents[static_cast<std::size_t>(id)]).access = RegionAccess::inherited;
     }
 
+    void set_region_access(CompentRef id, RegionAccess access) {
+        std::get<Region>(compents[static_cast<std::size_t>(id)]).access = access;
+    }
+
     void set_region_initial(CompentRef id, EntRef initial) {
         std::get<Region>(compents[static_cast<std::size_t>(id)]).initial = initial;
     }

@@ -50,7 +50,9 @@ enum class Opcode {
     read_union,
     write_union,
     write_union_pointer,
-    ret_union
+    ret_union,
+    bit_op,
+    initialized
 };
 
 struct Instruction {

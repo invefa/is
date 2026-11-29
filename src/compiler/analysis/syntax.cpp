@@ -96,7 +96,7 @@ class SyntaxTree {
                 } else if constexpr (std::is_same_v<T, Assignment>) {
                     auto span = Span{parsent[statement.lhs].span.begin,
                                      parsent[statement.rhs].span.end};
-                    Node node{span, "assignment", "=", {}, {statement.lhs, statement.rhs}};
+                    Node node{span, "assignment", statement.compound.empty() ? "=" : statement.compound + "=", {}, {statement.lhs, statement.rhs}};
                     node.operators.push_back(statement.location);
                     parent.child(add(std::move(node)));
                 } else {
@@ -167,7 +167,7 @@ class SyntaxTree {
                 node.child(item.type);
                 node.child(item.initial);
             } else if constexpr (std::is_same_v<T, Scope>) {
-                node.kind = "scope";
+                node.kind = item.introduces_done ? "scope" : "scoped binding";
                 scope(node, item);
             } else if constexpr (std::is_same_v<T, Struct>) {
                 node.kind = "struct";
@@ -217,6 +217,8 @@ class SyntaxTree {
                 if (item.member)
                     named_child(node, "region", *item.member);
                 node.append(item.arguments);
+                if (item.body)
+                    scope(node, *item.body);
             } else if constexpr (std::is_same_v<T, Type>) {
                 node.kind = "type";
                 node.child(item.type);
@@ -250,7 +252,13 @@ class SyntaxTree {
                 node.child(item.callee);
                 node.append(item.arguments);
             } else {
-                if constexpr (std::is_same_v<T, LogicalNot>)
+                if constexpr (std::is_same_v<T, Unary>) {
+                    node.kind = "unary";
+                    node.label = item.op;
+                } else if constexpr (std::is_same_v<T, Update>) {
+                    node.kind = "update";
+                    node.label = item.increment ? "++" : "--";
+                } else if constexpr (std::is_same_v<T, LogicalNot>)
                     node.kind = "logical not";
                 else if constexpr (std::is_same_v<T, ConstExpr>)
                     node.kind = "const";

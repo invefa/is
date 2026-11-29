@@ -68,6 +68,8 @@ class Codegen {
             return Diag{DiagId::invalid_operation, span,
                         "binary operation requires a numeric type"};
         auto type = static_cast<std::int64_t>(op.type);
+        if (bitwise(op.op))
+            return Instruction{Opcode::bit_op, (type << 8) | static_cast<int>(op.op), span};
         switch (op.op) {
             case BinaryOp::add:
                 return Instruction{Opcode::add, type, span};
@@ -79,6 +81,8 @@ class Codegen {
                 return Instruction{Opcode::div, type, span};
             case BinaryOp::remainder:
                 return Instruction{Opcode::rem, type, span};
+            default:
+                break;
         }
         return Diag{DiagId::invalid_operation, span, "unsupported binary operation"};
     }
@@ -153,6 +157,10 @@ class Codegen {
 
     Result<Instruction> encode(const lir::WritePointer&, Span span) const {
         return Instruction{Opcode::write_pointer, 0, span};
+    }
+
+    Result<Instruction> encode(const lir::Initialized& op, Span span) const {
+        return encode_index(Opcode::initialized, op.slot, fn.slots, span);
     }
 
     Result<Instruction> encode(const lir::CloseLocal& op, Span span) const {

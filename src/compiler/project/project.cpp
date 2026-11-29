@@ -131,7 +131,7 @@ class Projection {
         return slot->second;
     }
 
-    Status write(EntRef target) {
+    Status write(EntRef target, bool initializing = false) {
         if (const auto* region = ctx.region_of(target.id); region && region->is_static) {
             if (!ctx.writable(target.id))
                 return invalid(target.span, "cannot modify immutable region");
@@ -151,13 +151,17 @@ class Projection {
                 routine.code.push_back({lir::LdV{temporary}, target.span});
                 push_index(i, target.span);
                 routine.code.push_back({lir::ArrayGet{}, target.span});
-                if (auto status = write({*field, target.span}); !status)
+                if (auto status = write({*field, target.span}, initializing); !status)
                     return status;
             }
             return std::monostate{};
         }
-        if (it->second.possibly_initialized && !ctx.writable(target.id))
-            return invalid(target.span, "cannot modify immutable region");
+        if (it->second.possibly_initialized) {
+            if (initializing)
+                return invalid(target.span, "field may already be initialized in this construction");
+            if (!ctx.writable(target.id))
+                return invalid(target.span, "cannot modify immutable region");
+        }
         routine.code.push_back({lir::StV{it->second.slot}, target.span});
         it->second.initialized = it->second.possibly_initialized = true;
         return std::monostate{};
@@ -408,6 +412,8 @@ class Projection {
             pending.emplace_back(length->operand);
             return std::monostate{};
         }
+        if (auto change = std::get_if<Update>(&expr))
+            return project_update(*change, span);
         if (auto address = std::get_if<Address>(&expr))
             return pointer_to(address->place);
         if (auto match = std::get_if<Match>(&expr))
@@ -489,6 +495,9 @@ class Projection {
                         pending.emplace_back(lir::Lir{lir::Push{false}, it->span});
                     pending.emplace_back(*it);
                 }
+            } else if (auto init = std::get_if<InstanceInit>(&compent)) {
+                if (auto status = body(init->program, operand.span, true); !status)
+                    return status;
             } else if (auto init = std::get_if<StructInit>(&compent)) {
                 const auto& structure = std::get<Struct>(ctx[init->type]);
                 pending.emplace_back(lir::Lir{layout(structure), operand.span});
@@ -574,15 +583,17 @@ class Projection {
 
     Status pointer_to(EntRef target) {
         auto place = place_path(target);
-        if (auto status = push_path(place, target.span); !status)
-            return status;
         if (auto deref = std::get_if<Dereference>(&ctx[place.root.id])) {
             if (auto status = value(deref->pointer); !status)
+                return status;
+            if (auto status = push_path(place, target.span); !status)
                 return status;
             if (!place.indices.empty())
                 routine.code.push_back({lir::OffsetAddress{place.indices.size()}, target.span});
             return std::monostate{};
         }
+        if (auto status = push_path(place, target.span); !status)
+            return status;
         bool writable = ctx.writable(target.id);
         bool is_static = ctx.region_of(place.root.id) && ctx.region_of(place.root.id)->is_static;
         std::size_t slot;
@@ -596,6 +607,42 @@ class Projection {
         }
         routine.code.push_back({lir::Address{slot, place.indices.size(), writable, is_static},
                                 target.span});
+        return std::monostate{};
+    }
+
+    Status project_update(const Update& op, Span span) {
+        auto member = std::get_if<UnionMember>(&ctx[op.target.id]);
+        auto target = member ? member->base : op.target;
+        auto kind = ctx.value_type(op.target.id);
+
+        // The pointer holds the resolved location while the right operand runs.
+        if (auto status = pointer_to(target); !status)
+            return status;
+        auto address = routine.slots++;
+        auto result = routine.slots++;
+        routine.code.push_back({lir::StV{address}, span});
+        routine.code.push_back({lir::LdV{address}, span});
+        routine.code.push_back({lir::ReadPointer{}, span});
+        if (member)
+            routine.code.push_back({lir::UnionAccess{lir::UnionOp::read, kind}, span});
+        if (op.old_value) {
+            routine.code.push_back({lir::StV{result}, span});
+            routine.code.push_back({lir::LdV{result}, span});
+        }
+
+        if (auto status = value(op.operand); !status)
+            return status;
+        routine.code.push_back({lir::BinOp{op.op, kind}, span});
+        if (!op.old_value) {
+            routine.code.push_back({lir::StV{result}, span});
+            routine.code.push_back({lir::LdV{result}, span});
+        }
+        routine.code.push_back({lir::LdV{address}, span});
+        if (member)
+            routine.code.push_back({lir::UnionAccess{lir::UnionOp::write_pointer, kind}, span});
+        else
+            routine.code.push_back({lir::WritePointer{}, span});
+        routine.code.push_back({lir::LdV{result}, span});
         return std::monostate{};
     }
 
@@ -636,8 +683,8 @@ class Projection {
             return std::monostate{};
         }
         if (place.indices.empty())
-            return write(op.target);
-        if (!ctx.writable(op.target.id))
+            return write(op.target, op.initializing);
+        if (op.initializing || !ctx.writable(op.target.id))
             return invalid(op.target.span, "cannot modify immutable region");
         if (auto status = push_path(place, op.target.span); !status)
             return status;
@@ -646,6 +693,62 @@ class Projection {
             return status;
         routine.code.push_back({lir::ArraySet{place.indices.size()}, op.target.span});
         return write(place.root);
+    }
+
+    Status statement(const Default& op) {
+        auto local = locals.find(op.target.id);
+        if (local == locals.end() || local->second.components)
+            return invalid(op.target.span, "default requires a stored field");
+        if (local->second.initialized)
+            return std::monostate{};
+        if (!local->second.possibly_initialized)
+            return statement(Assign{op.target, op.source, true});
+
+        routine.code.push_back({lir::Initialized{local->second.slot}, op.target.span});
+        auto initialize = routine.code.size();
+        routine.code.push_back({lir::JumpFalse{initialize + 2}, op.target.span});
+        auto skip = routine.code.size();
+        routine.code.push_back({lir::Jump{}, op.target.span});
+        local->second.possibly_initialized = false;
+        if (auto status = statement(Assign{op.target, op.source, true}); !status)
+            return status;
+        std::get<lir::Jump>(routine.code[skip].op).target = routine.code.size();
+        return std::monostate{};
+    }
+
+    bool initialized(CompentRef id) const {
+        const auto& local = locals.at(id);
+        if (!local.components)
+            return local.initialized;
+
+        const auto& structure = std::get<Struct>(ctx[ctx.region_of(id)->type]);
+        for (auto field : structure.fields)
+            if (!initialized(*ctx.find_field_place(id, field)))
+                return false;
+        return true;
+    }
+
+    void forget_components(CompentRef id) {
+        if (locals.at(id).components) {
+            const auto& structure = std::get<Struct>(ctx[ctx.region_of(id)->type]);
+            for (auto field : structure.fields)
+                forget_components(*ctx.find_field_place(id, field));
+        }
+        locals.erase(id);
+    }
+
+    Status statement(const Finish& op) {
+        auto instance = op.instance;
+        // Packed storage is addressable. Keep separate slots for a partial declaration.
+        if (!initialized(instance.id))
+            return std::monostate{};
+        if (auto status = read(instance); !status)
+            return status;
+        forget_components(instance.id);
+        auto slot = local_slot();
+        locals.emplace(instance.id, Local{slot, true, true});
+        routine.code.push_back({lir::StV{slot}, instance.span});
+        return std::monostate{};
     }
 
     Status statement(const DoStmt& op) {

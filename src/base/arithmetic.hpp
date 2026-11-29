@@ -26,7 +26,32 @@ constexpr bool compare(Relation op, T left, T right) {
     }
     return false;
 }
-enum class BinaryOp { add, subtract, multiply, divide, remainder };
+enum class BinaryOp {
+    add, subtract, multiply, divide, remainder,
+    bit_and, bit_or, bit_xor, shift_left, shift_right
+};
+
+constexpr std::optional<BinaryOp> binary_op(std::string_view token) {
+    if (token == "+") return BinaryOp::add;
+    if (token == "-") return BinaryOp::subtract;
+    if (token == "*") return BinaryOp::multiply;
+    if (token == "/") return BinaryOp::divide;
+    if (token == "%") return BinaryOp::remainder;
+    if (token == "&") return BinaryOp::bit_and;
+    if (token == "|") return BinaryOp::bit_or;
+    if (token == "xor") return BinaryOp::bit_xor;
+    if (token == "<<") return BinaryOp::shift_left;
+    if (token == ">>") return BinaryOp::shift_right;
+    return {};
+}
+
+constexpr bool bitwise(BinaryOp op) {
+    return op >= BinaryOp::bit_and;
+}
+
+constexpr bool shifting(BinaryOp op) {
+    return op == BinaryOp::shift_left || op == BinaryOp::shift_right;
+}
 
 template <class Int> std::variant<Int, std::string_view> calculate(
     BinaryOp op, Int a, Int b, std::string_view overflow) {
@@ -58,6 +83,8 @@ template <class Int> std::variant<Int, std::string_view> calculate(
                 if (b == -1)
                     return Int{0};
             return static_cast<Int>(a % b);
+        default:
+            break;
     }
     return "invalid arithmetic operation";
 }

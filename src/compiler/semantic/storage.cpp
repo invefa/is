@@ -41,6 +41,10 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& form,
         if (!place)
             return place.error();
         auto type = ctx.type_of_value(place->id);
+        if (auto receiver = env.construction_subject();
+            receiver && ctx.storage_root(place->id) == receiver)
+            return Diag{DiagId::invalid_operation, place->span,
+                        "cannot take the address of a region under construction"};
         if (std::holds_alternative<UnionMember>(ctx[place->id]))
             return Diag{DiagId::invalid_operation, span, "address requires an independent region"};
         if (!ctx.storage_root(place->id) || !type || !is_stored_value(ctx.value_type_of(*type)))

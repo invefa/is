@@ -37,6 +37,8 @@ struct Scope {
     const Scope*              parent{};
     Bindings                  bindings;
     ExitTarget*               exit_target{};
+    std::optional<CompentRef> construction;
+    std::optional<CompentRef> construction_subject() const;
     const Binding* resolve(std::string_view key) const;
     Bindings capture() const;
 };

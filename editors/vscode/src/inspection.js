@@ -9,6 +9,9 @@ const binaryOperators = new Map([
     [">", "Greater-than comparison"], [">=", "Greater-than-or-equal comparison"],
     ["+", "Addition"], ["-", "Subtraction"], ["*", "Multiplication"],
     ["/", "Division"], ["%", "Remainder"],
+    ["&&", "Logical AND"], ["||", "Logical OR"],
+    ["&", "AND"], ["|", "OR"], ["xor", "Exclusive OR"],
+    ["<<", "Left shift"], [">>", "Right shift"],
 ]);
 const comparisons = new Set(["==", "!=", "<", "<=", ">", ">="]);
 const operatorKinds = new Map([
@@ -23,6 +26,8 @@ const operatorKinds = new Map([
     ["const", "Compile-time evaluation"], ["constscope", "Compile-time scope"],
     ["group", "Expression grouping"], ["unit", "Unit"], ["tuple", "Tuple construction"],
     ["type", "Nominal type construction"], ["assignment", "Assignment"],
+    ["unary", "Unary operation"], ["update", "Region update"],
+    ["scoped binding", "Single-statement scope"],
     ["if", "Conditional expression"], ["match", "Enum match"], ["while", "Conditional loop"], ["loop", "Loop"],
     ["return", "Return from a function"], ["done", "Finish the enclosing scope"],
     ["break", "Exit the loop"], ["continue", "Continue the loop"],
@@ -154,8 +159,11 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
     const spelling = document.getText(location);
     const { node } = entry;
     const result = new vscode.MarkdownString();
-    const operation = spelling === "->" ? "Wrapper call" : spelling === "^" ? "Reversed form application" :
-        spelling === ":" ? "Type annotation" :
+    const reversed = node.kind === "form application" ? "Reversed form application" :
+        "Reversed " + (operatorKinds.get(node.kind) ?? "operator").toLowerCase();
+    const colon = node.kind === "assignment" ? "Field initialization" : "Type annotation";
+    const operation = spelling === "->" ? "Wrapper call" : spelling === "^" ? reversed :
+        spelling === ":" ? colon :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
     result.appendText(operation ?? "Operator");
     result.appendCodeblock(spelling, "islang");

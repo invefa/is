@@ -158,6 +158,8 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
         return std::get<EnumVariant>((*this)[init->variant]).owner;
     if (auto init = std::get_if<TupleInit>(&compent))
         return init->type;
+    if (auto init = std::get_if<InstanceInit>(&compent))
+        return init->type;
     if (auto init = std::get_if<StructInit>(&compent))
         return init->type;
     if (auto init = std::get_if<ArrayInit>(&compent))

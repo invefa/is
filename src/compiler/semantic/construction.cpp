@@ -36,6 +36,11 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return Constructed{result->entity, true};
     }
 
+    if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done) {
+        semantic::Scope local{&env};
+        return construct(*block, local, node.span, mode, position);
+    }
+
     if (mode == Construction::form) {
         auto entity = use(ref, env);
         if (!entity)
@@ -103,6 +108,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
                             std::holds_alternative<ArrayInit>(compent) ||
                             std::holds_alternative<TupleInit>(compent) ||
                             std::holds_alternative<StructInit>(compent) ||
+                            std::holds_alternative<InstanceInit>(compent) ||
                             std::holds_alternative<EnumInit>(compent) ||
                             std::holds_alternative<UnionInit>(compent) ||
                             (std::holds_alternative<UnionMember>(compent) && !ctx.storage_root(*entity)) ||
@@ -197,12 +203,21 @@ bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit* i
 }
 } // namespace
 
-void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntRef> initial) {
+void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntRef> initial,
+                                bool use_defaults) {
+    if (initial) {
+        auto init = std::get_if<InstanceInit>(&ctx[initial->id]);
+        if (init && init->instance.id == place.id) {
+            const auto& steps = init->program.statements;
+            scope.statements.insert(scope.statements.end(), steps.begin(), steps.end());
+            return;
+        }
+    }
     const auto* region = ctx.region_of(place.id);
     if (auto structure = std::get_if<Struct>(&ctx[region->type]);
         structure && (!initial || std::holds_alternative<StructInit>(ctx[initial->id]))) {
         const auto* init = initial ? std::get_if<StructInit>(&ctx[initial->id]) : nullptr;
-        if (complete_struct(ctx, *structure, init)) {
+        if (use_defaults && complete_struct(ctx, *structure, init)) {
             if (!initial)
                 initial = EntRef{ctx.add(StructInit{region->type, {}}), place.span};
             scope.statements.emplace_back(Declare{place, initial});
@@ -217,16 +232,80 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
         for (std::size_t i = 0; i < fields.size(); ++i) {
             auto field = fields[i];
             auto value = i < arguments.size() ? std::optional{arguments[i]}
-                                              : std::get<Region>(ctx[field]).initial;
-            declare_region(scope, {ctx.field_place(place.id, field), place.span}, value);
+                                              : use_defaults ? ctx.region_of(field)->initial : std::nullopt;
+            declare_region(scope, {ctx.field_place(place.id, field), place.span}, value, use_defaults);
         }
         return;
     }
-    if (!initial && ctx.value_type_of(region->type) == ValueType::union_) {
+    if (!initial && use_defaults && ctx.value_type_of(region->type) == ValueType::union_) {
         auto type = region->type;
         initial = EntRef{ctx.add(UnionInit{type, {}}), place.span};
     }
     scope.statements.emplace_back(Declare{place, initial});
+}
+
+void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<EntRef> initial) {
+    auto type = ctx.region_of(place.id)->type;
+    if (auto structure = std::get_if<Struct>(&ctx[type])) {
+        auto fields = structure->fields;
+        std::vector<EntRef> parts;
+        if (initial) {
+            if (auto init = std::get_if<StructInit>(&ctx[initial->id]))
+                parts = init->arguments;
+        }
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+            auto field = fields[i];
+            auto value = i < parts.size() ? std::optional{parts[i]} : ctx.region_of(field)->initial;
+            finish_fields(program, {ctx.field_place(place.id, field), place.span}, value);
+        }
+    } else if (initial) {
+        program.statements.emplace_back(Default{place, *initial});
+    }
+}
+
+Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form,
+                                                   const semantic::Scope& env, CompentRef type) {
+    auto span = parsent[form.type].span;
+    auto structure = std::get_if<Struct>(&ctx[type]);
+    if (!structure && ctx.value_type_of(type) != ValueType::union_)
+        return Diag{DiagId::expected_type, span, "expected a struct or storable union type"};
+    auto fields = structure ? structure->fields : std::vector<CompentRef>{};
+    if (form.arguments.size() > fields.size())
+        return Diag{DiagId::invalid_initializer, parsent[form.arguments[fields.size()]].span,
+                    "too many positional initializers"};
+
+    auto access = structure ? RegionAccess::immutable : RegionAccess::writable;
+    EntRef instance{ctx.add(Region{type, access, {}}), span};
+    semantic::Scope local{&env, {}, nullptr, instance.id};
+    SemTree program{{}, {}, {}, type};
+    declare_region(program, instance, {}, !structure);
+    for (std::size_t i = 0; i < form.arguments.size(); ++i) {
+        auto field = fields[i];
+        auto field_type = ctx.region_of(field)->type;
+        auto value = runtime_value(form.arguments[i], local, field_type);
+        if (!value)
+            return value.error();
+        if (ctx.type_of_value(value->id) != field_type)
+            return Diag{DiagId::invalid_initializer, value->span, "field initializer type mismatch"};
+        auto place = ctx.field_place(instance.id, field);
+        program.statements.emplace_back(Assign{{place, value->span}, *value, true});
+    }
+
+    auto steps = body(*form.body, local);
+    if (!steps)
+        return steps.error();
+    bool completes = steps->result != Compctx::never_type;
+    program.statements.emplace_back(DoStmt{{ctx.add(Scope{std::move(steps).value()}), span}});
+    if (completes) {
+        if (access == RegionAccess::immutable) {
+            finish_fields(program, instance, {});
+            program.statements.emplace_back(Finish{instance});
+        }
+        program.tail = instance;
+    } else {
+        program.result = Compctx::never_type;
+    }
+    return ctx.add(InstanceInit{program.result, instance, std::move(program)});
 }
 
 Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& form,
@@ -243,6 +322,8 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
     }();
     if (!type)
         return type.error();
+    if (form.body)
+        return elaborate_instance(form, env, *type);
     if (auto choice = std::get_if<Union>(&ctx[*type])) {
         if (ctx.value_type_of(*type) != ValueType::union_)
             return Diag{DiagId::invalid_initializer, parsent[form.type].span,
@@ -315,6 +396,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
         type = *declared;
     }
     std::optional<EntRef> initializer;
+    bool direct_construction = false;
     if (form.initial) {
         auto initial = [&]() -> Result<EntRef> {
             const auto& syntax = parsent[*form.initial];
@@ -324,6 +406,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
                     break;
                 term = &parsent[*group->inner];
             }
+            direct_construction = std::holds_alternative<parser::StructInit>(term->as);
             if (auto init = std::get_if<parser::StructInit>(&syntax.as)) {
                 auto id = elaborate_struct_init(*init, env, type);
                 if (!id)
@@ -364,6 +447,15 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
     if (constructed_region)
         *constructed_region = true;
     auto access = form.mut ? RegionAccess::writable : RegionAccess::immutable;
+    if (initializer && direct_construction) {
+        if (auto init = std::get_if<InstanceInit>(&ctx[initializer->id]);
+            init && std::holds_alternative<Struct>(ctx[init->type])) {
+            auto instance = init->instance.id;
+            ctx.set_region_access(instance, access);
+            ctx.set_region_initial(instance, *initializer);
+            return instance;
+        }
+    }
     return ctx.add(Region{*type, access, initializer});
 }
 } // namespace islang

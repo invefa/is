@@ -82,6 +82,10 @@ struct UnionAccess {
 struct ReadPointer {};
 struct WritePointer {};
 
+struct Initialized {
+    std::size_t slot;
+};
+
 struct CloseLocal {
     std::size_t slot;
 };
@@ -113,7 +117,7 @@ struct Return {
 
 using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Jump, JumpFalse, Drop,
                         Assert, FnCall, MarkStack, UnwindStack, Return, MakeArray, MakeProduct, MakeSlice, Length,
-                        Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal,
+                        Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
                         ArrayGet, ArraySet>;
 
 struct Lir {

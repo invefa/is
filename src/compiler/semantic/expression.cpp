@@ -143,32 +143,88 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
     if (!rhs)
         return rhs.error();
     auto kind = ctx.value_type(lhs->id);
+    auto rhs_kind = ctx.value_type(rhs->id);
+    bool logical = form.op == "&&" || form.op == "||";
+    if (logical || (kind == ValueType::boolean &&
+                    (form.op == "&" || form.op == "|" || form.op == "xor"))) {
+        if (kind != ValueType::boolean || rhs_kind != ValueType::boolean)
+            return Diag{DiagId::invalid_operation, form.location, "logical operation requires bool"};
+        if (form.op == "xor")
+            return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::unequal, *lhs, *rhs}});
+        bool conjunction = form.op == "&&" || form.op == "&";
+        EntRef skipped{Compctx::boolean(!conjunction), form.location};
+        return ctx.add(Expr{Compctx::bool_type, Conditional{
+            *lhs, conjunction ? *rhs : skipped, conjunction ? skipped : *rhs}});
+    }
+
+    auto op = binary_op(form.op);
+    if (!op)
+        return Diag{DiagId::invalid_operation, form.location, "unsupported operator"};
+    if (bitwise(*op) && (!is_integer(kind) || !is_integer(rhs_kind)))
+        return Diag{DiagId::invalid_operation, form.location, "bit operation requires integers"};
     if (!is_number(kind))
         return Diag{DiagId::invalid_operation, lhs->span, "expected numeric operand"};
-    if (kind != ctx.value_type(rhs->id))
+    if (!shifting(*op) && kind != rhs_kind)
         return Diag{DiagId::invalid_operation, rhs->span, "arithmetic operand types differ"};
 
-    BinaryOp op;
-    switch (form.op.front()) {
-        case '+':
-            op = BinaryOp::add;
-            break;
-        case '-':
-            op = BinaryOp::subtract;
-            break;
-        case '*':
-            op = BinaryOp::multiply;
-            break;
-        case '%':
-            op = BinaryOp::remainder;
-            break;
-        case '/':
-            op = BinaryOp::divide;
-            break;
-        default:
-            return Diag{DiagId::invalid_operation, form.location, "unsupported operator"};
+    return ctx.add(Expr{*ctx.type_of_value(lhs->id), BinaryExpr{*op, form.location, *lhs, *rhs}});
+}
+
+Result<CompentRef> Elaborator::unary_expression(const parser::Unary& form,
+                                                 const semantic::Scope& env, Span span) {
+    auto operand = runtime_value(form.operand, env);
+    if (!operand)
+        return operand.error();
+    auto type = ctx.value_type(operand->id);
+    if (form.op == "~" && !is_integer(type))
+        return Diag{DiagId::invalid_operation, span, "bit complement requires an integer"};
+    if (!is_number(type))
+        return Diag{DiagId::invalid_operation, span, "expected numeric operand"};
+    if (form.op == "+")
+        return operand->id;
+
+    auto op = BinaryOp::subtract;
+    EntRef constant{ctx.intern_literal(Number{type, 0}), span};
+    if (form.op == "~") {
+        op = BinaryOp::bit_xor;
+        constant.id = ctx.intern_literal(Number{type, std::uint64_t(-1)});
+    } else if (is_float(type)) {
+        op = BinaryOp::multiply;
+        constant.id = ctx.intern_literal(*parse_number("-1", type));
     }
-    return ctx.add(Expr{*ctx.type_of_value(lhs->id), BinaryExpr{op, form.location, *lhs, *rhs}});
+    return ctx.add(Expr{ctx.basetype(type), BinaryExpr{op, span, constant, *operand}});
+}
+
+Result<CompentRef> Elaborator::update(EntRef target, EntRef operand, BinaryOp op, bool old_value,
+                                      Span span) {
+    if (!ctx.storage_root(target.id))
+        return Diag{DiagId::invalid_operation, target.span, "update requires a region"};
+    if (!ctx.writable(target.id))
+        return Diag{DiagId::invalid_operation, target.span, "cannot modify immutable region"};
+    auto type = ctx.value_type(target.id);
+    auto operand_type = ctx.value_type(operand.id);
+    if (bitwise(op) && (!is_integer(type) || !is_integer(operand_type)))
+        return Diag{DiagId::invalid_operation, span, "bit operation requires integers"};
+    if (!is_number(type) || (!shifting(op) && type != operand_type))
+        return Diag{DiagId::invalid_operation, span, "incompatible update operands"};
+    return ctx.add(Expr{ctx.basetype(type), Update{op, target, operand, old_value}});
+}
+
+Result<CompentRef> Elaborator::elaborate_update(const parser::Update& form,
+                                                 const semantic::Scope& env, Span span) {
+    auto target = use(form.operand, env);
+    if (!target)
+        return target.error();
+    if (auto receiver = env.construction_subject(); receiver && ctx.storage_root(target->id) == receiver &&
+        std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]))
+        return Diag{DiagId::invalid_operation, target->span,
+                    "increment or decrement requires a writable, initialized region"};
+    auto type = ctx.value_type(target->id);
+    if (!is_number(type))
+        return Diag{DiagId::invalid_operation, target->span, "increment or decrement requires a number"};
+    EntRef one{ctx.intern_literal(*parse_number("1", type)), span};
+    return update(*target, one, form.increment ? BinaryOp::add : BinaryOp::subtract,
+                  !form.prefix, span);
 }
 
 Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary,

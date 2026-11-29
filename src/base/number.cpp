@@ -61,6 +61,39 @@ std::optional<Number> parse_number(std::string_view text, ValueType type) {
 }
 
 std::variant<Number, std::string> calculate(BinaryOp op, Number left, Number right) {
+    if (bitwise(op)) {
+        if (!is_integer(left.type) || !is_integer(right.type))
+            return std::string("bit operation requires integers");
+
+        // Shift unsigned bit patterns to avoid host signed overflow and shift UB.
+        return with_number(left.type, [&](auto word) -> std::variant<Number, std::string> {
+            using T = decltype(word);
+            if constexpr (std::is_integral_v<T>) {
+                constexpr auto width = sizeof(T) * 8;
+                constexpr auto mask = std::uint64_t(-1) >> (64 - width);
+                auto a = left.bits & mask;
+                auto b = right.bits;
+                if (shifting(op) && b >= width)
+                    return std::string("shift count out of range");
+                if (op == BinaryOp::bit_and)
+                    a &= b;
+                else if (op == BinaryOp::bit_or)
+                    a |= b;
+                else if (op == BinaryOp::bit_xor)
+                    a ^= b;
+                else if (op == BinaryOp::shift_left)
+                    a <<= b;
+                else if (b != 0) {
+                    bool negative = std::is_signed_v<T> && (a >> (width - 1));
+                    a >>= b;
+                    if (negative)
+                        a |= mask ^ (mask >> b);
+                }
+                return encode(left.type, static_cast<T>(a & mask));
+            }
+            return std::string("bit operation requires integers");
+        });
+    }
     return with_number(left.type, [&](auto value) -> std::variant<Number, std::string> {
         using T = decltype(value);
         auto a = decode<T>(left);
@@ -72,6 +105,7 @@ std::variant<Number, std::string> calculate(BinaryOp op, Number left, Number rig
                 case BinaryOp::multiply: return encode(left.type, a * b);
                 case BinaryOp::divide:   return encode(left.type, a / b);
                 case BinaryOp::remainder: return encode(left.type, std::fmod(a, b));
+                default: break;
             }
             return std::string("invalid arithmetic operation");
         } else {

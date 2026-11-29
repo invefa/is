@@ -143,6 +143,9 @@ class Entities {
         std::visit([&]<class T>(const T& op) {
             if constexpr (std::is_same_v<T, Read>) {
                 result.links.emplace_back("region", op.region);
+            } else if constexpr (std::is_same_v<T, Update>) {
+                link("region", op.target);
+                link("operand", op.operand);
             } else if constexpr (std::is_same_v<T, BinaryExpr> || std::is_same_v<T, Comparison>) {
                 link("left", op.lhs);
                 link("right", op.rhs);
@@ -221,6 +224,7 @@ public:
                 item.range.begin < item.range.end &&
                 (std::holds_alternative<Expr>(ctx[item.entity]) ||
                  std::holds_alternative<StructInit>(ctx[item.entity]) ||
+                 std::holds_alternative<InstanceInit>(ctx[item.entity]) ||
                  std::holds_alternative<ArrayInit>(ctx[item.entity]) ||
                  std::holds_alternative<TupleInit>(ctx[item.entity]) ||
                  std::holds_alternative<EnumInit>(ctx[item.entity]) ||
@@ -279,6 +283,8 @@ public:
             }
             return result;
         }
+        if (auto init = std::get_if<InstanceInit>(&entity))
+            return {"initializer", type(init->type), {{"type", init->type}}};
         if (auto init = std::get_if<StructInit>(&entity)) {
             Entity result{"struct initializer", type(init->type), {{"type", init->type}}};
             for (std::size_t i = 0; i < init->arguments.size(); ++i)

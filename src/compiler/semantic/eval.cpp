@@ -121,13 +121,14 @@ class Evaluator {
         return Outcome{**slot};
     }
 
-    Status store_region(EntRef region, const Constant& value, Frame& frame) {
+    Status store_region(EntRef region, const Constant& value, Frame& frame,
+                        bool initializing = false) {
         if (frame.split(region.id)) {
             const auto& structure = std::get<Struct>(ctx[ctx.region_of(region.id)->type]);
             const auto& fields = (*std::get_if<std::shared_ptr<const ConstantElements>>(&value))->elements;
             for (std::size_t i = 0; i < fields.size(); ++i) {
                 auto field = ctx.find_field_place(region.id, structure.fields[i]);
-                if (auto status = store_region({*field, region.span}, fields[i], frame); !status)
+                if (auto status = store_region({*field, region.span}, fields[i], frame, initializing); !status)
                     return status;
             }
             return std::monostate{};
@@ -135,8 +136,12 @@ class Evaluator {
         auto slot = frame.slot(region.id);
         if (!slot)
             return Diag{DiagId::runtime_dependency, region.span, "cannot write runtime region at compile time"};
-        if (*slot && !ctx.writable(region.id))
-            return error(region.span, "cannot modify immutable region");
+        if (*slot) {
+            if (initializing)
+                return error(region.span, "field already initialized in this construction");
+            if (!ctx.writable(region.id))
+                return error(region.span, "cannot modify immutable region");
+        }
         *slot = value;
         return std::monostate{};
     }
@@ -147,14 +152,19 @@ class Evaluator {
         return std::get<bool>(value);
     }
 
-    Result<Outcome> store(const Assign& assignment, Frame& frame) {
-        auto source = eval(assignment.source, frame);
-        if (!source || source->target)
-            return source;
-        auto root = assignment.target;
-        const auto* member = std::get_if<UnionMember>(&ctx[root.id]);
-        if (member)
-            root = member->base;
+    struct Place {
+        EntRef root;
+        const UnionMember* member{};
+        std::vector<EntRef> indices;
+        std::vector<Constant> offsets;
+    };
+
+    Result<std::variant<Place, Outcome>> resolve_place(EntRef target, Frame& frame) {
+        Place place{target};
+        auto& root = place.root;
+        place.member = std::get_if<UnionMember>(&ctx[root.id]);
+        if (place.member)
+            root = place.member->base;
         std::vector<std::pair<EntRef, std::optional<std::size_t>>> path;
         while (!frame.slot(root.id)) {
             if (auto index = std::get_if<ArrayIndex>(&ctx[root.id])) {
@@ -167,51 +177,122 @@ class Evaluator {
                 break;
             }
         }
-        if (path.empty() && !member) {
-            if (auto status = store_region(root, source->value, frame); !status)
+        for (auto it = path.rbegin(); it != path.rend(); ++it) {
+            place.indices.push_back(it->first);
+            if (it->second) {
+                place.offsets.emplace_back(Number{ValueType::usize, *it->second});
+            } else {
+                auto value = eval(it->first, frame);
+                if (!value)
+                    return value.error();
+                if (value->target)
+                    return std::variant<Place, Outcome>{*value};
+                place.offsets.push_back(value->value);
+            }
+        }
+        return std::variant<Place, Outcome>{std::move(place)};
+    }
+
+    Result<Constant> select(const Place& place, const Constant& root) const {
+        auto value = &root;
+        for (std::size_t i = 0; i < place.offsets.size(); ++i) {
+            auto elements = std::get_if<std::shared_ptr<const ConstantElements>>(value);
+            auto index = elements ? checked_index(place.offsets[i], (*elements)->elements.size())
+                                  : std::nullopt;
+            if (!index)
+                return error(place.indices[i].span, "array index out of bounds");
+            value = &(*elements)->elements[*index];
+        }
+        return *value;
+    }
+
+    Result<Constant> member_value(const UnionMember& member, const Constant& value,
+                                  Span span) const {
+        auto storage = std::get<ConstantUnion>(value).storage;
+        auto type = ctx.value_type(member.member);
+        if (storage.initialized < representation_bytes(type))
+            return error(span, "read of uninitialized union bytes");
+        auto bits = storage.read(type);
+        if (!bits)
+            return error(span, "invalid union member representation");
+        if (type == ValueType::boolean)
+            return Constant{*bits != 0};
+        return Constant{Number{type, *bits}};
+    }
+
+    Result<Outcome> write_place(const Place& place, EntRef target, const Constant& source,
+                                Frame& frame, bool initializing) {
+        if (place.indices.empty() && !place.member) {
+            if (auto status = store_region(place.root, source, frame, initializing); !status)
                 return status.error();
             return Outcome{};
         }
-        if (!ctx.writable(assignment.target.id))
-            return error(assignment.target.span, "cannot modify immutable region");
+        if (initializing || !ctx.writable(target.id))
+            return error(target.span, "cannot modify immutable region");
 
-        std::vector<EntRef> indices;
-        std::vector<Constant> offsets;
-        for (auto it = path.rbegin(); it != path.rend(); ++it) {
-            indices.push_back(it->first);
-            if (it->second) {
-                offsets.emplace_back(Number{ValueType::usize, *it->second});
-            } else {
-                auto value = eval(it->first, frame);
-                if (!value || value->target)
-                    return value;
-                offsets.push_back(value->value);
-            }
-        }
-        auto base = read(root, frame);
+        auto base = read(place.root, frame);
         if (!base || base->target)
             return base;
-        auto replacement = source->value;
-        if (member) {
-            const auto* value = &base->value;
-            for (std::size_t i = 0; i < offsets.size(); ++i) {
-                auto elements = std::get_if<std::shared_ptr<const ConstantElements>>(value);
-                auto index = elements ? checked_index(offsets[i], (*elements)->elements.size()) : std::nullopt;
-                if (!index)
-                    return error(indices[i].span, "array index out of bounds");
-                value = &(*elements)->elements[*index];
-            }
+        auto replacement = source;
+        if (place.member) {
+            auto value = select(place, base->value);
+            if (!value)
+                return value.error();
             auto updated = std::get<ConstantUnion>(*value);
-            if (!updated.storage.write(ctx.value_type(member->member), scalar_bits(replacement)))
-                return error(assignment.target.span, "invalid union write");
+            if (!updated.storage.write(ctx.value_type(place.member->member), scalar_bits(replacement)))
+                return error(target.span, "invalid union write");
             replacement = updated;
         }
-        auto updated = replace_element(base->value, indices, offsets, replacement);
+        auto updated = replace_element(base->value, place.indices, place.offsets, replacement);
         if (!updated)
             return updated.error();
-        if (auto status = store_region(root, *updated, frame); !status)
+        if (auto status = store_region(place.root, *updated, frame); !status)
             return status.error();
         return Outcome{};
+    }
+
+    Result<Outcome> store(const Assign& assignment, Frame& frame) {
+        auto source = eval(assignment.source, frame);
+        if (!source || source->target)
+            return source;
+        auto location = resolve_place(assignment.target, frame);
+        if (!location)
+            return location.error();
+        if (auto exit = std::get_if<Outcome>(&*location))
+            return *exit;
+        return write_place(std::get<Place>(*location), assignment.target, source->value,
+                           frame, assignment.initializing);
+    }
+
+    Result<Outcome> update(const Update& op, Span span, Frame& frame) {
+        auto location = resolve_place(op.target, frame);
+        if (!location)
+            return location.error();
+        if (auto exit = std::get_if<Outcome>(&*location))
+            return *exit;
+        const auto& place = std::get<Place>(*location);
+        auto root = read(place.root, frame);
+        if (!root || root->target)
+            return root;
+        auto prior = select(place, root->value);
+        if (!prior)
+            return prior.error();
+        if (place.member) {
+            prior = member_value(*place.member, *prior, span);
+            if (!prior)
+                return prior.error();
+        }
+        auto rhs = eval(op.operand, frame);
+        if (!rhs || rhs->target)
+            return rhs;
+        auto result = calculate(op.op, std::get<Number>(*prior), std::get<Number>(rhs->value));
+        if (auto message = std::get_if<std::string>(&result))
+            return error(span, *message);
+        Constant next{std::get<Number>(result)};
+        auto write = write_place(place, op.target, next, frame, false);
+        if (!write || write->target)
+            return write;
+        return Outcome{op.old_value ? *prior : next};
     }
 
     Result<Outcome> execute_block(const SemTree& scope, Frame& outer) {
@@ -231,8 +312,18 @@ class Evaluator {
                 auto value = store(*assign, local);
                 if (!value || value->target)
                     return value;
-            } else {
-                auto value = eval(std::get<DoStmt>(stmt).value, local);
+            } else if (auto default_value = std::get_if<Default>(&stmt)) {
+                auto slot = local.slot(default_value->target.id);
+                if (!slot)
+                    return error(default_value->target.span, "default requires a stored field");
+                if (!*slot) {
+                    auto value = eval(default_value->source, local);
+                    if (!value || value->target)
+                        return value;
+                    *slot = value->value;
+                }
+            } else if (auto effect = std::get_if<DoStmt>(&stmt)) {
+                auto value = eval(effect->value, local);
                 if (!value || value->target)
                     return value;
             }
@@ -251,6 +342,8 @@ class Evaluator {
 
     Result<Outcome> eval_expr(const Expr& expression, Span span, Frame& frame) {
         const auto& as = expression.as;
+        if (auto operation = std::get_if<Update>(&as))
+            return update(*operation, span, frame);
         if (auto match = std::get_if<Match>(&as)) {
             auto subject = eval(match->subject, frame);
             if (!subject || subject->target)
@@ -398,6 +491,8 @@ public:
                 return collect({init->type, {}}, init->elements);
             if (auto init = std::get_if<TupleInit>(&entity))
                 return collect({init->type, {}}, init->parts);
+            if (auto init = std::get_if<InstanceInit>(&entity))
+                return block(init->program, frame);
             if (auto init = std::get_if<StructInit>(&entity)) {
                 const auto& fields = std::get<Struct>(ctx[init->type]).fields;
                 auto arguments = init->arguments;
@@ -430,16 +525,10 @@ public:
                 auto base = eval(member->base, frame);
                 if (!base || base->target)
                     return base;
-                auto storage = std::get<ConstantUnion>(base->value).storage;
-                auto type = ctx.value_type(member->member);
-                if (storage.initialized < representation_bytes(type))
-                    return error(use.span, "read of uninitialized union bytes");
-                auto bits = storage.read(type);
-                if (!bits)
-                    return error(use.span, "invalid union member representation");
-                if (type == ValueType::boolean)
-                    return Outcome{*bits != 0};
-                return Outcome{Number{type, *bits}};
+                auto value = member_value(*member, base->value, use.span);
+                if (!value)
+                    return value.error();
+                return Outcome{*value};
             }
             if (std::holds_alternative<Dereference>(entity))
                 return Diag{DiagId::runtime_dependency, use.span, "pointer requires runtime storage"};

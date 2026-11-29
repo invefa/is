@@ -267,3 +267,25 @@ test("reports composite value types, field owners and slice operators", async ()
     const slice = syntax.nodes.find(item => item.kind === "slice");
     assert.deepEqual(slice.operators.map(span => source.slice(...span)), ["[", "..", "]"]);
 });
+
+test("analyzes initializer subjects, scoped bindings and unary inversion", async () => {
+    const source = [
+        "struct Point { x:i32, y:i32 };",
+        "let mut p = Point{x:20, .y = _.x + 22};",
+        "const d = 1 in p.y += d;",
+        "let mut row = [20,42];",
+        "let rows = [&row]; rows[0]^*[1]++;",
+        "p.y",
+    ].join("\n");
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const operator = spelling => syntax.nodes.find(node =>
+        node.operators?.some(span => source.slice(...span) === spelling));
+    assert.equal(operator("in").kind, "scoped binding");
+    assert.equal(operator("+=").kind, "assignment");
+    assert.equal(operator("^").kind, "dereference");
+    assert.equal(operator("++").kind, "update");
+    const field = semantics.occurrences.find(item =>
+        item.role === "reference" && item.range[0] === source.indexOf("x:20"));
+    assert.equal(semantics.entities[field.target].ownerType, "Point");
+});

@@ -207,6 +207,10 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_exit(*exit, env, node.span);
     if (auto loop = std::get_if<parser::While>(&node.as))
         return elaborate_while(*loop, env, node.span);
+    if (auto unary = std::get_if<parser::Unary>(&node.as))
+        return unary_expression(*unary, env, node.span);
+    if (auto change = std::get_if<parser::Update>(&node.as))
+        return elaborate_update(*change, env, node.span);
     if (auto binary = std::get_if<parser::Binary>(&node.as))
         return binary_expression(*binary, env);
     if (auto let = std::get_if<parser::Let>(&node.as))
@@ -283,7 +287,9 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
                                  std::optional<CompentRef> expected) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.expected = expected;
-    semantic::Scope      env{enclosing.parent, std::move(enclosing.bindings), &target};
+    semantic::Scope      env{enclosing.parent, std::move(enclosing.bindings),
+                             block.introduces_done ? &target : enclosing.exit_target,
+                             enclosing.construction};
     SemTree              scope;
     bool                 falls_through = true;
     auto elaborate_statement = [&](const parser::Statement& item) -> Status {
@@ -302,13 +308,36 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
                 return lhs.error();
             if (!ctx.storage_root(lhs->id))
                 return Diag{DiagId::invalid_operation, (*lhs).span, "assignment requires a region"};
-            auto rhs = runtime_value(assign->rhs, env, ctx.type_of_value(lhs->id));
+            auto receiver = env.construction_subject();
+            auto target_root = ctx.storage_root(lhs->id);
+            if (assign->field_initializer && (!receiver || target_root != receiver))
+                return Diag{DiagId::invalid_initializer, lhs->span,
+                            "initializer requires a field of the current instance"};
+            auto op = binary_op(assign->compound);
+            auto expected_type = ctx.type_of_value(lhs->id);
+            auto rhs = runtime_value(assign->rhs, env,
+                                     op && shifting(*op) ? std::nullopt : expected_type);
             if (!rhs)
                 return rhs.error();
-            if (ctx.type_of_value(lhs->id) != ctx.type_of_value(rhs->id))
-                return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
-            if (falls_through)
-                scope.statements.emplace_back(Assign{*lhs, *rhs});
+            auto initializing = receiver && target_root == receiver &&
+                std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]);
+            if (op) {
+                if (initializing)
+                    return Diag{DiagId::invalid_operation, lhs->span,
+                                "compound update requires a writable, initialized region"};
+                auto change = update(*lhs, *rhs, *op, false, assign->location);
+                if (!change)
+                    return change.error();
+                Span span{lhs->span.begin, rhs->span.end};
+                record(span, *change, OccurrenceRole::expression);
+                if (falls_through)
+                    scope.statements.emplace_back(DoStmt{{*change, span}});
+            } else {
+                if (expected_type != ctx.type_of_value(rhs->id))
+                    return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
+                if (falls_through)
+                    scope.statements.emplace_back(Assign{*lhs, *rhs, initializing});
+            }
         } else {
             auto operand = runtime_value(std::get<parser::DoStmt>(item).value, env);
             if (!operand)

@@ -31,6 +31,10 @@ std::string_view mnemonic(Opcode op) {
             return "load.static";
         case Opcode::store_static:
             return "store.static";
+        case Opcode::bit_op:
+            return "bits";
+        case Opcode::initialized:
+            return "initialized";
         case Opcode::add:
             return "add";
         case Opcode::sub:
@@ -128,6 +132,7 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
             ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare ||
             ins.opcode == Opcode::call || ins.opcode == Opcode::mark_stack ||
             ins.opcode == Opcode::unwind_stack || ins.opcode == Opcode::unwind_value ||
+            ins.opcode == Opcode::initialized || ins.opcode == Opcode::bit_op ||
             ins.opcode == Opcode::array_set || ins.opcode == Opcode::make_product ||
             ins.opcode == Opcode::make_slice || ins.opcode == Opcode::close_local ||
             ins.opcode == Opcode::address || ins.opcode == Opcode::offset_address ||
@@ -244,11 +249,14 @@ RunResult execute(const Artifact& artifact) {
                 break;
             case Opcode::load:
             case Opcode::store:
+            case Opcode::initialized:
             case Opcode::close_local: {
                 if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= slots.size())
                     return trap(ins.span, "invalid local slot");
                 auto& slot = slots[ins.operand];
-                if (ins.opcode == Opcode::close_local) {
+                if (ins.opcode == Opcode::initialized) {
+                    stack.emplace_back(static_cast<std::int64_t>(slot != nullptr));
+                } else if (ins.opcode == Opcode::close_local) {
                     slot.reset();
                 } else if (ins.opcode == Opcode::load) {
                     if (!slot)
@@ -340,7 +348,7 @@ RunResult execute(const Artifact& artifact) {
                 auto first = stack.size() - depth - static_cast<std::size_t>(offset);
                 VmPointer address;
                 if (offset) {
-                    auto parent = std::get_if<VmPointerRef>(&stack.back());
+                    auto parent = std::get_if<VmPointerRef>(&stack[first]);
                     if (!parent || !*parent)
                         return trap(ins.span, "expected pointer operand");
                     address = **parent;
@@ -350,8 +358,8 @@ RunResult execute(const Artifact& artifact) {
                         return trap(ins.span, "invalid address slot");
                     address = VmPointer{storage[operand.slot], {}, operand.writable};
                 }
-                address.path.insert(address.path.end(), stack.begin() + first,
-                                    stack.begin() + first + depth);
+                auto indices = stack.begin() + first + static_cast<std::size_t>(offset);
+                address.path.insert(address.path.end(), indices, indices + depth);
                 auto cell = address.cell.lock();
                 if (!cell)
                     return trap(ins.span, "address refers to a region outside its lifetime");
@@ -466,6 +474,7 @@ RunResult execute(const Artifact& artifact) {
                 }
                 break;
             }
+            case Opcode::bit_op:
             case Opcode::add:
             case Opcode::sub:
             case Opcode::mul:
@@ -489,8 +498,17 @@ RunResult execute(const Artifact& artifact) {
                     op = BinaryOp::multiply;
                 else if (ins.opcode == Opcode::rem)
                     op = BinaryOp::remainder;
-                auto type = static_cast<ValueType>(ins.operand);
-                if (ins.operand < 0 || ins.operand > static_cast<std::int64_t>(ValueType::f64) ||
+                auto kind = ins.operand;
+                if (ins.opcode == Opcode::bit_op) {
+                    auto operation = ins.operand & 0xff;
+                    if (operation < static_cast<int>(BinaryOp::bit_and) ||
+                        operation > static_cast<int>(BinaryOp::shift_right))
+                        return trap(ins.span, "invalid bit operation");
+                    op = static_cast<BinaryOp>(operation);
+                    kind >>= 8;
+                }
+                auto type = static_cast<ValueType>(kind);
+                if (kind < 0 || kind > static_cast<std::int64_t>(ValueType::f64) ||
                     !is_number(type))
                     return trap(ins.span, "invalid arithmetic type");
                 auto result = calculate(op, {type, std::bit_cast<std::uint64_t>(lhs)},

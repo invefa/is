@@ -25,6 +25,8 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.is') {
 
 - [control.is](control.is) 演示两种 `if` 和 `while` 写法，检查 `break`、`continue`、`return` 和 `done` 的结果。
 - [scalar_values.is](scalar_values.is) 检查不同宽度的整数、浮点数和 UTF-8 字符串，包含编译期算术、运行时 fn 调用以及结构体字段。
+- [construction_scope.is](construction_scope.is) 检查具名初始化、隐式指派前件、联合体构造和指针数组的倒置解引用。
+- [operators.is](operators.is) 检查单语句作用域、短路、固定宽度位运算和更新时的求值顺序。
 - [composite_values.is](composite_values.is) 检查元组值、结构体数组、切片、指针数组、枚举匹配和联合体的重叠读写。
 - [arrays.is](arrays.is) 检查多维数组构造、整数索引、元素改写、值复制和传参，以及编译期浮点数组。
 - [form_entities.is](form_entities.is) 应用泛式生成结构体、数组类型、名义类型和 fn，并检查结构归并、词法捕获及重新构造的身份。

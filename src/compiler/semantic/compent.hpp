@@ -132,6 +132,12 @@ struct StructInit {
     std::vector<EntRef> arguments;
 };
 
+struct InstanceInit {
+    CompentRef type;
+    EntRef     instance;
+    SemTree    program;
+};
+
 struct Union {
     std::vector<CompentRef> regions;
     Bindings                members;
@@ -166,7 +172,7 @@ struct Scope {
     SemTree body;
 };
 
-using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit,
+using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
                              Type, FnType, FnProto, Fn, Form>;

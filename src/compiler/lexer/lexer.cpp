@@ -107,6 +107,11 @@ public:
                 do {
                     advance();
                 } while (current && (identifier_start(current->value) || digit(current->value)));
+                if (source.substr(start, offset - start) == "xor" && current &&
+                    current->value == U'=') {
+                    advance();
+                    kind = TokenKind::punctuation;
+                }
             } else if (current->value == U'"') {
                 if (auto status = string_literal(); !status) {
                     if (!diagnostics)
@@ -154,13 +159,20 @@ public:
                     continue;
                 }
                 kind = TokenKind::punctuation;
-                // Parse '>=' in context: '>' may close a form before an assignment.
-                if (current && ((c == U':' && current->value == U':') ||
-                                (c == U'.' && current->value == U'.') ||
-                                ((c == U'=' || c == U'-') && current->value == U'>') ||
-                                ((c == U'=' || c == U'!' || c == U'<') &&
-                                 current->value == U'=')))
-                    advance();
+                // Keep '>' separate for adjacent closing form applications.
+                if (current) {
+                    auto next = current->value;
+                    if ((c == U':' && next == U':') || (c == U'.' && next == U'.') ||
+                        ((c == U'=' || c == U'-') && next == U'>') ||
+                        ((c == U'+' || c == U'-' || c == U'&' || c == U'|' || c == U'<') && c == next) ||
+                        ((c == U'=' || c == U'!' || c == U'<' || c == U'+' || c == U'-' ||
+                          c == U'*' || c == U'/' || c == U'%' || c == U'&' || c == U'|') &&
+                         next == U'=')) {
+                        advance();
+                        if (c == U'<' && next == U'<' && current && current->value == U'=')
+                            advance();
+                    }
+                }
             }
             tokens.push_back({kind, source.substr(start, offset - start), {start, offset}});
         }

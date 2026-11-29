@@ -34,6 +34,11 @@ mod 数学;
 数学::answer
 ]=])
 file(WRITE "${case_dir}/数学.is" "pub use answer = 42;")
+file(WRITE "${case_dir}/scoped.is" [=[
+let mut answer = 0;
+mod core = "lib/core.is" in answer = core::increment(41);
+answer
+]=])
 file(WRITE "${case_dir}/privacy.is" "mod core = \"lib/core.is\"; core::add(1)")
 file(WRITE "${case_dir}/runtime_error.is" "mod core = \"lib/core.is\"; core::fail()")
 file(WRITE "${case_dir}/a.is" "mod b;")
@@ -53,6 +58,7 @@ endfunction()
 
 check(main.is 0 "^3\n$")
 check(unicode.is 0 "^42\n$")
+check(scoped.is 0 "^42\n$")
 check(privacy.is 1 "privacy\\.is:1:.*unknown member 'add'")
 check(runtime_error.is 1 "core\\.is:5:.*assertion failed")
 check(a.is 1 "b\\.is:1:1: cyclic module dependency")
