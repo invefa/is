@@ -2,6 +2,8 @@
 #include "operators.hpp"
 #include "compiler/lexer/lexer.hpp"
 #include <algorithm>
+#include <iterator>
+#include <utility>
 
 namespace islang {
 namespace {
@@ -16,6 +18,7 @@ class Parser {
     std::vector<std::optional<std::size_t>> angle_closes;
     std::optional<std::size_t>            angle_end;
     bool*                                constructor_subject_used{};
+    std::vector<Statement>*              expression_bindings{};
     std::vector<Diag>*                    analysis_errors{};
 
     // An attached '<' can open a form application at the current delimiter level.
@@ -260,6 +263,36 @@ class Parser {
         return node(begin, std::move(result), {}, body_start);
     }
 
+    Result<ParsentRef> postposed_operand(Scope& parsed) {
+        if (parsed.tail)
+            return *parsed.tail;
+        if (parsed.statements.empty())
+            return expected("expected 'as' or 'in' in binding expression");
+        auto decl = std::get_if<Declaration>(&parsed.statements.back());
+        if (!decl || !decl->label)
+            return expected("expected a named entity in binding expression");
+        if (!expression_bindings)
+            return expected("binding expression requires a containing statement");
+        const auto spelling = *decl->label;
+        for (auto& entry : parsed.statements)
+            expression_bindings->push_back(std::move(entry));
+        auto ref = ParsentRef{parsent.nodes.size()};
+        parsent.nodes.push_back({spelling.span, spelling});
+        return ref;
+    }
+
+    Result<ParsentRef> function_operand() {
+        Scope scope;
+        auto enclosing = std::exchange(expression_bindings, &scope.statements);
+        auto value = expression();
+        expression_bindings = enclosing;
+        if (!value || scope.statements.empty())
+            return value;
+        auto begin = parsent[*value].span.begin;
+        scope.tail = *value;
+        return node(begin, std::move(scope));
+    }
+
     Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true) {
         const Span keyword{begin, begin + 5};
         std::optional<ParsentRef> label;
@@ -271,7 +304,9 @@ class Parser {
         }
         if (!take("{")) {
             // Parentheses within the operand group terms; they do not end const.
+            auto enclosing = std::exchange(expression_bindings, nullptr);
             auto operand = expression(1, allow_struct_init);
+            expression_bindings = enclosing;
             if (!operand)
                 return operand.error();
             return node(begin, ConstExpr{*operand}, {keyword});
@@ -490,9 +525,13 @@ class Parser {
             auto parsed = statement(operand, true, false, true);
             if (!parsed)
                 return parsed.error();
-            if (!operand.tail)
-                return expected("expected 'in' in binding expression");
-            return *operand.tail;
+            if (!operand.tail) {
+                auto declaration = operand.statements.empty() ? nullptr :
+                    std::get_if<Declaration>(&operand.statements.back());
+                if (!declaration || declaration->binding_operator || declaration->constraint)
+                    return expected("expected 'as' or 'in' in binding expression");
+            }
+            return postposed_operand(operand);
         }
         if (take("mod"))
             return parse_mod(begin);
@@ -530,8 +569,18 @@ class Parser {
                 return target.error();
             return node(begin, Retain{*target, resolve}, std::move(operators));
         }
-        if (take("let"))
-            return region_form(begin);
+        if (token.text == "let") {
+            const auto offset = tokens[index + 1].text == "mut" ? 2 : 1;
+            if (tokens[index + offset].text == ":") {
+                advance();
+                return region_form(begin);
+            }
+            Scope operand;
+            auto parsed = statement(operand, true, false, true);
+            if (!parsed)
+                return parsed.error();
+            return postposed_operand(operand);
+        }
         if (take("(")) {
             auto open = previous();
             Group group;
@@ -750,7 +799,7 @@ class Parser {
         } else if (take("=>")) {
             body_start = previous().begin;
             operators.push_back(previous());
-            auto body = expression();
+            auto body = function_operand();
             if (!body)
                 return body.error();
             form.body = *body;
@@ -1207,7 +1256,7 @@ class Parser {
         }
         if (minimum == 1 && index != angle_end && take("=>")) {
             const auto arrow = previous();
-            auto body = expression(1, allow_struct_init);
+            auto body = function_operand();
             if (!body)
                 return body.error();
             return node(begin, FnFromProto{*lhs, *body}, {arrow}, arrow.begin);
@@ -1423,6 +1472,19 @@ class Parser {
     }
 
     Result<bool> statement(Scope& body, bool braced, bool members, bool operand = false) {
+        std::vector<Statement> bindings;
+        const auto first = body.statements.size();
+        auto enclosing = std::exchange(expression_bindings, &bindings);
+        auto result = statement_contents(body, braced, members, operand);
+        expression_bindings = enclosing;
+        if (result && !bindings.empty())
+            body.statements.insert(body.statements.begin() + first,
+                                   std::make_move_iterator(bindings.begin()),
+                                   std::make_move_iterator(bindings.end()));
+        return result;
+    }
+
+    Result<bool> statement_contents(Scope& body, bool braced, bool members, bool operand) {
         const auto first = body.statements.size();
         const auto start = token.span.begin;
         bool exported = take("pub");

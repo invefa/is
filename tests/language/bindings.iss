@@ -47,6 +47,23 @@ assert(scoped_value == 42);
 use ScopedType = use Inner = i32 in Inner;
 let scoped_typed:ScopedType = 42;
 assert(scoped_typed == 42);
+
+fn touch(counter:i32*):bool {
+    *counter += 1;
+    true
+}
+let mut touches = 0;
+let short_circuited = false && (let touch(&touches) as ready);
+assert(!short_circuited);
+assert(ready);
+assert(touches == 1);
+let chosen = if (false) (let touch(&touches) as unused_arm) else true;
+assert(chosen && unused_arm);
+assert(touches == 2);
+let postposed_use = (use 20 + 22 as deferred_sum);
+assert(postposed_use == deferred_sum);
+fn local_postposed(n:i32) => (let n + 1 as result:i32);
+assert(local_postposed(41) == 42);
 const scoped_constant = use a = 20 in use b = a + 2 in const a + b;
 assert_const<scoped_constant == 42>;
 use scoped_done = const {
