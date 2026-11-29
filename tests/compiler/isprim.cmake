@@ -24,7 +24,7 @@ foreach(source IN LISTS scripts)
 endforeach()
 
 file(READ "${case_dir}/examples/bindings.isp" bindings)
-if(NOT bindings MATCHES "use value:region = let:i32 = 42;")
+if(NOT bindings MATCHES "use value: ::Kinds::Region = let:i32 = 42;")
   message(FATAL_ERROR "named let did not emit the region constraint")
 endif()
 

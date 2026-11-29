@@ -90,6 +90,8 @@ class Elaborator {
     Result<CompentRef> evaluate_constscope(CompentRef id, Span span);
 
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::Scope& env);
+    Result<CompentRef> elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env);
+    bool matches_constraint(CompentRef target, CompentRef constraint) const;
 
     Result<CompentRef> elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
                                          Access access             = Access::normal,

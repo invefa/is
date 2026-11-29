@@ -60,8 +60,8 @@ std::string Isprim::binding(const Declaration& declaration) const {
     std::string output = declaration.label->text;
     if (declaration.constraint) {
         const auto& constraint = *declaration.constraint;
-        output += ":";
-        output += constraint.term ? expression(*constraint.term) : "_";
+        auto term = constraint.term ? expression(*constraint.term) : "_";
+        output += term.starts_with("::") ? ": " + term : ":" + term;
     }
     return output + " = " + expression(declaration.target);
 }
@@ -214,7 +214,11 @@ std::string Isprim::subscript(ParsentRef ref) const {
 std::string Isprim::expression(ParsentRef ref) const {
     return std::visit([&]<class T>(const T& item) -> std::string {
         if constexpr (std::is_same_v<T, Name>) {
-            return item.text;
+            if (item.span.begin == item.span.end) {
+                if (auto kind = find_kind(item.text))
+                    return "::Kinds::" + std::string(kind_member(*kind));
+            }
+            return item.builtin ? "::" + item.text : item.text;
         } else if constexpr (std::is_same_v<T, Literal>) {
             if (auto boolean = std::get_if<bool>(&item.value))
                 return *boolean ? "true" : "false";
@@ -341,12 +345,15 @@ std::string Isprim::expression(ParsentRef ref) const {
                 output += " => " + expression(*item.body);
             return output;
         } else if constexpr (std::is_same_v<T, Form>) {
-            auto parameters = join(item.parameters, ", ", [](const auto& parameter) {
-                return parameter.name.text + ":" + parameter.kind.text;
+            auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
+                auto term = expression(parameter.constraint);
+                return parameter.name.text + (term.starts_with("::") ? ": " : ":") + term;
             });
             auto output = "form<" + parameters + ">";
-            if (item.result)
-                output += ":" + item.result->text;
+            if (item.result) {
+                auto term = expression(*item.result);
+                output += term.starts_with("::") ? ": " + term : ":" + term;
+            }
             if (auto value = std::get_if<ParsentRef>(&item.body))
                 return output + " => " + expression(*value);
             return output + " " + block(std::get<Scope>(item.body));

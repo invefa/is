@@ -1,6 +1,7 @@
 #include "syntax.hpp"
 #include "json.hpp"
 #include "product.hpp"
+#include "compiler/semantic/form.hpp"
 #include <algorithm>
 #include <type_traits>
 
@@ -255,12 +256,22 @@ class SyntaxTree {
                 for (const auto& parameter : item.parameters) {
                     Node param{parameter.name.span, "parameter", parameter.name.text,
                                parameter.name.span};
-                    named_child(param, "kind", parameter.kind);
-                    param.span.end = parameter.kind.span.end;
+                    auto constraint = parameter.constraint;
+                    if (auto kind = std::get_if<Name>(&parsent[constraint].as);
+                        kind && find_kind(kind->text))
+                        named_child(param, "kind", *kind);
+                    else
+                        param.child(constraint);
+                    param.span.end = std::max(parameter.name.span.end, parsent[constraint].span.end);
                     node.child(add(std::move(param)));
                 }
-                if (item.result)
-                    named_child(node, "kind", *item.result);
+                if (item.result) {
+                    auto kind = std::get_if<Name>(&parsent[*item.result].as);
+                    if (kind && find_kind(kind->text))
+                        named_child(node, "kind", *kind);
+                    else
+                        node.child(item.result);
+                }
                 if (auto ref = std::get_if<ParsentRef>(&item.body))
                     node.child(*ref);
                 else

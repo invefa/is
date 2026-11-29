@@ -121,7 +121,7 @@ check("use F = form<T:type>:type => T; use A = F<42>;" 1 "form argument must be 
 check("use F = form<N:literal>:literal => N; use A = F<20 + 22>;" 1 "form argument must be of kind 'literal'")
 check("use F = form<>:type => 42; use A = F<>;" 1 "form result must be of kind 'type'")
 check("use F = form<T:type>:type => T; use A = F<>;" 1 "wrong form argument count")
-check("use F = form<T:missing>:type => T;" 1 "unknown form kind 'missing'")
+check("use F = form<T:missing>:type => T;" 1 "unknown name 'missing'")
 check("use F = form<T:type,T:type>:type => T;" 1 "duplicate form parameter")
 check("struct A { x:i32 }; struct B { let mut x:i32; };" 0
   "A = @A struct fields=1\nB = @A struct fields=1")

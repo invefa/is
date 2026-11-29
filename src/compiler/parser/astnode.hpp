@@ -12,6 +12,7 @@ enum class ParsentRef : std::size_t {};
 struct Name {
     std::string text;
     Span        span;
+    bool        builtin{};
 };
 
 struct Path {
@@ -230,13 +231,13 @@ struct ConstScope {
 };
 
 struct FormParameter {
-    Name name;
-    Name kind;
+    Name       name;
+    ParsentRef constraint;
 };
 
 struct Form {
     std::vector<FormParameter>    parameters;
-    std::optional<Name>           result;
+    std::optional<ParsentRef>      result;
     std::variant<ParsentRef, Scope> body;
 };
 

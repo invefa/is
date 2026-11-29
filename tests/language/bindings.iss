@@ -26,6 +26,22 @@ use code:is = 42;
 assert(const same == alias);
 assert(code == 42);
 
+use BlockKind = Kinds::Scope;
+use a_block:BlockKind = {42};
+assert(a_block == 42);
+form AcceptNumber<N:i32>:i32 => N;
+assert_const<AcceptNumber<42> == 42>;
+form SameType<T:Kinds::Type>:Kinds::Type => T;
+assert_const<const SameType<i32> == i32>;
+{
+    use region = i32;
+    use literal = str;
+    use Kinds = 1;
+    use by_type:region = 42;
+    let by_kind = by_type;
+    assert(by_kind == 42);
+};
+
 let scoped_value = (use input = 20 in input + 22);
 assert(scoped_value == 42);
 use ScopedType = use Inner = i32 in Inner;

@@ -175,5 +175,5 @@ struct Scope {
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form>;
+                             Type, FnType, FnProto, Fn, Form, Kind>;
 } // namespace islang

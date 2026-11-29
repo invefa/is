@@ -78,10 +78,14 @@ class Parser {
         return result;
     }
 
-    Result<Name> kind_name() {
-        if (token.kind != TokenKind::word)
-            return expected("expected form kind");
-        return take_name();
+    Result<ParsentRef> form_constraint() {
+        const auto next = tokens[index + 1].text;
+        if (token.kind == TokenKind::word && !is_name(token) &&
+            (next == "," || next == ";" || next == ">" || next == "=>" || next == "{" || next == "@")) {
+            const auto begin = token.span.begin;
+            return node(begin, take_name());
+        }
+        return postfix(false);
     }
 
     static bool is_name(const Token& token) {
@@ -209,12 +213,14 @@ class Parser {
         return TuplePart{std::move(label), *operand};
     }
 
-    Result<ParsentRef> path() {
-        auto begin = token.span.begin;
+    Result<ParsentRef> path(bool builtin = false) {
+        auto begin = builtin ? previous().begin : token.span.begin;
         auto label = name();
         if (!label)
             return label.error();
-        auto ref = node(begin, std::move(label).value());
+        auto spelling = std::move(label).value();
+        spelling.builtin = builtin;
+        auto ref = node(begin, std::move(spelling));
 
         // The atomic operand of @ and @: includes its qualified name.
         if (take("::"))
@@ -602,7 +608,8 @@ class Parser {
             }
             return node(begin, Literal{std::move(spelling), suffix, real});
         }
-        return path();
+        const bool builtin = take("::");
+        return path(builtin);
     }
 
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind) {
@@ -759,16 +766,18 @@ class Parser {
             auto label = name();
             if (!label)
                 return label.error();
-            Name constraint{"type", label->span};
+            std::optional<ParsentRef> constraint;
             if (take(":")) {
-                auto kind = kind_name();
-                if (!kind)
-                    return kind.error();
-                constraint = std::move(kind).value();
-            } else if (!default_type) {
+                auto term = form_constraint();
+                if (!term)
+                    return term.error();
+                constraint = *term;
+            } else if (default_type) {
+                constraint = kind_term("type", label->span.end);
+            } else {
                 return expected("expected ':' after form parameter");
             }
-            parameters.push_back({std::move(label).value(), std::move(constraint)});
+            parameters.push_back({std::move(label).value(), *constraint});
             if (!take(",") && !take(";"))
                 break;
         }
@@ -781,12 +790,12 @@ class Parser {
         auto parameters = form_parameters();
         if (!parameters)
             return parameters.error();
-        std::optional<Name> result;
+        std::optional<ParsentRef> result;
         if (take(":")) {
-            auto kind = kind_name();
-            if (!kind)
-                return kind.error();
-            result = std::move(*kind);
+            auto term = form_constraint();
+            if (!term)
+                return term.error();
+            result = *term;
         }
         if (take("=>")) {
             auto arrow = previous();
@@ -1297,11 +1306,15 @@ class Parser {
         return std::monostate{};
     }
 
-    BindingConstraint binding_kind(std::string spelling, std::size_t position) {
+    ParsentRef kind_term(std::string spelling, std::size_t position) {
         const auto ref = ParsentRef{parsent.nodes.size()};
         const auto span = Span{position, position};
         parsent.nodes.push_back({span, Name{std::move(spelling), span}});
-        return {ref};
+        return ref;
+    }
+
+    BindingConstraint binding_kind(std::string spelling, std::size_t position) {
+        return {kind_term(std::move(spelling), position)};
     }
 
     Result<BindingConstraint> binding_constraint() {
@@ -1434,7 +1447,7 @@ class Parser {
             const auto named = std::ranges::any_of(syntax.parameters,
                 [](const auto& parameter) { return parameter.name.has_value(); });
             const auto kind = syntax.body ? "fn" : named ? "fnproto" : "fntype";
-            auto value = parameters ? node(begin, Form{std::move(*parameters), Name{kind, label->span}, *fn}) :
+            auto value = parameters ? node(begin, Form{std::move(*parameters), kind_term(kind, label->span.end), *fn}) :
                 *fn;
             auto constraint = binding_kind(parameters ? "form" : kind, begin);
             body.statements.emplace_back(Declaration{std::move(*label), value, exported, false, {}, constraint});
@@ -1562,7 +1575,7 @@ class Parser {
                 return value.error();
             auto target = *value;
             if (parameters)
-                target = node(begin, Form{std::move(*parameters), Name{std::string(constructor), label->span}, target});
+                target = node(begin, Form{std::move(*parameters), kind_term(std::string(constructor), label->span.end), target});
             const auto constraint = binding_kind(parameters ? "form" : std::string(constructor), begin);
             body.statements.emplace_back(Declaration{std::move(*label), target, exported, false, {}, constraint});
             if (take("in")) {

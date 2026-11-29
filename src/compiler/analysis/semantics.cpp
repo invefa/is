@@ -396,17 +396,24 @@ public:
             return result;
         }
 
+        if (auto kind = std::get_if<Kind>(&entity))
+            return {"kind", std::string(kind_spelling(*kind))};
         const auto& form = std::get<Form>(entity);
+        auto constraint = [&](CompentRef ref) {
+            if (auto kind = std::get_if<Kind>(&ctx[ref]))
+                return std::string(kind_spelling(*kind));
+            return type(ref);
+        };
         std::string signature = "form<";
         for (std::size_t i = 0; i < form.parameters.size(); ++i) {
             if (i != 0)
                 signature += ", ";
-            signature += kind_spelling(form.parameters[i]);
+            signature += constraint(form.parameters[i]);
         }
         signature += ">";
         if (form.result) {
             signature += ":";
-            signature += kind_spelling(*form.result);
+            signature += constraint(*form.result);
         }
         return {"form", std::move(signature)};
     }

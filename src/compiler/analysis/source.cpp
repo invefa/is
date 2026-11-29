@@ -108,7 +108,7 @@ std::map<std::size_t, Span> binding_sources(const Sources& sources) {
                 if (auto block = std::get_if<parser::Scope>(&item.body))
                     declarations(*block);
                 for (const auto& param : item.parameters)
-                    remember(param.name, param.kind.span);
+                    remember(param.name, parsent[param.constraint].span);
             } else if constexpr (std::is_same_v<T, parser::Fn>) {
                 for (const auto& param : item.parameters)
                     if (param.name)

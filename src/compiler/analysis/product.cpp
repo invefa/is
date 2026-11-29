@@ -17,6 +17,15 @@ class Products {
 
     using Known = std::map<std::string_view, std::optional<Product>>;
 
+    static std::string_view spelling(const parser::Parsent& source,
+                                     std::optional<parser::ParsentRef> ref) {
+        if (!ref)
+            return {};
+        if (auto name = std::get_if<parser::Name>(&source[*ref].as))
+            return name->text;
+        return {};
+    }
+
     std::optional<Product> captured(const Binding& binding, unsigned depth) const {
         auto id = binding.target;
         for (auto left = depth; left > 0; --left) {
@@ -78,12 +87,12 @@ class Products {
     std::optional<Product> definition(const parser::Parsent& source, const parser::Form& form,
                                        const Bindings& captures, Known local,
                                        unsigned depth) const {
-        if (auto kind = constructor_kind(form.result ? form.result->text : ""); !kind.empty())
+        if (auto kind = constructor_kind(spelling(source, form.result)); !kind.empty())
             return Product{kind, 1};
         if (!depth)
             return {};
         for (const auto& parameter : form.parameters) {
-            auto kind = constructor_kind(parameter.kind.text);
+            auto kind = constructor_kind(spelling(source, parameter.constraint));
             local.insert_or_assign(parameter.name.text, kind.empty() ?
                 std::optional<Product>{} : Product{kind, 0});
         }
@@ -118,7 +127,7 @@ class Products {
             result = exit->value;
         if (result) {
             if (auto product = expression(source, *result, captures, local, depth,
-                                          !form.result || form.result->text == "type")) {
+                                          !form.result || spelling(source, form.result) == "type")) {
                 ++product->order;
                 return product;
             }
@@ -134,8 +143,10 @@ public:
     }
 
     std::optional<Product> resolve(const Form& form, unsigned depth) const {
-        if (auto kind = constructor_kind(form.result ? kind_spelling(*form.result) : ""); !kind.empty())
-            return Product{kind, 1};
+        if (form.result)
+            if (auto category = std::get_if<Kind>(&(*ctx)[*form.result]))
+                if (auto kind = constructor_kind(kind_spelling(*category)); !kind.empty())
+                    return Product{kind, 1};
         auto body = std::get_if<FormBody>(&form.body);
         if (!body)
             return {};

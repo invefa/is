@@ -4,33 +4,32 @@
 
 namespace islang {
 namespace {
-constexpr std::array kind_names{
-    std::pair{"type", Kind::type},
-    std::pair{"basetype", Kind::basetype},
-    std::pair{"literal", Kind::literal},
-    std::pair{"expr", Kind::expr},
-    std::pair{"region", Kind::region},
-    std::pair{"name", Kind::name},
-    std::pair{"scope", Kind::scope},
-    std::pair{"constscope", Kind::constscope},
-    std::pair{"space", Kind::space},
-    std::pair{"struct", Kind::structure},
-    std::pair{"tuple", Kind::tuple},
-    std::pair{"array", Kind::array},
-    std::pair{"enum", Kind::enumeration},
-    std::pair{"union", Kind::union_},
-    std::pair{"fntype", Kind::fntype},
-    std::pair{"fnproto", Kind::fnproto},
-    std::pair{"fn", Kind::fn},
-    std::pair{"form", Kind::form},
+struct KindName {
+    std::string_view name, member;
+    Kind kind;
 };
 
-Result<Kind> parse_kind(const parser::Name& constraint) {
-    if (auto kind = find_kind(constraint.text))
-        return *kind;
-    return Diag{DiagId::invalid_operation, constraint.span,
-                "unknown form kind '" + constraint.text + "'"};
-}
+constexpr KindName kind_names[]{
+    {"type", "Type", Kind::type},
+    {"basetype", "Basetype", Kind::basetype},
+    {"literal", "Literal", Kind::literal},
+    {"expr", "Expr", Kind::expr},
+    {"region", "Region", Kind::region},
+    {"name", "Name", Kind::name},
+    {"scope", "Scope", Kind::scope},
+    {"constscope", "Constscope", Kind::constscope},
+    {"space", "Space", Kind::space},
+    {"struct", "Struct", Kind::structure},
+    {"tuple", "Tuple", Kind::tuple},
+    {"array", "Array", Kind::array},
+    {"enum", "Enum", Kind::enumeration},
+    {"union", "Union", Kind::union_},
+    {"fntype", "FnType", Kind::fntype},
+    {"fnproto", "FnProto", Kind::fnproto},
+    {"fn", "Fn", Kind::fn},
+    {"form", "Form", Kind::form},
+    {"kind", "Kind", Kind::kind},
+};
 
 Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx,
                                         Evaluations* trace) {
@@ -46,9 +45,9 @@ Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx
 } // namespace
 
 std::optional<Kind> find_kind(std::string_view name) {
-    for (const auto& [spelling, kind] : kind_names)
-        if (name == spelling)
-            return kind;
+    for (const auto& item : kind_names)
+        if (name == item.name)
+            return item.kind;
     return {};
 }
 
@@ -83,15 +82,55 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
         case Kind::fnproto:     return std::holds_alternative<FnProto>(entity);
         case Kind::fn:          return std::holds_alternative<Fn>(entity);
         case Kind::form:        return std::holds_alternative<Form>(entity);
+        case Kind::kind:        return std::holds_alternative<Kind>(entity);
     }
     return false;
 }
 
 std::string_view kind_spelling(Kind kind) {
-    for (const auto& [name, category] : kind_names)
-        if (kind == category)
-            return name;
+    for (const auto& item : kind_names)
+        if (kind == item.kind)
+            return item.name;
     return {};
+}
+
+std::string_view kind_member(Kind kind) {
+    for (const auto& item : kind_names)
+        if (kind == item.kind)
+            return item.member;
+    return {};
+}
+
+void bind_kinds(Compctx& ctx, semantic::Scope& builtins) {
+    Space kinds;
+    for (const auto& item : kind_names) {
+        auto id = ctx.add(item.kind);
+        builtins.bindings.emplace_back(std::string(item.name), id);
+        kinds.exports.emplace_back(std::string(item.member), id);
+    }
+    builtins.bindings.emplace_back("Kinds", ctx.add(std::move(kinds)));
+}
+
+Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env) {
+    const auto& syntax = parsent[ref];
+    auto name = std::get_if<parser::Name>(&syntax.as);
+    if (name && syntax.span.begin == syntax.span.end && find_kind(name->text))
+        return *lookup(builtins.bindings, name->text);
+    auto entity = use(ref, env);
+    if (!entity)
+        return entity.error();
+    const auto& value = ctx[entity->id];
+    if (auto prototype = std::get_if<FnProto>(&value))
+        return prototype->signature;
+    if (std::holds_alternative<Kind>(value) || ctx.is_type(entity->id))
+        return entity->id;
+    return Diag{DiagId::invalid_operation, syntax.span, "constraint requires a kind or a type"};
+}
+
+bool Elaborator::matches_constraint(CompentRef target, CompentRef constraint) const {
+    if (auto kind = std::get_if<Kind>(&ctx[constraint]))
+        return fits_kind(target, *kind, ctx);
+    return ctx.type_of_value(target) == constraint;
 }
 
 Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
@@ -99,7 +138,7 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
     const auto& definition = std::get<parser::Form>(parsent[ref].as);
     Form form{{}, {}, FormBody{source, ref, env.capture()}};
     if (definition.result) {
-        auto kind = parse_kind(*definition.result);
+        auto kind = elaborate_constraint(*definition.result, env);
         if (!kind)
             return kind.error();
         form.result = *kind;
@@ -108,7 +147,7 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
     for (const auto& parameter : definition.parameters) {
         if (parameter.name.text != "_" && !names.insert(parameter.name.text).second)
             return Diag{DiagId::duplicate_binding, parameter.name.span, "duplicate form parameter"};
-        auto kind = parse_kind(parameter.kind);
+        auto kind = elaborate_constraint(parameter.constraint, env);
         if (!kind)
             return kind.error();
         form.parameters.push_back(*kind);
@@ -167,9 +206,12 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
         if (!entity)
             return entity.error();
         auto expected = form.parameters[arguments.size()];
-        if (!fits_kind(entity->id, expected, ctx))
-            return Diag{DiagId::invalid_operation, entity->span,
-                        "form argument must be of kind '" + std::string(kind_spelling(expected)) + "'"};
+        if (!matches_constraint(entity->id, expected)) {
+            if (auto kind = std::get_if<Kind>(&ctx[expected]))
+                return Diag{DiagId::invalid_operation, entity->span,
+                            "form argument must be of kind '" + std::string(kind_spelling(*kind)) + "'"};
+            return Diag{DiagId::invalid_operation, entity->span, "form argument does not fit its type"};
+        }
         arguments.push_back(*entity);
     }
 
@@ -190,9 +232,12 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     --form_depth;
     if (!result)
         return result.error();
-    if (form.result && !fits_kind(*result, *form.result, ctx))
-        return Diag{DiagId::invalid_operation, span,
-                    "form result must be of kind '" + std::string(kind_spelling(*form.result)) + "'"};
+    if (form.result && !matches_constraint(*result, *form.result)) {
+        if (auto kind = std::get_if<Kind>(&ctx[*form.result]))
+            return Diag{DiagId::invalid_operation, span,
+                        "form result must be of kind '" + std::string(kind_spelling(*kind)) + "'"};
+        return Diag{DiagId::invalid_operation, span, "form result does not fit its type"};
+    }
     // A declaration can adopt a fresh region returned by an application.
     if (constructed_region && *result >= first_new && std::holds_alternative<Region>(ctx[*result]))
         *constructed_region = true;

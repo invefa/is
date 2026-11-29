@@ -6,11 +6,13 @@
 namespace islang {
 enum class Kind {
     type, basetype, literal, expr, region, name, scope, constscope, space, structure,
-    tuple, array, enumeration, union_, fntype, fnproto, fn, form,
+    tuple, array, enumeration, union_, fntype, fnproto, fn, form, kind,
 };
 
 class Compctx;
 std::string_view kind_spelling(Kind kind);
+std::string_view kind_member(Kind kind);
+void bind_kinds(Compctx& ctx, semantic::Scope& builtins);
 std::optional<Kind> find_kind(std::string_view name);
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx);
 
@@ -23,8 +25,8 @@ struct FormBody {
 };
 
 struct Form {
-    std::vector<Kind>                   parameters;
-    std::optional<Kind>                 result;
+    std::vector<CompentRef>             parameters;
+    std::optional<CompentRef>            result;
     std::variant<FormBody, BuiltinForm> body;
 };
 } // namespace islang

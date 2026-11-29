@@ -130,7 +130,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return ctx.intern_literal(std::move(text));
     }
     if (auto name = std::get_if<parser::Name>(&node.as)) {
-        auto target = env.resolve(name->text);
+        auto target = (name->builtin ? builtins : env).resolve(name->text);
         if (!target)
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
         return interpret(target->target, node.span, access, OccurrenceRole::reference,
@@ -522,9 +522,11 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     semantic::Scope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
     for (auto type : numeric_types)
         builtins.bindings.emplace_back(std::string(number_name(type)), module.ctx.basetype(type));
+    bind_kinds(module.ctx, builtins);
     auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
     auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
-    auto            assert_form = module.ctx.add(Form{{Kind::expr}, Kind::literal,
+    auto            assert_form = module.ctx.add(Form{{*lookup(builtins.bindings, "expr")},
+                                                      *lookup(builtins.bindings, "literal"),
                                                       BuiltinForm::assert_});
     builtins.bindings.emplace_back("assert", assert_fn);
     builtins.bindings.emplace_back("assert_const", assert_form);
