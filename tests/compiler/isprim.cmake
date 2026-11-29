@@ -1,0 +1,42 @@
+set(case_dir "${CMAKE_CURRENT_BINARY_DIR}/isprim_tests")
+file(MAKE_DIRECTORY "${case_dir}/examples/library")
+file(COPY "${CMAKE_CURRENT_LIST_DIR}/../../lib" DESTINATION "${case_dir}")
+file(GLOB examples "${CMAKE_CURRENT_LIST_DIR}/../../examples/*.iss")
+list(APPEND examples "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/batch_plan.iss")
+
+foreach(source IN LISTS examples)
+  get_filename_component(name "${source}" NAME_WE)
+  get_filename_component(folder "${source}" DIRECTORY)
+  if(folder MATCHES "/library$")
+    set(out "${case_dir}/examples/library/${name}.isp")
+  else()
+    set(out "${case_dir}/examples/${name}.isp")
+  endif()
+  execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${out}" "${source}"
+    RESULT_VARIABLE status ERROR_VARIABLE error)
+  if(NOT status EQUAL 0)
+    message(FATAL_ERROR "${name}: isprim emission failed: ${error}")
+  endif()
+  execute_process(COMMAND "${PROGRAM}" --run "${out}"
+    RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+  if(NOT status EQUAL 0 OR NOT result STREQUAL "()\n")
+    message(FATAL_ERROR "${name}: emitted isprim was expected to pass all assertions: ${result}${error}")
+  endif()
+endforeach()
+
+file(READ "${case_dir}/examples/bindings.isp" bindings)
+if(NOT bindings MATCHES "use value:region = let:i32 = 42;")
+  message(FATAL_ERROR "named let did not emit the region constraint")
+endif()
+
+file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
+execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "module isprim emission failed: ${error}")
+endif()
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/entry.isp"
+  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT result STREQUAL "42\n")
+  message(FATAL_ERROR "emitted module lost its entry semantics: ${result}${error}")
+endif()

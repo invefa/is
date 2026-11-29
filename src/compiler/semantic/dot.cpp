@@ -26,6 +26,8 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
     }
 
     const auto& rhs      = parsent[dot.rhs];
+    if (auto name = std::get_if<parser::Name>(&rhs.as); name && name->text.empty())
+        return Diag{DiagId::expected_name, rhs.span, "missing member name"};
     if (auto name = std::get_if<parser::Name>(&rhs.as); name && name->text == "len" &&
         (std::holds_alternative<Array>(ctx[*type]) || std::holds_alternative<Slice>(ctx[*type]))) {
         if (lhs->id == *type) {

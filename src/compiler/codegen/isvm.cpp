@@ -175,6 +175,14 @@ class Codegen {
         return Instruction{Opcode::array_set, static_cast<std::int64_t>(op.depth), span};
     }
 
+    Result<Instruction> encode(const lir::FnValue& op, Span span) const {
+        return encode_index(Opcode::constant_fn, op.fn, fn_count, span);
+    }
+
+    Result<Instruction> encode(const lir::IndirectCall& op, Span span) const {
+        return Instruction{Opcode::call_indirect, static_cast<std::int64_t>(op.arguments), span};
+    }
+
     Result<Instruction> encode(const lir::FnCall& op, Span span) const {
         return encode_index(Opcode::call, op.fn, fn_count, span);
     }
@@ -204,6 +212,8 @@ class Codegen {
                 return Instruction{Opcode::ret_array, 0, span};
             case ValueType::union_:
                 return Instruction{Opcode::ret_union, 0, span};
+            case ValueType::fn:
+                return Instruction{Opcode::ret_fn, 0, span};
             case ValueType::pointer:
                 return Instruction{Opcode::ret_pointer, 0, span};
             case ValueType::unit:

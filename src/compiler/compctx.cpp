@@ -104,6 +104,8 @@ std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
 }
 
 ValueType Compctx::value_type_of(CompentRef id) const {
+    if (std::holds_alternative<FnType>((*this)[id]))
+        return ValueType::fn;
     if (id == unit)
         return ValueType::unit;
     if (auto base = std::get_if<Basetype>(&(*this)[id]))
@@ -146,8 +148,14 @@ ValueType Compctx::value_type_of(CompentRef id) const {
     return ValueType::unavailable;
 }
 
+void Compctx::set_fn_signature(CompentRef id, CompentRef signature) {
+    std::get<Fn>(compents[static_cast<std::size_t>(id)]).signature = signature;
+}
+
 std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
     const auto& compent = (*this)[id];
+    if (auto fn = std::get_if<Fn>(&compent))
+        return fn->signature;
     if (auto expr = std::get_if<Expr>(&compent))
         return expr->type;
     if (auto init = std::get_if<UnionInit>(&compent))

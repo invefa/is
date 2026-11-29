@@ -15,6 +15,12 @@ std::string_view mnemonic(Opcode op) {
     switch (op) {
         case Opcode::call:
             return "call";
+        case Opcode::call_indirect:
+            return "call.indirect";
+        case Opcode::constant_fn:
+            return "const.fn";
+        case Opcode::ret_fn:
+            return "ret.fn";
         case Opcode::constant:
             return "const.i32";
         case Opcode::constant_i64:
@@ -130,7 +136,8 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
             ins.opcode == Opcode::store || ins.opcode == Opcode::load_static ||
             ins.opcode == Opcode::store_static || ins.opcode == Opcode::jump ||
             ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare ||
-            ins.opcode == Opcode::call || ins.opcode == Opcode::mark_stack ||
+            ins.opcode == Opcode::call || ins.opcode == Opcode::call_indirect ||
+            ins.opcode == Opcode::constant_fn || ins.opcode == Opcode::mark_stack ||
             ins.opcode == Opcode::unwind_stack || ins.opcode == Opcode::unwind_value ||
             ins.opcode == Opcode::initialized || ins.opcode == Opcode::bit_op ||
             ins.opcode == Opcode::array_set || ins.opcode == Opcode::make_product ||
@@ -173,6 +180,8 @@ void render_array(const VmArray& array, const Artifact& artifact, std::ostream& 
             render_array(*nested, artifact, output);
         } else if (auto storage = std::get_if<VmUnion>(&value)) {
             render_union(*storage, output);
+        } else if (auto fn = std::get_if<VmFnRef>(&value)) {
+            output << "<fn " << fn->index << '>';
         } else if (auto address = std::get_if<VmPointerRef>(&value)) {
             output << ((*address)->cell.expired() ? "<expired pointer>" : "<pointer>");
         } else {
@@ -237,6 +246,11 @@ RunResult execute(const Artifact& artifact) {
         auto&       stack = frame.stack;
         const auto& ins   = code[frame.pc++];
         switch (ins.opcode) {
+            case Opcode::constant_fn:
+                if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= artifact.fns.size())
+                    return trap(ins.span, "invalid fn index");
+                stack.push_back(VmFnRef{static_cast<std::size_t>(ins.operand)});
+                break;
             case Opcode::constant_str:
                 if (ins.operand < 0 ||
                     static_cast<std::size_t>(ins.operand) >= artifact.strings.size())
@@ -556,21 +570,37 @@ RunResult execute(const Artifact& artifact) {
                 stack.back() = static_cast<std::int64_t>(result);
                 break;
             }
-            case Opcode::call: {
-                if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= artifact.fns.size())
+            case Opcode::call:
+            case Opcode::call_indirect: {
+                if (ins.operand < 0)
+                    return trap(ins.span, "invalid call operand");
+                const bool indirect = ins.opcode == Opcode::call_indirect;
+                auto index = static_cast<std::size_t>(ins.operand);
+                if (indirect) {
+                    const auto count = index;
+                    if (count >= stack.size())
+                        return trap(ins.span, "missing indirect call operands");
+                    const auto* fn = std::get_if<VmFnRef>(&stack[stack.size() - count - 1]);
+                    if (!fn || fn->index >= artifact.fns.size())
+                        return trap(ins.span, "invalid indirect fn reference");
+                    index = fn->index;
+                    if (artifact.fns[index].parameters != count)
+                        return trap(ins.span, "indirect call arity mismatch");
+                }
+                if (index >= artifact.fns.size())
                     return trap(ins.span, "invalid fn index");
-                const auto& callee = artifact.fns[ins.operand];
+                const auto& callee = artifact.fns[index];
                 if (callee.parameters > callee.slots || callee.parameters > stack.size())
                     return trap(ins.span, "invalid call arguments");
                 if (frames.size() >= max_call_frames)
                     return trap(ins.span, "VM call depth limit exceeded");
 
-                // The caller keeps its other operands, including those from enclosing expressions.
+                // An indirect call consumes the fn reference below its arguments.
                 Frame invocation(callee);
-                auto  first = stack.size() - callee.parameters;
+                const auto first = stack.size() - callee.parameters;
                 for (std::size_t i = 0; i < callee.parameters; ++i)
                     store(invocation.slots[i], stack[first + i]);
-                stack.resize(first);
+                stack.resize(first - static_cast<std::size_t>(indirect));
                 frames.push_back(std::move(invocation));
                 break;
             }
@@ -614,6 +644,7 @@ RunResult execute(const Artifact& artifact) {
             case Opcode::ret_array:
             case Opcode::ret_pointer:
             case Opcode::ret_union:
+            case Opcode::ret_fn:
             case Opcode::ret_number:
             case Opcode::ret_unit: {
                 bool has_result = ins.opcode != Opcode::ret_unit;
@@ -623,6 +654,7 @@ RunResult execute(const Artifact& artifact) {
                     bool valid = ins.opcode == Opcode::ret_array ? array_of(stack.back()) != nullptr :
                                  ins.opcode == Opcode::ret_pointer ? std::holds_alternative<VmPointerRef>(stack.back()) :
                                  ins.opcode == Opcode::ret_union ? std::holds_alternative<VmUnion>(stack.back()) :
+                                 ins.opcode == Opcode::ret_fn ? std::holds_alternative<VmFnRef>(stack.back()) :
                                  std::holds_alternative<std::int64_t>(stack.back());
                     if (!valid)
                         return trap(ins.span, "invalid return value");
@@ -641,6 +673,8 @@ RunResult execute(const Artifact& artifact) {
                         return std::get<VmPointerRef>(stack.back());
                     if (ins.opcode == Opcode::ret_union)
                         return std::get<VmUnion>(stack.back());
+                    if (ins.opcode == Opcode::ret_fn)
+                        return std::get<VmFnRef>(stack.back());
                     auto scalar = std::get<std::int64_t>(stack.back());
                     if (ins.opcode == Opcode::ret_number)
                         return Number{type, std::bit_cast<std::uint64_t>(scalar)};

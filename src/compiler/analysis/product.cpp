@@ -78,7 +78,7 @@ class Products {
     std::optional<Product> definition(const parser::Parsent& source, const parser::Form& form,
                                        const Bindings& captures, Known local,
                                        unsigned depth) const {
-        if (auto kind = constructor_kind(form.result.text); !kind.empty())
+        if (auto kind = constructor_kind(form.result ? form.result->text : ""); !kind.empty())
             return Product{kind, 1};
         if (!depth)
             return {};
@@ -118,7 +118,7 @@ class Products {
             result = exit->value;
         if (result) {
             if (auto product = expression(source, *result, captures, local, depth,
-                                          form.result.text == "type")) {
+                                          !form.result || form.result->text == "type")) {
                 ++product->order;
                 return product;
             }
@@ -134,7 +134,7 @@ public:
     }
 
     std::optional<Product> resolve(const Form& form, unsigned depth) const {
-        if (auto kind = constructor_kind(kind_spelling(form.result)); !kind.empty())
+        if (auto kind = constructor_kind(form.result ? kind_spelling(*form.result) : ""); !kind.empty())
             return Product{kind, 1};
         auto body = std::get_if<FormBody>(&form.body);
         if (!body)

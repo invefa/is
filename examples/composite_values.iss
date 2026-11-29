@@ -41,7 +41,7 @@ use Bits = union {
     byte:u8,
     use low = byte;
 };
-let mut bits = Bits{integer = 1065353216};
+let mut bits = Bits{integer: 1065353216};
 assert(bits.real == 1f32);
 bits.low = 1u8;
 assert(bits.integer == 1065353217u32);

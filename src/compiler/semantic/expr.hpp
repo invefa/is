@@ -69,7 +69,7 @@ struct Exit {
 };
 
 struct FnCall {
-    CompentRef          fn;
+    EntRef              callee;
     std::vector<EntRef> arguments;
 };
 

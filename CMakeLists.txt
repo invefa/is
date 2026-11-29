@@ -16,6 +16,7 @@ add_library(islang_compiler STATIC
   src/compiler/compctx.cpp
   src/compiler/lexer/lexer.cpp
   src/compiler/lexer/location.cpp
+  src/compiler/parser/isprim.cpp
   src/compiler/parser/parser.cpp
   src/compiler/source/sources.cpp
   src/compiler/semantic/elaborate.cpp
@@ -50,6 +51,8 @@ if(BUILD_TESTING)
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/primitives.cmake)
   add_test(NAME vm_execution COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm/execution.cmake)
+  add_test(NAME isprim COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/isprim.cmake)
   add_test(NAME modules COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/modules.cmake)
   add_executable(utf8_test tests/lexer/utf8.cpp)

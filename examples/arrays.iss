@@ -2,7 +2,7 @@ fn row_total(row:i32[2]):i32 {
     row[0] + row[1]
 }
 
-let mut grid:i32[2;3] = [[1,2], [3,4], [5,6]];
+let mut grid:i32[3;2] = [[1,2], [3,4], [5,6]];
 let saved = grid;
 let row:usize = 1;
 grid[row;0] = 38;

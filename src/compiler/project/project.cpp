@@ -378,19 +378,26 @@ class Projection {
         return std::monostate{};
     }
 
+    std::size_t fn_index(EntRef reference) {
+        auto [index, added] = fn_indices.try_emplace(reference.id, fns.size());
+        if (added)
+            fns.push_back(reference);
+        return index->second;
+    }
+
     Status call_fn(const FnCall& invocation, Span span) {
+        const bool direct = std::holds_alternative<Fn>(ctx[invocation.callee.id]);
+        if (!direct) {
+            if (auto status = value(invocation.callee); !status)
+                return status;
+        }
         for (auto argument : invocation.arguments) {
             if (auto status = value(argument); !status)
                 return status;
         }
-
-        auto index = fn_indices.find(invocation.fn);
-        if (index == fn_indices.end()) {
-            auto next = fns.size();
-            index     = fn_indices.emplace(invocation.fn, next).first;
-            fns.push_back({invocation.fn, span});
-        }
-        routine.code.push_back({lir::FnCall{index->second}, span});
+        lir::Op op = direct ? lir::Op{lir::FnCall{fn_index(invocation.callee)}} :
+                              lir::Op{lir::IndirectCall{invocation.arguments.size()}};
+        routine.code.push_back({op, span});
         return std::monostate{};
     }
 
@@ -464,6 +471,8 @@ class Projection {
             const auto& compent = ctx[operand.id];
             if (auto literal = std::get_if<Literal>(&compent)) {
                 routine.code.push_back({lir::Push{literal->value}, operand.span});
+            } else if (std::holds_alternative<Fn>(compent)) {
+                routine.code.push_back({lir::FnValue{fn_index(operand)}, operand.span});
             } else if (auto init = std::get_if<ArrayInit>(&compent)) {
                 auto element = std::get<Array>(ctx[init->type]).element;
                 pending.emplace_back(lir::Lir{
@@ -794,6 +803,11 @@ class Projection {
 
     Status project_fn(EntRef ref) {
         const auto& fn = std::get<Fn>(ctx[ref.id]);
+        if (fn.builtin == BuiltinFn::assert_) {
+            module.fns.push_back({1, {{lir::LdV{0}, ref.span}, {lir::Assert{}, ref.span},
+                                      {lir::Return{ValueType::unit}, ref.span}}, 1});
+            return std::monostate{};
+        }
         if (!fn.body)
             return invalid(ref.span, "cannot project an incomplete fn");
         const auto& signature = std::get<FnType>(ctx[fn.signature]);

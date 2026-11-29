@@ -14,7 +14,7 @@
 #include <string_view>
 
 namespace {
-constexpr auto usage = "Usage: isc [--run|--emit-vm|--analyze] [--source-path PATH] [--] FILE|-\n";
+constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-prim|--analyze] [-o FILE] [--source-path PATH] [--] FILE|-\n";
 
 int run(std::span<const std::string> args) {
     const auto argc = args.size();
@@ -22,8 +22,13 @@ int run(std::span<const std::string> args) {
     std::string_view mode;
     if (argc > index) {
         auto option = std::string_view(args[index]);
-        if (option == "--run" || option == "--emit-vm" || option == "--analyze")
+        if (option == "--run" || option == "--emit-vm" || option == "--emit-prim" || option == "--analyze")
             mode = args[index++];
+    }
+    std::filesystem::path output_path;
+    if (mode == "--emit-prim" && index + 1 < argc && args[index] == "-o") {
+        output_path = islang::source_path(args[index + 1]);
+        index += 2;
     }
     std::filesystem::path source_path;
     if (index + 1 < argc && args[index] == "--source-path") {
@@ -41,7 +46,7 @@ int run(std::span<const std::string> args) {
     if (!escaped && path == "--help") {
         std::cout << usage <<
                      "Inspect declarations, run an entry block, print VM instructions, "
-                     "or emit a JSON analysis report. Use - for stdin.\n"
+                     "emit primitive source, or emit a JSON analysis report. Use - for stdin.\n"
                      "--source-path sets the base file for modules imported from stdin.\n";
         return 0;
     }
@@ -89,6 +94,32 @@ int run(std::span<const std::string> args) {
         for (const auto& warning : warnings)
             text.render(warning, std::cerr);
     };
+    if (mode == "--emit-prim") {
+        std::ostringstream primitive;
+        auto diagnostic = islang::emit_prim(text, primitive, &warnings);
+        render_warnings();
+        if (diagnostic) {
+            text.render(*diagnostic, std::cerr);
+            return 1;
+        }
+        if (output_path.empty()) {
+            std::cout << primitive.str();
+            return std::cout ? 0 : 1;
+        }
+        std::error_code error;
+        if (!text.entry().path.empty() && std::filesystem::equivalent(text.entry().path, output_path, error)) {
+            std::cerr << "Primitive output must use a different file\n";
+            return 1;
+        }
+        std::ofstream output(output_path, std::ios::binary);
+        output << primitive.str();
+        output.close();
+        if (!output) {
+            std::cerr << "Cannot write " << islang::path_text(output_path) << '\n';
+            return 1;
+        }
+        return 0;
+    }
     if (!mode.empty()) {
         auto artifact = islang::compile(text, &warnings);
         render_warnings();
@@ -123,6 +154,8 @@ int run(std::span<const std::string> args) {
             islang::render_union(*storage, std::cout);
             std::cout << '\n';
         }
+        else if (auto fn = std::get_if<islang::VmFnRef>(&result))
+            std::cout << "<fn " << fn->index << ">\n";
         else if (std::holds_alternative<islang::VmPointerRef>(result))
             std::cout << "<pointer>\n";
         else

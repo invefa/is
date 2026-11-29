@@ -61,12 +61,15 @@ void analyze(const Sources& sources, std::ostream& out) {
     for (const auto& diagnostic : sources.diagnostics())
         emit("parse", diagnostic);
     for (const auto& diagnostic : elab_errors) {
+        // A recovered selector already has a parser diagnostic at the missing operand.
+        if (diagnostic.code == DiagId::expected_name && diagnostic.span.begin == diagnostic.span.end)
+            continue;
         const auto& file = sources.containing(diagnostic.span);
         auto stage = file.error ? "parse" :
                      diagnostic.code == DiagId::invalid_module ? "module" : "elab";
         emit(stage, diagnostic);
     }
-    if (first) {
+    if (first && module) {
         auto end = entry.text.size();
         auto lir = project(module->entry, module->ctx, {end, end});
         if (!lir)

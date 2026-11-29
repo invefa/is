@@ -1,16 +1,11 @@
 #include "compiler/lexer/lexer.hpp"
+#include "string/identifier.hpp"
 #include "string/utf8.hpp"
 
 namespace islang {
 namespace {
 bool digit(char32_t c) {
     return c >= U'0' && c <= U'9';
-}
-
-bool identifier_start(char32_t c) {
-    return c == U'_' || (c >= U'A' && c <= U'Z') || (c >= U'a' && c <= U'z') ||
-           (c >= 0x4e00 && c <= 0x9fff) || (c >= 0x391 && c <= 0x3a9) ||
-           (c >= 0x3b1 && c <= 0x3c9) || (c >= 0x410 && c <= 0x44f) || (c >= 0x2160 && c <= 0x2188);
 }
 
 bool blank(char32_t c) {
@@ -106,7 +101,7 @@ public:
                 kind = TokenKind::word;
                 do {
                     advance();
-                } while (current && (identifier_start(current->value) || digit(current->value)));
+                } while (current && identifier_continue(current->value));
                 if (source.substr(start, offset - start) == "xor" && current &&
                     current->value == U'=') {
                     advance();

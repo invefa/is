@@ -72,9 +72,11 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
 
         const auto& body = parsent[*selected];
         auto result = [&]() -> Result<Constructed> {
-            if (auto block = std::get_if<parser::Scope>(&body.as)) {
-                semantic::Scope local{&env};
-                return construct(*block, local, body.span, mode, position);
+            if (branch->block_arms) {
+                if (auto block = std::get_if<parser::Scope>(&body.as)) {
+                    semantic::Scope local{&env};
+                    return construct(*block, local, body.span, mode, position);
+                }
             }
             return construct_expression(*selected, env, mode, position);
         }();
@@ -150,35 +152,72 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl)
             return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
-        if (decl->label && lookup(local.bindings, decl->label->text))
-            return Diag{DiagId::duplicate_binding, decl->label->span, "duplicate binding"};
         auto binding = construct_expression(decl->target, local, mode, ConstructUse::entity);
         if (!binding || binding->done)
             return binding;
-        if (decl->label) {
-            local.bindings.emplace_back(decl->label->text, binding->entity, decl->label->span);
-            record(decl->label->span, binding->entity, OccurrenceRole::binding);
-        }
+        if (auto status = establish_binding(*decl, binding->entity, local); !status)
+            return status.error();
     }
     if (block.tail)
         return construct_expression(*block.tail, local, mode, tail_use);
     return Constructed{Compctx::unit};
 }
 
+Status Elaborator::check_constraint(const std::optional<parser::BindingConstraint>& constraint,
+                                    CompentRef target, const semantic::Scope& env) {
+    if (!constraint || !constraint->term)
+        return std::monostate{};
+    const auto term = *constraint->term;
+    const auto& node = parsent[term];
+    if (constraint->relation != parser::BindingRelation::fit) {
+        auto name = std::get_if<parser::Name>(&node.as);
+        if (auto kind = name ? find_kind(name->text) : std::nullopt) {
+            if (!fits_kind(target, *kind, ctx))
+                return Diag{DiagId::invalid_operation, node.span,
+                            "binding requires an entity of kind '" + name->text + "'"};
+            return std::monostate{};
+        }
+        if (constraint->relation == parser::BindingRelation::is)
+            return Diag{DiagId::invalid_operation, node.span, "unknown entity kind"};
+    }
+    auto type = elaborate_type(term, env);
+    if (!type)
+        return type.error();
+    if (ctx.type_of_value(target) != *type)
+        return Diag{DiagId::invalid_operation, node.span, "binding does not fit its type"};
+    return std::monostate{};
+}
+
+Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef target,
+                                     semantic::Scope& env) {
+    if (auto status = check_constraint(decl.constraint, target, env); !status)
+        return status.error();
+    if (!decl.label)
+        return std::monostate{};
+    const auto& name = *decl.label;
+    auto previous = std::ranges::find(env.bindings, name.text, &Binding::name);
+    if (previous == env.bindings.end()) {
+        env.bindings.emplace_back(name.text, target, name.span);
+    } else {
+        if (!decl.constraint && warnings)
+            warnings->push_back({DiagId::duplicate_binding, name.span,
+                                 "replacing binding '" + name.text + "' in this scope (use ':=' to acknowledge)",
+                                 Severity::warning});
+        *previous = Binding{name.text, target, name.span};
+    }
+    record(name.span, target, OccurrenceRole::binding);
+    return std::monostate{};
+}
+
 Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& decl,
                                                       semantic::Scope& env, Admission admission) {
-    if (decl.label && lookup(env.bindings, decl.label->text))
-        return Diag{DiagId::duplicate_binding, decl.label->span,
-                    "duplicate binding '" + decl.label->text + "'"};
     bool constructed_region = false;
     auto target = elaborate_compent(decl.target, env, Access::normal, &constructed_region);
     if (!target)
         return target.error();
     auto id = *target;
-    if (decl.label) {
-        env.bindings.emplace_back(decl.label->text, id, decl.label->span);
-        record(decl.label->span, id, OccurrenceRole::binding);
-    }
+    if (auto status = establish_binding(decl, id, env); !status)
+        return status.error();
     std::optional<EntRef> effect;
     // A struct collects newly constructed fields. A runtime declaration may also adopt
     // an unowned region returned by a compile-time scope.
@@ -324,31 +363,15 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
         return type.error();
     if (form.body)
         return elaborate_instance(form, env, *type);
-    if (auto choice = std::get_if<Union>(&ctx[*type])) {
+    if (std::holds_alternative<Union>(ctx[*type])) {
         if (ctx.value_type_of(*type) != ValueType::union_)
             return Diag{DiagId::invalid_initializer, parsent[form.type].span,
                         "union storage requires numeric or bool members"};
-        if (!form.member && form.arguments.empty())
-            return ctx.add(UnionInit{*type, {}});
-        if (!form.member || form.arguments.size() != 1)
+        if (!form.arguments.empty())
             return Diag{DiagId::invalid_initializer, parsent[form.type].span,
-                        "union initializer requires a selected member and one value"};
-
-        auto member = lookup(choice->members, form.member->text);
-        if (!member || std::ranges::find(choice->regions, *member) == choice->regions.end())
-            return Diag{DiagId::unknown_member, form.member->span, "unknown stored union member"};
-        auto field_type = ctx.region_of(*member)->type;
-        record(form.member->span, *member, OccurrenceRole::reference);
-        auto value = runtime_value(form.arguments.front(), env, field_type);
-        if (!value)
-            return value.error();
-        if (ctx.type_of_value(value->id) != field_type)
-            return Diag{DiagId::invalid_initializer, value->span, "union initializer type mismatch"};
-        return ctx.add(UnionInit{*type, *value});
+                        "union initializer requires a field initializer or assignment"};
+        return ctx.add(UnionInit{*type, {}});
     }
-    if (form.member)
-        return Diag{DiagId::invalid_initializer, form.member->span,
-                    "named initializer requires a union type"};
     const auto* structure = std::get_if<Struct>(&ctx[*type]);
     if (!structure)
         return Diag{DiagId::expected_type, parsent[form.type].span, "expected struct type"};

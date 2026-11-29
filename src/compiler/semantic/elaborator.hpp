@@ -1,6 +1,7 @@
 #pragma once
 #include "elaborate.hpp"
 #include <set>
+#include <span>
 
 namespace islang {
 class Elaborator {
@@ -24,6 +25,7 @@ class Elaborator {
         const semantic::Scope* environment;
         bool                   active{};
         bool                   file_scope{};
+        std::optional<parser::BindingConstraint> constraint;
     };
 
     std::map<CompentRef, Pending> pending;
@@ -31,15 +33,15 @@ class Elaborator {
     struct FnBody {
         parser::ParsentRef definition;
         semantic::Scope    environment;
+        bool               infer_result;
     };
 
     std::map<CompentRef, FnBody> pending_fns;
+    std::set<CompentRef> inferring_fns;
 
     Status complete_fn(CompentRef id);
     Status elaborate_fn_body(CompentRef id, const FnBody& body);
 
-    Result<CompentRef> space(const parser::Scope& block, semantic::Scope& local, Span span,
-                             bool file_scope = false);
     Result<CompentRef> elaborate_mod(parser::ParsentRef ref, Span span);
 
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
@@ -151,7 +153,9 @@ class Elaborator {
     Result<Constructed> construct_expression(parser::ParsentRef ref, const semantic::Scope& env,
                                               Construction mode, ConstructUse use);
 
-    Status import(const parser::Import& item, semantic::Scope& local);
+    Result<CompentRef> select_space(const parser::SpaceSelection& selection, const semantic::Scope& env);
+    Result<CompentRef> select_members(CompentRef base, std::span<const parser::Name> names);
+    Status import(const parser::Import& item, semantic::Scope& local, Space* exports = nullptr);
 
     Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
                                           const semantic::Scope& env, Span span);
@@ -164,10 +168,16 @@ class Elaborator {
 
     const Binding* lookup_member(CompentRef parent, std::string_view name) const;
 
+    Status check_constraint(const std::optional<parser::BindingConstraint>& constraint,
+                            CompentRef target, const semantic::Scope& env);
+    Status establish_binding(const parser::Declaration& decl, CompentRef target, semantic::Scope& env);
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::Scope& env,
                                               Admission admission = Admission::unowned);
 
 public:
+    Result<CompentRef> space(const parser::Scope& block, semantic::Scope& local, Span span,
+                             bool file_scope = false, std::vector<Diag>* diagnostics = nullptr);
+
     Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, SemanticTrace* trace,
                const Sources* sources, const semantic::Scope& builtins, std::vector<Diag>* warnings)
         : parsent(*input), source(std::move(input)), ctx(ctx), trace(trace),

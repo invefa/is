@@ -1,6 +1,6 @@
 function(check mode source status expected)
   string(SHA256 case_id "${mode}:${source}")
-  set(path "${CMAKE_CURRENT_BINARY_DIR}/vm_entry_${case_id}.is")
+  set(path "${CMAKE_CURRENT_BINARY_DIR}/vm_entry_${case_id}.iss")
   file(WRITE "${path}" "${source}")
   execute_process(COMMAND "${PROGRAM}" "${mode}" "${path}"
     RESULT_VARIABLE actual OUTPUT_VARIABLE out ERROR_VARIABLE err ENCODING UTF-8)
@@ -58,10 +58,10 @@ check(--run "use Build = @const { let mut:i32 = 0 }; use a = Build, b = Build!; 
 check(--run "use n = 1; use Build = @const { n }; { use n = 2; Build! }" 0 "1")
 check(--run "use delayed = @const { missing }; 3" 0 "3")
 check(--run "use n = 42; use name = @n; @:name" 0 "42")
-check(--run "use S = space { pub use a = b + 2; use b = 40; }; use S; use S; a" 0 "42")
+check(--run "use S = space { pub use a = b + 2; use b = 40; }; use S::*; use S::*; a" 0 "42")
 check(--run "use S = space { use a = b; use b = a; }; 0" 1 "cyclic space binding")
 check(--run "use S = space { use a = 42; }; S::a" 1 "unknown member")
-check(--run "use S = space { pub use a = 42; }; use a = 1; use S; a" 1 "conflicting import")
+check(--run "use S = space { pub use a = 42; }; use a = 1; use S::*; a" 1 "conflicting import")
 check(--run "use S = space { pub use Build = @const { n + 1 }; use n = 41; }; S::Build!" 0 "42")
 check(--run "use add = fn(a:i32,b:i32):i32 { a + b }; add(20,22)" 0 "42")
 check(--run "use twice = fn(a:i32):i32 => a * 2; twice(twice(5))" 0 "20")
@@ -290,7 +290,7 @@ check(--run "const Broken = { 1 / 0 }; Broken" 1 "division by zero")
 check(--run "fn read():i32 { 42 } const Lost = { read(); 0 }; Lost"
   1 "fn calls are only allowed at runtime")
 
-set(warning_source "${CMAKE_CURRENT_BINARY_DIR}/constscope_runtime_dependency.is")
+set(warning_source "${CMAKE_CURRENT_BINARY_DIR}/constscope_runtime_dependency.iss")
 file(WRITE "${warning_source}" [=[
 fn read():i32 { 42 }
 const Deferred = { read() + 1 };
@@ -304,7 +304,7 @@ if(NOT warning_status EQUAL 0 OR NOT warning_out STREQUAL "43\n" OR
 endif()
 # Arrays use one length or index per bracketed step.
 check(--run [=[
-let mut grid:i32[2;3] = [[1,2],[3,4],[5,6]];
+let mut grid:i32[3;2] = [[1,2],[3,4],[5,6]];
 let copy = grid;
 let row = 1i64;
 grid[row;0] = 42;
@@ -398,7 +398,7 @@ a
 check(--run "let a = [1,2]; a[18446744073709551615usize]" 1 "array index out of bounds")
 
 # Composite values share the same checked storage and calling conventions.
-file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/composite_values.is" composite_example)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/composite_values.iss" composite_example)
 check(--run "${composite_example}" 0 "()")
 check(--run [=[
 use T = (left:i64, right:bool, end:());
@@ -454,15 +454,15 @@ assert(count == 1);
 result
 ]=] 0 "42")
 check(--run "use U = union { byte:u8, word:u32 }; let mut u:U; u.byte = 1u8; u.word" 1 "uninitialized union bytes")
-check(--run "use U = union { byte:u8, flag:bool }; let u = U{byte = 2}; u.flag" 1 "invalid union member representation")
-check(--run "use U = union { byte:u8, word:u16 }; let mut a = [U{word = 256}]; a[0].byte = 42; a[0].word" 0 "298")
+check(--run "use U = union { byte:u8, flag:bool }; let u = U{byte: 2}; u.flag" 1 "invalid union member representation")
+check(--run "use U = union { byte:u8, word:u16 }; let mut a = [U{word: 256}]; a[0].byte = 42; a[0].word" 0 "298")
 check(--run "use U = union { byte:u8, word:u16 }; const ({ let mut u:U; u.word = 256; u.byte = 42; u.word })" 0 "298")
-check(--run "use U = union { byte:u8, word:u16 }; let mut u = U{word = 256}; let p = &u; p.byte = 42; u.word" 0 "298")
+check(--run "use U = union { byte:u8, word:u16 }; let mut u = U{word: 256}; let p = &u; p.byte = 42; u.word" 0 "298")
 check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")
 
 # Scoped initialization, local bindings and checked updates.
 foreach(example IN ITEMS construction_scope operators)
-  file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/${example}.is" scoped_example)
+  file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/${example}.iss" scoped_example)
   check(--run "${scoped_example}" 0 "()")
 endforeach()
 check(--run "struct P { x:i32, y:i32 }; let p = P{20, _.x+22}; p.y" 0 "42")
@@ -482,7 +482,7 @@ check(--run ".x" 1 "no construction subject")
 check(--run "let mut x=20; use { a=10,b=12 } in x+=a+b; x" 0 "42")
 check(--run "let mut x=20; use a=22 in x+=a; a" 1 "unknown name")
 check(--run "let a=1 in a+=1;" 1 "cannot modify immutable region")
-check(--run "let mut x=20; use S=space { pub use addend=22; }; use S in x+=addend; x" 0 "42")
+check(--run "let mut x=20; use S=space { pub use addend=22; }; use S::* in x+=addend; x" 0 "42")
 check(--run "let mut x=20; fn plus(a:i32):i32 { a+22 } in x=plus(x); x" 0 "42")
 check(--run "let v={ use a=42 in done a; }; v" 0 "42")
 check(--run "use C=const { use a=42 in done a; }; C" 0 "42")
@@ -508,3 +508,62 @@ let mut row = [20,21];
 (*identity(&row, &state))[state] += 1;
 row[0]+row[1]
 ]=] 0 "42")
+
+# Bindings refer to entities acquired at the time of each declaration.
+check(--run [=[
+let a:i32 = 42;
+use old:region = a;
+let a:str = "some";
+assert(a == "some");
+use a:_= old;
+use a:fit i32 = a;
+a
+]=] 0 "42")
+check(--run "let n:_=42; n" 0 "42")
+
+# Grouped parameters preserve order, and ISVM can call a stored fn.
+check(--run [=[
+form Identity<T:type; K:type> => fn(value:T; unused:K) => value;
+let choose = if false { Identity<i32;bool> } else { fn(a:i32; b:bool) { return a + 2; return false; } };
+fn apply(f:fn(i32; bool):i32) { f(40)(true) }
+let table = [choose, Identity<i32><bool>];
+let verify = assert;
+verify(apply(table[0]) == 42);
+table[1](42; false)
+]=] 0 "42")
+check(--run "use S = space { pub fn go() { target() } fn target() { 42 } }; S::go()" 0 "42")
+check(--run "use S = space { pub fn cycle() { cycle() } }; S::cycle()" 1 "recursive fn requires an explicit result type")
+check(--run "fn select(flag:bool) { if flag { return 42; }; false } select(true)" 1 "fn result type mismatch")
+check(--run "fn make() => fn(n:i32) => n; let f = make(); f(42)" 0 "42")
+check(--run "let f = fn(n:i32) => n; const f(42)" 1 "fn calls are only allowed at runtime")
+
+# Reversed indices are evaluated from their expanded order.
+check(--run [=[
+let grid:i32[2;3] = [[0,0,0],[0,0,42]];
+assert_const<const i32^[3;2] == (i32[3])[2]>;
+let mut n = 1;
+grid^[n++;n++]
+]=] 0 "42")
+check(--run "use U = union { member:u8 }; U{member = 42u8}" 1 "unknown name 'member'")
+
+# A parenthesized condition selects a scope entity for runtime use.
+check(--run [=[
+fn answer() { 42 }
+use selected = const if (true) { answer() } else { 0 };
+assert(selected == 42);
+use retained = const { if (true) scope { answer() } else scope { 0 } };
+retained
+]=] 0 "42")
+check(--run "const if true { 42 } else { 1 / 0 }" 0 "42")
+
+check(--run "use 40 + 2 as first; let first as value:i32; value" 0 "42")
+check(--run "let mut value = 20; let 21 as delta in value += delta; value + 1" 0 "42")
+
+check(--run [=[
+use Shape = struct { item:i32; use first = item; item:str; };
+let value = Shape{42, "second"};
+assert(value.item == "second");
+value.first
+]=] 0 "42")
+
+check(--run "form F<T:type> => T; use F<i32> as T; use T* as Ptr; let n:T = 42; let p:Ptr = &n; *p" 0 "42")

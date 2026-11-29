@@ -15,6 +15,8 @@ bool word_matches(const VmWord& word, ValueType type) {
         return *pointer && type == ValueType::pointer;
     if (std::holds_alternative<VmUnion>(word))
         return type == ValueType::union_;
+    if (std::holds_alternative<VmFnRef>(word))
+        return type == ValueType::fn;
     auto scalar = std::get_if<std::int64_t>(&word);
     return scalar && (is_scalar(type) || (type == ValueType::unit && *scalar == 0));
 }

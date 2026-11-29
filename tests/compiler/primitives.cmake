@@ -1,7 +1,7 @@
 function(check source status pattern)
   string(SHA256 case_id "${source}")
-  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/case_${case_id}.is" "${source}")
-  execute_process(COMMAND "${PROGRAM}" "${CMAKE_CURRENT_BINARY_DIR}/case_${case_id}.is"
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/case_${case_id}.iss" "${source}")
+  execute_process(COMMAND "${PROGRAM}" "${CMAKE_CURRENT_BINARY_DIR}/case_${case_id}.iss"
     RESULT_VARIABLE actual OUTPUT_VARIABLE out ERROR_VARIABLE err)
   # Map session-local numbers to their first binding, preserving alias relationships.
   if(status EQUAL 0)
@@ -36,7 +36,10 @@ check("use r = let:i32; use S = struct { use x = r; }; use p = S::x;" 0
 check("use A = struct { use x = let:i32 = 1; }; use B = struct { use x = let:i32 = 2; };" 0
   "A = @A struct fields=1\nB = @B struct fields=1")
 check("use x = absent;" 1 ":1:9: unknown name")
-check("use x = 1; use x = 2;" 1 ":1:16: duplicate binding")
+check("use x = 1; use x = 2;" 0 ":1:16: warning: replacing binding")
+check("use S = space { use x = 1; use x := 2; };" 1 "duplicate binding")
+check("use x:is literal = 1 + 1;" 1 "binding requires an entity of kind 'literal'")
+check("use x:fit i64 = 42;" 1 "binding does not fit its type")
 check("use x = let:i32 = 2147483648;" 1 "invalid i32 literal")
 check("use A = struct { let:i32;" 1 "expected '}'")
 check("// eof" 0 "^$")

@@ -11,6 +11,7 @@ struct Module {
     Compctx  ctx;
     Bindings bindings;
     SemTree  entry;
+    std::optional<Diag> entry_error;
 };
 
 Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace = nullptr,

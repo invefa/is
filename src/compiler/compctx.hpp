@@ -83,6 +83,8 @@ public:
         fn.return_target = target;
     }
 
+    void set_fn_signature(CompentRef id, CompentRef signature);
+
     ConstScope& constscope(CompentRef id) {
         return std::get<ConstScope>(compents[static_cast<std::size_t>(id)]);
     }

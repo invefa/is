@@ -52,7 +52,10 @@ enum class Opcode {
     write_union_pointer,
     ret_union,
     bit_op,
-    initialized
+    initialized,
+    constant_fn,
+    call_indirect,
+    ret_fn
 };
 
 struct Instruction {

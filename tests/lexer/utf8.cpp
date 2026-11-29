@@ -13,6 +13,16 @@ bool identifiers() {
     auto        stream = lex(source);
     if (!stream || (*stream).size() != 4)
         return false;
+    auto extended = lex("あ𐐀é é _१");
+    if (!extended || (*extended).size() != 4)
+        return false;
+    for (std::size_t i = 0; i < 3; ++i) {
+        if ((*extended)[i].kind != TokenKind::word)
+            return false;
+    }
+    auto invalid_start = lex("́a");
+    if (invalid_start || invalid_start.error().code != DiagId::invalid_character)
+        return false;
     const auto& tokens = *stream;
     return tokens[0].kind == TokenKind::word && tokens[0].span.begin == 3 &&
            tokens[0].span.end == 7 && tokens[1].text == "::" && tokens[2].text == "ΔяⅣ" &&

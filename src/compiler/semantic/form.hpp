@@ -9,7 +9,10 @@ enum class Kind {
     tuple, array, enumeration, union_, fntype, fnproto, fn, form,
 };
 
+class Compctx;
 std::string_view kind_spelling(Kind kind);
+std::optional<Kind> find_kind(std::string_view name);
+bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx);
 
 enum class BuiltinForm { assert_ };
 
@@ -21,7 +24,7 @@ struct FormBody {
 
 struct Form {
     std::vector<Kind>                   parameters;
-    Kind                                result;
+    std::optional<Kind>                 result;
     std::variant<FormBody, BuiltinForm> body;
 };
 } // namespace islang

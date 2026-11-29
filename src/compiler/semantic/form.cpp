@@ -26,11 +26,30 @@ constexpr std::array kind_names{
 };
 
 Result<Kind> parse_kind(const parser::Name& constraint) {
-    for (const auto& [name, kind] : kind_names)
-        if (constraint.text == name)
-            return kind;
+    if (auto kind = find_kind(constraint.text))
+        return *kind;
     return Diag{DiagId::invalid_operation, constraint.span,
                 "unknown form kind '" + constraint.text + "'"};
+}
+
+Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx,
+                                        Evaluations* trace) {
+    if (ctx.value_type(condition.id) != ValueType::boolean)
+        return Diag{DiagId::invalid_operation, condition.span, "assert_const requires bool"};
+    auto result = evaluate(condition, ctx, trace);
+    if (!result)
+        return result.error();
+    if (*result == Compctx::boolean(false))
+        return Diag{DiagId::invalid_operation, call, "assertion failed"};
+    return Compctx::unit;
+}
+} // namespace
+
+std::optional<Kind> find_kind(std::string_view name) {
+    for (const auto& [spelling, kind] : kind_names)
+        if (name == spelling)
+            return kind;
+    return {};
 }
 
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
@@ -68,19 +87,6 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
     return false;
 }
 
-Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx,
-                                      Evaluations* trace) {
-    if (ctx.value_type(condition.id) != ValueType::boolean)
-        return Diag{DiagId::invalid_operation, condition.span, "assert_const requires bool"};
-    auto result = evaluate(condition, ctx, trace);
-    if (!result)
-        return result.error();
-    if (*result == Compctx::boolean(false))
-        return Diag{DiagId::invalid_operation, call, "assertion failed"};
-    return Compctx::unit;
-}
-} // namespace
-
 std::string_view kind_spelling(Kind kind) {
     for (const auto& [name, category] : kind_names)
         if (kind == category)
@@ -91,11 +97,13 @@ std::string_view kind_spelling(Kind kind) {
 Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
                                             const semantic::Scope& env) {
     const auto& definition = std::get<parser::Form>(parsent[ref].as);
-    auto        result     = parse_kind(definition.result);
-    if (!result)
-        return result.error();
-
-    Form form{{}, *result, FormBody{source, ref, env.capture()}};
+    Form form{{}, {}, FormBody{source, ref, env.capture()}};
+    if (definition.result) {
+        auto kind = parse_kind(*definition.result);
+        if (!kind)
+            return kind.error();
+        form.result = *kind;
+    }
     std::set<std::string_view> names;
     for (const auto& parameter : definition.parameters) {
         if (parameter.name.text != "_" && !names.insert(parameter.name.text).second)
@@ -182,9 +190,9 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     --form_depth;
     if (!result)
         return result.error();
-    if (!fits_kind(*result, form.result, ctx))
+    if (form.result && !fits_kind(*result, *form.result, ctx))
         return Diag{DiagId::invalid_operation, span,
-                    "form result must be of kind '" + std::string(kind_spelling(form.result)) + "'"};
+                    "form result must be of kind '" + std::string(kind_spelling(*form.result)) + "'"};
     // A declaration can adopt a fresh region returned by an application.
     if (constructed_region && *result >= first_new && std::holds_alternative<Region>(ctx[*result]))
         *constructed_region = true;

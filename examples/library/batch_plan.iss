@@ -1,9 +1,6 @@
-mod math = "../../lib/math.is";
-mod text = "../../lib/text.is";
-mod types = "../../lib/types.is";
-use math;
-use text;
-use types;
+use mod "../../lib/math.is"::Math;
+use mod "../../lib/text.is"::Text;
+use mod "../../lib/types.is"::Types;
 
 use Plan = i32^Types::Pair<str>;
 let mut plan:Plan = _{97, ""};

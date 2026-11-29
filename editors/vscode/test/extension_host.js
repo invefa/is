@@ -22,10 +22,10 @@ async function waitFor(operation, timeout = 8000) {
 async function checkModules() {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "islang-vscode-mod-"));
     const library = path.join(dir, "math.is");
-    const entry = path.join(dir, "main.is");
+    const entry = path.join(dir, "main.iss");
     try {
         await fs.writeFile(library, "pub fn step(n:i32):i32 { n + 1 }");
-        await fs.writeFile(entry, "mod math;\nmath::step(41)");
+        await fs.writeFile(entry, "use mod math;\nmath::step(41)");
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(entry));
         await vscode.window.showTextDocument(document);
         const hovers = await vscode.commands.executeCommand(
@@ -33,7 +33,7 @@ async function checkModules() {
         );
         const signatures = hovers.flatMap(hover => hover.contents)
             .map(item => (typeof item === "string" ? item : item.value).replaceAll("\\", ""));
-        assert.ok(signatures.some(text => text.includes("fn step(n:i32):i32 { … }")),
+        assert.ok(signatures.some(text => text.includes("fn math::step(n:i32):i32")),
             JSON.stringify(signatures));
         assert.ok(signatures.every(text => !text.includes("n + 1")));
 
@@ -54,14 +54,17 @@ async function checkModules() {
         await waitFor(() => !vscode.languages.getDiagnostics(libDoc.uri).length &&
             !vscode.languages.getDiagnostics(document.uri).length);
     } finally {
-        await fs.rm(dir, { recursive: true, force: true });
+        await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
 }
 
 async function tokensByName(document) {
-    const tokens = await vscode.commands.executeCommand(
-        "vscode.provideDocumentSemanticTokens", document.uri,
-    );
+    const tokens = await waitFor(async () => {
+        const result = await vscode.commands.executeCommand(
+            "vscode.provideDocumentSemanticTokens", document.uri,
+        );
+        return result?.data.length ? result : undefined;
+    });
     const result = [];
     let line = 0;
     let column = 0;
@@ -78,7 +81,7 @@ async function tokensByName(document) {
 async function checkExamples() {
     const repo = path.resolve(__dirname, "../../..");
     const open = file => vscode.workspace.openTextDocument(vscode.Uri.file(path.join(repo, file)));
-    const batch = await open("examples/library/batch_plan.is");
+    const batch = await open("examples/library/batch_plan.iss");
     const batchTokens = await tokensByName(batch);
     assert.ok(batchTokens.some(([name, type]) => name === "Math" && type === "namespace"));
     assert.ok(batchTokens.some(([name, type]) => name === "gcd" && type === "function"));
@@ -95,7 +98,7 @@ async function checkExamples() {
             count, JSON.stringify(formTokens));
     }
 
-    const retained = await open("examples/constscope.is");
+    const retained = await open("examples/constscope.iss");
     const retainedTokens = await tokensByName(retained);
     assert.equal(retainedTokens.filter(([name, type]) => name === "Build" && type === "namespace").length, 2);
 
@@ -165,13 +168,11 @@ async function checkInspection() {
     };
 
     const field = await hover(6, 4);
-    assert.match(field, /Value type/);
     assert.match(field, /value: i32/);
-    assert.match(field, /Enclosing expression type/);
-    assert.match(field, /Enclosing type/);
+    assert.match(field, /p\.value \+ 2: i32/);
     assert.match(field, /type Packet/);
     assert.ok(field.includes("```islang"), field);
-    assert.match(await hover(6, 8), /Expression type/);
+    assert.match(await hover(6, 8), /p\.value \+ 2: i32/);
     assert.match(await hover(5, 8), /struct 2\\?-form/);
 
     const fieldDef = await definition(document, 6, 4);
@@ -187,20 +188,20 @@ async function checkInspection() {
 
     const repo = path.resolve(__dirname, "../../..");
     const batch = await vscode.workspace.openTextDocument(vscode.Uri.file(
-        path.join(repo, "examples/library/batch_plan.is")));
+        path.join(repo, "examples/library/batch_plan.iss")));
     const gcdLine = batch.getText().split("\n").findIndex(line => line.includes("Math::gcd"));
     const clampOffset = batch.getText().indexOf("::clamp") + 3;
     const clamp = await vscode.commands.executeCommand(
         "vscode.executeHoverProvider", batch.uri, batch.positionAt(clampOffset),
     );
     const clampText = clamp.flatMap(hover => hover.contents).map(item => item.value ?? item).join("\n");
-    assert.ok(clampText.includes("clamp = fn(value:i32, lower:i32, upper:i32):i32 { … }"));
+    assert.ok(clampText.includes("fn Math::clamp(value:i32, lower:i32, upper:i32):i32"));
     assert.ok(!clampText.includes("assert(lower"));
     const gcd = await definition(batch, gcdLine, batch.lineAt(gcdLine).text.indexOf("gcd") + 1);
     assert.equal(path.normalize(gcd.uri.fsPath), path.join(repo, "lib", "math.is"));
     const math = await vscode.workspace.openTextDocument(gcd.uri);
     assert.equal(math.getText(gcd.range), "gcd");
-    const module = await definition(batch, 0, 5);
+    const module = await definition(batch, 0, batch.lineAt(0).text.indexOf("\"") + 2);
     assert.equal(module.uri.fsPath, gcd.uri.fsPath);
 
     const config = vscode.workspace.getConfiguration("islang.hover");
@@ -209,7 +210,7 @@ async function checkInspection() {
     await config.update("detail", "summary", global);
     try {
         const summary = await hover(6, 4);
-        assert.ok(!summary.includes("Enclosing type"));
+        assert.ok(!summary.includes("type Packet"));
         assert.ok(summary.includes("i32"));
     } finally {
         await config.update("detail", before, global);
@@ -241,7 +242,7 @@ async function checkTokenHover() {
         const result = await hover(1, column);
         assert.equal(result.token, name);
         assert.match(result.content, /literal #\d+/);
-        assert.ok(result.content.includes(name + " = " + expected));
+        assert.ok(result.content.includes("const " + expected + ": i32"));
     }
     const eqColumn = doc.lineAt(1).text.indexOf("==");
     const first = await hover(1, eqColumn);
@@ -249,11 +250,11 @@ async function checkTokenHover() {
     assert.deepEqual(await hover(1, eqColumn + 1), first);
     assert.match(first.content, /Equality comparison/);
     assert.match(first.content, /Expression #\d+/);
-    assert.match(first.content, /Expression type[\s\S]*bool/);
-    assert.match(first.content, /Compile-time result[\s\S]*true/);
-    assert.ok(!(await hover(2, doc.lineAt(2).text.indexOf("=="))).content.includes("Compile-time result"));
+    assert.match(first.content, /\(x \+ 2\) == y: bool/);
+    assert.match(first.content, /const true: bool/);
+    assert.ok(!(await hover(2, doc.lineAt(2).text.indexOf("=="))).content.includes("const true: bool"));
     assert.match((await hover(1, doc.lineAt(1).text.indexOf("+"))).content,
-        /Addition[\s\S]*Expression type[\s\S]*i32[\s\S]*Compile-time result[\s\S]*5/);
+        /Addition[\s\S]*x \+ 2: i32[\s\S]*const 5: i32/);
 
     for (const line of [4, 5]) {
         const result = await hover(line, doc.lineAt(line).text.indexOf("length") + 1);
@@ -268,6 +269,32 @@ async function checkTokenHover() {
         assert.match(result.content, /Form application/);
         assert.ok(result.content.includes("i32[" + size + "]"), result.content);
     }
+}
+
+async function checkCompletions() {
+    const complete = async source => {
+        const position = source.indexOf("|");
+        const document = await vscode.workspace.openTextDocument({
+            language: "islang", content: source.replace("|", ""),
+        });
+        const result = await vscode.commands.executeCommand(
+            "vscode.executeCompletionItemProvider", document.uri, document.positionAt(position),
+        );
+        return result.items.filter(item => item.kind !== vscode.CompletionItemKind.Text)
+            .map(item => item.label);
+    };
+    assert.deepEqual(await complete(
+        "use S = space { pub use short = 42; use secret = 0; }; S::sh|"
+    ), ["short"]);
+    assert.deepEqual(await complete("struct Thing { item:i32 }; let value = Thing{42}; value.i|"),
+        ["item"]);
+    assert.deepEqual(await complete("struct Thing { item:i32 }; let value = Thing{_.|};"), ["item"]);
+    assert.deepEqual(await complete(
+        "struct Thing { item:i32 }; let values = [Thing{42}]; values[0].|"
+    ), ["item"]);
+    const local = await complete("let item = 42; { let inner = item; in|ner };");
+    assert.ok(local.includes("inner"), JSON.stringify(local));
+    assert.ok(!(await complete("in|; let inner = 42;")).includes("inner"));
 }
 
 async function run() {
@@ -339,6 +366,7 @@ async function run() {
     await checkLanguageColors();
     await checkInspection();
     await checkTokenHover();
+    await checkCompletions();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");
     if (process.env.ISLANG_TEST_RESULT) {
         await fs.writeFile(process.env.ISLANG_TEST_RESULT, "passed\n");

@@ -118,10 +118,36 @@ function appendDefinition(markdown, definition) {
     }
 }
 
-function appendType(markdown, label, type) {
-    markdown.appendMarkdown("\n\n**" + label + "**\n");
-    // The fence uses the installed islang grammar and the active editor theme.
-    markdown.appendCodeblock(type, "islang");
+function annotated(source, type) {
+    return source && type ? source.trim() + ": " + type : source?.trim() || type;
+}
+
+function closingParenthesis(signature) {
+    const open = signature.indexOf("(");
+    let depth = 0;
+    for (let i = open; i >= 0 && i < signature.length; i++) {
+        if (signature[i] === "(") depth++;
+        if (signature[i] === ")" && --depth === 0) return i;
+    }
+    return -1;
+}
+
+function callablePrototype(entity, name, definition) {
+    const keyword = entity.kind === "form" ? "form" : "fn";
+    const preview = definition?.preview ?? "";
+    const marker = preview.search(keyword === "fn" ? /\bfn\b/ : /\bform\b/);
+    const open = keyword === "fn" ? "(" : "<";
+    const start = marker < 0 ? -1 : preview.indexOf(open, marker);
+    let header = start < 0 ? entity.detail.slice(entity.detail.indexOf(open)) :
+        preview.slice(start).replace(/\s*(?:\{ … \}|=> …)$/, "");
+    if (keyword === "fn" && start >= 0) {
+        const closing = closingParenthesis(header);
+        if (closing >= 0 && !header.slice(closing + 1).trim() && entity.valueType) {
+            const semanticClosing = closingParenthesis(entity.valueType);
+            if (semanticClosing >= 0) header += entity.valueType.slice(semanticClosing + 1);
+        }
+    }
+    return keyword + (name ? " " + name : "") + header;
 }
 
 function describe(entity, id, spelling, definition, config, detailed) {
@@ -131,27 +157,41 @@ function describe(entity, id, spelling, definition, config, detailed) {
         const { kind, order } = entity.product;
         result.appendText(" · " + kind + (order === 1 ? " form" : " " + order + "-form"));
     }
-    const signature = ["fn", "fnproto", "fntype", "form"].includes(entity.kind);
     const preview = detailed && config.get("showDefinition", true) ? definition ?? entity.definition : undefined;
-    if (signature) {
-        result.appendCodeblock(preview?.preview ?? entity.detail, "islang");
-    } else if (entity.valueType) {
-        const label = entity.kind === "expr" ? "Expression type" : "Value type";
-        const type = entity.kind === "literal" ? entity.detail : entity.valueType;
-        const display = spelling && detailed ? spelling + ": " + type : type;
-        appendType(result, label, display);
-    } else if (entity.detail) {
-        result.appendText(" · " + entity.detail);
+    if (["fn", "fnproto", "fntype", "form"].includes(entity.kind)) {
+        result.appendCodeblock(callablePrototype(entity, spelling, preview?.preview ? preview : entity.definition), "islang");
+    } else {
+        if (entity.valueType) {
+            result.appendCodeblock(annotated(spelling, entity.valueType), "islang");
+            if (entity.constant !== undefined)
+                result.appendCodeblock(annotated("const " + entity.constant, entity.valueType), "islang");
+        } else if (entity.detail) {
+            if (detailed) result.appendCodeblock(entity.detail, "islang");
+            else result.appendText(" · " + entity.detail);
+        }
+        appendDefinition(result, preview);
     }
     if (detailed && entity.ownerType && config.get("showOwnerType", true)) {
         const owner = entity.ownerType;
-        appendType(result, "Enclosing type", /^(struct|union|enum) #/.test(owner) ?
-            owner : "type " + owner);
-    }
-    if (!signature || !preview?.preview) {
-        appendDefinition(result, preview);
+        result.appendCodeblock(/^(struct|union|enum) #/.test(owner) ? owner : "type " + owner, "islang");
     }
     return result;
+}
+
+function referenceSpelling(document, state, occurrence) {
+    const [start, end] = occurrence.range;
+    const qualified = (state.report.syntax?.nodes ?? []).find(node =>
+        node.kind === "path" && node.range[0] < start && node.range[1] === end);
+    return document.getText(range(document, state, qualified?.range ?? occurrence.range));
+}
+
+function appendPrimitive(markdown, state, span) {
+    const item = (state.report.semantics?.primitives ?? []).find(candidate =>
+        candidate.range[0] === span[0] && candidate.range[1] === span[1]);
+    if (item) {
+        markdown.appendText("isprim");
+        markdown.appendCodeblock(item.text, "islang");
+    }
 }
 
 function hoverOperator(document, state, entry, matching, config, detailed) {
@@ -166,7 +206,6 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         spelling === ":" ? colon :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
     result.appendText(operation ?? "Operator");
-    result.appendCodeblock(spelling, "islang");
 
     const targetRange = ["binding", "export"].includes(node.kind) ? node.selection : node.range;
     const occurrence = matching.find(item =>
@@ -181,13 +220,13 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         result.appendText((type ? " Expression" : " Result " + entity.kind) + " #" + occurrence.target);
     }
     if (type) {
-        appendType(result, "Expression type", type);
+        result.appendCodeblock(annotated(document.getText(range(document, state, node.range)), type), "islang");
     } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "fn", "fnproto", "fntype", "form"]
         .includes(entity.kind)) {
-        appendType(result, "Result entity", entity.detail);
+        result.appendCodeblock(entity.detail, "islang");
     }
     if (detailed && entity?.constant !== undefined) {
-        appendType(result, "Compile-time result", entity.constant);
+        result.appendCodeblock(annotated("const " + entity.constant, type), "islang");
     } else if (detailed && !entity &&
         state.formRanges.some(([begin, end]) => begin <= node.range[0] && node.range[1] <= end)) {
         result.appendText(" In form definition. Evaluation depends on the application.");
@@ -195,6 +234,7 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
     if (detailed && entity && !type && config.get("showDefinition", true)) {
         appendDefinition(result, entity.definition);
     }
+    if (detailed) appendPrimitive(result, state, node.range);
     return new vscode.Hover(result, location);
 }
 
@@ -237,7 +277,7 @@ function hover(document, position, state) {
         item.length === first.length && isName(item) === isName(first));
     const ids = new Map(targets.map(item => [item.target, item.bindingSource]));
     const location = range(document, state, first.range);
-    const spelling = isName(first) ? document.getText(location) : "";
+    const spelling = isName(first) ? referenceSpelling(document, state, first) : "";
     const contents = [...ids].slice(0, detailed ? 6 : 1)
         .map(([id, binding]) => describe(entities[id], id, spelling, bindingSources[binding],
             config, detailed));
@@ -251,8 +291,10 @@ function hover(document, position, state) {
             item.length > first.length && entities[item.target].kind === "expr");
         if (enclosing) {
             const expression = new vscode.MarkdownString();
-            appendType(expression, "Enclosing expression type", entities[enclosing.target].valueType);
-            expression.appendText(" expr #" + enclosing.target);
+            expression.appendText("expr #" + enclosing.target);
+            const source = document.getText(range(document, state, enclosing.range));
+            expression.appendCodeblock(annotated(source, entities[enclosing.target].valueType), "islang");
+            appendPrimitive(expression, state, enclosing.range);
             contents.push(expression);
         }
     }

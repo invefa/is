@@ -116,7 +116,19 @@ class SyntaxTree {
                 node.label = item.text;
             } else if constexpr (std::is_same_v<T, Mod>) {
                 node.kind = "mod";
-                node.label = item.path.value_or(item.name.text + ".is");
+                if (item.string_path)
+                    node.label = *item.string_path;
+                for (const auto& segment : item.path)
+                    named_child(node, "name", segment);
+            } else if constexpr (std::is_same_v<T, SpaceSelection>) {
+                node.kind = "spaceSelection";
+                node.child(item.base);
+                for (const auto& member : item.items) {
+                    if (member.name)
+                        named_child(node, "name", *member.name);
+                    if (member.alias)
+                        named_child(node, "binding", *member.alias);
+                }
             } else if constexpr (std::is_same_v<T, Path>) {
                 node.kind = "path";
                 node.child(item.base);
@@ -214,8 +226,6 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, StructInit>) {
                 node.kind = "initializer";
                 node.child(item.type);
-                if (item.member)
-                    named_child(node, "region", *item.member);
                 node.append(item.arguments);
                 if (item.body)
                     scope(node, *item.body);
@@ -230,7 +240,8 @@ class SyntaxTree {
                     else
                         node.child(parameter.type);
                 }
-                node.child(item.result);
+                if (item.result)
+                    node.child(*item.result);
                 node.child(item.body);
             } else if constexpr (std::is_same_v<T, parser::Form>) {
                 node.kind = "form";
@@ -242,7 +253,8 @@ class SyntaxTree {
                     param.span.end = parameter.kind.span.end;
                     node.child(add(std::move(param)));
                 }
-                named_child(node, "kind", item.result);
+                if (item.result)
+                    named_child(node, "kind", *item.result);
                 if (auto ref = std::get_if<ParsentRef>(&item.body))
                     node.child(*ref);
                 else

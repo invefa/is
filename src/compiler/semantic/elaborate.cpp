@@ -8,7 +8,15 @@ Result<EntRef> Elaborator::use(parser::ParsentRef ref, const semantic::Scope& en
     auto id = elaborate_compent(ref, env);
     if (!id)
         return id.error();
-    return EntRef{*id, parsent[ref].span};
+    const auto span = parsent[ref].span;
+    if (inferring_fns.contains(*id))
+        return Diag{DiagId::invalid_operation, span, "recursive fn requires an explicit result type"};
+    auto pending = pending_fns.find(*id);
+    if (pending != pending_fns.end() && pending->second.infer_result) {
+        if (auto status = complete_fn(*id); !status)
+            return status.error();
+    }
+    return EntRef{*id, span};
 }
 
 Result<CompentRef> Elaborator::elaborate_literal(const parser::Literal& literal, Span span,
@@ -134,6 +142,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return target.error();
         return interpret(*target, node.span, access);
     }
+    if (auto selection = std::get_if<parser::SpaceSelection>(&node.as))
+        return select_space(*selection, env);
     if (auto init = std::get_if<parser::StructInit>(&node.as))
         return elaborate_struct_init(*init, env);
     if (auto dot = std::get_if<parser::Dot>(&node.as))
@@ -271,18 +281,30 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
         return Diag{DiagId::invalid_module, span, "mod requires a source file path"};
     if (!*imported)
         return imported->error();
-    auto id = **imported;
-    if (auto known = modules.find(id); known != modules.end())
-        return known->second;
+    auto [id, segments] = **imported;
+    auto known = modules.find(id);
+    if (known == modules.end()) {
+        const auto& file = sources->file(id);
+        if (file.error)
+            return *file.error;
+        semantic::Scope local{&builtins};
+        const auto extent = Span{file.origin, file.origin + file.text.size()};
+        auto result = space(file.root, local, extent, true);
+        if (result)
+            record(extent, *result, OccurrenceRole::definition);
+        known = modules.emplace(id, std::move(result)).first;
+    }
+    if (!known->second)
+        return known->second.error();
+
+    const auto& syntax = std::get<parser::Mod>(parsent[ref].as);
     const auto& file = sources->file(id);
-    if (file.error)
-        return *file.error;
-    semantic::Scope local{&builtins};
-    auto result = space(file.root, local, {file.origin, file.origin + file.text.size()}, true);
-    if (result)
-        record({file.origin, file.origin + file.text.size()}, *result, OccurrenceRole::definition);
-    modules.emplace(id, result);
-    return result;
+    const auto declaration = Span{file.origin, file.origin};
+    if (segments)
+        record(syntax.path[segments - 1].span, *known->second, OccurrenceRole::reference, declaration);
+    if (syntax.string_span)
+        record(*syntax.string_span, *known->second, OccurrenceRole::reference, declaration);
+    return select_members(*known->second, std::span{syntax.path}.subspan(segments));
 }
 
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
@@ -363,6 +385,7 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         return std::monostate{};
     };
     for (const auto& item : block.statements) {
+        env.unreachable = !falls_through;
         const auto before = target;
         auto status = elaborate_statement(item);
         if (!status) {
@@ -373,6 +396,7 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         }
     }
     if (block.tail) {
+        env.unreachable = !falls_through;
         auto status = elaborate_tail();
         if (!status) {
             if (!diagnostics)
@@ -477,12 +501,43 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
-    auto            entry  = Elaborator(source, module.ctx, trace, sources, builtins, warnings)
-                                .body(source->root, root, diagnostics);
-    if (!entry)
-        return entry.error();
-    module.entry    = std::move(entry).value();
-    module.bindings = std::move(root.bindings);
+    Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings);
+    if (sources && sources->entry().is_module()) {
+        const auto end = sources->entry().text.size();
+        auto exports = elaborator.space(source->root, root, {0, end}, true, diagnostics);
+        if (!exports)
+            return exports.error();
+
+        for (auto binding : root.bindings) {
+            if (auto name = std::get_if<Name>(&module.ctx[binding.target])) {
+                if (!name->target)
+                    continue;
+                binding.target = *name->target;
+            }
+            module.bindings.push_back(std::move(binding));
+        }
+
+        module.entry.result = Compctx::unit;
+        auto entry = find_binding(module.bindings, "main");
+        auto fn = entry ? std::get_if<Fn>(&module.ctx[entry->target]) : nullptr;
+        if (!fn || !fn->body || !fn->parameters.empty()) {
+            module.entry_error = Diag{DiagId::invalid_module,
+                entry ? entry->declaration.value_or(Span{end, end}) : Span{end, end},
+                "running a module requires a parameterless fn main"};
+        } else {
+            auto span = entry->declaration.value_or(Span{end, end});
+            auto result = std::get<FnType>(module.ctx[fn->signature]).result;
+            auto call = module.ctx.add(Expr{result, FnCall{EntRef{entry->target, span}, {}}});
+            module.entry.tail = EntRef{call, span};
+            module.entry.result = result;
+        }
+    } else {
+        auto entry = elaborator.body(source->root, root, diagnostics);
+        if (!entry)
+            return entry.error();
+        module.entry = std::move(entry).value();
+        module.bindings = std::move(root.bindings);
+    }
     return module;
 }
 } // namespace islang

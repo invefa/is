@@ -1,42 +1,60 @@
 #include "elaborator.hpp"
 #include "eval.hpp"
+#include <algorithm>
 #include <limits>
 
 namespace islang {
 
 Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& form,
                                                const semantic::Scope& env) {
-    auto base = use(form.base, env);
+    std::vector<parser::ParsentRef> indices{form.index};
+    auto root = form.base;
+    while (auto inner = std::get_if<parser::Subscript>(&parsent[root].as)) {
+        indices.push_back(inner->index);
+        root = inner->base;
+    }
+    auto base = use(root, env);
     if (!base)
         return base.error();
     auto candidate = base->id;
     if (auto proto = std::get_if<FnProto>(&ctx[candidate]))
         candidate = proto->signature;
     if (ctx.is_type(candidate)) {
-        auto extent = use(form.index, env);
-        if (!extent)
-            return extent.error();
-        auto value = eval_constant(*extent);
-        if (!value)
-            return value.error();
-        auto bound = ctx.integer_value(*value);
-        if (!bound || *bound < 0)
-            return Diag{DiagId::invalid_operation, extent->span, "expected nonnegative array extent"};
-        return ctx.intern_type(Array{candidate, *bound});
+        std::vector<std::int64_t> bounds;
+        for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
+            auto extent = use(*it, env);
+            if (!extent)
+                return extent.error();
+            auto value = eval_constant(*extent);
+            if (!value)
+                return value.error();
+            auto bound = ctx.integer_value(*value);
+            if (!bound || *bound < 0)
+                return Diag{DiagId::invalid_operation, extent->span, "expected nonnegative array extent"};
+            bounds.push_back(*bound);
+        }
+        for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
+            candidate = ctx.intern_type(Array{candidate, *it});
+        return candidate;
     }
 
-    auto type = ctx.type_of_value(base->id);
-    auto array = type ? std::get_if<Array>(&ctx[*type]) : nullptr;
-    auto slice = type ? std::get_if<Slice>(&ctx[*type]) : nullptr;
-    if (!array && !slice)
-        return Diag{DiagId::invalid_operation, base->span, "subscript requires a type or array value"};
-    const auto element = array ? array->element : slice->element;
-    auto index = runtime_value(form.index, env);
-    if (!index)
-        return index.error();
-    if (!is_integer(ctx.value_type(index->id)))
-        return Diag{DiagId::invalid_operation, index->span, "array index requires an integer"};
-    return ctx.add(ArrayIndex{element, *base, *index});
+    auto current = *base;
+    for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
+        auto type = ctx.type_of_value(current.id);
+        auto array = type ? std::get_if<Array>(&ctx[*type]) : nullptr;
+        auto slice = type ? std::get_if<Slice>(&ctx[*type]) : nullptr;
+        if (!array && !slice)
+            return Diag{DiagId::invalid_operation, current.span, "subscript requires a type or array value"};
+        const auto element = array ? array->element : slice->element;
+        auto index = runtime_value(*it, env);
+        if (!index)
+            return index.error();
+        if (!is_integer(ctx.value_type(index->id)))
+            return Diag{DiagId::invalid_operation, index->span, "array index requires an integer"};
+        current.id = ctx.add(ArrayIndex{element, current, *index});
+        current.span.end = std::max(current.span.end, index->span.end);
+    }
+    return current.id;
 }
 
 Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& form,

@@ -8,18 +8,18 @@ use add = fn(n:i32):i32 => n + 1;
 pub fn fail() { assert(false); }
 ]=])
 file(WRITE "${case_dir}/lib/api.is" [=[
-pub mod core;
-use core;
+pub use mod core;
+use core::*;
 pub fn next():i32 {
     state = increment(state);
     state
 }
 pub use Box = form<T:type>:type => struct { value:T };
 ]=])
-file(WRITE "${case_dir}/main.is" [=[
-mod api = "lib/api.is";
-mod alias = "lib/./core.is";
-use api;
+file(WRITE "${case_dir}/main.iss" [=[
+use api = mod "lib/api.is";
+use alias = mod "lib/./core.is";
+use api::*;
 let box = Box<i32>{41};
 fn check(n:i32) { assert(n == 42); }
 fn id(n:i32):i32 => n;
@@ -29,23 +29,23 @@ assert(alias::state == 2);
 check(id(alias::increment(box.value)));
 next()
 ]=])
-file(WRITE "${case_dir}/unicode.is" [=[
-mod 数学;
+file(WRITE "${case_dir}/unicode.iss" [=[
+use mod 数学;
 数学::answer
 ]=])
 file(WRITE "${case_dir}/数学.is" "pub use answer = 42;")
-file(WRITE "${case_dir}/scoped.is" [=[
+file(WRITE "${case_dir}/scoped.iss" [=[
 let mut answer = 0;
-mod core = "lib/core.is" in answer = core::increment(41);
+use core = mod "lib/core.is" in answer = core::increment(41);
 answer
 ]=])
-file(WRITE "${case_dir}/privacy.is" "mod core = \"lib/core.is\"; core::add(1)")
-file(WRITE "${case_dir}/runtime_error.is" "mod core = \"lib/core.is\"; core::fail()")
-file(WRITE "${case_dir}/a.is" "mod b;")
-file(WRITE "${case_dir}/b.is" "mod a;")
-file(WRITE "${case_dir}/missing.is" "mod absent;")
-file(WRITE "${case_dir}/unsaved.is" "mod api = \"lib/api.is\"; api::next()")
-file(WRITE "${case_dir}/broken.is" "mod bad_lib;")
+file(WRITE "${case_dir}/privacy.iss" "use core = mod \"lib/core.is\"; core::add(1)")
+file(WRITE "${case_dir}/runtime_error.iss" "use core = mod \"lib/core.is\"; core::fail()")
+file(WRITE "${case_dir}/a.is" "use mod b;")
+file(WRITE "${case_dir}/b.is" "use mod a;")
+file(WRITE "${case_dir}/missing.iss" "use mod absent;")
+file(WRITE "${case_dir}/unsaved.iss" "use api = mod \"lib/api.is\"; api::next()")
+file(WRITE "${case_dir}/broken.iss" "use mod bad_lib;")
 file(WRITE "${case_dir}/bad_lib.is" "pub use bad = ;")
 
 function(check file expected_status expected)
@@ -56,23 +56,44 @@ function(check file expected_status expected)
   endif()
 endfunction()
 
-check(main.is 0 "^3\n$")
-check(unicode.is 0 "^42\n$")
-check(scoped.is 0 "^42\n$")
-check(privacy.is 1 "privacy\\.is:1:.*unknown member 'add'")
-check(runtime_error.is 1 "core\\.is:5:.*assertion failed")
-check(a.is 1 "b\\.is:1:1: cyclic module dependency")
-check(missing.is 1 "missing\\.is:1:1: cannot open module 'absent\\.is'")
-check(broken.is 1 "bad_lib\\.is:1:.*expected")
+check(main.iss 0 "^3\n$")
+check(unicode.iss 0 "^42\n$")
+check(scoped.iss 0 "^42\n$")
+check(privacy.iss 1 "privacy\\.iss:1:.*unknown member 'add'")
+check(runtime_error.iss 1 "core\\.is:5:.*assertion failed")
+check(a.is 1 "b\\.is:1:5: cyclic module dependency")
+check(missing.iss 1 "missing\\.iss:1:5: cannot open module 'absent\\.is'")
+check(broken.iss 1 "bad_lib\\.is:1:.*expected")
 
-execute_process(COMMAND "${PROGRAM}" --run --source-path "${case_dir}/new.is" -
-  INPUT_FILE "${case_dir}/unsaved.is" RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
+execute_process(COMMAND "${PROGRAM}" --run --source-path "${case_dir}/new.iss" -
+  INPUT_FILE "${case_dir}/unsaved.iss" RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT status EQUAL 0 OR NOT out STREQUAL "2\n")
   message(FATAL_ERROR "stdin module path: unexpected status ${status}, output ${out}${err}")
 endif()
 
-execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/batch_plan.is"
+execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/batch_plan.iss"
   RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT status EQUAL 0 OR NOT out STREQUAL "()\n")
   message(FATAL_ERROR "batch plan: unexpected status ${status}, output ${out}${err}")
 endif()
+
+file(WRITE "${case_dir}/module_entry.is" [=[
+use mod lib::api;
+use mod lib::api::core::{increment as advance};
+use mod "lib/api"::{Box};
+pub use API = api;
+fn main() { advance(Box<i32>{41}.value) }
+]=])
+check(module_entry.is 0 "^42\n$")
+
+file(WRITE "${case_dir}/selection.iss" [=[
+use S = space { pub use Item = space { pub use answer = 42; }; pub use extra = 0; };
+use S::Item;
+use Item::{answer as a, *};
+assert(a == answer);
+assert(Item::answer == 42);
+answer
+]=])
+check(selection.iss 0 "^42\n$")
+file(WRITE "${case_dir}/not_a_script.is" "42")
+check(not_a_script.is 1 "space has no tail result")

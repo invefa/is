@@ -3,67 +3,91 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope& local,
-                                     Span span, bool file_scope) {
-    if (block.tail)
-        return Diag{DiagId::invalid_operation, parsent[*block.tail].span,
-                    "space has no tail result"};
-    std::vector<const parser::Declaration*> declarations;
+                                     Span span, bool file_scope, std::vector<Diag>* diagnostics) {
+    if (block.tail) {
+        auto error = Diag{DiagId::invalid_operation, parsent[*block.tail].span,
+                          "space has no tail result"};
+        if (!diagnostics)
+            return error;
+        diagnostics->push_back(std::move(error));
+    }
+    struct Member {
+        const parser::Declaration* declaration;
+        CompentRef                 slot;
+    };
+    std::vector<Member> declarations;
     for (const auto& item : block.statements) {
-        if (file_scope && std::holds_alternative<parser::Import>(item))
+        if (std::holds_alternative<parser::Import>(item))
             continue;
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl || !decl->label) {
-            if (file_scope) {
-                auto ref = decl ? decl->target : std::holds_alternative<parser::Assignment>(item)
-                    ? std::get<parser::Assignment>(item).lhs : std::get<parser::DoStmt>(item).value;
-                return Diag{DiagId::invalid_module, parsent[ref].span,
-                            "expected a declaration or import in a module"};
-            }
-            return Diag{DiagId::invalid_operation, span, "expected named space member"};
+            auto ref = decl ? decl->target : std::holds_alternative<parser::Assignment>(item)
+                ? std::get<parser::Assignment>(item).lhs : std::get<parser::DoStmt>(item).value;
+            auto error = file_scope ?
+                Diag{DiagId::invalid_module, parsent[ref].span, "expected a declaration or import in a module"} :
+                Diag{DiagId::invalid_operation, span, "expected named space member"};
+            if (!diagnostics)
+                return error;
+            diagnostics->push_back(std::move(error));
+            continue;
         }
         const auto& name = *decl->label;
-        if (lookup(local.bindings, name.text))
-            return Diag{DiagId::duplicate_binding, name.span,
-                        "duplicate binding '" + name.text + "'"};
+        if (lookup(local.bindings, name.text)) {
+            auto error = Diag{DiagId::duplicate_binding, name.span,
+                              "duplicate binding '" + name.text + "'"};
+            if (!diagnostics)
+                return error;
+            diagnostics->push_back(std::move(error));
+            continue;
+        }
         auto slot = ctx.add(Name{name.text, {}});
         local.bindings.emplace_back(name.text, slot, name.span);
-        declarations.push_back(decl);
+        declarations.push_back({decl, slot});
     }
-    for (std::size_t i = 0; i < declarations.size(); ++i) {
-        auto slot = local.bindings[i].target;
-        pending.emplace(slot, Pending{declarations[i]->target, &local, false, file_scope});
-    }
+    for (const auto& [decl, slot] : declarations)
+        pending.emplace(slot, Pending{decl->target, &local, false, file_scope, decl->constraint});
 
     auto complete_space = [&]() -> Result<CompentRef> {
+        Space result;
         for (const auto& item : block.statements) {
             if (auto include = std::get_if<parser::Import>(&item)) {
-                if (auto status = import(*include, local); !status)
-                    return status.error();
+                if (auto status = import(*include, local, &result); !status) {
+                    if (!diagnostics)
+                        return status.error();
+                    diagnostics->push_back(status.error());
+                }
             }
         }
-        Space result;
-        for (std::size_t i = 0; i < declarations.size(); ++i) {
-            const auto& decl = *declarations[i];
-            auto slot = local.bindings[i].target;
-            auto id = complete_binding(slot, decl.label->span);
-            if (!id)
-                return id.error();
-            record(decl.label->span, *id, OccurrenceRole::binding);
-            if (decl.exported)
-                result.exports.emplace_back(decl.label->text, *id, decl.label->span);
+        for (const auto& [decl, slot] : declarations) {
+            auto id = complete_binding(slot, decl->label->span);
+            if (!id) {
+                if (!diagnostics)
+                    return id.error();
+                pending.erase(slot);
+                diagnostics->push_back(id.error());
+                continue;
+            }
+            record(decl->label->span, *id, OccurrenceRole::binding);
+            if (decl->exported)
+                result.exports.emplace_back(decl->label->text, *id, decl->label->span);
         }
         // Finish unused fns too, while the space environment is still available.
-        for (std::size_t i = 0; i < declarations.size(); ++i) {
-            auto target = std::get<Name>(ctx[local.bindings[i].target]).target;
-            if (auto status = complete_fn(*target); !status)
-                return status.error();
+        for (const auto& [decl, slot] : declarations) {
+            auto target = std::get<Name>(ctx[slot]).target;
+            if (target) {
+                if (auto status = complete_fn(*target); !status) {
+                    if (!diagnostics)
+                        return status.error();
+                    diagnostics->push_back(status.error());
+                }
+            }
         }
         return ctx.add(std::move(result));
     };
     auto result = complete_space();
     if (!result) {
-        for (std::size_t i = 0; i < declarations.size(); ++i)
-            pending.erase(local.bindings[i].target);
+        for (const auto& item : declarations)
+            pending.erase(item.slot);
     }
     return result;
 }
@@ -92,6 +116,8 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
                     : elaborate_compent(definition, env, Access::normal, &constructed_region);
     if (!value)
         return value.error();
+    if (auto status = check_constraint(item->second.constraint, *value, env); !status)
+        return status.error();
     if (item->second.file_scope && constructed_region && std::holds_alternative<Region>(ctx[*value])) {
         auto initial = std::get<Region>(ctx[*value]).initial;
         if (!initial || !is_scalar(ctx.value_type(initial->id)))
@@ -118,13 +144,16 @@ Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const se
     if (!base)
         return base.error();
 
-    auto current = *base;
-    for (std::size_t i = 0; i < path.names.size(); ++i) {
-        const auto& name   = path.names[i];
+    return select_members(*base, path.names);
+}
+
+Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<const parser::Name> names) {
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const auto& name = names[i];
         auto        target = lookup_member(current, name.text);
         if (!target)
             return Diag{DiagId::unknown_member, name.span, "unknown member '" + name.text + "'"};
-        if (i + 1 == path.names.size()) {
+        if (i + 1 == names.size()) {
             record(name.span, target->target, OccurrenceRole::reference, target->declaration);
             return target->target;
         }
@@ -184,7 +213,50 @@ Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {
     return id;
 }
 
-Status Elaborator::import(const parser::Import& item, semantic::Scope& local) {
+Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& selection,
+                                             const semantic::Scope& env) {
+    auto base = use(selection.base, env);
+    if (!base)
+        return base.error();
+    auto source = std::get_if<Space>(&ctx[base->id]);
+    if (!source)
+        return Diag{DiagId::invalid_operation, base->span, "expected space for member selection"};
+
+    Space selected;
+    auto add = [&](Binding binding, Span span) -> Status {
+        auto previous = lookup(selected.exports, binding.name);
+        if (previous && *previous != binding.target)
+            return Diag{DiagId::duplicate_binding, span, "conflicting selection '" + binding.name + "'"};
+        if (!previous)
+            selected.exports.push_back(std::move(binding));
+        return std::monostate{};
+    };
+
+    for (const auto& item : selection.items) {
+        if (!item.name) {
+            for (const auto& binding : source->exports) {
+                if (auto status = add(binding, item.span); !status)
+                    return status.error();
+            }
+            continue;
+        }
+        const auto* binding = find_binding(source->exports, item.name->text);
+        if (!binding)
+            return Diag{DiagId::unknown_member, item.span,
+                        "unknown member '" + item.name->text + "'"};
+        record(item.name->span, binding->target, OccurrenceRole::reference, binding->declaration);
+        auto projected = *binding;
+        if (item.alias) {
+            projected.name = item.alias->text;
+            record(item.alias->span, binding->target, OccurrenceRole::binding, binding->declaration);
+        }
+        if (auto status = add(std::move(projected), item.span); !status)
+            return status.error();
+    }
+    return ctx.add(std::move(selected));
+}
+
+Status Elaborator::import(const parser::Import& item, semantic::Scope& local, Space* exports) {
     auto target = use(item.space, local);
     if (!target)
         return target.error();
@@ -193,13 +265,16 @@ Status Elaborator::import(const parser::Import& item, semantic::Scope& local) {
         return Diag{DiagId::invalid_operation, (*target).span, "expected space for import"};
     for (const auto& binding : space->exports) {
         auto previous = lookup(local.bindings, binding.name);
-        if (previous && *previous != binding.target)
+        if ((previous && *previous != binding.target) ||
+            (item.exported && exports && lookup(exports->exports, binding.name)))
             return Diag{DiagId::duplicate_binding, (*target).span,
                         "conflicting import '" + binding.name + "'"};
     }
     for (const auto& binding : space->exports) {
         if (!lookup(local.bindings, binding.name))
             local.bindings.push_back(binding);
+        if (item.exported && exports)
+            exports->exports.push_back(binding);
     }
     return std::monostate{};
 }

@@ -1,6 +1,6 @@
 # islang 源码库
 
-这里放了一套可以用当前 isc 执行的小库。每个文件导出一个 `space`。通过 `mod math = "lib/math.is";` 声明模块，再用 `math::Math::gcd(12, 18)` 访问导出成员。也可以先写 `use math;` 引入 `Math`，再用 `Math::gcd(12, 18)` 调用。示例中的路径以写下 `mod` 的源文件所在目录为基准。
+这里放了一套可以用当前 isc 执行的小库。每个 `.is` 文件提供一个 `space`。可以用 `use math = mod "lib/math.is";` 绑定模块，再通过 `math::Math::gcd(12, 18)` 调用。写 `use mod "lib/math.is"::Math;` 可直接引入 `Math`。模块路径相对于引用处的源文件。
 
 ## 接口
 
@@ -20,18 +20,18 @@
 
 ## 运行示例
 
-[批处理计划](../examples/library/batch_plan.is) 用最大公约数确定每组大小，计算需要的组数，并给空标签选一个默认值。程序用断言检查结果，同时使用包装符 `->` 调用函数、用倒置符 `^` 应用泛式。
+[批处理计划](../examples/library/batch_plan.iss) 用最大公约数确定每组大小，计算需要的组数，并给空标签选一个默认值。程序用断言检查结果，同时使用包装符 `->` 调用函数、用倒置符 `^` 应用泛式。
 
 示例声明了所需模块。在仓库根目录运行入口文件即可。
 
 ```powershell
-.\build\gcc\isc.exe --run .\examples\library\batch_plan.is
+.\build\gcc\isc.exe --run .\examples\library\batch_plan.iss
 ```
 
 Linux 上使用同一个入口。
 
 ```sh
-./build/gcc/isc --run examples/library/batch_plan.is
+./build/gcc/isc --run examples/library/batch_plan.iss
 ```
 
 断言全部通过时输出 `()`。库中的错误会显示库文件的路径及行列。

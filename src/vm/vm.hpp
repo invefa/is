@@ -16,7 +16,11 @@ using VmUnion = UnionStorage;
 
 using VmArrayRef   = std::shared_ptr<const VmArray>;
 using VmPointerRef = std::shared_ptr<const VmPointer>;
-using VmWord       = std::variant<std::int64_t, VmArrayRef, VmPointerRef, VmUnion>;
+struct VmFnRef {
+    std::size_t index;
+};
+
+using VmWord = std::variant<std::int64_t, VmArrayRef, VmPointerRef, VmUnion, VmFnRef>;
 
 struct VmArray {
     ValueType           element;
@@ -40,7 +44,7 @@ struct VmArray {
 };
 
 using RunResult = std::variant<std::monostate, std::int32_t, std::int64_t, bool, std::string,
-                               VmArrayRef, VmPointerRef, VmUnion, Number, Diag>;
+                               VmArrayRef, VmPointerRef, VmUnion, VmFnRef, Number, Diag>;
 [[nodiscard]] RunResult execute(const Artifact& artifact);
 void                    disassemble(const Artifact& artifact, std::ostream& output);
 void                    render_union(VmUnion value, std::ostream& output);

@@ -31,3 +31,7 @@ assert_const<const First != Second>;
 use MakeIdentity = form<T:type>:fn => fn(value:T):T => value;
 use identity = MakeIdentity<i64>;
 assert(identity(4294967296) == 4294967296i64);
+
+form SelectFirst<A:type; B:type> => fn(a:A; b:B) => a;
+let select = SelectFirst<i32><bool>;
+assert(select(42)(true) == 42);

@@ -19,6 +19,17 @@ struct Path {
     std::vector<Name> names;
 };
 
+struct SpaceSelection {
+    struct Item {
+        std::optional<Name> name;
+        std::optional<Name> alias;
+        Span                span;
+    };
+
+    ParsentRef       base;
+    std::vector<Item> items;
+};
+
 struct Dot {
     ParsentRef lhs, rhs;
 };
@@ -34,8 +45,9 @@ struct StringLiteral {
 };
 
 struct Mod {
-    Name name;
-    std::optional<std::string> path;
+    std::vector<Name> path;
+    std::optional<std::string> string_path;
+    std::optional<Span>        string_span;
 };
 
 struct Retain {
@@ -82,7 +94,7 @@ struct Parameter {
 
 struct Fn {
     std::vector<Parameter>    parameters;
-    ParsentRef                result;
+    std::optional<ParsentRef> result;
     std::optional<ParsentRef> body;
 };
 
@@ -140,12 +152,14 @@ struct Match {
 struct Conditional {
     ParsentRef                condition, consequent;
     std::optional<ParsentRef> alternative;
+    bool                      block_arms;
 };
 
 struct While {
     std::optional<ParsentRef> condition;
     ParsentRef                body;
     std::optional<ParsentRef> alternative;
+    bool                      block_arms{};
 };
 
 struct Exit {
@@ -165,16 +179,25 @@ struct Let {
     std::optional<ParsentRef> initial;
 };
 
+enum class BindingRelation { automatic, is, fit };
+
+struct BindingConstraint {
+    BindingRelation           relation{};
+    std::optional<ParsentRef> term;
+};
+
 struct Declaration {
     std::optional<Name> label;
     ParsentRef          target;
     bool                exported{};
     bool                is_static{};
     std::optional<Span> binding_operator{};
+    std::optional<BindingConstraint> constraint{};
 };
 
 struct Import {
     ParsentRef space;
+    bool       exported{};
 };
 
 struct Assignment {
@@ -194,6 +217,7 @@ struct Scope {
     std::vector<Statement>    statements;
     std::optional<ParsentRef> tail;
     bool                     introduces_done{true};
+    std::optional<std::size_t> in_bindings;
 };
 
 struct ConstScope {
@@ -207,7 +231,7 @@ struct FormParameter {
 
 struct Form {
     std::vector<FormParameter>    parameters;
-    Name                          result;
+    std::optional<Name>           result;
     std::variant<ParsentRef, Scope> body;
 };
 
@@ -222,7 +246,6 @@ struct Struct {
 struct StructInit {
     ParsentRef              type;
     std::vector<ParsentRef> arguments;
-    std::optional<Name>     member;
     std::optional<Scope>    body;
 };
 
@@ -240,7 +263,7 @@ struct Enum {
 };
 
 using AstNodeAs =
-    std::variant<Name, Path, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
+    std::variant<Name, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
                  Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve, Retain, ConstScope, Form, Mod>;
 

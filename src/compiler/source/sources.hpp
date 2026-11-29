@@ -12,6 +12,16 @@ struct SourceFile {
     std::size_t             origin;
     parser::Scope           root;
     std::optional<Diag>     error;
+
+    bool is_module() const {
+        return path.extension() == ".is" ||
+               (path.extension() == ".isp" && text.starts_with("// isprim module"));
+    }
+};
+
+struct ModuleImport {
+    std::size_t file;
+    std::size_t path_segments;
 };
 
 // Parser references and spans are unique within a compilation. Each file has
@@ -20,13 +30,13 @@ class Sources {
     parser::Parsent                             syntax;
     std::vector<SourceFile>                      files;
     std::map<std::filesystem::path, std::size_t>  by_path;
-    std::map<parser::ParsentRef, Result<std::size_t>> imports;
+    std::map<parser::ParsentRef, Result<ModuleImport>> imports;
     std::set<std::size_t>                        loading;
     std::vector<Diag>                             parse_errors;
     std::size_t                                   entry_nodes{};
 
     void parse_file(std::size_t index, bool recover);
-    Result<std::size_t> resolve(const SourceFile& from, const parser::AstNode& node);
+    Result<ModuleImport> resolve(const SourceFile& from, const parser::AstNode& node);
 
 public:
     Sources(std::string_view text, std::filesystem::path path = {}, bool recover = false);
@@ -37,7 +47,7 @@ public:
     std::size_t file_count() const { return files.size(); }
     const std::vector<Diag>& diagnostics() const { return parse_errors; }
     std::size_t entry_node_count() const { return entry_nodes; }
-    const Result<std::size_t>* imported_file(parser::ParsentRef ref) const;
+    const Result<ModuleImport>* imported_file(parser::ParsentRef ref) const;
     const SourceFile& containing(Span span) const;
     void render(const Diag& diagnostic, std::ostream& output) const;
 };

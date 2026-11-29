@@ -27,10 +27,14 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
             record(parameter.name->span, slot, OccurrenceRole::parameter);
         }
     }
-    auto result = elaborate_type(form.result, env);
-    if (!result)
-        return result.error();
-    signature.result = *result;
+    // The temporary signature exposes the parameter types during elaboration.
+    signature.result = Compctx::never_type;
+    if (form.result) {
+        auto result = elaborate_type(*form.result, env);
+        if (!result)
+            return result.error();
+        signature.result = *result;
+    }
     auto type        = ctx.intern_type(std::move(signature));
     if (!form.body) {
         auto id = named ? ctx.add(FnProto{type, std::move(names)}) : type;
@@ -39,12 +43,14 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     }
     auto   id = ctx.add(Fn{type, std::move(parameters), {}});
     record(span, id, OccurrenceRole::definition);
-    FnBody body{*form.body, std::move(local)};
+    FnBody body{*form.body, std::move(local), !form.result};
     if (defer_body) {
         // The surrounding space can resolve aliases as soon as it has the signature.
         pending_fns.emplace(id, std::move(body));
-    } else if (auto status = elaborate_fn_body(id, body); !status) {
-        return status.error();
+    } else {
+        pending_fns.emplace(id, std::move(body));
+        if (auto status = complete_fn(id); !status)
+            return status.error();
     }
     return id;
 }
@@ -54,23 +60,33 @@ Status Elaborator::complete_fn(CompentRef id) {
     if (pending.empty())
         return std::monostate{};
 
-    // Reentry can reference the signature while this body is being elaborated.
-    return elaborate_fn_body(id, pending.mapped());
+    if (pending.mapped().infer_result)
+        inferring_fns.insert(id);
+    auto status = elaborate_fn_body(id, pending.mapped());
+    inferring_fns.erase(id);
+    return status;
 }
 
 Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
-    auto                 signature = std::get<Fn>(ctx[id]).signature;
-    auto                 result    = std::get<FnType>(ctx[signature]).result;
-    semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, result};
+    auto signature = std::get<FnType>(ctx[std::get<Fn>(ctx[id]).signature]);
+    auto expected = description.infer_result ? std::nullopt : std::optional{signature.result};
+    semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};
     auto                 env = description.environment;
     env.exit_target          = &target;
-    auto body                = runtime_value(description.definition, env, result);
+    auto body                = runtime_value(description.definition, env, expected);
     if (!body)
         return body.error();
 
-    if (ctx.type_of_value(body->id) != result && ctx.type_of_value(body->id) != Compctx::never_type)
+    auto tail_type = *ctx.type_of_value(body->id);
+    auto result_type = target.type.value_or(tail_type);
+    if (tail_type != result_type && tail_type != Compctx::never_type)
         return Diag{DiagId::invalid_operation, body->span, "fn result type mismatch"};
 
+    if (description.infer_result) {
+        signature.result = result_type;
+        auto type = ctx.intern_type(std::move(signature));
+        ctx.set_fn_signature(id, type);
+    }
     ctx.complete_fn(id, *body, target.used ? std::optional{target.id} : std::nullopt);
     return std::monostate{};
 }
@@ -86,13 +102,16 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     if (std::holds_alternative<Form>(target))
         return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
     auto fn = std::get_if<Fn>(&target);
-    if (!fn)
+    auto type = ctx.type_of_value(callee->id);
+    auto callable = type ? std::get_if<FnType>(&ctx[*type]) : nullptr;
+    if (!callable)
         return Diag{DiagId::invalid_operation, span, "expected callable fn"};
-    auto signature = std::get<FnType>(ctx[fn->signature]);
-    auto builtin   = fn->builtin;
+    auto signature = *callable;
+    auto builtin = fn ? fn->builtin : std::nullopt;
+    const bool direct = fn != nullptr;
     if (signature.parameters.size() != form.arguments.size())
         return Diag{DiagId::invalid_operation, span, "wrong argument count"};
-    FnCall invocation{callee->id, {}};
+    FnCall invocation{as_value(*callee), {}};
     for (auto argument : form.arguments) {
         auto value =
             runtime_value(argument, env, signature.parameters[invocation.arguments.size()]);
@@ -104,8 +123,10 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     }
     if (builtin == BuiltinFn::assert_)
         return ctx.add(Expr{Compctx::unit, Assert{invocation.arguments.front()}});
-    if (auto status = complete_fn(invocation.fn); !status)
-        return status.error();
+    if (direct) {
+        if (auto status = complete_fn(callee->id); !status)
+            return status.error();
+    }
     return ctx.add(Expr{signature.result, std::move(invocation)});
 }
 } // namespace islang

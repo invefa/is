@@ -5,6 +5,7 @@ const { Analysis, islang } = require("./analysis");
 const { AnalysisTree, reveal } = require("./tree");
 const { Problems } = require("./problems");
 const providers = require("./providers");
+const { completions } = require("./completion");
 
 function activate(context) {
     const analysis = new Analysis(context);
@@ -15,12 +16,17 @@ function activate(context) {
     const sources = vscode.workspace.createFileSystemWatcher("**/*.is");
 
     const ready = async (document, token) => {
-        if (token.isCancellationRequested) {
-            return undefined;
+        const version = document.version;
+        while (!token.isCancellationRequested && version === document.version &&
+               document.languageId === islang) {
+            const state = await analysis.request(document);
+            if (state) {
+                return !token.isCancellationRequested && state.status === "ready" &&
+                    state.version === document.version ? state : undefined;
+            }
+            // A dependency refresh may replace the request without editing this document.
         }
-        const state = await analysis.request(document);
-        return !token.isCancellationRequested && state?.status === "ready" &&
-            state.version === document.version ? state : undefined;
+        return undefined;
     };
 
     function refresh() {
@@ -81,6 +87,12 @@ function activate(context) {
                 return state && providers.hover(document, position, state);
             },
         }),
+        vscode.languages.registerCompletionItemProvider(selector, {
+            async provideCompletionItems(document, position, token) {
+                const state = await ready(document, token);
+                return state ? completions(document, position, state) : [];
+            },
+        }, ".", ":"),
         vscode.languages.registerDefinitionProvider(selector, {
             async provideDefinition(document, position, token) {
                 const state = await ready(document, token);

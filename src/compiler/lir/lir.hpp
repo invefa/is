@@ -98,6 +98,14 @@ struct ArraySet {
 
 struct Assert {};
 
+struct FnValue {
+    std::size_t fn;
+};
+
+struct IndirectCall {
+    std::size_t arguments;
+};
+
 struct FnCall {
     std::size_t fn;
 };
@@ -116,7 +124,7 @@ struct Return {
 };
 
 using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Jump, JumpFalse, Drop,
-                        Assert, FnCall, MarkStack, UnwindStack, Return, MakeArray, MakeProduct, MakeSlice, Length,
+                        Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, Return, MakeArray, MakeProduct, MakeSlice, Length,
                         Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
                         ArrayGet, ArraySet>;
 

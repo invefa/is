@@ -88,8 +88,8 @@ test("keeps and shifts cached tokens outside affected UTF-16 ranges", () => {
 test("resolves a library from a buffer and places errors in the dependency file", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "islang-mod-"));
     const lib = path.join(dir, "库.is");
-    const entry = path.join(dir, "main.is");
-    const source = "mod 库; fn entry():i32 { 库::next(41) }\nentry()";
+    const entry = path.join(dir, "main.iss");
+    const source = "use mod 库; fn entry():i32 { 库::next(41) }\nentry()";
     try {
         await fs.writeFile(lib, "pub fn next(n:i32):i32 { n + 1 }");
         const valid = await report(source, entry);
@@ -251,7 +251,7 @@ test("reports composite value types, field owners and slice operators", async ()
         "let a = [20,42]; let view:i32[] = a[1..]; let p:i32* = &a[1];",
         "use E = enum { none, value(i32) };",
         "use Bits = union { byte:u8, word:u32 };",
-        "let bits = Bits{byte = 1}; let byte = bits.byte;",
+        "let bits = Bits{byte: 1}; let byte = bits.byte;",
         "match E::value(*p) { none => 0, value(payload) => payload }",
     ].join("\n");
     const { diagnostics, syntax, semantics } = await report(source);
@@ -307,4 +307,11 @@ test("distinguishes compile-time values from expressions observed during evaluat
     assert.equal(entities.get("array").constexpr, true);
     assert.equal(entities.get("alias"), entities.get("array"));
     assert.equal(entities.get("region").constexpr, undefined);
+});
+
+test("shares lowered expression spelling with isprim output", async () => {
+    const source = "struct S { field:i32 }; let value = S{20}; fn add(a:i32; b:i32) { a + b } value.field->add(22)";
+    const analysis = await report(source);
+    assert.deepEqual(analysis.diagnostics, []);
+    assert.ok(analysis.semantics.primitives.some(item => item.text === "add(value._::field, 22)"));
 });

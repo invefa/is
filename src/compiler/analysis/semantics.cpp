@@ -1,4 +1,5 @@
 #include "semantics.hpp"
+#include "compiler/parser/isprim.hpp"
 #include "json.hpp"
 #include "product.hpp"
 #include "source.hpp"
@@ -105,8 +106,16 @@ class Entities {
             return type(pointer->target, depth + 1) + '*';
         if (auto slice = std::get_if<Slice>(&entity))
             return type(slice->element, depth + 1) + "[]";
-        if (auto array = std::get_if<Array>(&entity))
-            return type(array->element, depth + 1) + '[' + std::to_string(array->extent) + ']';
+        if (auto array = std::get_if<Array>(&entity)) {
+            std::string dimensions;
+            auto element = id;
+            do {
+                dimensions += '[' + std::to_string(array->extent) + ']';
+                element = array->element;
+                array = std::get_if<Array>(&ctx[element]);
+            } while (array && (!alias || type_names[number(element)].empty()));
+            return type(element, depth + 1) + dimensions;
+        }
         if (auto tuple = std::get_if<Tuple>(&entity)) {
             auto result = list_types(tuple->parts, depth + 1);
             if (tuple->parts.size() == 1)
@@ -180,7 +189,7 @@ class Entities {
             } else if constexpr (std::is_same_v<T, Exit>) {
                 link("result", op.value);
             } else if constexpr (std::is_same_v<T, FnCall>) {
-                result.links.emplace_back("fn", op.fn);
+                link("fn", op.callee);
                 for (std::size_t i = 0; i < op.arguments.size(); ++i)
                     link("argument " + std::to_string(i), op.arguments[i]);
             }
@@ -394,8 +403,11 @@ public:
                 signature += ", ";
             signature += kind_spelling(form.parameters[i]);
         }
-        signature += ">:";
-        signature += kind_spelling(form.result);
+        signature += ">";
+        if (form.result) {
+            signature += ":";
+            signature += kind_spelling(*form.result);
+        }
         return {"form", std::move(signature)};
     }
 
@@ -422,6 +434,7 @@ public:
             if (value_type) {
                 out << ",\"valueType\":";
                 write_string(out, type(*value_type));
+                out << ",\"valueTypeRef\":" << number(*value_type);
             }
             if (std::holds_alternative<Literal>(compent) || trace.materialized_values.contains(id))
                 out << ",\"constexpr\":true";
@@ -541,6 +554,42 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     out << '}';
     out << ",\"entities\":";
     Entities(module.ctx, sources, occurrences, bodies).write(out, trace);
-    out << '}';
+
+    out << ",\"primitives\":[";
+    parser::Isprim isprim(sources.parsent(), &module.ctx, &trace);
+    const auto& text = sources.entry().text;
+    first = true;
+    for (std::size_t i = 0; i < sources.entry_node_count(); ++i) {
+        const auto& node = sources.parsent().nodes[i];
+        const auto span = node.span;
+        if (span.end <= span.begin || span.end > text.size() || span.end - span.begin > 240)
+            continue;
+        const auto spelling = std::string_view(text).substr(span.begin, span.end - span.begin);
+        const bool call = std::holds_alternative<parser::Call>(node.as) ||
+                          std::holds_alternative<parser::FormApplication>(node.as);
+        bool sugar = std::holds_alternative<parser::Dot>(node.as) ||
+                     std::holds_alternative<parser::SpaceSelection>(node.as);
+        if (call)
+            sugar = node.operators.size() != 2 || spelling.find(';') != std::string_view::npos;
+        if (std::holds_alternative<parser::Subscript>(node.as))
+            sugar = spelling.ends_with("]") &&
+                (spelling.find(';') != std::string_view::npos ||
+                 std::holds_alternative<parser::Subscript>(
+                     sources.parsent()[std::get<parser::Subscript>(node.as).base].as));
+        if (!sugar)
+            continue;
+        auto primitive = isprim.expression(parser::ParsentRef{i});
+        if (primitive == spelling || primitive.size() > 360)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        out << "{\"range\":";
+        write_span(out, span);
+        out << ",\"text\":";
+        write_string(out, primitive);
+        out << '}';
+    }
+    out << "]}";
 }
 } // namespace islang::analysis

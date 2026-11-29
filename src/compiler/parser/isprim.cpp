@@ -1,0 +1,398 @@
+#include "isprim.hpp"
+#include "operators.hpp"
+#include "compiler/compctx.hpp"
+#include <algorithm>
+
+namespace islang::parser {
+namespace {
+auto key(Span span) {
+    return std::pair{span.begin, span.end};
+}
+
+template <typename Range, typename Render>
+std::string join(const Range& items, std::string_view separator, Render render) {
+    std::string output;
+    bool first = true;
+    for (const auto& item : items) {
+        if (!first)
+            output += separator;
+        first = false;
+        output += render(item);
+    }
+    return output;
+}
+
+std::string indent(std::string_view text) {
+    std::string output = "    ";
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        output += text[i];
+        if (text[i] == '\n' && i + 1 != text.size())
+            output += "    ";
+    }
+    return output;
+}
+} // namespace
+
+Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace)
+    : parsent(parsent), ctx(ctx) {
+    if (!trace)
+        return;
+    for (const auto& item : trace->occurrences) {
+        if (item.instantiated)
+            continue;
+        if (item.role == OccurrenceRole::binding || item.role == OccurrenceRole::parameter)
+            continue;
+        resolved.try_emplace(key(item.range), item.entity);
+        if (item.role == OccurrenceRole::reference && item.declaration)
+            member_references.try_emplace(key(item.range), item.entity);
+    }
+}
+
+std::optional<CompentRef> Isprim::entity(ParsentRef ref) const {
+    auto result = resolved.find(key(parsent[ref].span));
+    return result == resolved.end() ? std::nullopt : std::optional{result->second};
+}
+
+std::string Isprim::binding(const Declaration& declaration) const {
+    std::string output = declaration.label->text;
+    if (declaration.constraint) {
+        const auto& constraint = *declaration.constraint;
+        output += ":";
+        if (constraint.relation == BindingRelation::fit)
+            output += "fit ";
+        output += constraint.term ? expression(*constraint.term) : "_";
+    }
+    return output + " = " + expression(declaration.target);
+}
+
+std::string Isprim::statement(const Statement& statement) const {
+    if (auto declaration = std::get_if<Declaration>(&statement)) {
+        if (!declaration->label)
+            return expression(declaration->target) + ";";
+        if (declaration->is_static) {
+            const auto& let = std::get<Let>(parsent[declaration->target].as);
+            std::string output = let.mut ? "static mut " : "static ";
+            output += declaration->label->text;
+            output += ":";
+            output += let.type ? expression(*let.type) : "_";
+            if (let.initial)
+                output += " = " + expression(*let.initial);
+            return output + ";";
+        }
+        return std::string(declaration->exported ? "pub use " : "use ") + binding(*declaration) + ";";
+    }
+    if (auto import = std::get_if<Import>(&statement))
+        return std::string(import->exported ? "pub use " : "use ") + expression(import->space) + ";";
+    if (auto assign = std::get_if<Assignment>(&statement))
+        return expression(assign->lhs) + " " + assign->compound + "= " + expression(assign->rhs) + ";";
+    const auto value = std::get<DoStmt>(statement).value;
+    if (auto scope = std::get_if<Scope>(&parsent[value].as); scope && scope->in_bindings)
+        return scoped_binding(*scope);
+    return expression(value) + ";";
+}
+
+std::string Isprim::scoped_binding(const Scope& scope) const {
+    // An in-block shares the outer done target. An ordinary scope would introduce its own.
+    const auto count = *scope.in_bindings;
+    const auto remaining = scope.statements.size() - count;
+    std::string body;
+    if (remaining == 1)
+        body = statement(scope.statements.back());
+    else {
+        body = "use { ";
+        for (std::size_t i = count; i < scope.statements.size(); ++i) {
+            if (i != count)
+                body += ", ";
+            body += binding(std::get<Declaration>(scope.statements[i]));
+        }
+        body += " };";
+    }
+    if (count == 1 && std::holds_alternative<Import>(scope.statements.front())) {
+        auto prefix = statement(scope.statements.front());
+        prefix.pop_back();
+        return prefix + " in " + body;
+    }
+    std::string prefix;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto& declaration = std::get<Declaration>(scope.statements[i]);
+        if (i != 0)
+            prefix += ", ";
+        prefix += binding(declaration);
+    }
+    return "use { " + prefix + " } in " + body;
+}
+
+std::string Isprim::block(const Scope& scope) const {
+    if (scope.statements.empty() && !scope.tail)
+        return "{}";
+    std::string output = "{\n";
+    for (const auto& item : scope.statements)
+        output += indent(statement(item)) + "\n";
+    if (scope.tail)
+        output += indent(expression(*scope.tail)) + "\n";
+    return output + "}";
+}
+
+std::string Isprim::expression_list(const std::vector<ParsentRef>& refs, std::string_view separator) const {
+    return join(refs, separator, [&](auto ref) { return expression(ref); });
+}
+
+std::string Isprim::operand(ParsentRef ref) const {
+    const auto& node = parsent[ref].as;
+    auto result = expression(ref);
+    if (std::holds_alternative<Fn>(node) || std::holds_alternative<Form>(node) ||
+        std::holds_alternative<ConstExpr>(node) || std::holds_alternative<Conditional>(node) ||
+        std::holds_alternative<While>(node) || std::holds_alternative<Unary>(node) ||
+        std::holds_alternative<LogicalNot>(node) || std::holds_alternative<Indirect>(node) ||
+        std::holds_alternative<Retain>(node) || std::holds_alternative<Type>(node) ||
+        std::holds_alternative<Binary>(node))
+        return "(" + result + ")";
+    return result;
+}
+
+std::string Isprim::binary(const Binary& syntax, int minimum) const {
+    const auto level = binary_precedence(syntax.op);
+    auto at = [&](ParsentRef ref, int parent) {
+        auto inner = std::get_if<Binary>(&parsent[ref].as);
+        return inner ? binary(*inner, parent) : expression(ref);
+    };
+    auto output = at(syntax.lhs, level) + " " + syntax.op + " " + at(syntax.rhs, level + 1);
+    return level < minimum ? "(" + output + ")" : output;
+}
+
+std::string Isprim::dot(const Dot& syntax) const {
+    auto left = operand(syntax.lhs);
+    const auto& right = parsent[syntax.rhs];
+    if (auto name = std::get_if<Name>(&right.as)) {
+        auto member = member_references.find(key(right.span));
+        if (ctx && member != member_references.end()) {
+            const auto& compent = (*ctx)[member->second];
+            if (auto position = std::get_if<ArrayIndex>(&compent)) {
+                if (auto index = ctx->integer_value(position->index.id))
+                    return left + "." + std::to_string(*index);
+            }
+            if (auto lhs = entity(syntax.lhs)) {
+                if (auto tuple = std::get_if<islang::Tuple>(&(*ctx)[*lhs])) {
+                    auto position = lookup(tuple->members, name->text);
+                    if (auto index = position ? ctx->integer_value(*position) : std::nullopt)
+                        return left + "." + std::to_string(*index);
+                }
+            }
+            return left + "._::" + name->text;
+        }
+        return left + "." + name->text;
+    }
+    return left + "." + expression(syntax.rhs);
+}
+
+std::string Isprim::subscript(ParsentRef ref) const {
+    std::vector<ParsentRef> indices;
+    const auto resolved_type = entity(ref);
+    while (auto step = std::get_if<Subscript>(&parsent[ref].as)) {
+        indices.push_back(step->index);
+        ref = step->base;
+    }
+    auto output = operand(ref);
+    const auto suffix = [&](auto index) { return "[" + expression(index) + "]"; };
+    if (indices.size() > 1 && ctx && resolved_type && ctx->is_type(*resolved_type)) {
+        for (std::size_t i = 0; i < indices.size(); ++i) {
+            output += suffix(indices[i]);
+            if (i + 1 < indices.size())
+                output = "(" + output + ")";
+        }
+    } else {
+        for (auto it = indices.rbegin(); it != indices.rend(); ++it)
+            output += suffix(*it);
+    }
+    return output;
+}
+
+std::string Isprim::expression(ParsentRef ref) const {
+    return std::visit([&]<class T>(const T& item) -> std::string {
+        if constexpr (std::is_same_v<T, Name>) {
+            return item.text;
+        } else if constexpr (std::is_same_v<T, Literal>) {
+            if (auto boolean = std::get_if<bool>(&item.value))
+                return *boolean ? "true" : "false";
+            auto output = std::get<std::string>(item.value);
+            if (item.suffix)
+                output += number_name(*item.suffix);
+            return output;
+        } else if constexpr (std::is_same_v<T, StringLiteral>) {
+            return item.spelling;
+        } else if constexpr (std::is_same_v<T, Mod>) {
+            if (item.string_path)
+                return "mod \"" + *item.string_path + "\"";
+            return "mod " + join(item.path, "::", [](const Name& name) { return name.text; });
+        } else if constexpr (std::is_same_v<T, Let>) {
+            std::string result = item.mut ? "let mut:" : "let:";
+            result += item.type ? expression(*item.type) : "_";
+            if (item.initial)
+                result += " = " + expression(*item.initial);
+            return result;
+        } else if constexpr (std::is_same_v<T, Path>) {
+            return operand(item.base) + "::" +
+                join(item.names, "::", [](const Name& name) { return name.text; });
+        } else if constexpr (std::is_same_v<T, SpaceSelection>) {
+            auto members = join(item.items, ", ", [](const auto& member) -> std::string {
+                if (member.alias)
+                    return member.name->text + " as " + member.alias->text;
+                return member.name ? member.name->text : "*";
+            });
+            return operand(item.base) + "::{" + members + "}";
+        } else if constexpr (std::is_same_v<T, Group>) {
+            return item.inner ? "(" + expression(*item.inner) + ")" : "()";
+        } else if constexpr (std::is_same_v<T, Binary>) {
+            return binary(item, 1);
+        } else if constexpr (std::is_same_v<T, Dot>) {
+            return dot(item);
+        } else if constexpr (std::is_same_v<T, ArrayInit>) {
+            return "[" + expression_list(item.elements, ", ") + "]";
+        } else if constexpr (std::is_same_v<T, Subscript>) {
+            return subscript(ref);
+        } else if constexpr (std::is_same_v<T, Slice>) {
+            auto output = operand(item.base) + "[";
+            if (item.lower)
+                output += expression(*item.lower);
+            if (item.range)
+                output += "..";
+            if (item.upper)
+                output += expression(*item.upper);
+            return output + "]";
+        } else if constexpr (std::is_same_v<T, Tuple>) {
+            auto contents = join(item.parts, ", ", [&](const auto& part) {
+                return (part.name ? part.name->text + ":" : std::string{}) + expression(part.operand);
+            });
+            return "(" + contents + (item.parts.size() == 1 && !item.parts[0].name ? ",)" : ")");
+        } else if constexpr (std::is_same_v<T, Type>) {
+            return "type " + operand(item.type);
+        } else if constexpr (std::is_same_v<T, Pointer>) {
+            return operand(item.operand) + "*";
+        } else if constexpr (std::is_same_v<T, Indirect>) {
+            return std::string(item.address ? "&(" : "*(") + expression(item.operand) + ")";
+        } else if constexpr (std::is_same_v<T, Unary>) {
+            return item.op + "(" + expression(item.operand) + ")";
+        } else if constexpr (std::is_same_v<T, LogicalNot>) {
+            return "!(" + expression(item.operand) + ")";
+        } else if constexpr (std::is_same_v<T, Update>) {
+            auto op = std::string(item.increment ? "++" : "--");
+            auto target = "(" + expression(item.operand) + ")";
+            return item.prefix ? op + target : target + op;
+        } else if constexpr (std::is_same_v<T, Retain>) {
+            return std::string(item.resolve ? "@:(" : "@(") + expression(item.operand) + ")";
+        } else if constexpr (std::is_same_v<T, Solve>) {
+            return operand(item.operand) + "!";
+        } else if constexpr (std::is_same_v<T, ConstExpr>) {
+            return "const (" + expression(item.operand) + ")";
+        } else if constexpr (std::is_same_v<T, Scope>) {
+            return "scope " + block(item);
+        } else if constexpr (std::is_same_v<T, Space>) {
+            return "space " + block(item.body);
+        } else if constexpr (std::is_same_v<T, ConstScope>) {
+            return "const " + block(item.body);
+        } else if constexpr (std::is_same_v<T, Struct>) {
+            return "struct " + block(item.body);
+        } else if constexpr (std::is_same_v<T, Union>) {
+            return "union " + block(item.body);
+        } else if constexpr (std::is_same_v<T, Enum>) {
+            auto variants = join(item.variants, ", ", [&](const auto& variant) {
+                return variant.name.text + (variant.payload ?
+                    "(" + expression(*variant.payload) + ")" : std::string{});
+            });
+            return "enum {" + variants + "}";
+        } else if constexpr (std::is_same_v<T, StructInit>) {
+            auto output = operand(item.type);
+            if (!item.body)
+                return output + "{" + expression_list(item.arguments, ", ") + "}";
+            auto body = block(*item.body);
+            if (!item.arguments.empty()) {
+                const auto arguments = expression_list(item.arguments, ", ");
+                body.insert(1, arguments + ",");
+            }
+            return output + body;
+        } else if constexpr (std::is_same_v<T, Fn>) {
+            auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
+                return (parameter.name ? parameter.name->text + ":" : std::string{}) + expression(parameter.type);
+            });
+            auto output = "fn(" + parameters + ")";
+            if (item.result)
+                output += ":" + expression(*item.result);
+            if (item.body)
+                output += " => " + expression(*item.body);
+            return output;
+        } else if constexpr (std::is_same_v<T, Form>) {
+            auto parameters = join(item.parameters, ", ", [](const auto& parameter) {
+                return parameter.name.text + ":" + parameter.kind.text;
+            });
+            auto output = "form<" + parameters + ">";
+            if (item.result)
+                output += ":" + item.result->text;
+            if (auto value = std::get_if<ParsentRef>(&item.body))
+                return output + " => " + expression(*value);
+            return output + " " + block(std::get<Scope>(item.body));
+        } else if constexpr (std::is_same_v<T, Call>) {
+            return operand(item.callee) + "(" + expression_list(item.arguments, ", ") + ")";
+        } else if constexpr (std::is_same_v<T, FormApplication>) {
+            return operand(item.callee) + "<" + expression_list(item.arguments, ", ") + ">";
+        } else if constexpr (std::is_same_v<T, Conditional>) {
+            auto condition = expression(item.condition);
+            auto arm = [&](auto value) {
+                if (item.block_arms) {
+                    if (const auto* scope = std::get_if<Scope>(&parsent[value].as))
+                        return block(*scope);
+                }
+                return expression(value);
+            };
+            auto output = item.block_arms ? "if " + condition : "if(" + condition + ")";
+            output += " " + arm(item.consequent);
+            if (item.alternative)
+                output += " else " + arm(*item.alternative);
+            return output;
+        } else if constexpr (std::is_same_v<T, While>) {
+            auto arm = [&](ParsentRef ref) {
+                auto scope = std::get_if<Scope>(&parsent[ref].as);
+                return scope && (item.block_arms || !item.condition) ? block(*scope) : expression(ref);
+            };
+            auto body = arm(item.body);
+            if (!item.condition)
+                return "loop " + body;
+            auto condition = expression(*item.condition);
+            auto output = item.block_arms ? "while " + condition : "while(" + condition + ")";
+            output += " " + body;
+            if (item.alternative)
+                output += " else " + arm(*item.alternative);
+            return output;
+        } else if constexpr (std::is_same_v<T, Exit>) {
+            std::string output;
+            switch (item.kind) {
+                case ExitKind::done:      output = "done"; break;
+                case ExitKind::return_:   output = "return"; break;
+                case ExitKind::break_:    output = "break"; break;
+                case ExitKind::continue_: output = "continue"; break;
+            }
+            if (item.value)
+                output += " " + expression(*item.value);
+            return output;
+        } else if constexpr (std::is_same_v<T, Match>) {
+            auto arms = join(item.arms, ",\n", [&](const auto& arm) {
+                auto pattern = arm.variant ? expression(*arm.variant) : "_";
+                if (arm.payload)
+                    pattern += "(" + arm.payload->text + ")";
+                else if (arm.variant)
+                    pattern += "()";
+                return indent(pattern + " => " + expression(arm.value));
+            });
+            return "match " + operand(item.subject) + " {\n" + arms + "\n}";
+        }
+    }, parsent[ref].as);
+}
+
+std::string Isprim::file(bool module) const {
+    std::string output = module ? "// isprim module\n" : "// isprim script\n";
+    for (const auto& item : parsent.root.statements)
+        output += statement(item) + "\n";
+    if (parsent.root.tail)
+        output += expression(*parsent.root.tail) + "\n";
+    return output;
+}
+} // namespace islang::parser

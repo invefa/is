@@ -38,7 +38,9 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
                                               Span span) {
     auto                  kind   = form.kind == ExitKind::continue_ ? ExitKind::break_ : form.kind;
     semantic::ExitTarget* target = nullptr;
+    bool reachable = true;
     for (auto scope = &env; scope; scope = scope->parent) {
+        reachable &= !scope->unreachable;
         if (!scope->exit_target)
             continue;
         if (scope->exit_target->kind == kind) {
@@ -60,7 +62,7 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
     }
 
     auto type = *ctx.type_of_value(result.id);
-    if (form.kind != ExitKind::continue_ && type != Compctx::never_type) {
+    if (reachable && form.kind != ExitKind::continue_ && type != Compctx::never_type) {
         if (target->type && target->type != type)
             return Diag{DiagId::invalid_operation, result.span,
                         "control transfer result type mismatch"};
@@ -68,7 +70,7 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
             target->first_result = result.span;
         target->type = type;
     }
-    target->used = true;
+    target->used |= reachable;
     return ctx.add(Expr{Compctx::never_type, Exit{form.kind, target->id, result}});
 }
 
@@ -258,6 +260,31 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
             record(node.span, *result, OccurrenceRole::expression);
         return result;
     }
+    if (auto branch = std::get_if<parser::Conditional>(&node.as); branch && !branch->block_arms) {
+        auto condition = elaborate_constexpr(branch->condition, env);
+        if (!condition)
+            return condition.error();
+        if (*condition != Compctx::boolean(true) && *condition != Compctx::boolean(false))
+            return Diag{DiagId::invalid_operation, parsent[branch->condition].span,
+                        "expected bool condition"};
+        auto selected = *condition == Compctx::boolean(true)
+            ? std::optional{branch->consequent} : branch->alternative;
+        if (!selected)
+            return Compctx::unit;
+        auto ref = *selected;
+        while (auto group = std::get_if<parser::Group>(&parsent[ref].as)) {
+            if (!group->inner)
+                break;
+            ref = *group->inner;
+        }
+        auto value = use(ref, env);
+        if (!value)
+            return value.error();
+        if (std::holds_alternative<Scope>(ctx[value->id]) || !ctx.type_of_value(value->id))
+            return value->id;
+        return eval_constant(as_value(*value));
+    }
+
     if (auto binary = std::get_if<parser::Binary>(&node.as);
         binary && (binary->op == "==" || binary->op == "!="))
     {

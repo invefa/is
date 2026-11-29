@@ -4,11 +4,11 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 
 [使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
 
-[VS Code 扩展](editors/vscode/README.md)提供 `.is` 语法高亮、编译器诊断、实体悬停和语法树。
+[VS Code 扩展](editors/vscode/README.md)提供 `.is` 和 `.iss` 的语法高亮、编译器诊断、实体悬停和语法树。
 
 [islang 源码库](lib/README.md)提供整数算法、字符串操作和类型泛式，以及使用这些接口的例子。
 
-使用 `mod` 导入其他源文件，再通过 `::` 访问导出绑定。库示例可直接用 `isc --run examples/library/batch_plan.is` 运行。
+`.is` 文件是模块，顶层是 `space`。要直接执行顶层语句，写在 `.iss` 脚本里。模块提供无参数的 `fn main` 时也可以运行。使用 `use mod calc;` 绑定模块，再通过 `::` 访问导出成员。库示例可直接用 `isc --run examples/library/batch_plan.iss` 运行。
 
 ## 构建 isc
 
@@ -30,7 +30,7 @@ Windows 上构建得到的 isc 已静态链接 MinGW 运行库，运行时可以
 
 ## 写一个程序试试
 
-在 VS Code 里新建 `build/try.is` ，用 UTF-8 保存下面的源码。先用这个文件试写，Git 会忽略 `build/` 下的内容。
+在 VS Code 里新建 `build/try.iss` ，用 UTF-8 保存下面的源码。先用这个文件试写，Git 会忽略 `build/` 下的内容。
 
 ```is
 use double = fn(n:i32):i32 => n * 2;
@@ -41,18 +41,18 @@ assert(result == 42);
 ```
 
 ```powershell
-.\build\gcc\isc.exe --run .\build\try.is
+.\build\gcc\isc.exe --run .\build\try.iss
 ```
 
 断言通过时入口返回 unit，isc 打印 `()` 并以状态码 `0` 退出。把最后一行改成尾表达式 `result`，isc 会直接打印 `42`。
 
 | 想做什么 | 从实现仓根目录执行 |
 |---|---|
-| 运行并打印结果 | `.\build\gcc\isc.exe --run .\build\try.is` |
-| 查看 ISVM 指令 | `.\build\gcc\isc.exe --emit-vm .\build\try.is` |
-| 查看顶层绑定和实体编号 | `.\build\gcc\isc.exe .\build\try.is` |
+| 运行并打印结果 | `.\build\gcc\isc.exe --run .\build\try.iss` |
+| 查看 ISVM 指令 | `.\build\gcc\isc.exe --emit-vm .\build\try.iss` |
+| 查看顶层绑定和实体编号 | `.\build\gcc\isc.exe .\build\try.iss` |
 
-修改 `.is` 源码后直接重新执行命令即可。语法或语义诊断由 isc 打印在终端，格式包含文件名、行和列。只想试一行表达式时，可以从标准输入传入源码。
+修改 `.iss` 源码后直接重新执行命令即可。语法或语义诊断由 isc 打印在终端，格式包含文件名、行和列。只想试一行表达式时，可以从标准输入传入源码。
 
 ```powershell
 'assert(20 + 22 == 42);' | .\build\gcc\isc.exe --run -
@@ -60,7 +60,7 @@ assert(result == 42);
 
 ## 试试实体身份
 
-把 `build/try.is` 改成下面的代码，再用 `--run` 检查两个名字是否引用同一个字段 region。
+把 `build/try.iss` 改成下面的代码，再用 `--run` 检查两个名字是否引用同一个字段 region。
 
 ```is
 use Pair = struct {
@@ -106,7 +106,7 @@ assert(via_expression == via_block);
 assert(via_block == 42);
 ```
 
-可以直接运行 [控制流示例](examples/control.is)，也可以通过 [示例索引](examples/README.md) 查看其他可运行程序和诊断用例。
+可以直接运行 [控制流示例](examples/control.iss)，也可以通过 [示例索引](examples/README.md) 查看其他可运行程序和诊断用例。
 
 ## 用泛式构造实体
 
@@ -124,7 +124,7 @@ let box:Box<i32> = _{42};
 assert(box.value == 42);
 ```
 
-更多用法见 [泛式示例](examples/form_entities.is)。
+更多用法见 [泛式示例](examples/form_entities.iss)。
 
 ## 把试验保存成回归用例
 

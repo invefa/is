@@ -114,7 +114,7 @@ int main() {
         return 1;
     }
     if (!semantic_error("use a = absent;", DiagId::unknown_name) ||
-        !semantic_error("use a = 1; use a = 2;", DiagId::duplicate_binding) ||
+        !semantic_error("space { use a = 1; use a = 2; };", DiagId::duplicate_binding) ||
         !semantic_error("2147483648", DiagId::invalid_literal) ||
         !semantic_error("1 = 2;", DiagId::invalid_operation) ||
         !semantic_error("struct { 1; }", DiagId::invalid_operation))

@@ -53,47 +53,73 @@ void Sources::parse_file(std::size_t index, bool recover) {
     loading.erase(index);
 }
 
-Result<std::size_t> Sources::resolve(const SourceFile& from, const parser::AstNode& node) {
+Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstNode& node) {
     const auto span = node.span;
     const auto& module = std::get<parser::Mod>(node.as);
     if (from.path.empty())
         return Diag{DiagId::invalid_module, span, "mod requires a source file path"};
 
-    const auto spelling = module.path.value_or(module.name.text + ".is");
-    if (spelling.find('\0') != std::string::npos)
-        return Diag{DiagId::invalid_module, span, "invalid module path"};
-    const auto relative = source_path(spelling);
-    if (relative.has_root_path() || relative.extension() != ".is")
-        return Diag{DiagId::invalid_module, span, "expected a relative .is module path"};
+    auto path_for = [&](std::size_t segments) {
+        if (module.string_path)
+            return *module.string_path;
+        std::string path;
+        for (std::size_t i = 0; i < segments; ++i) {
+            if (i != 0)
+                path += '/';
+            path += module.path[i].text;
+        }
+        return path + ".is";
+    };
+    auto candidate = [&](std::string_view spelling) -> Result<fs::path> {
+        if (spelling.find('\0') != std::string::npos)
+            return Diag{DiagId::invalid_module, span, "invalid module path"};
+        auto relative = source_path(spelling);
+        if (!relative.has_extension())
+            relative += ".is";
+        if (relative.has_root_path() || relative.extension() != ".is")
+            return Diag{DiagId::invalid_module, span, "expected a relative .is module path"};
 
-    std::error_code error;
-    const auto path = fs::canonical(from.path.parent_path() / relative, error);
-    if (error || !fs::is_regular_file(path, error))
-        return Diag{DiagId::invalid_module, span, "cannot open module '" + spelling + "'"};
+        std::error_code error;
+        auto path = fs::canonical(from.path.parent_path() / relative, error);
+        if (error || !fs::is_regular_file(path, error))
+            return fs::path{};
+        return path;
+    };
+
+    auto segments = module.path.size();
+    const auto requested = path_for(segments);
+    auto path_result = candidate(requested);
+    while (path_result && path_result->empty() && segments > 1)
+        path_result = candidate(path_for(--segments));
+    if (!path_result)
+        return path_result.error();
+    const auto& path = *path_result;
+    if (path.empty())
+        return Diag{DiagId::invalid_module, span, "cannot open module '" + requested + "'"};
     if (auto existing = by_path.find(path); existing != by_path.end()) {
         if (loading.contains(existing->second))
             return Diag{DiagId::invalid_module, span, "cyclic module dependency on '" +
                                                    path_text(path) + "'"};
-        return existing->second;
+        return ModuleImport{existing->second, segments};
     }
 
     std::ifstream stream(path, std::ios::binary);
     if (!stream)
-        return Diag{DiagId::invalid_module, span, "cannot open module '" + spelling + "'"};
+        return Diag{DiagId::invalid_module, span, "cannot open module '" + requested + "'"};
     std::ostringstream text;
     text << stream.rdbuf();
     if (stream.bad() || text.bad())
-        return Diag{DiagId::invalid_module, span, "cannot read module '" + spelling + "'"};
+        return Diag{DiagId::invalid_module, span, "cannot read module '" + requested + "'"};
 
     const auto index = files.size();
     const auto origin = files.back().origin + files.back().text.size() + 1;
     by_path.emplace(path, index);
     files.push_back({path, text.str(), origin});
     parse_file(index, false);
-    return index;
+    return ModuleImport{index, segments};
 }
 
-const Result<std::size_t>* Sources::imported_file(parser::ParsentRef ref) const {
+const Result<ModuleImport>* Sources::imported_file(parser::ParsentRef ref) const {
     auto imported = imports.find(ref);
     return imported == imports.end() ? nullptr : &imported->second;
 }

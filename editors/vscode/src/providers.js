@@ -141,8 +141,7 @@ function collectTokens(document, state) {
     for (const { start, end, node } of state.syntaxOperators) {
         const spelling = source.slice(start, end);
         const comparison = node.kind === "binary" && (spelling === "<" || spelling === ">");
-        const colon = (node.kind === "assignment" || node.kind === "retain target") && spelling === ":";
-        if ((builtinSpellings.has(spelling) || comparison || colon) &&
+        if ((builtinSpellings.has(spelling) || comparison) &&
             start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type: "islangBuiltinOperator", modifiers: [] });
         }
@@ -211,4 +210,4 @@ function symbols(document, state) {
     return result;
 }
 
-module.exports = { legend, symbols, collectTokens, semanticTokens, ...inspection };
+module.exports = { legend, symbols, collectTokens, semanticTokens, tokenType, ...inspection };
