@@ -92,6 +92,8 @@ class Elaborator {
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::Scope& env);
     Result<CompentRef> elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env);
     bool matches_constraint(CompentRef target, CompentRef constraint) const;
+    std::optional<CompentRef> infer_form_result(const parser::Form& syntax, const Form& form,
+                                               parser::ParsentRef result) const;
 
     Result<CompentRef> elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
                                          Access access             = Access::normal,

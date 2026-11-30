@@ -87,6 +87,19 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
     return false;
 }
 
+std::optional<Kind> entity_kind(CompentRef id, const Compctx& ctx) {
+    constexpr Kind selectors[]{
+        Kind::kind, Kind::name, Kind::literal, Kind::region, Kind::constscope, Kind::space,
+        Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
+        Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::basetype, Kind::type,
+        Kind::expr,
+    };
+    for (auto kind : selectors)
+        if (fits_kind(id, kind, ctx))
+            return kind;
+    return {};
+}
+
 std::string_view kind_spelling(Kind kind) {
     for (const auto& item : kind_names)
         if (kind == item.kind)
@@ -133,6 +146,62 @@ bool Elaborator::matches_constraint(CompentRef target, CompentRef constraint) co
     return ctx.type_of_value(target) == constraint;
 }
 
+std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& syntax, const Form& form,
+                                                      parser::ParsentRef result) const {
+    const auto& node = parsent[result].as;
+    auto descriptor = [&](Kind kind) {
+        return lookup(builtins.bindings, kind_spelling(kind));
+    };
+    if (auto group = std::get_if<parser::Group>(&node))
+        return group->inner ? infer_form_result(syntax, form, *group->inner) : descriptor(Kind::literal);
+    if (auto name = std::get_if<parser::Name>(&node)) {
+        for (std::size_t i = 0; i < syntax.parameters.size(); ++i) {
+            if (syntax.parameters[i].name.text != name->text || name->text == "_")
+                continue;
+            auto declared = form.parameters[i];
+            auto kind = std::get_if<Kind>(&ctx[declared]);
+            if (kind && (*kind == Kind::name || *kind == Kind::constscope))
+                return {};
+            return declared;
+        }
+    }
+    if (std::holds_alternative<parser::Literal>(node) ||
+        std::holds_alternative<parser::StringLiteral>(node))
+        return descriptor(Kind::literal);
+    if (std::holds_alternative<parser::Type>(node)) return descriptor(Kind::type);
+    if (std::holds_alternative<parser::Struct>(node)) return descriptor(Kind::structure);
+    if (std::holds_alternative<parser::Enum>(node)) return descriptor(Kind::enumeration);
+    if (std::holds_alternative<parser::Union>(node)) return descriptor(Kind::union_);
+    if (std::holds_alternative<parser::Space>(node)) return descriptor(Kind::space);
+    if (std::holds_alternative<parser::Let>(node)) return descriptor(Kind::region);
+    if (std::holds_alternative<parser::FnFromProto>(node)) return descriptor(Kind::fn);
+    if (std::holds_alternative<parser::Form>(node)) return descriptor(Kind::form);
+    if (auto fn = std::get_if<parser::Fn>(&node)) {
+        if (fn->body)
+            return descriptor(Kind::fn);
+        for (const auto& param : fn->parameters)
+            if (param.name)
+                return descriptor(Kind::fnproto);
+        return descriptor(Kind::fntype);
+    }
+    if (auto constant = std::get_if<parser::ConstExpr>(&node)) {
+        auto operand = constant->operand;
+        while (const auto* group = std::get_if<parser::Group>(&parsent[operand].as)) {
+            if (!group->inner)
+                return descriptor(Kind::literal);
+            operand = *group->inner;
+        }
+        if (std::holds_alternative<parser::Binary>(parsent[operand].as) ||
+            std::holds_alternative<parser::Unary>(parsent[operand].as) ||
+            std::holds_alternative<parser::LogicalNot>(parsent[operand].as))
+            return descriptor(Kind::literal);
+        auto inferred = infer_form_result(syntax, form, operand);
+        if (inferred == descriptor(Kind::literal))
+            return inferred;
+    }
+    return {};
+}
+
 Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
                                             const semantic::Scope& env) {
     const auto& definition = std::get<parser::Form>(parsent[ref].as);
@@ -152,6 +221,9 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
             return kind.error();
         form.parameters.push_back(*kind);
     }
+    if (!form.result)
+        if (auto result = std::get_if<parser::ParsentRef>(&definition.body))
+            form.result = infer_form_result(definition, form, *result);
     return ctx.add(std::move(form));
 }
 

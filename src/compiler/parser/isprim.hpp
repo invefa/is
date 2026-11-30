@@ -15,6 +15,7 @@ class Isprim {
     const Parsent& parsent;
     const Compctx* ctx;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> resolved;
+    std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
 
     struct DoneFrame {
@@ -28,6 +29,8 @@ class Isprim {
     mutable bool const_arms{};
 
     std::optional<CompentRef> entity(ParsentRef ref) const;
+    std::string type_spelling(CompentRef type, unsigned depth = 0) const;
+    std::string inferred_constraint(const Declaration& declaration) const;
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
     std::string block(const Scope& scope, bool arm = false) const;
@@ -41,7 +44,7 @@ class Isprim {
 public:
     explicit Isprim(const Parsent& parsent, const Compctx* ctx = nullptr,
                     const SemanticTrace* trace = nullptr);
-    std::string expression(ParsentRef ref) const;
+    std::string expression(ParsentRef ref, std::string_view receiver = {}) const;
     std::string file(bool module) const;
 };
 } // namespace parser

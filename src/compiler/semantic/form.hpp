@@ -15,6 +15,7 @@ std::string_view kind_member(Kind kind);
 void bind_kinds(Compctx& ctx, semantic::Scope& builtins);
 std::optional<Kind> find_kind(std::string_view name);
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx);
+std::optional<Kind> entity_kind(CompentRef id, const Compctx& ctx);
 
 enum class BuiltinForm { assert_ };
 
