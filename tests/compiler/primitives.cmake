@@ -117,6 +117,9 @@ check("use Make = form<T:type>:type => type T; use A = Make<i32>; use B = Make<i
   "Make = @Make\nA = @A\nB = @B")
 check("use r = let:i32; use Keep = form<R:region>:region => R; use S = struct { use external = Keep<r>; }; use x = S::external;" 0
   "r = @r\nKeep = @Keep\nS = @S struct fields=0\nx = @r")
+check("@site { break:@site; };" 1 "break and continue labels must mark a loop")
+check("done:@unknown;" 1 "unknown control label 'unknown'")
+check("use x = 1 / 0 in const y = 2;" 1 "division by zero")
 check("use F = form<T:type>:type => T; use A = F<42>;" 1 "form argument must be of kind 'type'")
 check("use F = form<N:literal>:literal => N; use A = F<20 + 22>;" 1 "form argument must be of kind 'literal'")
 check("use F = form<>:type => 42; use A = F<>;" 1 "form result must be of kind 'type'")

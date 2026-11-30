@@ -848,7 +848,9 @@ class Parser {
         }
         if (take("=>")) {
             auto arrow = previous();
+            auto enclosing = std::exchange(expression_bindings, nullptr);
             auto body = expression();
+            expression_bindings = enclosing;
             if (!body)
                 return body.error();
             return node(begin, Form{std::move(parameters).value(), std::move(result), *body},
@@ -1331,8 +1333,12 @@ class Parser {
         auto statement_result = statement(local, true, false, true);
         if (!statement_result)
             return statement_result.error();
-        if (local.tail) {
-            auto ref = *local.tail;
+        auto phase = local.tail;
+        if (!phase && local.statements.size() == *local.in_bindings + 1)
+            if (auto declaration = std::get_if<Declaration>(&local.statements.back()))
+                phase = declaration->target;
+        if (phase) {
+            auto ref = *phase;
             while (auto group = std::get_if<Group>(&parsent[ref].as)) {
                 if (!group->inner)
                     break;

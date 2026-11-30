@@ -24,6 +24,7 @@ class Isprim {
     };
     mutable std::vector<DoneFrame> done_frames;
     mutable std::map<const Scope*, std::string> exit_labels;
+    std::map<const Scope*, std::pair<std::size_t, std::size_t>> scope_positions;
     mutable std::set<std::string> occupied_names;
     mutable std::size_t next_label{};
     mutable bool const_arms{};
@@ -35,6 +36,8 @@ class Isprim {
     std::string binding(const Declaration& declaration) const;
     std::string block(const Scope& scope, bool arm = false) const;
     std::string exit_label() const;
+    std::string next_exit_label() const;
+    std::string render_file() const;
     std::string binary(const Binary& binary, int minimum) const;
     std::string dot(const Dot& dot) const;
     std::string subscript(ParsentRef ref) const;

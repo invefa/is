@@ -35,9 +35,18 @@ std::string indent(std::string_view text) {
 
 Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace)
     : parsent(parsent), ctx(ctx) {
-    for (const auto& node : parsent.nodes)
+    scope_positions.emplace(&parsent.root, std::pair<std::size_t, std::size_t>{0, 0});
+    for (const auto& node : parsent.nodes) {
         if (auto name = std::get_if<Name>(&node.as))
             occupied_names.insert(name->text);
+        const Scope* scope = std::get_if<Scope>(&node.as);
+        if (auto constant = std::get_if<ConstScope>(&node.as))
+            scope = &constant->body;
+        else if (auto form = std::get_if<Form>(&node.as))
+            scope = std::get_if<Scope>(&form->body);
+        if (scope)
+            scope_positions.emplace(scope, key(node.span));
+    }
     if (!trace)
         return;
     for (const auto& item : trace->occurrences) {
@@ -138,6 +147,14 @@ std::string Isprim::statement(const Statement& statement) const {
     return expression(std::get<DoStmt>(statement).value) + ";";
 }
 
+std::string Isprim::next_exit_label() const {
+    std::string candidate;
+    do {
+        candidate = "__exit" + std::to_string(next_label++);
+    } while (occupied_names.contains(candidate));
+    return "@" + candidate;
+}
+
 std::string Isprim::exit_label() const {
     bool crosses_inserted_block = false;
     for (auto frame = done_frames.rbegin(); frame != done_frames.rend(); ++frame) {
@@ -150,13 +167,8 @@ std::string Isprim::exit_label() const {
         if (frame->scope->label)
             return expression(*frame->scope->label);
         auto [label, fresh] = exit_labels.try_emplace(frame->scope);
-        if (fresh) {
-            std::string candidate;
-            do {
-                candidate = "__exit" + std::to_string(next_label++);
-            } while (!occupied_names.insert(candidate).second);
-            label->second = "@" + candidate;
-        }
+        if (fresh)
+            label->second = next_exit_label();
         return label->second;
     }
     return {};
@@ -164,7 +176,7 @@ std::string Isprim::exit_label() const {
 
 std::string Isprim::block(const Scope& scope, bool arm) const {
     const auto inserted = scope.in_bindings.has_value();
-    const auto owns_done = scope.label || (scope.introduces_done && !(arm && const_arms));
+    const auto owns_done = scope.introduces_done && !(arm && const_arms);
     if (inserted || owns_done)
         done_frames.push_back({&scope, inserted});
     std::string output = "{";
@@ -497,8 +509,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
     }, parsent[ref].as);
 }
 
-std::string Isprim::file(bool module) const {
-    std::string output = module ? "// isprim module\n" : "// isprim script\n";
+std::string Isprim::render_file() const {
     done_frames.push_back({&parsent.root, false});
     std::string body;
     for (const auto& item : parsent.root.statements)
@@ -507,7 +518,32 @@ std::string Isprim::file(bool module) const {
         body += expression(*parsent.root.tail) + "\n";
     done_frames.pop_back();
     if (auto label = exit_labels.find(&parsent.root); label != exit_labels.end())
-        return output + label->second + " {\n" + indent(body) + "}\n";
-    return output + body;
+        return label->second + " {\n" + indent(body) + "}\n";
+    return body;
+}
+
+std::string Isprim::file(bool module) const {
+    auto output = render_file();
+    if (exit_labels.size() > 1) {
+        // Discover the targets first, then number them in source order rather than transfer order.
+        std::vector<const Scope*> scopes;
+        for (const auto& [scope, label] : exit_labels)
+            scopes.push_back(scope);
+        const auto position = [&](const Scope* scope) {
+            auto found = scope_positions.find(scope);
+            return found != scope_positions.end() ? found->second :
+                std::pair{parsent.nodes.size(), parsent.nodes.size()};
+        };
+        std::ranges::sort(scopes, [&](auto left, auto right) {
+            const auto [left_begin, left_end] = position(left);
+            const auto [right_begin, right_end] = position(right);
+            return left_begin != right_begin ? left_begin < right_begin : left_end > right_end;
+        });
+        next_label = 0;
+        for (auto scope : scopes)
+            exit_labels[scope] = next_exit_label();
+        output = render_file();
+    }
+    return (module ? "// isprim module\n" : "// isprim script\n") + output;
 }
 } // namespace islang::parser

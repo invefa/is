@@ -74,3 +74,11 @@ use const_label = const @out {
     0
 };
 assert_const<const_label == 42>;
+
+@__exit0 {};
+let numbered = {
+    let inner = { use x = 2 in done x; 0 };
+    use x = 40 in done x + inner;
+    0
+};
+assert(numbered == 42);

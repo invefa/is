@@ -38,6 +38,11 @@ if(constrained MATCHES "[ ]in[ ]" OR NOT constrained MATCHES "done:@__exit")
   message(FATAL_ERROR "scoped bindings must expand and preserve the outer done target")
 endif()
 
+file(READ "${case_dir}/tests/language/control.isp" labels)
+if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use inner[^\n]*@__exit2")
+  message(FATAL_ERROR "generated labels must avoid source labels and follow target order")
+endif()
+
 file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
 execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
   RESULT_VARIABLE status ERROR_VARIABLE error)
