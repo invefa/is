@@ -178,6 +178,16 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
             names.push_back(name->text);
             declarations.push_back(name->span);
         }
+        if (trace) {
+            // These declarations describe parameter regions before a fn body is attached.
+            const auto types = signature->parameters;
+            for (std::size_t i = 0; i < names.size(); ++i) {
+                if (names[i] == "_")
+                    continue;
+                auto parameter = ctx.add(Region{types[i], RegionAccess::immutable, {}});
+                record(*declarations[i], parameter, OccurrenceRole::parameter);
+            }
+        }
         return ctx.add(FnProto{callee->id, std::move(names), std::move(declarations)});
     }
     if (std::holds_alternative<EnumVariant>(target))

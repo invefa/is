@@ -17,6 +17,26 @@ function report(source, sourcePath) {
     return analyze(executable, source, new AbortController().signal, sourcePath);
 }
 
+test("reports named prototype parameters with the types from their function type", async () => {
+    const source = [
+        "fn Signature(i32, bool, i64): i32;",
+        "use Named = Signature(x, y, _);",
+        "use Run = Named { if y { x } else { 0 } };",
+        "Run(42, true, 0i64)",
+    ].join("\n");
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const parameters = semantics.occurrences.filter(item => item.role === "parameter");
+    assert.deepEqual(parameters.map(item =>
+        [source.slice(...item.range), semantics.entities[item.target].valueType]),
+    [["x", "i32"], ["y", "bool"]]);
+    for (const item of parameters) {
+        assert.ok(semantics.occurrences.some(reference => reference.role === "reference" &&
+            reference.declaration?.range[0] === item.range[0] &&
+            reference.declaration?.range[1] === item.range[1]));
+    }
+});
+
 test("UTF-8 compiler spans map to UTF-16 positions across CRLF and surrogate pairs", () => {
     const text = 'let 量 = "😃";\r\n量';
     const offsets = utf8Offsets(text);

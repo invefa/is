@@ -107,6 +107,13 @@ async function checkExamples() {
     const retainedTokens = await tokensByName(retained);
     assert.equal(retainedTokens.filter(([name, type]) => name === "Build" && type === "namespace").length, 2);
 
+    const calls = await open("tests/language/calls.iss");
+    const callTokens = await tokensByName(calls);
+    for (const parameter of ["x", "y"]) {
+        assert.equal(callTokens.filter(([name, type]) =>
+            name === parameter && type === "parameter").length, 2);
+    }
+
     const alias = await vscode.workspace.openTextDocument({
         language: "islang", content: "fn Step(n:i32):i32 { n } use alias = Step; alias(42)",
     });
