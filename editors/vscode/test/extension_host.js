@@ -362,6 +362,52 @@ async function checkSignaturesAndLabels() {
     assert.ok(definition.start.character < reference);
 }
 
+async function checkExpressionPreview() {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "islang-region-hover-"));
+    const file = path.join(directory, "regions.iss");
+    const source = [
+        "let mut state = 20;",
+        "fn initial(): i32 => 20;",
+        "use Store = const { let mut x = initial(); done x = x + 22; };",
+        "use External = const { done state = state + 22; };",
+        "assert(Store == 42);",
+        "assert(External == 42);",
+    ].join("\n");
+    try {
+        await fs.writeFile(file, source);
+        const document = await vscode.workspace.openTextDocument(file);
+        const hover = async (line, word) => {
+            const column = document.lineAt(line).text.indexOf(word);
+            const hovers = await vscode.commands.executeCommand(
+                "vscode.executeHoverProvider", document.uri, new vscode.Position(line, column),
+            );
+            return hovers.flatMap(item => item.contents).map(item => item.value ?? item).join("\n");
+        };
+        for (const line of [2, 4]) {
+            const store = await hover(line, "Store");
+            assert.match(store, /Store: i32/);
+            assert.match(store, /let mut x: i32 = initial\(\) in\n    x = x \+ 22/);
+            assert.doesNotMatch(store, /const \{ |const 42/);
+        }
+        const external = await hover(5, "External");
+        assert.match(external, /state = state \+ 22/);
+        assert.doesNotMatch(external, /let mut state/);
+        const link = external.match(/\[state\]\(command:vscode\.open\?([^)]*)\)/);
+        assert.ok(link, external);
+        const [location] = JSON.parse(decodeURIComponent(link[1]));
+        await vscode.commands.executeCommand("vscode.open", vscode.Uri.from(location));
+        const editor = await waitFor(() => {
+            const active = vscode.window.activeTextEditor;
+            return active?.document === document && document.getText(active.selection) === "state" && active;
+        });
+        assert.equal(editor.selection.start.line, 0);
+    } finally {
+        if (vscode.window.activeTextEditor?.document.uri.fsPath === file)
+            await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+        await fs.rm(directory, { recursive: true, force: true, maxRetries: 8 });
+    }
+}
+
 async function run() {
     const extension = vscode.extensions.getExtension("invefa.islang");
     assert.ok(extension);
@@ -430,6 +476,7 @@ async function run() {
     await checkExamples();
     await checkLanguageColors();
     await checkInspection();
+    await checkExpressionPreview();
     await checkTokenHover();
     await checkCompletions();
     await checkImportCompletion();

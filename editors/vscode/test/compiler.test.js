@@ -319,3 +319,38 @@ test("shares lowered expression spelling with isprim output", async () => {
     assert.ok(primitives.includes("add(value.S::field)"));
     assert.ok(primitives.includes("add(value.S::field)(22i32)"));
 });
+
+test("describes the regions owned and referenced by retained expressions", async () => {
+    const source = [
+        "let mut state = 20;",
+        "fn initial(): i32 => 20;",
+        "use Store = const { let mut x = initial(); done x = x + 22; };",
+        "use Aliased = const { let mut x = initial(); use alias = x; done x = alias + 22; };",
+        "use External = const { done state = state + 22; };",
+        "use Sum = 20 + 22;",
+        "assert(Store == 42); assert(Aliased == 42); assert(External == 42);",
+    ].join("\r\n");
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const bindings = new Map(semantics.bindings.map(({ name, target }) =>
+        [name, semantics.entities[target]]));
+    const store = bindings.get("Store");
+    assert.equal(store.valueType, "i32");
+    assert.equal(store.constant, undefined);
+    const local = store.expressionPreview.local;
+    assert.deepEqual(store.expressionPreview, {
+        text: "x = x + 22",
+        local: { target: local.target, names: ["x"], mutable: true, initial: "initial()" },
+        references: [],
+    });
+    assert.equal(semantics.entities[local.target].kind, "region");
+    assert.deepEqual(bindings.get("Aliased").expressionPreview.local.names, ["x", "alias"]);
+    assert.deepEqual(bindings.get("External").expressionPreview, {
+        text: "state = state + 22",
+        references: [{ name: "state", range: [8, 13] }],
+    });
+    assert.deepEqual(bindings.get("Sum").expressionPreview, {
+        text: "20 + 22",
+        references: [],
+    });
+});

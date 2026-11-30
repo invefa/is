@@ -5,6 +5,7 @@
 #include "source.hpp"
 #include "compiler/source/sources.hpp"
 #include <algorithm>
+#include <set>
 #include <sstream>
 #include <tuple>
 #include <type_traits>
@@ -80,13 +81,122 @@ struct CompentDescription {
     Bindings         links;
 };
 
+struct RegionReference {
+    std::string_view spelling;
+    Span declaration;
+};
+
 class CompentDescriptions {
     const Compctx& ctx;
     const Sources& sources;
+    const Occurrences& occurrences;
     const DefinitionBodies& bodies;
     std::vector<std::optional<Span>> definitions;
+    std::vector<std::optional<Span>> expressions;
+    std::vector<bool> named;
+    std::set<std::pair<std::size_t, std::size_t>> name_spans;
     std::vector<std::string_view>   type_names;
     std::vector<std::optional<CompentRef>> owners;
+
+    std::string_view source_text(Span span) const {
+        const auto& file = sources.containing(span);
+        return std::string_view(file.text).substr(span.begin - file.origin, span.end - span.begin);
+    }
+
+    void write_expression_preview(std::ostream& out, CompentRef id, const Expr& expression) const {
+        if (!named[number(id)] && !std::holds_alternative<AssignmentExpr>(expression.as))
+            return;
+        auto source = expressions[number(id)];
+        const Declare* local = nullptr;
+        if (auto scoped = std::get_if<AssignmentExpr>(&expression.as)) {
+            // The assignment owns its storage only when elab emits a declaration in its program.
+            if (scoped->program.statements.size() != 1 || !scoped->program.tail)
+                return;
+            local = std::get_if<Declare>(&scoped->program.statements.front());
+            if (!local)
+                return;
+            source = scoped->program.tail->span;
+        } else if (auto assignment = std::get_if<Assign>(&expression.as)) {
+            source = Span{assignment->target.span.begin, assignment->source.span.end};
+        }
+        if (!source || source->end - source->begin > 768)
+            return;
+
+        std::vector<std::string_view> local_names;
+        std::vector<RegionReference> references;
+        auto gather = [&](Span extent, bool body) {
+            auto start = std::lower_bound(occurrences.begin(), occurrences.end(), extent.begin,
+                [](const Occurrence& item, std::size_t begin) { return item.range.begin < begin; });
+            for (auto item = start; item != occurrences.end() && item->range.begin < extent.end; ++item) {
+                if (item->range.end > extent.end || item->range.begin == item->range.end)
+                    continue;
+                if (item->role == OccurrenceRole::expression && item->compent != id) {
+                    const auto* nested = std::get_if<Expr>(&ctx[item->compent]);
+                    if (nested && std::holds_alternative<AssignmentExpr>(nested->as))
+                        return false;
+                }
+                if (item->role != OccurrenceRole::reference || !item->declaration ||
+                    !std::holds_alternative<Region>(ctx[item->compent]))
+                    continue;
+
+                auto spelling = source_text(item->range);
+                auto declaration = *item->declaration;
+                if (declaration.begin >= extent.begin && declaration.end <= extent.end)
+                    continue;
+                if (local && local->region.id == item->compent) {
+                    if (!body || !name_spans.contains({item->range.begin, item->range.end}))
+                        return false;
+                    if (std::find(local_names.begin(), local_names.end(), spelling) == local_names.end())
+                        local_names.push_back(spelling);
+                } else if (std::none_of(references.begin(), references.end(), [&](const auto& ref) {
+                    return ref.spelling == spelling && ref.declaration.begin == declaration.begin &&
+                           ref.declaration.end == declaration.end;
+                })) {
+                    references.push_back({spelling, declaration});
+                }
+            }
+            return true;
+        };
+        if (!gather(*source, true))
+            return;
+
+        if (local && local_names.empty()) {
+            auto declaration = definitions[number(local->region.id)];
+            if (!declaration || source->begin > declaration->begin || declaration->end > source->end)
+                return;
+            // The region is already declared by an operand in the source preview.
+            local = nullptr;
+        }
+        if (std::any_of(references.begin(), references.end(), [&](const auto& ref) {
+            return std::find(local_names.begin(), local_names.end(), ref.spelling) != local_names.end();
+        }))
+            return;
+        if (local && local->initial &&
+            (local->initial->span.end - local->initial->span.begin > 768 ||
+             !gather(local->initial->span, false)))
+            return;
+        out << ",\"expressionPreview\":{\"text\":";
+        write_string(out, source_text(*source));
+        if (!local_names.empty()) {
+            out << ",\"local\":{\"target\":" << number(local->region.id) << ",\"names\":";
+            write_array(out, local_names, [&](auto name) { write_string(out, name); });
+            out << ",\"mutable\":" << (ctx.writable(local->region.id) ? "true" : "false");
+            if (local->initial) {
+                out << ",\"initial\":";
+                write_string(out, source_text(local->initial->span));
+            }
+            out << '}';
+        }
+        out << ",\"references\":";
+        write_array(out, references, [&](const auto& ref) {
+            out << "{\"name\":";
+            write_string(out, ref.spelling);
+            out << ',';
+            write_location(out, sources.containing(ref.declaration), ref.declaration);
+            out << '}';
+        });
+        out << '}';
+    }
 
     std::string type(CompentRef id, unsigned depth = 0, bool alias = true) const {
         const auto& compent = ctx[id];
@@ -219,12 +329,29 @@ class CompentDescriptions {
 public:
     CompentDescriptions(const Compctx& ctx, const Sources& sources, const Occurrences& occurrences,
              const DefinitionBodies& bodies)
-        : ctx(ctx), sources(sources), bodies(bodies), definitions(ctx.size()), type_names(ctx.size()),
+        : ctx(ctx), sources(sources), occurrences(occurrences), bodies(bodies),
+          definitions(ctx.size()), expressions(ctx.size()), named(ctx.size()), type_names(ctx.size()),
           owners(ctx.size()) {
+        for (const auto& node : sources.parsent().nodes)
+            if (std::holds_alternative<parser::Name>(node.as))
+                name_spans.emplace(node.span.begin, node.span.end);
+
         for (const auto& item : occurrences)
             if (item.role == OccurrenceRole::definition && item.range.begin < item.range.end &&
                 !definitions[number(item.compent)])
                 definitions[number(item.compent)] = item.range;
+
+        for (const auto& item : occurrences) {
+            if (item.role == OccurrenceRole::binding)
+                named[number(item.compent)] = true;
+            if (item.role != OccurrenceRole::expression || item.range.begin >= item.range.end ||
+                !std::holds_alternative<Expr>(ctx[item.compent]))
+                continue;
+            auto& origin = expressions[number(item.compent)];
+            // Prefer the computation inside a wrapping constscope or grouping.
+            if (!origin || (origin->begin <= item.range.begin && item.range.end <= origin->end))
+                origin = item.range;
+        }
 
         for (const auto& item : occurrences) {
             if (item.role != OccurrenceRole::binding || item.instantiated || !ctx.is_type(item.compent) ||
@@ -457,6 +584,8 @@ public:
             write_links(out, description.links);
             auto id = CompentRef{i};
             const auto& compent = ctx[id];
+            if (auto expr = std::get_if<Expr>(&compent))
+                write_expression_preview(out, id, *expr);
             auto value_type = ctx.type_of_value(id);
             if (auto region = ctx.region_of(id))
                 value_type = region->type;

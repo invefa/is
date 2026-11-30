@@ -69,6 +69,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
             if (!result)
                 return result.error();
         }
+        record(node.span, *value, OccurrenceRole::expression);
         return Constructed{*value};
     }
 
