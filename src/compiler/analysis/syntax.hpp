@@ -1,5 +1,5 @@
 #pragma once
-#include "compiler/parser/astnode.hpp"
+#include "compiler/syntax/astnode.hpp"
 #include <iosfwd>
 
 namespace islang::analysis {

@@ -1,0 +1,9 @@
+# islang 图标与横幅
+
+| 配色 | 图标 | 横幅 | 用途 |
+| --- | --- | --- | --- |
+| 原版 | [PNG](../editors/vscode/assets/icon.png) | [JPEG](banner.jpg) | 扩展默认图标和 README 的默认横幅 |
+| 浅色 | [PNG](../editors/vscode/assets/icon_light.png) | [JPEG](banner_light.jpg) | 浅色主题的文件图标，以及支持主题媒体查询的 README 查看器 |
+| 蓝色 | [PNG](../editors/vscode/assets/icon_blue.png) | [JPEG](banner_blue.jpg) | 带蓝色基调的页面或演示 |
+
+文件图标随 VS Code 的文件图标主题显示。当前主题提供了 islang 专用图标时，由主题决定显示效果。

@@ -29,17 +29,17 @@ class Products {
     std::optional<Product> captured(const Binding& binding, unsigned depth) const {
         auto id = binding.target;
         for (auto left = depth; left > 0; --left) {
-            const auto& entity = (*ctx)[id];
-            if (auto form = std::get_if<Form>(&entity))
+            const auto& compent = (*ctx)[id];
+            if (auto form = std::get_if<Form>(&compent))
                 return resolve(*form, left - 1);
-            if (std::holds_alternative<Struct>(entity)) return Product{"struct", 0};
-            if (std::holds_alternative<Enum>(entity))   return Product{"enum", 0};
-            if (std::holds_alternative<Union>(entity))  return Product{"union", 0};
-            if (std::holds_alternative<Tuple>(entity))  return Product{"tuple", 0};
-            if (std::holds_alternative<Array>(entity))  return Product{"array", 0};
-            if (std::holds_alternative<Type>(entity))   return Product{"type", 0};
-            if (std::holds_alternative<Fn>(entity))     return Product{"fn", 0};
-            auto name = std::get_if<Name>(&entity);
+            if (std::holds_alternative<Struct>(compent)) return Product{"struct", 0};
+            if (std::holds_alternative<Enum>(compent))   return Product{"enum", 0};
+            if (std::holds_alternative<Union>(compent))  return Product{"union", 0};
+            if (std::holds_alternative<Tuple>(compent))  return Product{"tuple", 0};
+            if (std::holds_alternative<Array>(compent))  return Product{"array", 0};
+            if (std::holds_alternative<Type>(compent))   return Product{"type", 0};
+            if (std::holds_alternative<Fn>(compent))     return Product{"fn", 0};
+            auto name = std::get_if<Name>(&compent);
             if (!name || !name->target)
                 break;
             id = *name->target;

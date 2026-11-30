@@ -98,7 +98,12 @@ async function checkExamples() {
             count, JSON.stringify(formTokens));
     }
 
-    const retained = await open("examples/constscope.iss");
+    const primitive = await open("examples/isprim/field_access.isp");
+    assert.ok((await tokensByName(primitive)).some(([name, type]) =>
+        name === "x" && type === "property"));
+    assert.deepEqual(vscode.languages.getDiagnostics(primitive.uri), []);
+
+    const retained = await open("examples/comptime/constscope.iss");
     const retainedTokens = await tokensByName(retained);
     assert.equal(retainedTokens.filter(([name, type]) => name === "Build" && type === "namespace").length, 2);
 

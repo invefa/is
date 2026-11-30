@@ -1,7 +1,7 @@
 #pragma once
 #include "report/result.hpp"
-#include "astnode.hpp"
-#include "sugar.hpp"
+#include "compiler/syntax/astnode.hpp"
+#include "compiler/syntax/sugar.hpp"
 
 namespace islang {
 Result<parser::Parsent> parse(std::string_view source);

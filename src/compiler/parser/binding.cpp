@@ -1,0 +1,496 @@
+#include "state.hpp"
+#include <iterator>
+#include <utility>
+
+namespace islang::parser {
+Result<bool> Parser::statement(Scope& body, bool braced, bool members, bool operand) {
+    std::vector<Statement> bindings;
+    const auto first = body.statements.size();
+    auto enclosing = std::exchange(expression_bindings, &bindings);
+    auto result = statement_contents(body, braced, members, operand);
+    expression_bindings = enclosing;
+    if (result && !bindings.empty())
+        body.statements.insert(body.statements.begin() + first,
+                               std::make_move_iterator(bindings.begin()),
+                               std::make_move_iterator(bindings.end()));
+    return result;
+}
+
+Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, bool operand) {
+    if (token.text == "#") {
+        if (starts_control("isprim") || starts_control("sugar"))
+            return expected("file control must appear in the file header");
+        if (braced || operand)
+            return expected("export control requires file scope");
+        if (auto status = export_control(body); !status)
+            return status.error();
+        return true;
+    }
+    const auto first = body.statements.size();
+    const auto start = token.span.begin;
+    bool exported = take("pub");
+    if (token.text == "fn" && tokens[index + 1].kind == TokenKind::word) {
+        use_sugar(Sugar::named_entity, token.span);
+        const auto begin = token.span.begin;
+        advance();
+        auto label = name();
+        if (!label)
+            return label.error();
+        std::optional<FormGroups> parameters;
+        if (token.text == "<") {
+            auto parsed = form_parameters(true);
+            if (!parsed)
+                return parsed.error();
+            parameters = std::move(parsed).value();
+        }
+        bool block_body = false;
+        auto fn = parse_fn(begin, &block_body);
+        if (!fn)
+            return fn.error();
+        const auto& syntax = std::get<Fn>(parsent[*fn].as);
+        const auto kind = syntax.body ? "fn" : fn_has_names(syntax) ? "fnproto" : "fntype";
+        auto value = parameters ? nest_form(begin, std::move(*parameters),
+                                             kind_term(kind, label->span.end), *fn) : *fn;
+        auto constraint = binding_kind(parameters ? "form" : kind, begin);
+        body.statements.emplace_back(Declaration{std::move(*label), value, exported, false, {}, constraint});
+        if (take("in")) {
+            auto status = single_statement_scope(body, first, start, exported, operand);
+            if (!status)
+                return status.error();
+        } else if (!operand && !take(";") && !block_body && token.kind != TokenKind::end && token.text != "}") {
+            return expected("expected ';' after fn definition");
+        }
+        return true;
+    }
+    if (token.text == "const" && tokens[index + 1].kind == TokenKind::word &&
+        tokens[index + 2].text == "=")
+    {
+        const auto begin = token.span.begin;
+        use_sugar(Sugar::const_binding, token.span);
+        advance();
+        auto label = name();
+        if (!label)
+            return label.error();
+        advance();
+        const auto equal = previous();
+        auto target = parse_const(begin);
+        if (!target)
+            return target.error();
+        body.statements.emplace_back(
+            Declaration{std::move(label).value(), *target, exported, false, equal, BindingConstraint{}});
+        if (take("in")) {
+            auto status = single_statement_scope(body, first, start, exported, operand);
+            if (!status)
+                return status.error();
+        } else if (!operand && !take(";")) {
+            return expected("expected ';' after const binding");
+        }
+        return true;
+    }
+    if (take("use")) {
+        const auto grouped = token.text == "{" && tokens[index + 1].kind == TokenKind::word &&
+            (tokens[index + 2].text == "=" || tokens[index + 2].text == ":");
+        if (!grouped && !(token.kind == TokenKind::word &&
+                         (tokens[index + 1].text == "=" || tokens[index + 1].text == ":"))) {
+            auto target = expression();
+            if (!target)
+                return target.error();
+            const bool postposed = take("as");
+            auto label = postposed ? std::optional<Name>{} : referenced_name(*target);
+            if (postposed) {
+                use_sugar(Sugar::postposed_binding, previous());
+                auto alias = name();
+                if (!alias)
+                    return alias.error();
+                label = std::move(*alias);
+            }
+            if (label) {
+                if (!postposed)
+                    use_sugar(Sugar::inferred_binding_name, label->span);
+                body.statements.emplace_back(Declaration{std::move(label), *target, exported,
+                    false, {}, postposed ? std::nullopt : std::optional{BindingConstraint{}}});
+            } else {
+                body.statements.emplace_back(Import{*target, exported});
+            }
+            if (auto status = finish_binding(body, first, start, exported, operand); !status)
+                return status.error();
+            return true;
+        }
+        if (auto status = declaration_list(body, false, false, exported, false, start, operand); !status)
+            return status.error();
+        return true;
+    }
+    if (token.text == "form" && tokens[index + 1].kind == TokenKind::word) {
+        use_sugar(Sugar::named_entity, token.span);
+        auto begin = token.span.begin;
+        advance();
+        auto label = name();
+        if (!label)
+            return label.error();
+        bool block_body = false;
+        auto form = parse_form(begin, &block_body);
+        if (!form)
+            return form.error();
+        const auto constraint = binding_kind("form", begin);
+        body.statements.emplace_back(Declaration{std::move(*label), *form, exported, false, {}, constraint});
+        if (take("in")) {
+            auto status = single_statement_scope(body, first, start, exported, operand);
+            if (!status)
+                return status.error();
+            return true;
+        }
+        if (!operand && !block_body &&
+            token.kind != TokenKind::end && token.text != "}" && token.text != ";")
+            return expected("expected ';' after form definition");
+        if (!operand)
+            take(";");
+        return true;
+    }
+    const auto constructor = token.text;
+    if (is_name(tokens[index + 1]) &&
+        (constructor == "struct" || constructor == "enum" || constructor == "union" ||
+         constructor == "space" || (constructor == "type" &&
+             (tokens[index + 2].text == "=" ||
+              (tokens[index + 2].text == "<" && angle_closes[index + 2] &&
+               tokens[*angle_closes[index + 2] + 1].text == "="))))) {
+        use_sugar(Sugar::named_entity, token.span);
+        auto begin = token.span.begin;
+        advance();
+        auto label = name();
+        if (!label)
+            return label.error();
+        std::optional<FormGroups> parameters;
+        if (token.text == "<") {
+            auto parsed = form_parameters(true);
+            if (!parsed)
+                return parsed.error();
+            parameters = std::move(parsed).value();
+        }
+        auto value = [&]() -> Result<ParsentRef> {
+            if (constructor == "struct")
+                return parse_struct(begin);
+            if (constructor == "enum")
+                return parse_enum(begin);
+            if (constructor == "type") {
+                if (!take("="))
+                    return expected("expected '=' in named type declaration");
+                auto base = postfix(false);
+                if (!base)
+                    return base.error();
+                return node(begin, Type{*base});
+            }
+            return parse_container(begin, constructor == "space");
+        }();
+        if (!value)
+            return value.error();
+        auto target = *value;
+        if (parameters)
+            target = nest_form(begin, std::move(*parameters),
+                               kind_term(std::string(constructor), label->span.end), target);
+        const auto constraint = binding_kind(parameters ? "form" : std::string(constructor), begin);
+        body.statements.emplace_back(Declaration{std::move(*label), target, exported, false, {}, constraint});
+        if (take("in")) {
+            auto status = single_statement_scope(body, first, start, exported, operand);
+            if (!status)
+                return status.error();
+        } else if (!operand && !take(";") && constructor == "type" &&
+                   token.kind != TokenKind::end && token.text != "}") {
+            return expected("expected ';' after type declaration");
+        }
+        return true;
+    }
+    if (token.text == "let") {
+        const auto start_of_region = index + (tokens[index + 1].text == "mut" ? 2 : 1);
+        const auto& next = tokens[start_of_region];
+        if (next.kind != TokenKind::end && next.text != ":" && next.text != "=" &&
+            next.text != "{" &&
+            !(next.kind == TokenKind::word &&
+              (tokens[start_of_region + 1].text == ":" || tokens[start_of_region + 1].text == "=")))
+            return postposed_region(body, first, start, operand);
+        if (next.kind == TokenKind::word || next.text == "{") {
+            use_sugar(Sugar::named_region, token.span);
+            advance();
+            if (auto status = declaration_list(body, true, false, exported, false, start, operand); !status)
+                return status.error();
+            return true;
+        }
+    }
+    if (exported)
+        return expected("expected a binding or named constructor after pub");
+    if (members && take("static")) {
+        if (auto status = declaration_list(body, true, true, false, true); !status)
+            return status.error();
+        return true;
+    }
+    if (members && token.kind == TokenKind::word &&
+        (tokens[index + 1].text == ":" || tokens[index + 1].text == "=") &&
+        token.text != "let")
+    {
+        use_sugar(Sugar::field_declaration, token.span);
+        if (auto status = declaration_list(body, true, true); !status)
+            return status.error();
+        return true;
+    }
+    {
+        auto lhs = expression(1, true, false);
+        if (!lhs)
+            return lhs.error();
+        auto op = statement_operator();
+        if (assignment(op.text)) {
+            auto item = parse_assignment(*lhs, op);
+            if (!item)
+                return item.error();
+            body.statements.emplace_back(std::move(item).value());
+        } else if (operand) {
+            body.tail = *lhs;
+            return false;
+        } else if (token.text == ";") {
+            if (std::holds_alternative<Let>(parsent[*lhs].as))
+                body.statements.emplace_back(Declaration{std::nullopt, *lhs});
+            else
+                body.statements.emplace_back(DoStmt{*lhs});
+        } else {
+            if (token.kind != TokenKind::end && !(braced && token.text == "}"))
+                return expected("unexpected token after result");
+            body.tail = *lhs;
+            return false;
+        }
+    }
+    if (!operand && !take(";"))
+        return expected("expected ';'");
+    return true;
+}
+
+Result<ParsentRef> Parser::postposed_operand(Scope& parsed) {
+    if (parsed.tail)
+        return *parsed.tail;
+    if (parsed.statements.empty())
+        return expected("expected 'as' or 'in' in binding expression");
+    auto decl = std::get_if<Declaration>(&parsed.statements.back());
+    if (!decl || !decl->label)
+        return expected("expected a named entity in binding expression");
+    if (!expression_bindings)
+        return expected("binding expression requires a containing statement");
+    const auto spelling = *decl->label;
+    for (auto& entry : parsed.statements)
+        expression_bindings->push_back(std::move(entry));
+    auto ref = ParsentRef{parsent.nodes.size()};
+    parsent.nodes.push_back({spelling.span, spelling});
+    return ref;
+}
+
+Result<ParsentRef> Parser::region_form(std::size_t begin) {
+    bool mut = take("mut");
+    return region_after_name(begin, mut);
+}
+
+Result<ParsentRef> Parser::region_after_name(std::size_t begin, bool mut, Scope* enclosing) {
+    std::vector<Span> operators;
+    if (token.text == "=") {
+        if (!enclosing)
+            use_sugar(Sugar::bare_let, token.span);
+    } else {
+        if (!take(":"))
+            return expected("expected ':'");
+        operators.push_back(previous());
+    }
+    Let let{mut, {}, {}};
+    if (token.text == "_" && tokens[index + 1].text == "=")
+        advance();
+    if (token.text != "=") {
+        if (enclosing && token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
+            auto start = token.span.begin;
+            use_sugar(Sugar::inline_type_binding, token.span);
+            advance();
+            auto label = name();
+            if (!label)
+                return label.error();
+            auto type = parse_struct(start);
+            if (!type)
+                return type.error();
+            const auto ref = ParsentRef{parsent.nodes.size()};
+            parsent.nodes.push_back({label->span, *label});
+            const auto constraint = binding_kind("struct", start);
+            enclosing->statements.emplace_back(
+                Declaration{std::move(*label), *type, false, false, {}, constraint});
+            let.type = ref;
+        } else {
+            auto type = postfix(false);
+            if (!type)
+                return type.error();
+            let.type = *type;
+        }
+    }
+    if (take("=")) {
+        operators.push_back(previous());
+        auto initial = expression();
+        if (!initial)
+            return initial.error();
+        let.initial = *initial;
+    }
+    return node(begin, let, std::move(operators));
+}
+
+Status Parser::single_statement_scope(Scope& body, std::size_t first, std::size_t begin,
+                              bool exported, bool operand) {
+    auto keyword = previous();
+    use_sugar(Sugar::scoped_binding, keyword);
+    if (exported)
+        return Diag{DiagId::expected_token, keyword, "scoped binding cannot be exported"};
+    if (token.kind == TokenKind::end || token.text == "}")
+        return expected("expected a statement after 'in'");
+
+    Scope local;
+    local.introduces_done = false;
+    local.in_bindings = body.statements.size() - first;
+    for (auto i = first; i < body.statements.size(); ++i)
+        local.statements.push_back(std::move(body.statements[i]));
+    body.statements.resize(first);
+    auto statement_result = statement(local, true, false, true);
+    if (!statement_result)
+        return statement_result.error();
+    auto phase = local.tail;
+    if (!phase && local.statements.size() == *local.in_bindings + 1)
+        if (auto declaration = std::get_if<Declaration>(&local.statements.back()))
+            phase = declaration->target;
+    if (phase) {
+        auto ref = *phase;
+        while (auto group = std::get_if<Group>(&parsent[ref].as)) {
+            if (!group->inner)
+                break;
+            ref = *group->inner;
+        }
+        const auto& value = parsent[ref].as;
+        auto nested = std::get_if<Scope>(&value);
+        local.comptime_bindings = std::holds_alternative<ConstExpr>(value) ||
+                                     std::holds_alternative<ConstScope>(value) ||
+                                     (nested && nested->comptime_bindings);
+    }
+    auto value = node(begin, std::move(local), {keyword});
+    if (!operand && take(";"))
+        body.statements.emplace_back(DoStmt{value});
+    else {
+        if (!operand && token.kind != TokenKind::end && token.text != "}")
+            return expected("expected ';' after scoped binding");
+        body.tail = value;
+    }
+    return std::monostate{};
+}
+
+ParsentRef Parser::kind_term(std::string spelling, std::size_t position) {
+    const auto ref = ParsentRef{parsent.nodes.size()};
+    const auto span = Span{position, position};
+    parsent.nodes.push_back({span, Name{std::move(spelling), span}});
+    return ref;
+}
+
+BindingConstraint Parser::binding_kind(std::string spelling, std::size_t position) {
+    return {kind_term(std::move(spelling), position)};
+}
+
+Result<BindingConstraint> Parser::binding_constraint() {
+    if (token.text == "=" || (token.text == "_" && tokens[index + 1].text == "=")) {
+        if (!take("_"))
+            use_sugar(Sugar::use_constraint_omission, token.span);
+        return BindingConstraint{};
+    }
+    auto term = postfix(false);
+    if (!term)
+        return term.error();
+    return BindingConstraint{*term};
+}
+
+Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported,
+                        bool is_static, std::optional<std::size_t> binding_begin,
+                        bool operand) {
+    auto first = body.statements.size();
+    bool grouped = !implicit_fields && take("{");
+    if (grouped)
+        use_sugar(Sugar::binding_list, previous());
+    do {
+        auto begin = token.span.begin;
+        bool mut   = regions && take("mut");
+        auto label = name();
+        if (!label)
+            return label.error();
+        std::optional<BindingConstraint> constraint;
+        if (regions) {
+            constraint = binding_kind("region", begin);
+        } else {
+            if (take(":")) {
+                auto result = binding_constraint();
+                if (!result)
+                    return result.error();
+                constraint = *result;
+            }
+            if (!take("="))
+                return expected("expected '='");
+        }
+        auto binding_operator = regions ? std::nullopt : std::optional{previous()};
+        auto value = regions ? region_after_name(begin, mut, &body) : expression();
+        if (!value)
+            return value.error();
+        body.statements.emplace_back(
+            Declaration{std::move(label).value(), *value, exported, is_static, binding_operator, constraint});
+        if (implicit_fields && take(","))
+            return std::monostate{};
+        if (!take(","))
+            break;
+        if (!grouped)
+            use_sugar(Sugar::binding_list, previous());
+        if ((grouped || implicit_fields) && token.text == "}")
+            break;
+    } while (true);
+    if (grouped) {
+        if (!take("}"))
+            return expected("expected '}'");
+    }
+    if (!implicit_fields && take("in"))
+        return single_statement_scope(body, first, binding_begin.value_or(previous().begin),
+                                      exported, operand);
+    if (operand)
+        return std::monostate{};
+    if (grouped)
+        take(";");
+    else if (!(implicit_fields && token.text == "}") && !take(";"))
+        return expected("expected ';'");
+    return std::monostate{};
+}
+
+Status Parser::finish_binding(Scope& body, std::size_t first, std::size_t start, bool exported,
+                      bool operand) {
+    if (take("in"))
+        return single_statement_scope(body, first, start, exported, operand);
+    if (!operand && !take(";"))
+        return expected("expected ';' after binding");
+    return std::monostate{};
+}
+
+Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand) {
+    use_sugar(Sugar::postposed_binding, token.span);
+    advance(); // let
+    auto mut = take("mut");
+    auto initial = expression();
+    if (!initial)
+        return initial.error();
+    if (!take("as"))
+        return expected("expected 'as' after region initializer");
+    auto label = name();
+    if (!label)
+        return label.error();
+    Let region{mut, {}, *initial};
+    if (take(":") && !take("_")) {
+        auto type = postfix(false);
+        if (!type)
+            return type.error();
+        region.type = *type;
+    }
+    const auto target = node(start, std::move(region));
+    const auto constraint = binding_kind("region", start);
+    body.statements.emplace_back(Declaration{std::move(*label), target, false, false,
+                                              {}, constraint});
+    if (auto status = finish_binding(body, first, start, false, operand); !status)
+        return status.error();
+    return true;
+}
+} // namespace islang::parser

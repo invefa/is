@@ -33,7 +33,7 @@ struct ExitTarget {
     std::optional<CompentRef> expected;
     std::optional<CompentRef> label{};
     std::optional<Span>       label_span{};
-    bool                      compiletime{};
+    bool                      comptime{};
 };
 
 struct Scope {

@@ -11,7 +11,7 @@ function(check expected_status expected)
   set(result "${out}" PARENT_SCOPE)
 endfunction()
 
-set(example "${repo}/examples/exports.iss")
+set(example "${repo}/examples/functions/exports.iss")
 check(0 "export c \"identity_i32\" = fn" --emit-vm "${example}")
 foreach(symbol IN ITEMS add_i32 twice identity_i32)
   if(NOT result MATCHES "export c \"${symbol}\" = fn")

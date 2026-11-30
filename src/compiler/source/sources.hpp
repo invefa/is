@@ -1,6 +1,6 @@
 #pragma once
-#include "compiler/parser/astnode.hpp"
-#include "compiler/parser/sugar.hpp"
+#include "compiler/syntax/astnode.hpp"
+#include "compiler/syntax/sugar.hpp"
 #include "report/result.hpp"
 #include <filesystem>
 #include <map>

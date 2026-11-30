@@ -1,6 +1,6 @@
 #pragma once
 #include "report/result.hpp"
-#include "compiler/parser/sugar.hpp"
+#include "compiler/syntax/sugar.hpp"
 #include "vm/vm.hpp"
 #include <optional>
 #include <string_view>

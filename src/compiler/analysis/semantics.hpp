@@ -1,5 +1,5 @@
 #pragma once
-#include "compiler/semantic/elaborate.hpp"
+#include "compiler/semantic/elab/elaborate.hpp"
 #include <iosfwd>
 
 namespace islang::analysis {

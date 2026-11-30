@@ -3,7 +3,7 @@ use Text = mod "../../lib/text.is";
 use Types = mod "../../lib/types.is";
 
 use Plan = i32^Types::Pair<str>;
-let mut plan:Plan = _{97, ""};
+let mut plan: Plan = _{97, ""};
 
 let group_size = Math::gcd(12, 18);
 let workers = 3->Math::pow(2)->Math::clamp(1, 8);

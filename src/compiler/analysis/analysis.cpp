@@ -4,7 +4,7 @@
 #include "source.hpp"
 #include "syntax.hpp"
 #include "compiler/project/project.hpp"
-#include "compiler/parser/isprim.hpp"
+#include "compiler/isprim/isprim.hpp"
 #include "compiler/source/sources.hpp"
 
 namespace islang {

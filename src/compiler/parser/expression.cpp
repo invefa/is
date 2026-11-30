@@ -1,0 +1,408 @@
+#include "state.hpp"
+#include "compiler/syntax/operators.hpp"
+#include <utility>
+
+namespace islang::parser {
+Result<ParsentRef> Parser::primary(bool allow_struct_init) {
+    auto begin = token.span.begin;
+    if (take(".")) {
+        auto op = previous();
+        use_sugar(Sugar::implicit_subject, op);
+        return dot(implicit_subject(begin), begin, op);
+    }
+    const auto& next = token.kind == TokenKind::end ? token : tokens[index + 1];
+    const bool reversed = is_postfix(token.text) && next.text == "^" &&
+                          token.span.end == next.span.begin;
+    const bool negative_literal = token.text == "-" &&
+        (next.kind == TokenKind::digits || next.kind == TokenKind::real);
+    if (reversed || (is_prefix(token.text) && !negative_literal)) {
+        auto op = token;
+        advance();
+        std::vector<Span> operators{op.span};
+        if (reversed) {
+            use_sugar(Sugar::operator_reversal, token.span);
+            operators.push_back(token.span);
+            advance();
+        }
+        auto operand = postfix(allow_struct_init);
+        if (!operand)
+            return operand.error();
+        return apply_unary(op, *operand, begin, !reversed, std::move(operators));
+    }
+    if (take("match"))
+        return parse_match(begin, previous());
+    if (take("true"))
+        return node(begin, Literal{true});
+    if (take("false"))
+        return node(begin, Literal{false});
+    if (take("if"))
+        return parse_control(begin, false);
+    if (take("while"))
+        return parse_control(begin, true);
+    if (take("loop")) {
+        auto keyword = previous();
+        std::optional<ParsentRef> label;
+        if (token.text == "@") {
+            auto marker = control_label();
+            if (!marker)
+                return marker.error();
+            label = *marker;
+        }
+        if (token.text != "{" && token.text != "(")
+            return expected("expected '{' or '(' after loop");
+        auto body = primary();
+        if (!body)
+            return body.error();
+        return node(begin, While{{}, *body, {}, false, label}, {keyword});
+    }
+    if (take("return"))
+        return parse_exit(begin, ExitKind::return_);
+    if (take("done"))
+        return parse_exit(begin, ExitKind::done);
+    if (take("break"))
+        return parse_exit(begin, ExitKind::break_);
+    if (take("continue"))
+        return parse_exit(begin, ExitKind::continue_);
+    if (token.text == "use") {
+        Scope operand;
+        auto parsed = statement(operand, true, false, true);
+        if (!parsed)
+            return parsed.error();
+        if (!operand.tail) {
+            auto declaration = operand.statements.empty() ? nullptr :
+                std::get_if<Declaration>(&operand.statements.back());
+            if (!declaration || declaration->binding_operator || declaration->constraint)
+                return expected("expected 'as' or 'in' in binding expression");
+        }
+        return postposed_operand(operand);
+    }
+    if (take("mod"))
+        return parse_mod(begin);
+    if (take("enum"))
+        return parse_enum(begin);
+    if (take("fn"))
+        return parse_fn(begin);
+    if (take("form"))
+        return parse_form(begin);
+    if (take("type")) {
+        auto keyword = previous();
+        auto underlying = postfix(false);
+        if (!underlying)
+            return underlying.error();
+        return node(begin, Type{*underlying}, {keyword});
+    }
+    if (labeled_block()) {
+        auto marker = control_label();
+        if (!marker)
+            return marker.error();
+        return scope_block(begin, *marker);
+    }
+    if (take("@")) {
+        std::vector<Span> operators{previous()};
+        bool resolve = take(":");
+        if (resolve) {
+            const auto colon = previous();
+            if (operators.front().end == colon.begin)
+                operators.front().end = colon.end;
+            else
+                operators.push_back(colon);
+        }
+        auto target  = primary();
+        if (!target)
+            return target.error();
+        return node(begin, Retain{*target, resolve}, std::move(operators));
+    }
+    if (token.text == "let") {
+        const auto offset = tokens[index + 1].text == "mut" ? 2 : 1;
+        if (tokens[index + offset].text == ":" || tokens[index + offset].text == "=") {
+            advance();
+            return region_form(begin);
+        }
+        Scope operand;
+        auto parsed = statement(operand, true, false, true);
+        if (!parsed)
+            return parsed.error();
+        return postposed_operand(operand);
+    }
+    if (take("(")) {
+        auto open = previous();
+        Group group;
+        if (!take(")")) {
+            auto first = tuple_part();
+            if (!first)
+                return first.error();
+            bool more = take(",");
+            if (first->name || more) {
+                Tuple tuple{{std::move(first).value()}};
+                while (more && token.text != ")") {
+                    auto part = tuple_part();
+                    if (!part)
+                        return part.error();
+                    tuple.parts.push_back(std::move(part).value());
+                    more = take(",");
+                }
+                if (!take(")"))
+                    return expected("expected ')'");
+                return node(begin, std::move(tuple), {open, previous()});
+            }
+            group.inner = first->operand;
+            if (!take(")"))
+                return expected("expected ')'");
+        }
+        return node(begin, group, {open, previous()});
+    }
+    if (take("const"))
+        return parse_const(begin, allow_struct_init);
+    if (take("[")) {
+        auto open = previous();
+        ArrayInit init;
+        while (token.text != "]") {
+            auto element = expression();
+            if (!element)
+                return element.error();
+            init.elements.push_back(*element);
+            if (!take(","))
+                break;
+        }
+        if (!take("]"))
+            return expected("expected ',' or ']' after array element");
+        return node(begin, std::move(init), {open, previous()});
+    }
+    if (take("space"))
+        return parse_container(begin, true);
+    if (take("struct"))
+        return parse_struct(begin);
+    if (take("union"))
+        return parse_container(begin, false);
+    if (token.text == "{")
+        return scope_block(begin);
+    if (token.kind == TokenKind::string) {
+        std::string text(token.text);
+        advance();
+        return node(begin, StringLiteral{std::move(text)});
+    }
+    bool negative = take("-");
+    if (negative || token.kind == TokenKind::digits || token.kind == TokenKind::real) {
+        const bool real = token.kind == TokenKind::real;
+        if (!real && token.kind != TokenKind::digits)
+            return expected("expected numeric literal");
+        std::string spelling  = negative ? "-" : "";
+        spelling             += token.text;
+        advance();
+        std::optional<ValueType> suffix;
+        if (token.span.begin == end && token.kind == TokenKind::word) {
+            for (auto type : numeric_types) {
+                if (take(number_name(type))) {
+                    suffix = type;
+                    break;
+                }
+            }
+        }
+        return node(begin, Literal{std::move(spelling), suffix, real});
+    }
+    const bool builtin = take("::");
+    return path(builtin);
+}
+
+Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
+    auto begin = token.span.begin;
+    auto lhs   = primary(allow_struct_init);
+    if (!lhs)
+        return lhs.error();
+    for (;;) {
+        if (take("::")) {
+            auto selected = qualify(*lhs);
+            if (!selected)
+                return selected.error();
+            lhs = *selected;
+        } else if (take(".")) {
+            lhs = dot(*lhs, begin, previous());
+            if (!lhs)
+                return lhs.error();
+        } else if (token.text == "!" || is_update(token.text)) {
+            auto op = token;
+            advance();
+            lhs = apply_unary(op, *lhs, begin, false, {op.span});
+        } else if (token.text == "<") {
+            auto application = try_form_application(*lhs, begin);
+            if (!application)
+                break;
+            lhs = *application;
+        } else if (token.text == "(") {
+            lhs = parse_call(*lhs, begin);
+            if (!lhs)
+                return lhs.error();
+        } else if (token.text == "^" && tokens[index + 1].text == "[") {
+            auto reversal = token.span;
+            use_sugar(Sugar::array_reversal, reversal);
+            advance();
+            auto open = token.span;
+            advance();
+            lhs = parse_subscript(*lhs, begin, open, reversal);
+            if (!lhs)
+                return lhs.error();
+        } else if (token.text == "^" && is_prefix(tokens[index + 1].text)) {
+            auto marker = token.span;
+            use_sugar(Sugar::operator_reversal, marker);
+            advance();
+            auto op = token;
+            advance();
+            lhs = apply_unary(op, *lhs, begin, true, {marker, op.span});
+        } else if (token.text == "->" || token.text == "^") {
+            lhs = parse_call_sugar(*lhs, begin);
+            if (!lhs)
+                return lhs.error();
+        } else if (allow_struct_init && take("{")) {
+            lhs = parse_initializer(*lhs, begin, previous());
+            if (!lhs)
+                return lhs.error();
+        } else if (token.text == "*" && token.span.begin == end && pointer_suffix()) {
+            advance();
+            lhs = node(begin, Pointer{*lhs}, {previous()});
+        } else if (take("[")) {
+            lhs = parse_subscript(*lhs, begin, previous());
+            if (!lhs)
+                return lhs.error();
+        } else
+            break;
+    }
+    return lhs;
+}
+
+Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
+                              bool allow_assignment) {
+    auto begin = token.span.begin;
+    auto lhs   = postfix(allow_struct_init);
+    if (!lhs)
+        return lhs.error();
+    while (index != angle_end) {
+        auto op = statement_operator();
+        bool greater_equal = op.text == ">" && tokens[index + 1].text == "=" &&
+                             op.span.end == tokens[index + 1].span.begin;
+        if (greater_equal) {
+            op.text = ">=";
+            op.span.end = tokens[index + 1].span.end;
+        }
+        if (binary_precedence(op.text) < minimum)
+            break;
+        advance();
+        while (end < op.span.end)
+            advance();
+        auto rhs = expression(binary_precedence(op.text) + 1, allow_struct_init);
+        if (!rhs)
+            return rhs.error();
+        lhs = node(begin, Binary{std::string(op.text), op.span, *lhs, *rhs}, {op.span});
+    }
+    if (minimum == 1 && index != angle_end && allow_assignment && token.text == "=") {
+        auto assign = parse_assignment(*lhs, token);
+        if (!assign)
+            return assign.error();
+        auto span = assign->location;
+        return node(begin, std::move(assign).value(), {span});
+    }
+    if (minimum == 1 && index != angle_end && take("=>")) {
+        const auto arrow = previous();
+        auto body = function_operand();
+        if (!body)
+            return body.error();
+        return node(begin, FnFromProto{*lhs, *body}, {arrow}, arrow.begin);
+    }
+    return lhs;
+}
+
+ParsentRef Parser::apply_unary(Token op, ParsentRef operand, std::size_t begin, bool prefix,
+                       std::vector<Span> operators) {
+    if (is_update(op.text))
+        return node(begin, Update{operand, op.text == "++", prefix}, std::move(operators));
+    if (op.text == "!")
+        return prefix ? node(begin, LogicalNot{operand}, std::move(operators))
+                      : node(begin, Solve{operand}, std::move(operators));
+    if (op.text == "*" && !prefix)
+        return node(begin, Pointer{operand}, std::move(operators));
+    if (op.text == "*" || op.text == "&")
+        return node(begin, Indirect{operand, op.text == "&"}, std::move(operators));
+    return node(begin, Unary{operand, std::string(op.text)}, std::move(operators));
+}
+
+bool Parser::is_update(std::string_view op) {
+    return op == "++" || op == "--";
+}
+
+bool Parser::is_prefix(std::string_view op) {
+    return op == "!" || op == "*" || op == "&" || op == "+" || op == "-" ||
+           op == "~" || is_update(op);
+}
+
+bool Parser::is_postfix(std::string_view op) {
+    return op == "!" || op == "*" || is_update(op);
+}
+
+Token Parser::statement_operator() const {
+    auto op = token;
+    if (op.text == ">" && tokens[index + 1].text == ">" &&
+        op.span.end == tokens[index + 1].span.begin) {
+        op.text = ">>";
+        op.span.end = tokens[index + 1].span.end;
+        if (tokens[index + 2].text == "=" && op.span.end == tokens[index + 2].span.begin) {
+            op.text = ">>=";
+            op.span.end = tokens[index + 2].span.end;
+        }
+    }
+    return op;
+}
+
+void Parser::consume(Token op) {
+    do {
+        advance();
+    } while (end < op.span.end);
+}
+
+bool Parser::assignment(std::string_view op) {
+    return op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" ||
+           op == "%=" || op == "&=" || op == "|=" || op == "xor=" ||
+           op == "<<=" || op == ">>=";
+}
+
+Result<Assignment> Parser::parse_assignment(ParsentRef lhs, Token op) {
+    consume(op);
+    auto rhs = expression();
+    if (!rhs)
+        return rhs.error();
+    auto compound = op.text == "=" ? std::string{} :
+        std::string(op.text.substr(0, op.text.size() - 1));
+    return Assignment{lhs, *rhs, op.span, std::move(compound)};
+}
+
+Result<ParsentRef> Parser::dot(ParsentRef lhs, std::size_t begin, Span op) {
+    if (constructor_subject_used) {
+        auto name = std::get_if<Name>(&parsent[lhs].as);
+        if (name && name->text == "_")
+            *constructor_subject_used = true;
+    }
+    if (token.kind != TokenKind::word && token.kind != TokenKind::digits &&
+        token.text != "(" && token.text != "-") {
+        auto error = expected("expected name, position or parenthesized operand after '.'");
+        if (!analysis_errors || (token.kind != TokenKind::end && token.text != ";" &&
+                                 token.text != "}" && token.text != "," && token.text != ")"))
+            return error;
+        analysis_errors->push_back(error);
+        const auto ref = ParsentRef{parsent.nodes.size()};
+        const auto empty = Span{op.end, op.end};
+        parsent.nodes.push_back({empty, Name{"", empty}});
+        return node(begin, Dot{lhs, ref}, {op});
+    }
+    auto rhs = primary();
+    if (!rhs)
+        return rhs.error();
+    return node(begin, Dot{lhs, *rhs}, {op});
+}
+
+bool Parser::pointer_suffix() const {
+    const auto& next = tokens[index + 1];
+    auto after = next.text;
+    return next.kind == TokenKind::end || after == "[" || after == "*" ||
+           after == "]" || after == ")" || after == "}" || after == ";" ||
+           after == "," || after == "=" || after == ">" || after == "=>" || after == "{" ||
+           after == "in" || after == "as";
+}
+} // namespace islang::parser

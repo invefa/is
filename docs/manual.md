@@ -110,7 +110,7 @@ assert(twice(21) == 42);
 
 导出记录归定义该控制项的文件。一个 fn 可有多个外部名称，单次编译的模块集合内每个外部符号名应唯一。普通的 `pub use` 和 `use` 仍按模块绑定规则工作。当前支持无运行时捕获的用户函数，参数及结果可用固定宽度数值类型或 `bool`，结果也可用 `()`。
 
-`isc --emit-vm examples/exports.iss` 会在指令前列出导出符号和 fn 编号。只有导出、没有 `main` 的模块也可以查看这份输出。当前后端将导出信息保留到编译产物，原生目标文件和 C 调用入口留待原生后端实现。
+`isc --emit-vm examples/functions/exports.iss` 会在指令前列出导出符号和 fn 编号。只有导出、没有 `main` 的模块也可以查看这份输出。当前后端将导出信息保留到编译产物，原生目标文件和 C 调用入口留待原生后端实现。
 
 ## 源码与基本值
 
@@ -451,7 +451,7 @@ assert(same() == 22);
 assert(other() == 21);
 ~~~
 
-当前 ISVM 要求闭包构造处已能确定被捕获的 region 完成初始化，并且该 region 使用单个可寻址槽。分字段保存的结构体暂不可整体捕获。ISVM 使用共享所有权保存环境和 region，已失去外部引用的持有环仍需单独的回收机制。更多用法见 [闭包示例](../examples/closures.iss)。
+当前 ISVM 要求闭包构造处已能确定被捕获的 region 完成初始化，并且该 region 使用单个可寻址槽。分字段保存的结构体暂不可整体捕获。ISVM 使用共享所有权保存环境和 region，已失去外部引用的持有环仍需单独的回收机制。更多用法见 [闭包示例](../examples/functions/closures.iss)。
 
 ### 包装符
 
@@ -773,7 +773,7 @@ x.value = 21;
 assert(x.alias == y.value);
 ~~~
 
-当前的实体比较要求 `const` 直接覆盖比较本身，例如 `const x.a == x.S::a`。如果将同一比较放进 `const if(...) ...` 的分支里，分支的比较会按普通值比较解释。可以把 `const` 放到要比较身份的那条子表达式上。[诊断示例](../examples/probes/nested_const_equality.iss)
+当前的实体比较要求 `const` 直接覆盖比较本身，例如 `const x.a == x.S::a`。如果将同一比较放进 `const if(...) ...` 的分支里，分支的比较会按普通值比较解释。可以把 `const` 放到要比较身份的那条子表达式上。[诊断示例](../examples/diagnostics/nested_const_equality.iss)
 
 ### 静态字段
 

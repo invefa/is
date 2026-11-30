@@ -1,5 +1,12 @@
 # islang
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/banner_light.jpg">
+  <img src="assets/banner.jpg" alt="islang" width="480">
+</picture>
+
+[图标和横幅配色](assets/README.md)
+
 islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行编译期求值，并把程序编译到内存中的 ISVM 运行。
 
 [使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
@@ -9,6 +16,18 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 [islang 源码库](lib/README.md)提供整数算法、字符串操作和类型泛式，以及使用这些接口的例子。
 
 每个 `.is` 文件的顶层内容共同构成模块的 `space`。在 `calc.is` 顶层写 `pub fn add(a:i32, b:i32) { a + b }`，同目录的文件就可以用 `use mod calc;` 绑定模块，再调用 `calc::add(20, 22)`。在 `.iss` 脚本里可以直接执行顶层语句。模块提供无参数的 `fn main` 时也可以运行。库示例可直接用 `isc --run examples/library/batch_plan.iss` 运行。
+
+## 编译器源码
+
+[编译器入口](src/compiler/compiler.cpp) 组装各个阶段。实现和测试的构建目标分别在 [src/CMakeLists.txt](src/CMakeLists.txt) 和 [tests/CMakeLists.txt](tests/CMakeLists.txt)。
+
+| 目录 | 职责 |
+| --- | --- |
+| [source](src/compiler/source) 与 [lexer](src/compiler/lexer) | 读取源文件和模块，记录位置并生成 token |
+| [syntax](src/compiler/syntax) 与 [parser](src/compiler/parser) | 语法数据、优先级和语法规则。解析器按绑定、表达式、调用、复合构造、控制流和编译器控制项组织 |
+| [semantic](src/compiler/semantic) | 实体和语义树。elab 解析名称并构造实体，eval 执行编译期求值 |
+| [isprim](src/compiler/isprim) 与 [analysis](src/compiler/analysis) | 原语输出、语法糖检查和编辑器分析 |
+| [project](src/compiler/project)、[lir](src/compiler/lir)、[codegen](src/compiler/codegen) 与 [vm](src/vm) | 投影运行时操作、保存 LIR、生成并执行 ISVM 指令 |
 
 ## 构建 isc
 
@@ -60,7 +79,7 @@ assert(result == 42);
 'assert(20 + 22 == 42);' | .\build\gcc\isc.exe --run -
 ```
 
-分组声明与调用可以逐层建立函数或泛式。返回的函数可以保留外层的局部存储。用 `isc --run examples/closures.iss` 可以查看共享捕获和部分应用的断言示例。规则见[柯里化](docs/manual.md#柯里化)和[闭包](docs/manual.md#闭包)。
+分组声明与调用可以逐层建立函数或泛式。返回的函数可以保留外层的局部存储。用 `isc --run examples/functions/closures.iss` 可以查看共享捕获和部分应用的断言示例。规则见[柯里化](docs/manual.md#柯里化)和[闭包](docs/manual.md#闭包)。
 
 ## 试试实体身份
 
@@ -110,7 +129,7 @@ assert(via_expression == via_block);
 assert(via_block == 42);
 ```
 
-可以直接运行 [控制流示例](examples/control.iss)，也可以通过 [示例索引](examples/README.md) 查看其他可运行程序和诊断用例。
+可以直接运行 [控制流示例](examples/basics/control.iss)，也可以通过 [示例索引](examples/README.md) 查看其他可运行程序和诊断用例。
 
 ## 用泛式构造实体
 
@@ -128,7 +147,7 @@ let box:Box<i32> = _{42};
 assert(box.value == 42);
 ```
 
-更多用法见 [泛式示例](examples/form_entities.iss)。
+更多用法见 [泛式示例](examples/comptime/form_entities.iss)。
 
 ## 把试验保存成回归用例
 

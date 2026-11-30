@@ -72,40 +72,40 @@ class Collect {
     void visit(const FnCall& item) { add(item.callee); add(item.arguments); }
 
     void visit(CompentRef id) {
-        const auto& entity = ctx[id];
-        if (const auto* region = std::get_if<Region>(&entity)) {
+        const auto& compent = ctx[id];
+        if (const auto* region = std::get_if<Region>(&compent)) {
             if (!region->is_static)
                 refs.regions.insert(id);
-        } else if (std::holds_alternative<Fn>(entity)) {
+        } else if (std::holds_alternative<Fn>(compent)) {
             refs.fns.insert(id);
-        } else if (const auto* expr = std::get_if<Expr>(&entity)) {
+        } else if (const auto* expr = std::get_if<Expr>(&compent)) {
             visit(expr->as);
-        } else if (const auto* place = std::get_if<FieldPlace>(&entity)) {
+        } else if (const auto* place = std::get_if<FieldPlace>(&compent)) {
             if (!ctx.region_of(id)->is_static)
                 add(place->base);
-        } else if (const auto* place = std::get_if<ArrayIndex>(&entity)) {
+        } else if (const auto* place = std::get_if<ArrayIndex>(&compent)) {
             add(place->base);
             add(place->index);
-        } else if (const auto* place = std::get_if<Dereference>(&entity)) {
+        } else if (const auto* place = std::get_if<Dereference>(&compent)) {
             add(place->pointer);
-        } else if (const auto* member = std::get_if<UnionMember>(&entity)) {
+        } else if (const auto* member = std::get_if<UnionMember>(&compent)) {
             add(member->base);
-        } else if (const auto* scope = std::get_if<Scope>(&entity)) {
+        } else if (const auto* scope = std::get_if<Scope>(&compent)) {
             visit(scope->body);
-        } else if (const auto* init = std::get_if<InstanceInit>(&entity)) {
+        } else if (const auto* init = std::get_if<InstanceInit>(&compent)) {
             visit(init->program);
-        } else if (const auto* init = std::get_if<StructInit>(&entity)) {
+        } else if (const auto* init = std::get_if<StructInit>(&compent)) {
             const auto& fields = std::get<Struct>(ctx[init->type]).fields;
             add(init->arguments);
             for (auto i = init->arguments.size(); i < fields.size(); ++i)
                 add(ctx.region_of(fields[i])->initial);
-        } else if (const auto* init = std::get_if<TupleInit>(&entity)) {
+        } else if (const auto* init = std::get_if<TupleInit>(&compent)) {
             add(init->parts);
-        } else if (const auto* init = std::get_if<ArrayInit>(&entity)) {
+        } else if (const auto* init = std::get_if<ArrayInit>(&compent)) {
             add(init->elements);
-        } else if (const auto* init = std::get_if<UnionInit>(&entity)) {
+        } else if (const auto* init = std::get_if<UnionInit>(&compent)) {
             add(init->initial);
-        } else if (const auto* init = std::get_if<EnumInit>(&entity)) {
+        } else if (const auto* init = std::get_if<EnumInit>(&compent)) {
             add(init->payload);
         }
     }

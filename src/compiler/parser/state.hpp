@@ -1,0 +1,123 @@
+#pragma once
+#include "parser.hpp"
+#include "compiler/lexer/lexer.hpp"
+
+namespace islang::parser {
+class Parser {
+    const std::vector<Token>& tokens;
+    std::size_t               index{};
+    Token                     token;
+    std::size_t               end{};
+    Parsent&                  parsent;
+    std::vector<std::optional<std::size_t>> angle_closes;
+    std::optional<std::size_t>            angle_end;
+    bool*                                constructor_subject_used{};
+    std::vector<Statement>*              expression_bindings{};
+    std::vector<Diag>*                    analysis_errors{};
+    FileControls                          controls;
+    std::optional<ParsentRef>             root_label;
+    std::vector<Diag>                      sugar_errors;
+
+    using FormGroups = std::vector<std::vector<FormParameter>>;
+
+    void advance();
+    bool take(std::string_view text);
+    Diag expected(std::string text) const;
+    Span previous() const;
+    ParsentRef node(std::size_t begin, AstNodeAs form, std::vector<Span> operators = {},
+                    std::optional<std::size_t> body_start = {});
+    void use_sugar(Sugar sugar, Span span);
+    Result<Name> name();
+    Name take_name();
+    static bool is_name(const Token& token);
+    void recover_statement(std::size_t start);
+
+    Result<ParsentRef> primary(bool allow_struct_init = true);
+    Result<ParsentRef> postfix(bool allow_struct_init = true);
+    Result<ParsentRef> expression(int minimum = 1, bool allow_struct_init = true,
+                                  bool allow_assignment = true);
+    ParsentRef apply_unary(Token op, ParsentRef operand, std::size_t begin, bool prefix,
+                           std::vector<Span> operators);
+    static bool is_update(std::string_view op);
+    static bool is_prefix(std::string_view op);
+    static bool is_postfix(std::string_view op);
+    Token statement_operator() const;
+    void consume(Token op);
+    static bool assignment(std::string_view op);
+    Result<Assignment> parse_assignment(ParsentRef lhs, Token op);
+    Result<ParsentRef> dot(ParsentRef lhs, std::size_t begin, Span op);
+    bool pointer_suffix() const;
+
+    Result<ParsentRef> select_space(ParsentRef base, Span op);
+    Result<ParsentRef> qualify(ParsentRef base);
+    Result<ParsentRef> path(bool builtin = false);
+    Result<ParsentRef> parse_mod(std::size_t begin);
+    std::optional<Name> referenced_name(ParsentRef ref) const;
+
+    Result<ParsentRef> control_label();
+    bool labeled_block() const;
+    Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
+    Result<Scope> block(bool braced, bool members = false,
+                        std::vector<Diag>* diagnostics = nullptr);
+    Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true);
+    Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
+    Result<ParsentRef> parse_control(std::size_t begin, bool is_while);
+    Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind);
+
+    void pair_angles();
+    bool starts_right_shift(std::size_t i, std::size_t depth) const;
+    Result<ParsentRef> function_operand();
+    Result<ParsentRef> parse_fn(std::size_t begin, bool* block_body = nullptr);
+    bool fn_has_names(const Fn& signature) const;
+    Result<FormGroups> form_parameters(bool default_type = false);
+    ParsentRef nest_form(std::size_t begin, FormGroups groups, std::optional<ParsentRef> result,
+                         std::variant<ParsentRef, Scope> body, std::vector<Span> operators = {},
+                         std::optional<std::size_t> body_start = {});
+    Result<ParsentRef> parse_form(std::size_t begin, bool* block_body = nullptr);
+    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
+                                                  std::optional<ParsentRef> first = {},
+                                                  std::vector<Span> operators = {});
+    Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
+                                  std::optional<ParsentRef> first = {},
+                                  std::vector<Span> operators = {});
+    Result<ParsentRef> parse_call_sugar(ParsentRef first, std::size_t begin);
+
+    Result<TuplePart> tuple_part();
+    Result<ParsentRef> parse_container(std::size_t begin, bool space);
+    Result<ParsentRef> parse_struct(std::size_t begin);
+    Result<ParsentRef> parse_enum(std::size_t begin);
+    ParsentRef implicit_subject(std::size_t at);
+    Result<ParsentRef> parse_subscript(ParsentRef base, std::size_t begin, Span open,
+                                        std::optional<Span> reversal = {});
+    bool starts_binding() const;
+    Result<ParsentRef> parse_initializer(ParsentRef type, std::size_t begin, Span open);
+    Result<ParsentRef> initializer(ParsentRef type, std::size_t begin, Span open,
+                                   const bool& uses_subject);
+
+    Result<bool> statement(Scope& body, bool braced, bool members, bool operand = false);
+    Result<bool> statement_contents(Scope& body, bool braced, bool members, bool operand);
+    Result<ParsentRef> postposed_operand(Scope& parsed);
+    Result<ParsentRef> region_form(std::size_t begin);
+    Result<ParsentRef> region_after_name(std::size_t begin, bool mut, Scope* enclosing = nullptr);
+    Status single_statement_scope(Scope& body, std::size_t first, std::size_t begin,
+                                  bool exported, bool operand);
+    ParsentRef kind_term(std::string spelling, std::size_t position);
+    BindingConstraint binding_kind(std::string spelling, std::size_t position);
+    Result<BindingConstraint> binding_constraint();
+    Status declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported = false,
+                            bool is_static = false, std::optional<std::size_t> binding_begin = {},
+                            bool operand = false);
+    Status finish_binding(Scope& body, std::size_t first, std::size_t start, bool exported,
+                          bool operand);
+    Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand);
+
+    bool starts_control(std::string_view control) const;
+    Status close_control(bool closed, bool assignment);
+    Status file_control(bool& has_sugars);
+    Status export_control(Scope& body);
+
+public:
+    Parser(const std::vector<Token>& input, Parsent& storage);
+    Result<Scope> run(std::vector<Diag>* diagnostics, FileControls* file);
+};
+} // namespace islang::parser

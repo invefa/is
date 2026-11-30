@@ -398,7 +398,7 @@ a
 check(--run "let a = [1,2]; a[18446744073709551615usize]" 1 "array index out of bounds")
 
 # Composite values share the same checked storage and calling conventions.
-file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/composite_values.iss" composite_example)
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/composite/composite_values.iss" composite_example)
 check(--run "${composite_example}" 0 "()")
 check(--run [=[
 use T = (left:i64, right:bool, end:());
@@ -461,7 +461,7 @@ check(--run "use U = union { byte:u8, word:u16 }; let mut u = U{word: 256}; let 
 check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")
 
 # Scoped initialization, local bindings and checked updates.
-foreach(example IN ITEMS construction_scope operators)
+foreach(example IN ITEMS composite/construction_scope basics/operators)
   file(READ "${CMAKE_CURRENT_LIST_DIR}/../../examples/${example}.iss" scoped_example)
   check(--run "${scoped_example}" 0 "()")
 endforeach()

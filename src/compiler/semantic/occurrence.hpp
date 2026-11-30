@@ -15,7 +15,7 @@ enum class OccurrenceRole { binding, parameter, member, reference, expression, d
 
 struct Occurrence {
     Span           range;
-    CompentRef     entity;
+    CompentRef     compent;
     OccurrenceRole role;
     std::optional<Span> declaration;
     bool           instantiated{};

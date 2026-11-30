@@ -1,10 +1,11 @@
 #pragma once
 #include "expr.hpp"
 #include "form.hpp"
+#include "kind.hpp"
 #include "base/value.hpp"
 #include "semnode.hpp"
 #include "scope.hpp"
-#include "compiler/parser/astnode.hpp"
+#include "compiler/syntax/astnode.hpp"
 
 #include <cstdint>
 #include <memory>

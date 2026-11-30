@@ -1,7 +1,7 @@
 #include "compiler.hpp"
 #include "compiler/source/sources.hpp"
-#include "compiler/parser/isprim.hpp"
-#include "compiler/semantic/elaborate.hpp"
+#include "compiler/isprim/isprim.hpp"
+#include "compiler/semantic/elab/elaborate.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/codegen/codegen.hpp"
 #include <iomanip>

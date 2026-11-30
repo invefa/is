@@ -4,6 +4,7 @@
   "description": "Syntax highlighting and compiler analysis for islang.",
   "version": "0.11.0",
   "publisher": "invefa",
+  "icon": "assets/icon.png",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -63,6 +64,10 @@
         "aliases": [
           "islang"
         ],
+        "icon": {
+          "light": "./assets/icon_light.png",
+          "dark": "./assets/icon.png"
+        },
         "extensions": [
           ".is",
           ".iss",

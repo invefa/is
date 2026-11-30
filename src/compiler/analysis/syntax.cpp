@@ -1,7 +1,7 @@
 #include "syntax.hpp"
 #include "json.hpp"
 #include "product.hpp"
-#include "compiler/semantic/form.hpp"
+#include "compiler/semantic/kind.hpp"
 #include <algorithm>
 #include <type_traits>
 

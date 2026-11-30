@@ -1,7 +1,7 @@
 #include "compiler/codegen/codegen.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/parser/parser.hpp"
-#include "compiler/semantic/elaborate.hpp"
+#include "compiler/semantic/elab/elaborate.hpp"
 #include <iostream>
 
 using namespace islang;

@@ -1,17 +1,20 @@
-set(case_dir "${CMAKE_CURRENT_BINARY_DIR}/isprim_tests")
-get_filename_component(repo "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+include("${CMAKE_CURRENT_LIST_DIR}/../examples/sources.cmake")
+if(NOT DEFINED SUGAR)
+  set(SUGAR strict)
+endif()
+set(case_dir "${CMAKE_CURRENT_BINARY_DIR}/isprim_tests_${SUGAR}")
 file(COPY "${repo}/lib" DESTINATION "${case_dir}")
-file(GLOB scripts "${repo}/examples/*.iss" "${repo}/tests/language/*.iss")
-list(APPEND scripts "${repo}/examples/library/batch_plan.iss")
+file(GLOB language_sources "${repo}/tests/language/*.iss")
+set(scripts ${example_sources} ${language_sources})
 
 foreach(source IN LISTS scripts)
   # Preserve the source-relative location so that imports resolve after emission.
   file(RELATIVE_PATH name "${repo}" "${source}")
-  string(REGEX REPLACE "\\.iss$" ".isp" primitive "${name}")
+  string(REGEX REPLACE "\\.is[sp]$" ".isp" primitive "${name}")
   set(out "${case_dir}/${primitive}")
   get_filename_component(folder "${out}" DIRECTORY)
   file(MAKE_DIRECTORY "${folder}")
-  execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${out}" "${source}"
+  execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}" -o "${out}" "${source}"
     RESULT_VARIABLE status ERROR_VARIABLE error)
   if(NOT status EQUAL 0)
     message(FATAL_ERROR "${name}: isprim emission failed (${status}): ${error}")
@@ -23,7 +26,23 @@ foreach(source IN LISTS scripts)
   endif()
 endforeach()
 
-file(READ "${case_dir}/examples/bindings.isp" bindings)
+file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}" -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "module isprim emission failed: ${error}")
+endif()
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/entry.isp"
+  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT result STREQUAL "42\n")
+  message(FATAL_ERROR "emitted module lost its entry semantics: ${result}${error}")
+endif()
+
+if(NOT SUGAR STREQUAL "strict")
+  return()
+endif()
+
+file(READ "${case_dir}/examples/basics/bindings.isp" bindings)
 if(NOT bindings MATCHES "use value: ::Kinds::Region = let:i32 = 42i32;")
   message(FATAL_ERROR "named let did not emit the region constraint")
 endif()
@@ -66,16 +85,4 @@ if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
    NOT calls MATCHES "CombineValues<4i32><2i32>" OR
    NOT calls MATCHES "Kinds::Form => form<B: ::Kinds::Literal>")
   message(FATAL_ERROR "grouped declarations and calls must emit nested fn and form primitives")
-endif()
-
-file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
-execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
-  RESULT_VARIABLE status ERROR_VARIABLE error)
-if(NOT status EQUAL 0)
-  message(FATAL_ERROR "module isprim emission failed: ${error}")
-endif()
-execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/entry.isp"
-  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
-if(NOT status EQUAL 0 OR NOT result STREQUAL "42\n")
-  message(FATAL_ERROR "emitted module lost its entry semantics: ${result}${error}")
 endif()

@@ -1,0 +1,300 @@
+#pragma once
+#include "report/diag.hpp"
+#include "base/control.hpp"
+#include "base/value.hpp"
+#include <optional>
+#include <variant>
+#include <vector>
+
+namespace islang::parser {
+enum class ParsentRef : std::size_t {};
+
+struct Name {
+    std::string text;
+    Span        span;
+    bool        builtin{};
+};
+
+struct Path {
+    ParsentRef        base;
+    std::vector<Name> names;
+};
+
+struct SpaceSelection {
+    struct Item {
+        std::optional<Name> name;
+        std::optional<Name> alias;
+        Span                span;
+    };
+
+    ParsentRef       base;
+    std::vector<Item> items;
+};
+
+struct Dot {
+    ParsentRef lhs, rhs;
+};
+
+struct Literal {
+    std::variant<std::string, bool> value;
+    std::optional<ValueType>        suffix{};
+    bool                            real{};
+};
+
+struct StringLiteral {
+    std::string spelling;
+};
+
+struct Mod {
+    std::vector<Name> path;
+    std::optional<std::string> string_path;
+    std::optional<Span>        string_span;
+};
+
+struct Retain {
+    ParsentRef operand;
+    bool       resolve;
+};
+
+struct TuplePart {
+    std::optional<Name> name;
+    ParsentRef          operand;
+};
+
+struct Tuple {
+    std::vector<TuplePart> parts;
+};
+
+struct Slice {
+    ParsentRef                base;
+    std::optional<ParsentRef> lower, upper;
+    bool                      range;
+};
+
+struct Pointer {
+    ParsentRef operand;
+};
+
+struct Indirect {
+    ParsentRef operand;
+    bool       address;
+};
+
+struct Subscript {
+    ParsentRef base, index;
+};
+
+struct ArrayInit {
+    std::vector<ParsentRef> elements;
+};
+
+struct Parameter {
+    std::optional<Name> name;
+    ParsentRef          type;
+};
+
+struct Fn {
+    std::vector<Parameter>    parameters;
+    std::optional<ParsentRef> result;
+    std::optional<ParsentRef> body;
+};
+
+struct FnFromProto {
+    ParsentRef prototype, body;
+};
+
+struct Call {
+    ParsentRef              callee;
+    std::vector<ParsentRef> arguments;
+};
+
+struct FormApplication {
+    ParsentRef              callee;
+    std::vector<ParsentRef> arguments;
+};
+
+struct Type {
+    ParsentRef type;
+};
+
+struct Unary {
+    ParsentRef  operand;
+    std::string op;
+};
+
+struct Update {
+    ParsentRef operand;
+    bool       increment, prefix;
+};
+
+struct LogicalNot {
+    ParsentRef operand;
+};
+
+struct ConstExpr {
+    ParsentRef operand;
+};
+
+struct Solve {
+    ParsentRef operand;
+};
+
+struct Group {
+    std::optional<ParsentRef> inner;
+};
+
+struct MatchArm {
+    std::optional<ParsentRef> variant;
+    std::optional<Name>       payload;
+    ParsentRef                 value;
+};
+
+struct Match {
+    ParsentRef           subject;
+    std::vector<MatchArm> arms;
+};
+
+struct Conditional {
+    ParsentRef                condition, consequent;
+    std::optional<ParsentRef> alternative;
+    bool                      block_arms;
+};
+
+struct While {
+    std::optional<ParsentRef> condition;
+    ParsentRef                body;
+    std::optional<ParsentRef> alternative;
+    bool                      block_arms{};
+    std::optional<ParsentRef>  label{};
+};
+
+struct Exit {
+    ExitKind                  kind;
+    std::optional<ParsentRef> value;
+    std::optional<ParsentRef> label{};
+};
+
+struct Binary {
+    std::string op;
+    Span        location;
+    ParsentRef  lhs, rhs;
+};
+
+struct Let {
+    bool                      mut;
+    std::optional<ParsentRef> type;
+    std::optional<ParsentRef> initial;
+};
+
+struct BindingConstraint {
+    std::optional<ParsentRef> term;
+};
+
+struct Declaration {
+    std::optional<Name> label;
+    ParsentRef          target;
+    bool                exported{};
+    bool                is_static{};
+    std::optional<Span> binding_operator{};
+    std::optional<BindingConstraint> constraint{};
+};
+
+struct Import {
+    ParsentRef space;
+    bool       exported{};
+};
+
+struct Assignment {
+    ParsentRef lhs, rhs;
+    Span       location;
+    std::string compound;
+    bool        field_initializer{};
+};
+
+struct DoStmt {
+    ParsentRef value;
+};
+
+struct Export {
+    Name       abi;
+    ParsentRef target, symbol;
+    Span       span;
+    bool       shorthand{};
+};
+
+using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export>;
+
+struct Scope {
+    std::vector<Statement>    statements;
+    std::optional<ParsentRef> tail;
+    bool                     introduces_done{true};
+    std::optional<std::size_t> in_bindings;
+    std::optional<ParsentRef>  label{};
+    bool                      comptime_bindings{};
+};
+
+struct ConstScope {
+    Scope body;
+};
+
+struct FormParameter {
+    Name       name;
+    ParsentRef constraint;
+};
+
+struct Form {
+    std::vector<FormParameter>    parameters;
+    std::optional<ParsentRef>      result;
+    std::variant<ParsentRef, Scope> body;
+};
+
+struct Space {
+    Scope body;
+};
+
+struct Struct {
+    Scope body;
+};
+
+struct StructInit {
+    ParsentRef              type;
+    std::vector<ParsentRef> arguments;
+    std::optional<Scope>    body;
+    std::optional<ParsentRef> fn_tail{};
+};
+
+struct Union {
+    Scope body;
+};
+
+struct EnumVariant {
+    Name                      name;
+    std::optional<ParsentRef> payload;
+};
+
+struct Enum {
+    std::vector<EnumVariant> variants;
+};
+
+using AstNodeAs =
+    std::variant<Name, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
+                 Let, Assignment, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
+                 FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
+                 Retain, ConstScope, Form, Mod>;
+
+struct AstNode {
+    Span      span;
+    AstNodeAs as;
+    std::vector<Span> operators{};
+    std::optional<std::size_t> body_start{};
+};
+
+struct Parsent {
+    Scope                root;
+    std::vector<AstNode> nodes;
+
+    const AstNode& operator[](ParsentRef ref) const {
+        return nodes[static_cast<std::size_t>(ref)];
+    }
+};
+} // namespace islang::parser
