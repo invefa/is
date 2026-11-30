@@ -161,6 +161,19 @@ assert(later == 11);
 
 语句也可先写实体再写名字，例如 `use 1 + 1 as x;`，或者 `let 1 + 1 as x:i32;`。前一条绑定表达式，后一条建立 region。两种形态也能作为子表达式。非 const 表达式中的绑定按源码顺序插入当前语句之前，即使原位置处于短路的右侧或未选择的分支，具名 region 的初始化也会先执行。显式块和函数体各自建立词法边界。
 
+### 内置名称与指称
+
+前置 `::` 从内置环境查找名称，可以在同名局部绑定存在时使用 `::i32`、`::Kinds::Region` 等引用。类别本身也是实体，可以先取别名，再把别名用在 `use` 或泛式的形参和结果指称中。指称为类型时检查目标已有的值类型，保留原来绑定的实体。
+
+~~~is
+use i32 = str;
+use CellKind = ::Kinds::Region;
+use cell: CellKind = let mut: ::i32 = 20;
+use alias: ::i32 = cell;
+alias += 22;
+assert(cell == 42);
+~~~
+
 ### 单语句作用域
 
 `use ... in` 将绑定或导入放进只覆盖一个后件的词法环境。正常完成时交付后件的语义值，例如 `use T = i32 in T` 交付 `i32` 类型。后件自身显式要求编译期执行时，局部绑定按 constscope 处理。在后件中另写一对花括号时，由该块接收它自己的 `done`。具名 `let`、`const`、`fn`、`form`、`struct` 和模块绑定沿用这条规则。控制转移沿用原来所属的目标，例如 `use result = 42 in done result;` 结束外层块。原语输出用块表达局部绑定，必要时给退出目标生成标记。
@@ -185,6 +198,19 @@ assert_const<total == 42>;
 ### let 构造 region
 
 region 是存储描述。运行进入相应的作用域时会建立存储实例。在赋值左侧使用 region 取得位置，在值位使用它会读取内容。`let n:i32 = 1;` 对应 `use n: ::Kinds::Region = let:i32 = 1;`。语法糖补全了名称的 region 类别指称，所以同一普通作用域内重复用具名 `let` 建立 region 不会产生覆写警告。新旧 region 各自独立，可以具有不同类型。已有别名继续引用旧 region。`let n = 1;` 由初值推导类型，相当于 `use n: ::Kinds::Region = let:_ = 1;`。`:` 是指称符，此处指定 region 的类型。`let { a:i32 = 1, b = 2, }` 和 `let a = 1, b = 2;` 都会构造两个 region。
+
+可以单独写 `let:i32` 或 `let mut:_ = 20` 来构造未赋名的 region。泛式也可以交付一个新 region。当声明处接纳尚未归属的 region 时，后续执行会在该作用域建立存储实例。再次绑定已经接纳的 region 只建立别名。下面两次泛式应用各构造了一个 region，因此改写其中一个不会改动另一个。
+
+~~~is
+form Cell<>: region => let mut:_ = 20;
+use first = Cell<>;
+use other = Cell<>;
+use alias = first;
+
+alias += 22;
+assert(first == 42);
+assert(other == 20);
+~~~
 
 普通 region 默认只能初始化一次。没有初值的 region 可以稍后赋值，之后的改写需要 `mut`。读取前必须已初始化。对于带分支的代码，检查覆盖所有能到达该读取位置的路径。
 
@@ -235,7 +261,7 @@ assert(first == second);
 
 `while` 使用与 `if` 相同的条件和主体写法。条件变成假时，整个循环交付 `else` 的结果。没有 `else` 时，这条退出路径交付 unit。循环体正常完成时，其本轮结果会被丢弃。
 
-`loop` 重复执行主体。`break` 退出最近的循环，可以携带整个循环的结果。`continue` 进入最近循环的下一轮。`break` 退出时跳过 `while` 的 `else`。带值的 `break` 和条件失败的正常结果必须同型。循环体中还可以通过 `return` 退出所在的函数。
+`loop` 重复执行主体。主体可以使用块 `loop { ... }` 或带括号的表达式 `loop (expr)`，例如 `loop (break 42)` 交付 `42`。`break` 退出最近的循环，可以携带整个循环的结果。`continue` 进入最近循环的下一轮。`break` 退出时跳过 `while` 的 `else`。带值的 `break` 和条件失败的正常结果必须同型。循环体中还可以通过 `return` 退出所在的函数。
 
 ~~~is
 let mut n = 0;
@@ -273,6 +299,17 @@ let answer = @out {
     0
 };
 assert(answer == 42);
+
+let mut rounds = 0;
+let result = loop@outer {
+    rounds++;
+    loop {
+        if (rounds < 2) continue:@outer;
+        break:@outer 42;
+    };
+};
+assert(rounds == 2);
+assert(result == 42);
 ~~~
 
 ## 函数与命名空间
@@ -321,7 +358,7 @@ assert(next(41) == 42);
 
 ### 柯里化
 
-逗号分隔同一层的参数。分号划开调用层次，`f(a; b)` 展开为 `f(a)(b)`。先求值第一组实参并完成第一次调用，再求值第二组实参并调用第一层交付的函数。可以单独调用一层，把结果保存起来。泛式应用沿用同样的层次规则。
+逗号分隔同一层的参数。分号划开调用层次，`f(a; b)` 展开为 `f(a)(b)`。先求值第一组实参并完成第一次调用，再求值第二组实参并调用第一层交付的函数。可以单独调用一层，把结果保存起来。泛式应用沿用同样的层次规则。数组使用方括号分组，参见[数组的柯里化与倒置](#数组的柯里化与倒置)。
 
 声明里的分号也展开为嵌套构造。例如，`fn(a: i32; b: i32): i32` 在类型位表示 `fn(i32): (fn(i32): i32)`。最末的结果类型或函数体属于最后一层。具名原型的每层保留各自的形参名，用该原型接上函数体时，函数体可以引用前面各层的形参。isprim 输出展开后的签名、函数体和调用。
 
@@ -392,7 +429,7 @@ assert(sum(0) == 0);
 
 每个 `.is` 文件的具名声明和导入直接组成模块的 `space`，成员支持前向引用。模块通过无参的 `fn main` 提供入口。需要直接在文件顶层写运行语句和尾表达式时，使用 `.iss` 脚本。
 
-`mod` 引用模块，本身可以出现在表达式中。写 `use mod calc;` 会从相邻的 `calc.is` 加载模块，并把得到的 space 绑定为 `calc`。写 `use arithmetic = mod "../lib/calc.is";` 可以指定相对文件路径和绑定名。路径字符串可省略 `.is`。写 `mod lib::calc::Tools` 时，编译器从路径最长的文件开始查找，找到模块后沿剩余路径查找公开成员。
+`mod` 引用模块，本身可以出现在表达式中。写 `use mod calc;` 会从相邻的 `calc.is` 加载模块，并把得到的 space 绑定为 `calc`。写 `use arithmetic = mod "../lib/calc.is";` 可以指定相对文件路径和绑定名。路径字符串相对于写出 `mod` 的源码文件解析，可以省略 `.is`。写 `mod lib::calc::Tools` 时，编译器从路径最长的文件开始查找，找到模块后沿剩余路径查找公开成员。
 
 将模块保存为 `calc.is`。
 
@@ -421,7 +458,26 @@ assert(double(21) == 42);
 
 ### const 的范围
 
-`const if (cond) expr else expr` 在编译期选择操作数。如果选中的操作数是普通 scope，结果就是该 scope，内部的运行语句在值位使用它时才执行。`const if cond { ... } else { ... }` 的大括号是分支体，选中的分支在当前求值阶段执行。在带括号的分支形态中，`{ ... }` 本身就是普通 scope。
+在普通 scope 中，`const if (cond) expr else expr` 先在编译期求出条件，再解析选中的操作数。如果选中的操作数是普通 scope，结果就是该 scope，内部语句在运行时值位使用它时执行。写成 `const if cond { ... } else { ... }` 时，编译器先检查两个分支的名称和类型，再在编译期执行选中的分支。直接出现在 constscope 中的 `if` 只构造选中的分支。
+
+~~~is
+assert_const<(const if (true) 42 else missing) == 42>;
+
+const Answer = {
+    if true {
+        done 42;
+    } else {
+        missing;
+    };
+    0
+};
+assert_const<Answer == 42>;
+~~~
+
+~~~is
+// Expected diagnostic: unknown name
+const if true { 42 } else { missing }
+~~~
 
 `const expr` 要求后面的完整表达式在编译期求值，直到遇到当前语法位置的边界，例如分号、实参间的逗号、右括号或泛式实参列表的右尖括号。运算符仍按自己的优先级分组。`const (20 + 1) * 2` 会把乘法一起求值。若只想让左侧在编译期完成，要围住整个 `const` 表达式。
 
@@ -518,7 +574,7 @@ assert(a == 42);
 
 | 写法 | 当前行为 |
 | --- | --- |
-| `@name` | 取得名称实体，保留它的绑定关系 |
+| `@name` | 取得名称实体，保留当时的绑定关系。名称还可以处于未绑定状态 |
 | `@:name` | 取名称或路径末段直接绑定的实体。结果可以仍是名称，也可以是 constscope 等实体 |
 | `@const { ... }` | 保留 constscope，延迟索取结果 |
 | `operand!` | 根据操作数的类别解语义。名称实体解析至目标，constscope 取得构造结果，普通表达式尝试编译期求值 |
@@ -544,7 +600,15 @@ use BuildRef = @Build!;
 
 use value = (20 + 22)!;
 assert(value == 42);
+
+use S = space { pub use reference = @Build; };
+use Link: ::Kinds::Name = @:S::reference;
+assert_const<(@:S::reference!!)::answer == 42>;
+
+use Pending: ::Kinds::Name = @unbound;
 ~~~
+
+取得未绑定的名称实体是合法操作。通过 `!` 解析名称链时，若到达未绑定的名称，就会报告 `unbound name`。
 
 ## 结构体和字段
 
@@ -552,7 +616,7 @@ assert(value == 42);
 
 `let x:struct S { a:i32 } = S{42};` 会先在当前作用域构造并绑定 `S`，再用该类型声明 `x`。这条声明的初值和同一作用域中后续的声明都可以引用 `S`。
 
-`struct { ... }` 构造一个结构类型。`struct S { ... }` 是构造并赋名的简写。`value:i32` 相当于 `use value = let:i32;`。结构体按顺序收集属于它的新 region。给同一 region 增加名字只增加成员引用。外部或已经归属的 region 可以作为绑定被引用，其存储不进入该结构。泛式在成员声明中交付的新 region 也可被接纳为字段。
+`struct { ... }` 构造一个结构类型。`struct S { ... }` 是构造并赋名的简写。`value:i32` 相当于 `use value = let:i32;`。写成 `value = 42` 时，可以用默认初值推导字段类型。结构体按顺序收集属于它的新 region。给同一 region 增加名字只增加成员引用。外部或已经归属的 region 可以作为绑定被引用，其存储不进入该结构。泛式在成员声明中交付的新 region 也可被接纳为字段。
 
 `S{args}` 的位置项按字段构造顺序提供初值。知道目标结构类型时可以写 `_{args}`，如 `let x:S = _{42};`。
 
@@ -683,7 +747,7 @@ assert(entry.ready);
 
 `[1,2,3]` 构造数组值。各元素必须同型，编译器可以从首个元素推导元素类型，或从声明给出的数组类型取得它。`[]` 需要上下文提供长度为零的数组类型。各元素按源码顺序求值。
 
-`T[N]` 构造固定长度的数组类型，长度是在编译期确定的非负整数。`T[A;B]` 与 `T[A][B]` 等价，外层长度是 A，内层长度是 B。若要表达逐层包裹，可写 `(T[B])[A]`。`T^[B;A]` 展开为 `T[A;B]`。索引从外层开始，`a[i;j]` 与 `a[i][j]` 等价。`a^[j;i]` 展开为 `a[i;j]`，先求值 i，再求值 j。索引从零开始，每层都检查边界。
+`T[N]` 构造固定长度的数组类型，长度是在编译期确定的非负整数。索引必须是整数，从零开始，每层都检查边界。定长数组类型和数组值都可用 `.len` 取得外层长度，结果类型是 `usize`。对类型取长度会在编译期得到字面量。
 
 ~~~is
 let mut grid:i32[3;2] = [[1,2], [3,4], [5,6]];
@@ -695,11 +759,45 @@ assert(saved[1][0] == 3);
 assert_const<const [20,42][1] == 42>;
 ~~~
 
-数组可以存放标量、结构体、元组、枚举值、可存储的联合体和指针，也可以嵌套。数组可复制、传参和返回。改写元素要求数组 region 已初始化且可写。可整体赋值给尚未初始化的 region。可在编译期求出元素和索引时，也可以在 `const` 中构造和读取数组。
+数组可以存放标量、结构体、元组、枚举值、可存储的联合体、指针和函数值，也可以嵌套。数组可复制、传参和返回。改写元素要求数组 region 已初始化且可写。可整体赋值给尚未初始化的 region。可在编译期求出元素和索引时，也可以在 `const` 中构造和读取数组。当前的值比较只覆盖受支持的标量类型，比较数组内容时可逐个比较元素。
+
+#### 数组的柯里化与倒置
+
+连续书写的数组维度按外层到内层排列。用分号把它们写在同一对方括号中，展开后仍逐层构造类型或取得元素。用括号可以先构造一个类型，再给它包一层。
+
+| 写法 | 展开或含义 |
+| --- | --- |
+| `T[A; B]`、`T[A][B]` | `(T[B])[A]`，外层长度为 A，每个元素是长度为 B 的数组 |
+| `T^[B; A]` | `T[A; B]`，再按同样的规则逐层构造 |
+| `a[i; j]` | `a[i][j]`，先用 i 取外层元素，再用 j 取其中的元素 |
+| `a^[j; i]` | `a[i; j]`，先求值 i，再求值 j |
+| `a^[k; j][i]` | `a[j][k][i]`，倒置只作用于紧跟 `^` 的这一组 |
+
+方括号出现在值构造位置时，用逗号列元素，例如 `[1, 2]`。索引按展开后的顺序求值，每一项至多执行一次。这个顺序适用于编译期和运行时，`--emit-prim` 会写出倒置后的逐层索引及逐层包裹的类型。
+
+~~~is
+use Grid = i32[2; 3];
+assert_const<const Grid == i32[2][3]>;
+assert_const<const Grid == (i32[3])[2]>;
+assert_const<const Grid == i32^[3; 2]>;
+assert_const<Grid.len == 2usize>;
+
+let a: Grid = [[0, 1, 2], [10, 20, 42]];
+assert(a.len == 2usize);
+assert(a[0].len == 3usize);
+assert(a[1; 2] == a[1][2]);
+
+let mut order = 0;
+let value = a^[{ order = order * 10 + 2; 2 }; { order = order * 10 + 1; 1 }];
+assert(value == 42);
+assert(order == 12);
+
+assert_const<const [[0, 1, 2], [10, 20, 42]]^[2; 1] == 42>;
+~~~
 
 ### 切片和指针
 
-`T[]` 是元素类型为 T 的切片类型。`a[lo..hi]` 取半开区间，从 lo 开始，到 hi 前结束。省略左端时从零开始，省略右端时取到末尾，`a[..]` 取整段。两端可相等以取得空切片，超界或反向区间会报错。切片可继续切分和按下标读取，`.len` 提供 `usize` 长度。切片保留构造时的数组内容。源数组后续改写后，已有切片仍读取原来的内容。
+`T[]` 是元素类型为 T 的切片类型。`a[lo..hi]` 取半开区间，从 lo 开始，到 hi 前结束。省略左端时从零开始，省略右端时取到末尾，`a[..]` 取整段。两端可相等以取得空切片，超界或反向区间会报错。切片的范围使用普通方括号，`a^[lo..hi]` 会报告 `cannot reverse slice bounds`。切片可继续切分和按下标读取，`.len` 提供 `usize` 长度。切片保留构造时的数组内容。源数组后续改写后，已有切片仍读取原来的内容。
 
 `T*` 表示指向 T 的指针，`&x` 取得已初始化 region 的地址，`*p` 访问所指 region。指针可以放入数组或随 fn 传递。`T[5]*[6]` 表示长度为 6 的指针数组，每个元素指向一个长度为 5 的数组。已完整初始化并整体存储的结构体也可取址，`p.field` 按所指结构体选择字段。
 
@@ -713,7 +811,19 @@ assert(before[1] == 0);
 assert(row[1] == 22);
 ~~~
 
-ISVM 在解引用时检查目标是否仍在作用域生命周期内，写入时检查原 region 的权限。当前指针指向 ISVM 管理的 region 和它的普通分量。切片元素与联合体的重叠成员通过各自的访问操作读取。
+ISVM 在解引用时检查目标 region 是否仍然存活，写入时检查原位置的权限。指针指向 region 的位置。原 region 整体换值后，指向分量的指针会沿原路径访问新值。闭包若只捕获保存指针的 region，指针指向的另一个 region 仍可能先结束生存期。切片则保留创建时的数组版本。
+
+~~~is
+let mut data = [10, 20];
+let view = data[..];
+let element = &data[1];
+
+data = [0, 40];
+*element = 42;
+
+assert(data[1] == 42);
+assert(view[1] == 20);
+~~~
 
 ### 枚举与联合体
 
@@ -737,7 +847,7 @@ use U = union {
 assert(const U::alias == U::integer);
 ~~~
 
-枚举通过变体描述构造值，包括无载荷变体，例如 `E::empty()`。元组和结构体载荷可整体传入，也可以按位置传入各分量。`match` 求值一次，然后执行匹配的分支。模式可用 `E::pair(payload)` 或 `pair(payload)`，括号中的名称绑定整个载荷，只在该分支可见。省略该绑定或使用 `_` 可以忽略载荷。末尾的 `_` 分支可以覆盖其余变体。所有可到达的变体须被覆盖，各正常结束分支须有同一结果类型。
+枚举通过变体描述构造值，包括无载荷变体，例如 `E::empty()`。元组和结构体载荷可整体传入，也可以按位置传入各分量。`match` 求值一次，然后执行匹配的分支。模式可用 `E::pair(payload)` 或 `pair(payload)`，括号中的名称绑定整个载荷，只在该分支可见。省略该绑定或使用 `_` 可以忽略载荷。末尾的 `_` 分支可以覆盖其余变体。分支可以用逗号或分号分隔。所有变体都须被覆盖，重复匹配或在已经覆盖全部变体之后添加分支会报错。各正常结束分支须有同一结果类型。被匹配的值及所选分支都可在编译期求值时，可以用 `const match` 计算结果。
 
 ~~~is
 enum E { empty, number(i32), pair(i32, bool) };
@@ -747,6 +857,7 @@ let result = match E::pair(42, true) {
     pair(value) => if value.1 { value.0 } else { 0 },
 };
 assert(result == 42);
+assert_const<(const match E::number(42) { number(n) => n; _ => 0; }) == 42>;
 ~~~
 
 联合体实例可用 `U{member: value}` 选择初始解释。用 `let mut x:U` 或 `U{}` 建立尚无已初始化字节的实例。当前 ISVM 为整数、浮点数和 `bool` 成员提供重叠存储。所有成员从首字节开始，低位字节在前。写入某成员覆盖它所占的字节，保留宽成员的其余字节。读取时按成员类型解读这些字节，并检查所需字节已初始化以及 `bool` 的编码有效。
@@ -763,7 +874,7 @@ assert(bits.word == 1065353217u32);
 
 ### 名义类型
 
-`type T` 在已有类型 T 的基础上构造新的名义类型实体。每次执行该构造都得到新的身份。用 `use` 给同一个名义类型起别名则保留原身份。
+`type T` 在已有类型 T 的基础上构造新的名义类型实体。每次执行该构造都得到新的身份。用 `use` 给同一个名义类型起别名则保留原身份。当前支持在编译期构造、传递和比较名义类型实体，ISVM 运行时存储尚未覆盖这种类型。
 
 ~~~is
 use A = type i32;
@@ -859,9 +970,22 @@ a^!         // !a
 !^ a[i]     // (a[i])!
 ~~~
 
-### 泛化结构体
+### 具名泛化声明
 
-`struct Box<T:type> { ... }` 是产生结构类型的泛式简写。这里省略 `:type` 时仍把参数视为类型。它与显式 `form` 构造可以生成同一个结构类型。泛式也可以生成函数并交给 VM。
+在具名声明的名称后加泛式形参，可以在应用时构造对应的实体。省略形参指称时，`T` 是 `T: type` 的简写。显式指称依旧可以约束实体类别或值类型。形参列表支持用分号分层，每次应用只处理一层。
+
+| 写法 | 完成应用后交付 |
+| --- | --- |
+| `struct Box<T> { value: T }` | 结构体类型 |
+| `fn identity<T>(value: T): T { value }` | 函数 |
+| `enum Maybe<T> { empty, some(T) }` | 枚举类型 |
+| `union Bits<T> { word: T, byte: u8 }` | 联合体类型 |
+| `space Toolbox<T> { pub use Element = T; }` | 命名空间 |
+| `type Key<T> = T;` | 名义类型 |
+
+具名泛化声明和相应的显式 `form` 使用同一套应用规则。例如 `struct Box<T>` 和 `form<T: type> => struct { value: T }` 可以构造出同一个结构类型。
+
+#### 泛化结构体
 
 ~~~is
 struct Box<T> {
@@ -877,6 +1001,24 @@ assert(box.value == 42);
 
 use Make = form<T:type>:fn => fn(x:T):T => x;
 assert(Make<i64>(4294967296) == 4294967296i64);
+~~~
+
+#### 其他具名声明
+
+~~~is
+fn identity<T>(value: T): T { value }
+enum Maybe<T> { empty, some(T) };
+union Bits<T> { word: T, byte: u8 };
+space Toolbox<T> { pub use Element = T; }
+type Key<T> = T;
+
+let n: Toolbox<i32>::Element = identity<i32>(42);
+let item = Maybe<i32>::some(n);
+assert((match item { some(value) => value, _ => 0 }) == 42);
+
+let bits = Bits<u32>{word: 42};
+assert(bits.byte == 42u8);
+assert_const<const Key<i32> != Key<i32>>;
 ~~~
 
 ## 诊断与实现范围
