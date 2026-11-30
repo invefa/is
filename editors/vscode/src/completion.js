@@ -3,7 +3,7 @@
 const vscode = require("vscode");
 const { range, tokenType } = require("./providers");
 const { documentOffsets } = require("./positions");
-const { signatureInfo, signatureText } = require("./signature");
+const { declaredFormGroup, signatureInfo, signatureText } = require("./signature");
 
 const declarationKinds = new Set(["binding", "export", "module", "parameter"]);
 const memberKinds = new Set(["space", "struct", "tuple", "union", "enum"]);
@@ -233,14 +233,20 @@ function activeCall(document, position, state) {
             const lineStart = source.lastIndexOf("\n", i - 1) + 1;
             const before = source.slice(lineStart, i).trimEnd();
             const name = expressionEnd.exec(before)?.[0];
-            if (c === "<" && (!name || before.length + lineStart !== i || next === "=" || next === "<"))
-                continue;
+            const dynamic = c === "(" ? /[)\]]$/.test(before) : c === "<" && before.endsWith(">");
+            if (c === "<" && ((!name && !dynamic) || before.length + lineStart !== i ||
+                next === "=" || next === "<")) continue;
             stack.push({ close: opening.get(c), name: c === "(" || c === "<" ? name : undefined,
-                dynamic: c === "(" && /[)\]]$/.test(before), end: lineStart + before.length, active: 0 });
+                dynamic, end: lineStart + before.length, open: i, group: 0, active: 0 });
         } else if (stack.at(-1)?.close === c) {
             stack.pop();
-        } else if ((c === "," || c === ";") && stack.length) {
+        } else if (c === "," && stack.length) {
             stack.at(-1).active++;
+        } else if (c === ";" && (stack.at(-1)?.name || stack.at(-1)?.dynamic)) {
+            const frame = stack.at(-1);
+            frame.open = i;
+            frame.group++;
+            frame.active = 0;
         }
     }
     const frame = [...stack].reverse().find(item => item.name || item.dynamic);
@@ -253,8 +259,29 @@ function activeCall(document, position, state) {
         const [operator, name] = parts.splice(0, 2);
         target = membersOf(entities, target, operator === ".").find(member => member.name === name)?.target;
     }
-    const entity = entities[referenceEnding(state, frame.end) ?? target];
-    const signature = signatureInfo(entity) ?? signatureInfo(entities[entity?.valueTypeRef]);
+    const syntax = state.report.syntax;
+    const site = syntax?.nodes.find(node => {
+        if (node.kind !== "call" && node.kind !== "form application") return false;
+        const opener = node.operators?.at(-2);
+        return opener && documentOffsets(state.offsets, opener)[0] === frame.open;
+    });
+    const callee = site && syntax.nodes[site.children[0]];
+    const at = callee && (state.report.semantics?.occurrences ?? []).find(item =>
+        !item.instantiated && item.range.join(":") === callee.range.join(":"));
+    const initial = entities[referenceEnding(state, frame.end) ?? target];
+    let entity = entities[at?.target] ?? initial;
+    if (!at && frame.group && entity?.kind !== "form") {
+        for (let step = 0; step < frame.group; ++step) {
+            const body = entities[entity?.links?.find(link => link.name === "body")?.target];
+            const type = entity?.kind === "fntype" ? entity :
+                entities[entity?.valueTypeRef ?? entity?.links?.find(link => link.name === "signature")?.target];
+            entity = body?.kind === "fn" ? body :
+                entities[type?.links?.find(link => link.name === "result")?.target];
+        }
+    }
+    const signature = !at && frame.group && initial?.kind === "form"
+        ? declaredFormGroup(initial, frame.group)
+        : signatureInfo(entity) ?? signatureInfo(entities[entity?.valueTypeRef]);
     if (!signature || signature.close !== frame.close) return undefined;
     return { ...frame, signature };
 }

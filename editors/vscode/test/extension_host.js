@@ -342,12 +342,12 @@ async function checkSignaturesAndLabels() {
     const document = await vscode.workspace.openTextDocument({ content, language: "islang" });
     const signatures = await vscode.commands.executeCommand("vscode.executeSignatureHelpProvider",
         document.uri, document.positionAt(content.length));
-    assert.equal(signatures?.activeParameter, 1);
-    assert.match(signatures.signatures[0].label, /Add\(left: i32; right: i32\): i32/);
+    assert.equal(signatures?.activeParameter, 0);
+    assert.match(signatures.signatures[0].label, /Add\(right: i32\): i32/);
     const hover = await vscode.commands.executeCommand("vscode.executeHoverProvider",
         document.uri, new vscode.Position(0, 8));
     const contents = hover.flatMap(item => item.contents).map(item => item.value ?? item).join("\n");
-    assert.ok(contents.includes("form Combine<A: literal; B: literal>: literal"), contents);
+    assert.ok(contents.includes("form Combine<A: literal>: form"), contents);
     const reference = document.lineAt(2).text.lastIndexOf("@out") + 2;
     const labels = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
         document.uri, new vscode.Position(2, reference));

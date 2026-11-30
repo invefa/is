@@ -1,0 +1,173 @@
+#include "captures.hpp"
+#include "compiler/compctx.hpp"
+
+namespace islang {
+namespace {
+struct References {
+    std::set<CompentRef> locals;
+    std::set<CompentRef> regions;
+    std::set<CompentRef> fns;
+};
+
+class Collect {
+    const Compctx& ctx;
+    References refs;
+    std::set<CompentRef> visited;
+    std::vector<CompentRef> pending;
+
+    void add(CompentRef id) { pending.push_back(id); }
+    void add(EntRef ref) { add(ref.id); }
+    void add(std::optional<EntRef> ref) { if (ref) add(*ref); }
+    void add(const std::vector<EntRef>& refs) {
+        for (auto ref : refs)
+            add(ref);
+    }
+
+    void visit(const SemTree& tree) {
+        for (const auto& step : tree.statements)
+            std::visit([this](const auto& item) { visit(item); }, step);
+        add(tree.tail);
+    }
+
+    void visit(const Declare& item) {
+        refs.locals.insert(item.region.id);
+        add(item.initial);
+    }
+
+    void visit(const Assign& item) { add(item.target); add(item.source); }
+    void visit(const Default& item) { add(item.target); add(item.source); }
+    void visit(const Finish& item) { add(item.instance); }
+    void visit(const DoStmt& item) { add(item.value); }
+
+    void visit(const ExprAs& expr) {
+        std::visit([this](const auto& item) { visit(item); }, expr);
+    }
+
+    void visit(const Read& item) { add(item.region); }
+    void visit(const BinaryExpr& item) { add(item.lhs); add(item.rhs); }
+    void visit(const Comparison& item) { add(item.lhs); add(item.rhs); }
+    void visit(const Update& item) { add(item.target); add(item.operand); }
+    void visit(const Conditional& item) {
+        add(item.condition);
+        add(item.consequent);
+        add(item.alternative);
+    }
+
+    void visit(const Match& item) {
+        add(item.subject);
+        for (const auto& arm : item.arms) {
+            if (arm.binding)
+                refs.locals.insert(*arm.binding);
+            add(arm.value);
+        }
+    }
+
+    void visit(const SliceRange& item) { add(item.base); add(item.lower); add(item.upper); }
+    void visit(const Length& item) { add(item.operand); }
+    void visit(const Address& item) { add(item.place); }
+    void visit(const Assert& item) { add(item.condition); }
+    void visit(const While& item) { add(item.condition); add(item.body); add(item.alternative); }
+    void visit(const Exit& item) { add(item.value); }
+    void visit(const FnCall& item) { add(item.callee); add(item.arguments); }
+
+    void visit(CompentRef id) {
+        const auto& entity = ctx[id];
+        if (const auto* region = std::get_if<Region>(&entity)) {
+            if (!region->is_static)
+                refs.regions.insert(id);
+        } else if (std::holds_alternative<Fn>(entity)) {
+            refs.fns.insert(id);
+        } else if (const auto* expr = std::get_if<Expr>(&entity)) {
+            visit(expr->as);
+        } else if (const auto* place = std::get_if<FieldPlace>(&entity)) {
+            if (!ctx.region_of(id)->is_static)
+                add(place->base);
+        } else if (const auto* place = std::get_if<ArrayIndex>(&entity)) {
+            add(place->base);
+            add(place->index);
+        } else if (const auto* place = std::get_if<Dereference>(&entity)) {
+            add(place->pointer);
+        } else if (const auto* member = std::get_if<UnionMember>(&entity)) {
+            add(member->base);
+        } else if (const auto* scope = std::get_if<Scope>(&entity)) {
+            visit(scope->body);
+        } else if (const auto* init = std::get_if<InstanceInit>(&entity)) {
+            visit(init->program);
+        } else if (const auto* init = std::get_if<StructInit>(&entity)) {
+            const auto& fields = std::get<Struct>(ctx[init->type]).fields;
+            add(init->arguments);
+            for (auto i = init->arguments.size(); i < fields.size(); ++i)
+                add(ctx.region_of(fields[i])->initial);
+        } else if (const auto* init = std::get_if<TupleInit>(&entity)) {
+            add(init->parts);
+        } else if (const auto* init = std::get_if<ArrayInit>(&entity)) {
+            add(init->elements);
+        } else if (const auto* init = std::get_if<UnionInit>(&entity)) {
+            add(init->initial);
+        } else if (const auto* init = std::get_if<EnumInit>(&entity)) {
+            add(init->payload);
+        }
+    }
+
+    References finish() {
+        while (!pending.empty()) {
+            auto id = pending.back();
+            pending.pop_back();
+            if (visited.insert(id).second)
+                visit(id);
+        }
+        for (auto id : refs.locals)
+            refs.regions.erase(id);
+        return std::move(refs);
+    }
+
+public:
+    explicit Collect(const Compctx& ctx) : ctx(ctx) {}
+
+    References scan(const SemTree& entry) {
+        visit(entry);
+        return finish();
+    }
+
+    References scan(const Fn& fn) {
+        refs.locals.insert(fn.parameters.begin(), fn.parameters.end());
+        add(fn.body);
+        return finish();
+    }
+};
+} // namespace
+
+FnCaptures find_captures(const SemTree& entry, const Compctx& ctx) {
+    auto roots = Collect(ctx).scan(entry);
+    std::vector<CompentRef> pending(roots.fns.begin(), roots.fns.end());
+    std::map<CompentRef, References> functions;
+    while (!pending.empty()) {
+        auto id = pending.back();
+        pending.pop_back();
+        if (functions.contains(id))
+            continue;
+        auto refs = Collect(ctx).scan(std::get<Fn>(ctx[id]));
+        pending.insert(pending.end(), refs.fns.begin(), refs.fns.end());
+        functions.emplace(id, std::move(refs));
+    }
+
+    // Constructing another fn needs its captures, including through recursive edges.
+    bool changed;
+    do {
+        changed = false;
+        for (auto& [id, refs] : functions)
+            for (auto callee : refs.fns) {
+                if (callee == id)
+                    continue;
+                for (auto region : functions.at(callee).regions)
+                    if (!refs.locals.contains(region))
+                        changed |= refs.regions.insert(region).second;
+            }
+    } while (changed);
+
+    FnCaptures captures;
+    for (auto& [id, refs] : functions)
+        captures.emplace(id, std::move(refs.regions));
+    return captures;
+}
+} // namespace islang

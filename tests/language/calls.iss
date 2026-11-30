@@ -1,4 +1,4 @@
-use Combine = fn(i32, i32):i32;
+use Combine = fn(i32; i32):i32;
 use CombineProto = fn(left:i32; right:i32):i32;
 fn NamedProto(left:i32, right:i32):i32;
 fn NamedType(i32, i32):i32;
@@ -16,35 +16,47 @@ assert_const<const (CombineProto,).0 == Combine>;
 
 fn combine(left:i32; right:i32) { left * 10 + right }
 use other = fn(left:i32, right:i32) => left * 10 + right;
-assert(combine(4, 2) == combine(4; 2));
+assert(other(4, 2) == combine(4; 2));
 assert(combine(4)(2) == 42);
-assert(4->combine(2) == other(4, 2));
+assert((4->combine)(2) == other(4, 2));
 
 fn select(state:i32*):Combine {
     *state = 1;
-    combine
+    fn(left:i32): (fn(i32):i32) {
+        assert(*state == 2);
+        *state = 3;
+        fn(right:i32) => left * 10 + right
+    }
 }
 
 let mut state = 0;
 let dynamic = (select(&state))(
     { assert(state == 1); state = 2; 4 }
 )(
-    { assert(state == 2); state = 3; 2 }
+    { assert(state == 3); state = 4; 2 }
 );
 assert(dynamic == 42);
-assert(state == 3);
+assert(state == 4);
 
-let choices:Combine[2] = [combine, other];
+use from_grouped_proto = CombineProto { left * 10 + right };
+let choices:Combine[2] = [combine, from_grouped_proto];
 fn apply(f:CombineProto) { f(4; 2) }
 assert(apply(choices[0]) == 42);
 assert(apply(choices[1]) == 42);
 
 form CombineValues<A:literal; B:literal> => const A * 10 + B;
-assert_const<CombineValues<4, 2> == CombineValues<4; 2>>;
+use CombineFour = CombineValues<4>;
+assert_const<CombineFour<2> == CombineValues<4; 2>>;
 assert_const<CombineValues<4><2> == 42>;
-assert_const<4^CombineValues<2> == 42>;
+assert_const<(4^CombineValues)<2> == 42>;
 
 form MakeAdder<A:literal> => form<B:literal> => const A + B;
 assert_const<(MakeAdder<40>)<2> == 42>;
 assert_const<CombineValues<const 8 >> 1><const 1 << 1> == 42>;
-assert_const<CombineValues<CombineValues<0, 4>, 2> == 42>;
+assert_const<CombineValues<CombineValues<0; 4>; 2> == 42>;
+
+form Select<T:type; N:T> => N;
+assert_const<Select<i32; 42> == 42>;
+
+fn add_three(a:i32, b:i32; c:i32; d:i32):i32 { a + b + c + d }
+assert(add_three(10, 12)(8; 12) == 42);

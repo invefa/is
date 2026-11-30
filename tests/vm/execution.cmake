@@ -341,10 +341,10 @@ y.a
 ]=] 0 "7")
 check(--run "{ let x:struct S { a:i32 } = S{42}; x.a }; let y:S;" 1 "unknown name 'S'")
 
-# Adjacent groups and semicolons preserve the original argument order.
+# Adjacent groups and semicolons preserve the order of nested calls.
 check(--run [=[
-fn number(a:i32,b:i32,c:i32):i32 { (a * 10 + b) * 10 + c }
-assert(number(4)(2,1) == number(4;2;1));
+fn number(a:i32; b:i32; c:i32):i32 { (a * 10 + b) * 10 + c }
+assert(number(4)(2)(1) == number(4;2;1));
 let mut calls = 0;
 let result = number({ calls = calls + 1; calls })({ calls = calls + 1; calls })
     ({ calls = calls + 1; calls });
@@ -352,9 +352,9 @@ assert(calls == 3);
 result
 ]=] 0 "123")
 check(--run [=[
-form Sum<A:literal,B:literal,C:literal>:literal => const A + B + C;
-assert_const<Sum<10><20,12> == Sum<10;20;12>>;
-assert_const<10^Sum<20><12> == 42>;
+form Sum<A:literal; B:literal; C:literal>:literal => const A + B + C;
+assert_const<Sum<10><20><12> == Sum<10;20;12>>;
+assert_const<10^Sum<><20><12> == 42>;
 form Outer<N:literal>:form => form<M:literal>:literal => const N + M;
 assert_const<(Outer<20>)<22> == 42>;
 Sum<10><20><12>
@@ -521,7 +521,7 @@ a
 ]=] 0 "42")
 check(--run "let n:_=42; n" 0 "42")
 
-# Grouped parameters preserve order, and ISVM can call a stored fn.
+# Every parameter group is called separately, including through stored fn values.
 check(--run [=[
 form Identity<T:type; K:type> => fn(value:T; unused:K) => value;
 let choose = if false { Identity<i32;bool> } else { fn(a:i32; b:bool) { return a + 2; return false; } };
@@ -575,8 +575,10 @@ check(--run "let apply:fn(i64):i32 = fn(x:i32) => x;" 1
   "incompatible region initializer")
 check(--run "form F<X:literal; Y:type> => Y; use T = F<1><2>;" 1
   "form argument must be of kind 'type'")
-check(--run "form F<X:literal; Y:literal> => const X + Y; F<1>" 1
+check(--run "form F<X:literal; Y:literal> => const X + Y; F<1,2>" 1
   "wrong form argument count")
+check(--run "fn f(a:i32; b:i32) => a + b; f(20,22)" 1 "wrong argument count")
+check(--run "let x:i32; let f = fn() => x; f()" 1 "capture requires an initialized")
 check(--run "fn f(flag:bool) { if flag { return; }; 42 } f(false)" 1
   "fn result type mismatch")
 check(--run "while false { break 42; } else { false }" 1

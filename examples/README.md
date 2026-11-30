@@ -32,6 +32,7 @@ foreach ($example in $examples) {
 - [operators.iss](operators.iss) 检查单语句作用域、短路、固定宽度位运算和更新时的求值顺序。
 - [composite_values.iss](composite_values.iss) 检查元组值、结构体数组、切片、指针数组、枚举匹配和联合体的重叠读写。
 - [arrays.iss](arrays.iss) 检查多维数组构造、整数索引、元素改写、值复制和传参，以及编译期浮点数组。
+- [closures.iss](closures.iss) 验证部分应用、返回闭包、共享 region 及每次调用的独立状态。
 - [form_entities.iss](form_entities.iss) 应用泛式生成复合类型和 fn，验证结构归并、词法环境和身份。示例还包含嵌套尖括号、分组形参及存入 region 后的间接调用。
 - [region_initialization.iss](region_initialization.iss) 验证两条分支分别初始化同一个 region，以及循环在初始化后用 `break` 退出。
 - [bindings.iss](bindings.iss) 验证 `use` 别名共享 region，同名的具名 `let` 可以绑定到新 region。块在每个使用位置执行，块内的名称在定义处解析。

@@ -1,0 +1,28 @@
+fn counter(start: i32) {
+    let mut n = start;
+    fn(): i32 { ++n }
+}
+
+let a = counter(20);
+let same = a;
+let other = counter(20);
+assert(a() == 21);
+assert(same() == 22);
+assert(other() == 21);
+
+fn add(a: i32; b: i32): i32 => a + b;
+let add20 = add(20);
+assert(add20(22) == 42);
+assert(add(20; 22) == 42);
+
+fn make_pair(start: i32) {
+    let mut n = start;
+    use alias = n;
+    use deferred = alias + 1;
+    let saved = n;
+    (fn() => ++n, fn() => deferred + saved)
+}
+
+let pair = make_pair(20);
+assert((pair.0)() == 21);
+assert((pair.1)() == 42);

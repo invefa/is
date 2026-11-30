@@ -11,6 +11,7 @@
 namespace islang {
 struct VmArray;
 struct VmPointer;
+struct VmEnvironment;
 
 using VmUnion = UnionStorage;
 
@@ -18,6 +19,7 @@ using VmArrayRef   = std::shared_ptr<const VmArray>;
 using VmPointerRef = std::shared_ptr<const VmPointer>;
 struct VmFnRef {
     std::size_t index;
+    std::shared_ptr<const VmEnvironment> environment{};
 };
 
 using VmWord = std::variant<std::int64_t, VmArrayRef, VmPointerRef, VmUnion, VmFnRef>;

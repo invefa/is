@@ -64,5 +64,23 @@ function signatureText(info, spelling = "", withKeyword = true) {
     return lead + info.open + parameters.join("") + info.close + (info.result ? ": " + info.result : "");
 }
 
-module.exports = { signatureInfo, signatureText };
+function declaredFormGroup(entity, group) {
+    if (entity?.kind !== "form" || group === 0) return undefined;
+    const preview = (entity.definition?.preview ?? "").replace(/\s*(?:\{ … \}|=> …)$/, "");
+    const start = preview.search(/\bform\b/);
+    const declared = start < 0 ? undefined : signatureParts(preview.slice(start), "<");
+    if (!declared) return undefined;
+    const groups = [[]];
+    for (const parameter of declared.parameters) {
+        if (parameter.separator === ";") groups.push([]);
+        const current = groups.at(-1);
+        current.push({ separator: current.length ? "," : "", text: formatTerm(parameter.spelling) });
+    }
+    if (!groups[group]) return undefined;
+    const result = group + 1 < groups.length ? "form" : declared.result;
+    return { keyword: "form", open: "<", close: ">", parameters: groups[group],
+        result: formatTerm(result) };
+}
+
+module.exports = { declaredFormGroup, signatureInfo, signatureText };
 

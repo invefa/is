@@ -755,13 +755,13 @@ class Parser {
         return node(begin, std::move(form), {}, body_start);
     }
 
-    Result<ParsentRef> parse_fn(std::size_t begin) {
+    Result<ParsentRef> parse_fn(std::size_t begin, bool* block_body = nullptr) {
         std::vector<Span> operators;
         if (!take("("))
             return expected("expected parameter list");
-        std::vector<Parameter> parameters;
+        std::vector<std::vector<Parameter>> groups(1);
         if (token.text != ")") {
-            do {
+            for (;;) {
                 std::optional<Name> label;
                 if (token.kind == TokenKind::word && tokens[index + 1].text == ":") {
                     auto identifier = name();
@@ -773,8 +773,12 @@ class Parser {
                 auto type = expression();
                 if (!type)
                     return type.error();
-                parameters.push_back({std::move(label), *type});
-            } while (take(",") || take(";"));
+                groups.back().push_back({std::move(label), *type});
+                if (take(";"))
+                    groups.emplace_back();
+                else if (!take(","))
+                    break;
+            }
         }
         if (!take(")"))
             return expected("expected ')' after fn parameters");
@@ -788,29 +792,82 @@ class Parser {
         } else if (token.text != "{" && token.text != "=>") {
             return expected("expected fn result type or body");
         }
-        Fn form{std::move(parameters), result, {}};
+
+        std::optional<ParsentRef> body;
         std::optional<std::size_t> body_start;
-        if (token.text == "{") {
+        if (token.text == "{" || token.text == "=>") {
+            const bool block = token.text == "{";
+            if (block_body)
+                *block_body = block;
             body_start = token.span.begin;
-            auto body = primary();
-            if (!body)
-                return body.error();
-            form.body = *body;
-        } else if (take("=>")) {
-            body_start = previous().begin;
-            operators.push_back(previous());
-            auto body = function_operand();
-            if (!body)
-                return body.error();
-            form.body = *body;
+            if (!block) {
+                advance();
+                operators.push_back(previous());
+            }
+            auto value = block ? primary() : function_operand();
+            if (!value)
+                return value.error();
+            body = *value;
         }
-        return node(begin, std::move(form), std::move(operators), body_start);
+
+        // A written result belongs to the last group. For a definition, also
+        // construct the intervening result types so explicit recursion can use them.
+        const bool prototype = !body && std::ranges::any_of(groups, [](const auto& group) {
+            return std::ranges::any_of(group, [](const auto& parameter) { return parameter.name.has_value(); });
+        });
+        auto type = result;
+        auto next = body;
+        for (auto i = groups.size(); i-- > 1;) {
+            auto& parameters = groups[i];
+            auto start = parameters.front().name ? parameters.front().name->span.begin
+                                                : parsent[parameters.front().type].span.begin;
+            if (body) {
+                next = node(start, Fn{parameters, result, next}, {}, body_start);
+                if (type) {
+                    for (auto& parameter : parameters)
+                        parameter.name.reset();
+                    auto signature = node(start, Fn{std::move(parameters), type, {}});
+                    type = node(start, Group{signature});
+                }
+                result = type;
+            } else {
+                // A named prototype can still omit individual parameter names.
+                if (prototype)
+                    for (auto& parameter : parameters)
+                        if (!parameter.name) {
+                            auto position = parsent[parameter.type].span.begin;
+                            parameter.name = Name{"_", {position, position}};
+                        }
+                auto signature = node(start, Fn{std::move(parameters), result, {}});
+                result = node(start, Group{signature});
+            }
+        }
+        return node(begin, Fn{std::move(groups.front()), result, next},
+                    std::move(operators), body_start);
     }
 
-    Result<std::vector<FormParameter>> form_parameters(bool default_type = false) {
+    bool fn_has_names(const Fn& signature) const {
+        if (std::ranges::any_of(signature.parameters, [](const auto& parameter) {
+                return parameter.name.has_value();
+            }))
+            return true;
+        for (auto ref = signature.result; ref;) {
+            if (const auto* next = std::get_if<Fn>(&parsent[*ref].as))
+                return fn_has_names(*next);
+            const auto* group = std::get_if<Group>(&parsent[*ref].as);
+            if (!group)
+                break;
+            ref = group->inner;
+        }
+        return false;
+    }
+
+    using FormGroups = std::vector<std::vector<FormParameter>>;
+
+    Result<FormGroups> form_parameters(bool default_type = false) {
         if (!take("<"))
             return expected("expected '<' after form");
-        std::vector<FormParameter> parameters;
+        FormGroups groups(1);
         while (token.text != ">") {
             auto label = name();
             if (!label)
@@ -826,16 +883,33 @@ class Parser {
             } else {
                 return expected("expected ':' after form parameter");
             }
-            parameters.push_back({std::move(label).value(), *constraint});
-            if (!take(",") && !take(";"))
+            groups.back().push_back({std::move(label).value(), *constraint});
+            if (take(";")) {
+                if (token.text == ">")
+                    return expected("expected form parameter group after ';'");
+                groups.emplace_back();
+            } else if (!take(",")) {
                 break;
+            }
         }
         if (!take(">"))
             return expected("expected '>' after form parameters");
-        return parameters;
+        return groups;
     }
 
-    Result<ParsentRef> parse_form(std::size_t begin) {
+    ParsentRef nest_form(std::size_t begin, FormGroups groups, std::optional<ParsentRef> result,
+                         std::variant<ParsentRef, Scope> body, std::vector<Span> operators = {},
+                         std::optional<std::size_t> body_start = {}) {
+        for (auto i = groups.size(); i-- > 1;) {
+            auto start = groups[i].front().name.span.begin;
+            body = node(start, Form{std::move(groups[i]), result, std::move(body)}, {}, body_start);
+            result = kind_term("form", start);
+        }
+        return node(begin, Form{std::move(groups.front()), result, std::move(body)},
+                    std::move(operators), body_start);
+    }
+
+    Result<ParsentRef> parse_form(std::size_t begin, bool* block_body = nullptr) {
         auto parameters = form_parameters();
         if (!parameters)
             return parameters.error();
@@ -853,8 +927,7 @@ class Parser {
             expression_bindings = enclosing;
             if (!body)
                 return body.error();
-            return node(begin, Form{std::move(parameters).value(), std::move(result), *body},
-                        {arrow}, arrow.begin);
+            return nest_form(begin, std::move(parameters).value(), result, *body, {arrow}, arrow.begin);
         }
         std::optional<ParsentRef> label;
         if (labeled_block()) {
@@ -865,6 +938,8 @@ class Parser {
         }
         if (!take("{"))
             return expected("expected '=>' or '{' for form body");
+        if (block_body)
+            *block_body = true;
         const auto body_start = previous().begin;
         auto body = block(true);
         if (!body)
@@ -873,9 +948,7 @@ class Parser {
             return expected("expected '}' after form body");
         auto scope = std::move(body).value();
         scope.label = label;
-        return node(begin,
-                    Form{std::move(parameters).value(), std::move(result),
-                         std::move(scope)}, {}, body_start);
+        return nest_form(begin, std::move(parameters).value(), result, std::move(scope), {}, body_start);
     }
 
     static bool assignment(std::string_view op) {
@@ -904,25 +977,30 @@ class Parser {
         } while (end < op.span.end);
     }
 
-    bool try_form_arguments(std::vector<ParsentRef>& arguments, std::vector<Span>& operators) {
+    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
+                                                  std::optional<ParsentRef> first = {},
+                                                  std::vector<Span> operators = {}) {
         auto close = angle_closes[index];
         if (!close)
-            return false;
+            return {};
         const auto& after = tokens[*close + 1];
         if ((after.kind == TokenKind::word && after.text != "else" && after.text != "in" &&
              after.text != "as" && after.text != "xor") ||
             after.kind == TokenKind::digits || after.kind == TokenKind::real ||
             after.kind == TokenKind::string)
-            return false;
+            return {};
 
         const auto open       = index;
         const auto prior_end  = end;
         const auto node_count = parsent.nodes.size();
         const auto outer_end  = angle_end;
         angle_end             = close;
+        std::vector<ParsentRef> arguments;
+        if (first)
+            arguments.push_back(*first);
         advance();
+        operators.push_back(previous());
 
-        const auto argument_count = arguments.size();
         bool valid = true;
         while (index != close) {
             auto argument = expression();
@@ -931,60 +1009,67 @@ class Parser {
                 break;
             }
             arguments.push_back(*argument);
-            if (!take(",") && !take(";"))
+            if (take(";")) {
+                if (index == close) {
+                    valid = false;
+                    break;
+                }
+                const auto boundary = previous();
+                operators.push_back(boundary);
+                callee = node(begin, FormApplication{callee, std::move(arguments)},
+                              std::move(operators));
+                arguments.clear();
+                operators = {boundary};
+            } else if (!take(",")) {
                 break;
+            }
         }
         angle_end = outer_end;
         if (valid && index == close) {
-            operators.push_back(tokens[open].span);
             advance();
             operators.push_back(previous());
-            return true;
+            return node(begin, FormApplication{callee, std::move(arguments)}, std::move(operators));
         }
 
         // An unmatched comparison must leave the ordinary infix parse intact.
         parsent.nodes.resize(node_count);
-        arguments.resize(argument_count);
         index = open;
         token = tokens[open];
         end   = prior_end;
         angle_closes[open].reset();
-        return false;
-    }
-
-    std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
-                                                  std::optional<ParsentRef> first = {},
-                                                  std::vector<Span> operators = {}) {
-        FormApplication application{callee, {}};
-        if (first)
-            application.arguments.push_back(*first);
-        if (!try_form_arguments(application.arguments, operators))
-            return {};
-        while (token.text == "<" && try_form_arguments(application.arguments, operators)) {}
-        return node(begin, std::move(application), std::move(operators));
+        return {};
     }
 
     Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
                                   std::optional<ParsentRef> first = {},
                                   std::vector<Span> operators = {}) {
-        Call call{callee, {}};
+        std::vector<ParsentRef> arguments;
         if (first)
-            call.arguments.push_back(*first);
-        while (take("(")) {
+            arguments.push_back(*first);
+        if (take("(")) {
             operators.push_back(previous());
             if (token.text != ")") {
-                do {
+                for (;;) {
                     auto arg = expression();
                     if (!arg)
                         return arg.error();
-                    call.arguments.push_back(*arg);
-                } while (take(",") || take(";"));
+                    arguments.push_back(*arg);
+                    if (take(";")) {
+                        const auto boundary = previous();
+                        operators.push_back(boundary);
+                        callee = node(begin, Call{callee, std::move(arguments)}, std::move(operators));
+                        arguments.clear();
+                        operators = {boundary};
+                    } else if (!take(",")) {
+                        break;
+                    }
+                }
             }
             if (!take(")"))
                 return expected("expected ')'");
             operators.push_back(previous());
         }
-        return node(begin, std::move(call), std::move(operators));
+        return node(begin, Call{callee, std::move(arguments)}, std::move(operators));
     }
 
     Result<ParsentRef> parse_call_sugar(ParsentRef first, std::size_t begin) {
@@ -1500,23 +1585,21 @@ class Parser {
             auto label = name();
             if (!label)
                 return label.error();
-            std::optional<std::vector<FormParameter>> parameters;
+            std::optional<FormGroups> parameters;
             if (token.text == "<") {
                 auto parsed = form_parameters(true);
                 if (!parsed)
                     return parsed.error();
                 parameters = std::move(parsed).value();
             }
-            auto fn = parse_fn(begin);
+            bool block_body = false;
+            auto fn = parse_fn(begin, &block_body);
             if (!fn)
                 return fn.error();
             const auto& syntax = std::get<Fn>(parsent[*fn].as);
-            const bool block_body = syntax.body && std::holds_alternative<Scope>(parsent[*syntax.body].as);
-            const auto named = std::ranges::any_of(syntax.parameters,
-                [](const auto& parameter) { return parameter.name.has_value(); });
-            const auto kind = syntax.body ? "fn" : named ? "fnproto" : "fntype";
-            auto value = parameters ? node(begin, Form{std::move(*parameters), kind_term(kind, label->span.end), *fn}) :
-                *fn;
+            const auto kind = syntax.body ? "fn" : fn_has_names(syntax) ? "fnproto" : "fntype";
+            auto value = parameters ? nest_form(begin, std::move(*parameters),
+                                                 kind_term(kind, label->span.end), *fn) : *fn;
             auto constraint = binding_kind(parameters ? "form" : kind, begin);
             body.statements.emplace_back(Declaration{std::move(*label), value, exported, false, {}, constraint});
             if (take("in")) {
@@ -1587,7 +1670,8 @@ class Parser {
             auto label = name();
             if (!label)
                 return label.error();
-            auto form = parse_form(begin);
+            bool block_body = false;
+            auto form = parse_form(begin, &block_body);
             if (!form)
                 return form.error();
             const auto constraint = binding_kind("form", begin);
@@ -1598,7 +1682,7 @@ class Parser {
                     return status.error();
                 return true;
             }
-            if (!operand && !std::holds_alternative<Scope>(std::get<Form>(parsent[*form].as).body) &&
+            if (!operand && !block_body &&
                 token.kind != TokenKind::end && token.text != "}" && token.text != ";")
                 return expected("expected ';' after form definition");
             if (!operand)
@@ -1617,7 +1701,7 @@ class Parser {
             auto label = name();
             if (!label)
                 return label.error();
-            std::optional<std::vector<FormParameter>> parameters;
+            std::optional<FormGroups> parameters;
             if (token.text == "<") {
                 auto parsed = form_parameters(true);
                 if (!parsed)
@@ -1643,7 +1727,8 @@ class Parser {
                 return value.error();
             auto target = *value;
             if (parameters)
-                target = node(begin, Form{std::move(*parameters), kind_term(std::string(constructor), label->span.end), target});
+                target = nest_form(begin, std::move(*parameters),
+                                   kind_term(std::string(constructor), label->span.end), target);
             const auto constraint = binding_kind(parameters ? "form" : std::string(constructor), begin);
             body.statements.emplace_back(Declaration{std::move(*label), target, exported, false, {}, constraint});
             if (take("in")) {

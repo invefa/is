@@ -59,6 +59,8 @@ assert(result == 42);
 'assert(20 + 22 == 42);' | .\build\gcc\isc.exe --run -
 ```
 
+分组声明与调用可以逐层建立函数或泛式。返回的函数可以保留外层的局部存储。用 `isc --run examples/closures.iss` 可以查看共享捕获和部分应用的断言示例。规则见[柯里化](docs/manual.md#柯里化)和[闭包](docs/manual.md#闭包)。
+
 ## 试试实体身份
 
 把 `build/try.iss` 改成下面的代码，再用 `--run` 检查两个名字是否引用同一个字段 region。

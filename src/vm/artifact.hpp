@@ -10,6 +10,12 @@ struct VmFn {
     std::size_t slots{};
     Instream    instream;
     std::size_t parameters{};
+    std::size_t captures{};
+};
+
+struct VmClosure {
+    std::size_t fn;
+    std::vector<std::size_t> slots;
 };
 
 struct Artifact {
@@ -18,6 +24,7 @@ struct Artifact {
     std::vector<std::int64_t> static_initializers;
     std::vector<std::string>  strings;
     std::vector<std::vector<ValueType>> products;
+    std::vector<VmClosure>              closures;
 };
 
 } // namespace islang

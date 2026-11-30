@@ -176,7 +176,17 @@ class Codegen {
     }
 
     Result<Instruction> encode(const lir::FnValue& op, Span span) const {
-        return encode_index(Opcode::constant_fn, op.fn, fn_count, span);
+        if (op.captures.empty())
+            return encode_index(Opcode::constant_fn, op.fn, fn_count, span);
+
+        if (op.fn >= fn_count || std::ranges::any_of(op.captures, [&](auto slot) {
+                return slot >= fn.slots;
+            }))
+            return Diag{DiagId::invalid_operation, span, "invalid closure layout"};
+
+        auto index = artifact.closures.size();
+        artifact.closures.push_back({op.fn, op.captures});
+        return encode_index(Opcode::make_closure, index, artifact.closures.size(), span);
     }
 
     Result<Instruction> encode(const lir::IndirectCall& op, Span span) const {
@@ -234,7 +244,7 @@ public:
           artifact(artifact) {}
 
     Result<VmFn> generate() const {
-        VmFn vm_fn{fn.slots, {}, fn.parameters};
+        VmFn vm_fn{fn.slots, {}, fn.parameters, fn.captures};
         vm_fn.instream.reserve(fn.code.size());
 
         // ISVM currently encodes each LIR operation as one instruction.

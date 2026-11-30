@@ -100,6 +100,7 @@ struct Assert {};
 
 struct FnValue {
     std::size_t fn;
+    std::vector<std::size_t> captures;
 };
 
 struct IndirectCall {
@@ -138,6 +139,7 @@ struct Fn {
     std::size_t      slots{};
     std::vector<Lir> code;
     std::size_t      parameters{};
+    std::size_t      captures{};
 };
 
 struct Module {

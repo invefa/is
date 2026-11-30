@@ -7,6 +7,10 @@ struct VmCell {
     VmWord value;
 };
 
+struct VmEnvironment {
+    std::vector<std::shared_ptr<VmCell>> cells;
+};
+
 struct VmPointer {
     std::weak_ptr<VmCell> cell;
     std::vector<VmWord> path;

@@ -31,15 +31,35 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     }
     // The temporary signature exposes the parameter types during elaboration.
     signature.result = Compctx::never_type;
+    std::optional<CompentRef> result_proto;
     if (form.result) {
-        auto result = elaborate_type(*form.result, env);
+        auto result = elaborate_compent(*form.result, env);
         if (!result)
             return result.error();
-        signature.result = *result;
+        if (const auto* proto = std::get_if<FnProto>(&ctx[*result])) {
+            signature.result = proto->signature;
+            if (!form.body) {
+                // A nested signature carries the names of its own parameter group.
+                auto syntax = *form.result;
+                while (const auto* group = std::get_if<parser::Group>(&parsent[syntax].as)) {
+                    if (!group->inner)
+                        break;
+                    syntax = *group->inner;
+                }
+                if (std::holds_alternative<parser::Fn>(parsent[syntax].as))
+                    result_proto = *result;
+            }
+        } else if (ctx.is_type(*result)) {
+            signature.result = *result;
+        } else {
+            return Diag{DiagId::expected_type, parsent[*form.result].span, "expected type"};
+        }
     }
-    auto type        = ctx.intern_type(std::move(signature));
+    auto type = ctx.intern_type(std::move(signature));
     if (!form.body) {
-        auto id = named ? ctx.add(FnProto{type, std::move(names), std::move(declarations)}) : type;
+        auto id = named || result_proto
+            ? ctx.add(FnProto{type, std::move(names), std::move(declarations), result_proto})
+            : type;
         record(span, id, OccurrenceRole::definition);
         return id;
     }
@@ -76,9 +96,17 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
                                          description.declarations[i] : std::nullopt);
     }
     auto id = ctx.add(Fn{description.signature, std::move(parameters), {}, {}, {}, description.names});
-    pending_fns.emplace(id, FnBody{std::move(definition), std::move(local), false, span});
-    if (auto status = complete_fn(id); !status)
-        return status.error();
+    if (description.result_proto) {
+        const auto& next = std::get<FnProto>(ctx[*description.result_proto]);
+        auto result = fn_from_proto(next, std::move(definition), local, span);
+        if (!result)
+            return result.error();
+        ctx.complete_fn(id, EntRef{*result, span}, std::nullopt);
+    } else {
+        pending_fns.emplace(id, FnBody{std::move(definition), std::move(local), false, span});
+        if (auto status = complete_fn(id); !status)
+            return status.error();
+    }
     record(span, id, OccurrenceRole::definition);
     return id;
 }

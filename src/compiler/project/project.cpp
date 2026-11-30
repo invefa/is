@@ -1,4 +1,5 @@
 #include "project.hpp"
+#include "captures.hpp"
 
 namespace islang {
 namespace {
@@ -8,6 +9,7 @@ Diag invalid(Span span, std::string message) {
 
 class Projection {
     const Compctx& ctx;
+    const FnCaptures captures;
     lir::Module    module;
     lir::Fn        routine;
 
@@ -385,8 +387,23 @@ class Projection {
         return index->second;
     }
 
+    Status fn_value(EntRef operand) {
+        lir::FnValue closure{fn_index(operand), {}};
+        for (auto region : captures.at(operand.id)) {
+            auto local = locals.find(region);
+            if (local == locals.end())
+                return invalid(operand.span, "captured region has no instance in this frame");
+            if (local->second.components || !local->second.initialized)
+                return invalid(operand.span, "capture requires an initialized, directly stored region");
+            closure.captures.push_back(local->second.slot);
+        }
+        routine.code.push_back({std::move(closure), operand.span});
+        return std::monostate{};
+    }
+
     Status call_fn(const FnCall& invocation, Span span) {
-        const bool direct = std::holds_alternative<Fn>(ctx[invocation.callee.id]);
+        const bool direct = std::holds_alternative<Fn>(ctx[invocation.callee.id]) &&
+                            captures.at(invocation.callee.id).empty();
         if (!direct) {
             if (auto status = value(invocation.callee); !status)
                 return status;
@@ -472,7 +489,8 @@ class Projection {
             if (auto literal = std::get_if<Literal>(&compent)) {
                 routine.code.push_back({lir::Push{literal->value}, operand.span});
             } else if (std::holds_alternative<Fn>(compent)) {
-                routine.code.push_back({lir::FnValue{fn_index(operand)}, operand.span});
+                if (auto status = fn_value(operand); !status)
+                    return status;
             } else if (auto init = std::get_if<ArrayInit>(&compent)) {
                 auto element = std::get<Array>(ctx[init->type]).element;
                 pending.emplace_back(lir::Lir{
@@ -820,6 +838,10 @@ class Projection {
             auto slot = routine.slots++;
             locals.emplace(parameter, Local{slot, true, true});
         }
+        const auto& environment = captures.at(ref.id);
+        routine.captures = environment.size();
+        for (auto region : environment)
+            locals.emplace(region, Local{routine.slots++, true, true});
         if (fn.return_target)
             begin_target(*fn.return_target, fn.body->span);
         if (auto status = value(*fn.body); !status)
@@ -833,7 +855,7 @@ class Projection {
     }
 
 public:
-    explicit Projection(const Compctx& ctx) : ctx(ctx) {}
+    Projection(const Compctx& ctx, const SemTree& entry) : ctx(ctx), captures(find_captures(entry, ctx)) {}
 
     Result<lir::Module> run(const SemTree& entry, Span end) {
         if (auto status = body(entry, end); !status)
@@ -854,6 +876,6 @@ public:
 } // namespace
 
 Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end) {
-    return Projection(ctx).run(entry, end);
+    return Projection(ctx, entry).run(entry, end);
 }
 } // namespace islang

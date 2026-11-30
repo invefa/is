@@ -106,6 +106,7 @@ struct FnProto {
     CompentRef               signature;
     std::vector<std::string> names;
     std::vector<std::optional<Span>> declarations{};
+    std::optional<CompentRef> result_proto{};
 };
 
 enum class BuiltinFn { assert_ };

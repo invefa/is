@@ -43,6 +43,13 @@ if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use in
   message(FATAL_ERROR "generated labels must avoid source labels and follow target order")
 endif()
 
+file(READ "${case_dir}/tests/language/calls.isp" calls)
+if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
+   NOT calls MATCHES "CombineValues<4i32><2i32>" OR
+   NOT calls MATCHES "Kinds::Form => form<B:literal>")
+  message(FATAL_ERROR "grouped declarations and calls must emit nested fn and form primitives")
+endif()
+
 file(WRITE "${case_dir}/entry.is" "fn main() { 42 }")
 execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/entry.isp" "${case_dir}/entry.is"
   RESULT_VARIABLE status ERROR_VARIABLE error)

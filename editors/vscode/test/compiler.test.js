@@ -218,16 +218,17 @@ test("keeps each form application observation separate from its source declarati
 });
 test("reports inline struct bindings, grouped calls and array initializers", async () => {
     const source = "let s:struct S { a:i32 } = S{42};\n" +
-        "fn f(a:i32,b:i32):i32 { a+b }\n" +
+        "fn f(a:i32; b:i32):i32 { a+b }\n" +
         "form Element<A:expr>:expr => A[0];\n" +
         "let list = [s.a, f(20)(22)]; list[1]";
     const { diagnostics, syntax, semantics } = await report(source);
     assert.deepEqual(diagnostics, []);
     const structure = semantics.bindings.find(item => item.name === "S");
     assert.equal(semantics.entities[structure.target].kind, "struct");
-    const call = syntax.nodes.find(node => node.kind === "call");
-    assert.equal(call.children.length, 3);
-    assert.equal(call.operators.length, 4);
+    const calls = syntax.nodes.filter(node => node.kind === "call");
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every(node => node.children.length === 2 && node.operators.length === 2));
+    assert.equal(syntax.nodes[calls[1].children[0]], calls[0]);
     const array = semantics.entities.find(item => item.kind === "array initializer");
     assert.equal(array.valueType, "i32[2]");
     const element = semantics.bindings.find(item => item.name === "Element");
@@ -310,8 +311,11 @@ test("distinguishes compile-time values from expressions observed during evaluat
 });
 
 test("shares lowered expression spelling with isprim output", async () => {
-    const source = "struct S { field:i32 }; let value = S{20}; fn add(a:i32; b:i32) { a + b } value.field->add(22)";
+    const source = "struct S { field:i32 }; let value = S{20}; fn add(a:i32; b:i32) { a + b }\n" +
+        "let from_wrapper = value.field->add; add(value.field; 22)";
     const analysis = await report(source);
     assert.deepEqual(analysis.diagnostics, []);
-    assert.ok(analysis.semantics.primitives.some(item => item.text === "add(value._::field, 22i32)"));
+    const primitives = analysis.semantics.primitives.map(item => item.text);
+    assert.ok(primitives.includes("add(value._::field)"));
+    assert.ok(primitives.includes("add(value._::field)(22i32)"));
 });

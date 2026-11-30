@@ -19,6 +19,8 @@ std::string_view mnemonic(Opcode op) {
             return "call.indirect";
         case Opcode::constant_fn:
             return "const.fn";
+        case Opcode::make_closure:
+            return "closure.make";
         case Opcode::ret_fn:
             return "ret.fn";
         case Opcode::constant:
@@ -137,7 +139,8 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
             ins.opcode == Opcode::store_static || ins.opcode == Opcode::jump ||
             ins.opcode == Opcode::jump_false || ins.opcode == Opcode::compare ||
             ins.opcode == Opcode::call || ins.opcode == Opcode::call_indirect ||
-            ins.opcode == Opcode::constant_fn || ins.opcode == Opcode::mark_stack ||
+            ins.opcode == Opcode::constant_fn || ins.opcode == Opcode::make_closure ||
+            ins.opcode == Opcode::mark_stack ||
             ins.opcode == Opcode::unwind_stack || ins.opcode == Opcode::unwind_value ||
             ins.opcode == Opcode::initialized || ins.opcode == Opcode::bit_op ||
             ins.opcode == Opcode::array_set || ins.opcode == Opcode::make_product ||
@@ -221,10 +224,20 @@ void render_array(const VmArray& array, const Artifact& artifact, std::ostream& 
 void disassemble(const Artifact& artifact, std::ostream& output) {
     for (std::size_t i = 0; i < artifact.static_initializers.size(); ++i)
         output << "static " << i << " = " << artifact.static_initializers[i] << '\n';
+    for (std::size_t i = 0; i < artifact.closures.size(); ++i) {
+        const auto& layout = artifact.closures[i];
+        output << "closure " << i << " fn " << layout.fn << " slots";
+        for (auto slot : layout.slots)
+            output << ' ' << slot;
+        output << '\n';
+    }
     disassemble_routine(artifact.entry, output);
     for (std::size_t i = 0; i < artifact.fns.size(); ++i) {
         const auto& fn = artifact.fns[i];
-        output << "fn " << i << " params " << fn.parameters << '\n';
+        output << "fn " << i << " params " << fn.parameters;
+        if (fn.captures)
+            output << " captures " << fn.captures;
+        output << '\n';
         disassemble_routine(fn, output);
     }
 }
@@ -251,6 +264,24 @@ RunResult execute(const Artifact& artifact) {
                     return trap(ins.span, "invalid fn index");
                 stack.push_back(VmFnRef{static_cast<std::size_t>(ins.operand)});
                 break;
+            case Opcode::make_closure: {
+                if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= artifact.closures.size())
+                    return trap(ins.span, "invalid closure layout index");
+                const auto& layout = artifact.closures[ins.operand];
+                if (layout.fn >= artifact.fns.size() ||
+                    artifact.fns[layout.fn].captures != layout.slots.size())
+                    return trap(ins.span, "invalid closure layout");
+
+                auto environment = std::make_shared<VmEnvironment>();
+                environment->cells.reserve(layout.slots.size());
+                for (auto slot : layout.slots) {
+                    if (slot >= slots.size() || !slots[slot])
+                        return trap(ins.span, "capture of uninitialized region");
+                    environment->cells.push_back(slots[slot]);
+                }
+                stack.emplace_back(VmFnRef{layout.fn, std::move(environment)});
+                break;
+            }
             case Opcode::constant_str:
                 if (ins.operand < 0 ||
                     static_cast<std::size_t>(ins.operand) >= artifact.strings.size())
@@ -576,6 +607,7 @@ RunResult execute(const Artifact& artifact) {
                     return trap(ins.span, "invalid call operand");
                 const bool indirect = ins.opcode == Opcode::call_indirect;
                 auto index = static_cast<std::size_t>(ins.operand);
+                const VmEnvironment* environment = nullptr;
                 if (indirect) {
                     const auto count = index;
                     if (count >= stack.size())
@@ -584,6 +616,7 @@ RunResult execute(const Artifact& artifact) {
                     if (!fn || fn->index >= artifact.fns.size())
                         return trap(ins.span, "invalid indirect fn reference");
                     index = fn->index;
+                    environment = fn->environment.get();
                     if (artifact.fns[index].parameters != count)
                         return trap(ins.span, "indirect call arity mismatch");
                 }
@@ -592,6 +625,9 @@ RunResult execute(const Artifact& artifact) {
                 const auto& callee = artifact.fns[index];
                 if (callee.parameters > callee.slots || callee.parameters > stack.size())
                     return trap(ins.span, "invalid call arguments");
+                if (callee.captures > callee.slots - callee.parameters ||
+                    callee.captures != (environment ? environment->cells.size() : 0))
+                    return trap(ins.span, "invalid fn environment");
                 if (frames.size() >= max_call_frames)
                     return trap(ins.span, "VM call depth limit exceeded");
 
@@ -600,6 +636,10 @@ RunResult execute(const Artifact& artifact) {
                 const auto first = stack.size() - callee.parameters;
                 for (std::size_t i = 0; i < callee.parameters; ++i)
                     store(invocation.slots[i], stack[first + i]);
+                if (environment) {
+                    for (std::size_t i = 0; i < callee.captures; ++i)
+                        invocation.slots[callee.parameters + i] = environment->cells[i];
+                }
                 stack.resize(first - static_cast<std::size_t>(indirect));
                 frames.push_back(std::move(invocation));
                 break;

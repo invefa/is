@@ -100,6 +100,8 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
             parameters += spelling;
         }
         auto result = type_spelling(fn->result, depth + 1);
+        if (std::holds_alternative<FnType>((*ctx)[fn->result]) && !result.empty())
+            result = "(" + result + ")";
         return result.empty() ? result : "fn(" + parameters + "): " + result;
     }
     return {};
@@ -416,8 +418,12 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             auto result = item.result ? expression(*item.result) : std::string{};
             if (result.empty())
                 if (auto value = entity(ref); ctx && value)
-                    if (auto fn = std::get_if<islang::Fn>(&(*ctx)[*value]))
-                        result = type_spelling(std::get<FnType>((*ctx)[fn->signature]).result);
+                    if (auto fn = std::get_if<islang::Fn>(&(*ctx)[*value])) {
+                        auto type = std::get<FnType>((*ctx)[fn->signature]).result;
+                        result = type_spelling(type);
+                        if (std::holds_alternative<FnType>((*ctx)[type]) && !result.empty())
+                            result = "(" + result + ")";
+                    }
             if (!result.empty())
                 output += (result.starts_with("::") ? ": " : ":") + result;
             if (item.body)
