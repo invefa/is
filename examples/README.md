@@ -36,7 +36,7 @@ foreach ($example in $examples) {
 - [form_entities.iss](form_entities.iss) 应用泛式生成复合类型和 fn，验证结构归并、词法环境和身份。示例还包含嵌套尖括号、分组形参及存入 region 后的间接调用。
 - [region_initialization.iss](region_initialization.iss) 验证两条分支分别初始化同一个 region，以及循环在初始化后用 `break` 退出。
 - [bindings.iss](bindings.iss) 验证 `use` 别名共享 region，同名的具名 `let` 可以绑定到新 region。块在每个使用位置执行，块内的名称在定义处解析。
-- [constscope.iss](constscope.iss) 用 `(@Build)!` 取得 constscope 实体，用 `BuildRef!` 取得生成的 space，再通过编译期断言检查导出值。另一个 constscope 用 `done` 交付一个类型实体。
+- [constscope.iss](constscope.iss) 用 `@Build!` 取得 constscope，用 `BuildRef!` 取得生成的 space。也演示常量折叠、开放条件的阶段选择，以及将赋值交给运行时执行。
 - [recursive_fn.iss](recursive_fn.iss) 在 VM 中调用通过 space 内别名递归的 fn。
 - [tuple_instance.iss](tuple_instance.iss) 构造具名元组值，并通过分量名称读取。
 - [tuple_selection.iss](tuple_selection.iss) 验证 `T.count` 使用元组内部绑定，`T.(count)` 使用外层绑定，并用 `T::count` 取得位置。

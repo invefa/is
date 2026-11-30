@@ -81,16 +81,6 @@ class Parser {
         return result;
     }
 
-    Result<ParsentRef> form_constraint() {
-        const auto next = tokens[index + 1].text;
-        if (token.kind == TokenKind::word && !is_name(token) &&
-            (next == "," || next == ";" || next == ">" || next == "=>" || next == "{" || next == "@")) {
-            const auto begin = token.span.begin;
-            return node(begin, take_name());
-        }
-        return postfix(false);
-    }
-
     static bool is_name(const Token& token) {
         constexpr std::string_view reserved[]{
             "let", "mut", "enum", "union", "static", "use", "struct", "const", "space",
@@ -571,7 +561,7 @@ class Parser {
         }
         if (token.text == "let") {
             const auto offset = tokens[index + 1].text == "mut" ? 2 : 1;
-            if (tokens[index + offset].text == ":") {
+            if (tokens[index + offset].text == ":" || tokens[index + offset].text == "=") {
                 advance();
                 return region_form(begin);
             }
@@ -874,7 +864,7 @@ class Parser {
                 return label.error();
             std::optional<ParsentRef> constraint;
             if (take(":")) {
-                auto term = form_constraint();
+                auto term = postfix(false);
                 if (!term)
                     return term.error();
                 constraint = *term;
@@ -915,7 +905,7 @@ class Parser {
             return parameters.error();
         std::optional<ParsentRef> result;
         if (take(":")) {
-            auto term = form_constraint();
+            auto term = postfix(false);
             if (!term)
                 return term.error();
             result = *term;
@@ -1177,7 +1167,7 @@ class Parser {
         auto word = tokens[index + 1].kind == TokenKind::word;
         if (token.text == "let") {
             const auto start = index + (tokens[index + 1].text == "mut" ? 2 : 1);
-            return tokens[start].text != ":";
+            return tokens[start].text != ":" && tokens[start].text != "=";
         }
         return word && (token.text == "fn" || token.text == "form" ||
                         token.text == "struct" || token.text == "enum" || token.text == "union" ||
@@ -1224,7 +1214,7 @@ class Parser {
                     return item.error();
                 continue;
             } else {
-                auto arg = expression();
+                auto arg = expression(1, true, false);
                 if (!arg)
                     return arg.error();
                 auto op = statement_operator();
@@ -1318,7 +1308,8 @@ class Parser {
         return lhs;
     }
 
-    Result<ParsentRef> expression(int minimum = 1, bool allow_struct_init = true) {
+    Result<ParsentRef> expression(int minimum = 1, bool allow_struct_init = true,
+                                  bool allow_assignment = true) {
         auto begin = token.span.begin;
         auto lhs   = postfix(allow_struct_init);
         if (!lhs)
@@ -1341,6 +1332,13 @@ class Parser {
                 return rhs.error();
             lhs = node(begin, Binary{std::string(op.text), op.span, *lhs, *rhs}, {op.span});
         }
+        if (minimum == 1 && index != angle_end && allow_assignment && token.text == "=") {
+            auto assign = parse_assignment(*lhs, token);
+            if (!assign)
+                return assign.error();
+            auto span = assign->location;
+            return node(begin, std::move(assign).value(), {span});
+        }
         if (minimum == 1 && index != angle_end && take("=>")) {
             const auto arrow = previous();
             auto body = function_operand();
@@ -1353,8 +1351,6 @@ class Parser {
 
     Result<ParsentRef> region_form(std::size_t begin) {
         bool mut = take("mut");
-        if (token.text != ":")
-            return expected("expected ':'");
         return region_after_name(begin, mut);
     }
 
@@ -1461,11 +1457,6 @@ class Parser {
         if (token.text == "=" || (token.text == "_" && tokens[index + 1].text == "=")) {
             take("_");
             return BindingConstraint{};
-        }
-        // A bare kind can use a spelling that starts a constructor in expressions.
-        if (token.kind == TokenKind::word && tokens[index + 1].text == "=") {
-            auto begin = token.span.begin;
-            return BindingConstraint{node(begin, take_name())};
         }
         auto term = postfix(false);
         if (!term)
@@ -1744,7 +1735,8 @@ class Parser {
         if (token.text == "let") {
             const auto start_of_region = index + (tokens[index + 1].text == "mut" ? 2 : 1);
             const auto& next = tokens[start_of_region];
-            if (next.kind != TokenKind::end && next.text != ":" && next.text != "{" &&
+            if (next.kind != TokenKind::end && next.text != ":" && next.text != "=" &&
+                next.text != "{" &&
                 !(next.kind == TokenKind::word &&
                   (tokens[start_of_region + 1].text == ":" || tokens[start_of_region + 1].text == "=")))
                 return postposed_region(body, first, start, operand);
@@ -1771,7 +1763,7 @@ class Parser {
             return true;
         }
         {
-            auto lhs = expression();
+            auto lhs = expression(1, true, false);
             if (!lhs)
                 return lhs.error();
             auto op = statement_operator();

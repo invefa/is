@@ -14,7 +14,7 @@ pub fn next():i32 {
     state = increment(state);
     state
 }
-pub use Box = form<T:type>:type => struct { value:T };
+pub use Box = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };
 ]=])
 file(WRITE "${case_dir}/main.iss" [=[
 use api = mod "lib/api.is";

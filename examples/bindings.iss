@@ -23,7 +23,7 @@ assert(later == 6);
 assert(counter == 6);
 
 let value:i32 = 42;
-use saved_value:region = value;
+use saved_value: ::Kinds::Region = value;
 let value:str = "some";
 assert(value == "some");
 assert(saved_value == 42);

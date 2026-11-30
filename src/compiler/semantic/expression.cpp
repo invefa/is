@@ -317,7 +317,12 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
             record(node.span, *result, OccurrenceRole::expression);
         return result;
     }
-    if (auto branch = std::get_if<parser::Conditional>(&node.as); branch && !branch->block_arms) {
+    if (auto branch = std::get_if<parser::Conditional>(&node.as); branch && branch->block_arms) {
+        auto result = construct_expression(ref, env, Construction::constscope, ConstructUse::entity);
+        if (!result)
+            return result.error();
+        return result->entity;
+    } else if (branch) {
         auto condition = elaborate_constexpr(branch->condition, env);
         if (!condition)
             return condition.error();
@@ -352,10 +357,12 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
         return eval_constant({*comparison, node.span});
     }
 
-    auto operand = runtime_value(ref, env);
+    auto operand = use(ref, env);
     if (!operand)
         return operand.error();
-    return eval_constant(*operand);
+    if (!ctx.type_of_value(operand->id))
+        return operand->id;
+    return eval_constant(as_value(*operand));
 }
 
 } // namespace islang

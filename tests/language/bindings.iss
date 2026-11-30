@@ -4,8 +4,8 @@ use seed:_ = 100;
 assert(seed == 100);
 assert(deferred == 42);
 
-use number:region = let mut:i64 = 20;
-use alias:region = number;
+use number: ::Kinds::Region = let mut:i64 = 20;
+use alias: ::Kinds::Region = number;
 use before = alias + 1i64;
 let saved:i64 = alias + 1i64;
 alias += 21i64;
@@ -44,7 +44,7 @@ assert_const<const SameType<i32> == i32>;
 
 let scoped_value = (use input = 20 in input + 22);
 assert(scoped_value == 42);
-use ScopedType = use Inner = i32 in Inner;
+use ScopedType = use Inner = i32 in const Inner;
 let scoped_typed:ScopedType = 42;
 assert(scoped_typed == 42);
 
@@ -74,13 +74,13 @@ assert_const<scoped_done == 42>;
 
 use Target = @const { done 42; };
 use Indirection = @Target;
-use Direct:name = @:Indirection;
+use Direct: ::Kinds::Name = @:Indirection;
 assert_const<@:Indirection!! == 42>;
 assert_const<@Indirection!! == 42>;
 use Labels = space {
     pub use local = @Target;
 };
-use PathTarget:name = @:Labels::local;
+use PathTarget: ::Kinds::Name = @:Labels::local;
 assert_const<@:Labels::local!! == 42>;
 
 use 41 + 1 as computed;

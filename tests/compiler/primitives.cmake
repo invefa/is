@@ -36,9 +36,20 @@ check("use r = let:i32; use S = struct { use x = r; }; use p = S::x;" 0
 check("use A = struct { use x = let:i32 = 1; }; use B = struct { use x = let:i32 = 2; };" 0
   "A = @A struct fields=1\nB = @B struct fields=1")
 check("use x = absent;" 1 ":1:9: unknown name")
+check("use x:region = let:i32;" 1 "unknown name 'region'")
+check("form F<X:scope> => X;" 1 "unknown name 'scope'")
+check("form F<T:type> => T;" 1 "expected identifier")
+check("use x: ::Kinds::Region = let:i32;" 0 "x = @x")
+check("use region = i32; use scope = i32; use x:region = 42; use y:scope = x;" 0 "y = @x")
+check("use T = { i32 };" 1 "ordinary scope must produce a runtime value")
+check("use T = { done i32; };" 1 "expected runtime value")
+check("use T = use X = i32 in X;" 1 "ordinary scope must produce a runtime value")
+check("use T = const if (true) { i32 } else i32;" 1 "ordinary scope must produce a runtime value")
+check("use F = const { let hidden:i32; done hidden = 42; }; F; hidden" 1 "unknown name 'hidden'")
+check("const { let mut x = 1; x = 2; }" 1 "cannot write runtime region at compile time")
 check("use x = 1; use x = 2;" 0 ":1:16: warning: replacing binding")
 check("use S = space { use x = 1; use x := 2; };" 1 "duplicate binding")
-check("use x:literal = 1 + 1;" 1 "binding requires an entity of kind 'literal'")
+check("use x: ::Kinds::Literal = 1 + 1;" 1 "binding requires an entity of kind 'literal'")
 check("use x:i64 = 42;" 1 "binding does not fit its type")
 check("use x:is region = let:=1;" 1 "expected '='")
 check("use x:fit i64 = 42i64;" 1 "expected '='")
@@ -109,23 +120,23 @@ check("struct A { static st:i32 = 1, x:i32 }; struct B { static st:i32 = 1, x:i3
 
 check("use A = i32[2i64]; use B = i32[2];" 0 "A = @A\nB = @A")
 
-check("form Make<T:type, N:literal>:type { use Size = const (N + 1); done T[Size]; }; use A = Make<i32,2>; use B = i32[3];" 0
+check("form Make<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type { use Size = const (N + 1); done T[Size]; }; use A = Make<i32,2>; use B = i32[3];" 0
   "Make = @Make\nA = @A\nB = @A")
-check("struct Pair<T:type> { x:T, y:T }; use Alias = Pair; use A = Alias<i32>; use B = struct { x:i32, y:i32 }; use C = Pair<bool>;" 0
+check("struct Pair<T: ::Kinds::Type> { x:T, y:T }; use Alias = Pair; use A = Alias<i32>; use B = struct { x:i32, y:i32 }; use C = Pair<bool>;" 0
   "Pair = @Pair\nAlias = @Pair\nA = @A struct fields=2\nB = @A struct fields=2\nC = @C struct fields=2")
-check("use Make = form<T:type>:type => type T; use A = Make<i32>; use B = Make<i32>;" 0
+check("use Make = form<T: ::Kinds::Type>: ::Kinds::Type => type T; use A = Make<i32>; use B = Make<i32>;" 0
   "Make = @Make\nA = @A\nB = @B")
-check("use r = let:i32; use Keep = form<R:region>:region => R; use S = struct { use external = Keep<r>; }; use x = S::external;" 0
+check("use r = let:i32; use Keep = form<R: ::Kinds::Region>: ::Kinds::Region => R; use S = struct { use external = Keep<r>; }; use x = S::external;" 0
   "r = @r\nKeep = @Keep\nS = @S struct fields=0\nx = @r")
 check("@site { break:@site; };" 1 "break and continue labels must mark a loop")
 check("done:@unknown;" 1 "unknown control label 'unknown'")
 check("use x = 1 / 0 in const y = 2;" 1 "division by zero")
-check("use F = form<T:type>:type => T; use A = F<42>;" 1 "form argument must be of kind 'type'")
-check("use F = form<N:literal>:literal => N; use A = F<20 + 22>;" 1 "form argument must be of kind 'literal'")
-check("use F = form<>:type => 42; use A = F<>;" 1 "form result must be of kind 'type'")
-check("use F = form<T:type>:type => T; use A = F<>;" 1 "wrong form argument count")
-check("use F = form<T:missing>:type => T;" 1 "unknown name 'missing'")
-check("use F = form<T:type,T:type>:type => T;" 1 "duplicate form parameter")
+check("use F = form<T: ::Kinds::Type>: ::Kinds::Type => T; use A = F<42>;" 1 "form argument must be of kind 'type'")
+check("use F = form<N: ::Kinds::Literal>: ::Kinds::Literal => N; use A = F<20 + 22>;" 1 "form argument must be of kind 'literal'")
+check("use F = form<>: ::Kinds::Type => 42; use A = F<>;" 1 "form result must be of kind 'type'")
+check("use F = form<T: ::Kinds::Type>: ::Kinds::Type => T; use A = F<>;" 1 "wrong form argument count")
+check("use F = form<T:missing>: ::Kinds::Type => T;" 1 "unknown name 'missing'")
+check("use F = form<T: ::Kinds::Type,T: ::Kinds::Type>: ::Kinds::Type => T;" 1 "duplicate form parameter")
 check("struct A { x:i32 }; struct B { let mut x:i32; };" 0
   "A = @A struct fields=1\nB = @A struct fields=1")
 check("struct A { static x:i32 = 0 }; struct B { static mut x:i32 = 0 };" 0
@@ -133,5 +144,5 @@ check("struct A { static x:i32 = 0 }; struct B { static mut x:i32 = 0 };" 0
 check("use f = fn():i32 => 2; use A = i32[f()];" 1 "fn calls are only allowed at runtime")
 check("use f = fn():i32 => 2; use S = struct { static x:i32 = f(); };" 1 "fn calls are only allowed at runtime")
 check("use f = fn():i32 => 2; use S = struct { x:i32 = f(); };" 1 "fn calls are only allowed at runtime")
-check("use S = space { pub use F = form<>:literal => F<>; }; use X = S::F<>;" 1
+check("use S = space { pub use F = form<>: ::Kinds::Literal => F<>; }; use X = S::F<>;" 1
   "form application depth limit exceeded")

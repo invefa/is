@@ -56,7 +56,7 @@ if(BUILD_TESTING)
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/isprim.cmake)
   add_test(NAME modules COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/modules.cmake)
-  foreach(case IN ITEMS bindings calls captures composite control modules operators unicode)
+  foreach(case IN ITEMS bindings calls captures composite control modules operators staging unicode)
     add_test(NAME language_${case} COMMAND isc --run
       ${CMAKE_CURRENT_SOURCE_DIR}/tests/language/${case}.iss)
   endforeach()

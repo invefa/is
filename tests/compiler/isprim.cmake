@@ -29,7 +29,7 @@ if(NOT bindings MATCHES "use value: ::Kinds::Region = let:i32 = 42i32;")
 endif()
 
 file(READ "${case_dir}/tests/language/bindings.isp" constrained)
-if(NOT constrained MATCHES "use alias:region = number;" OR
+if(NOT constrained MATCHES "use alias: ::Kinds::Region = number;" OR
    NOT constrained MATCHES "use alias:i64 = alias;")
   message(FATAL_ERROR "binding constraints must emit the term directly after ':'")
 endif()
@@ -37,6 +37,24 @@ endif()
 if(constrained MATCHES "[ ]in[ ]" OR NOT constrained MATCHES "done:@__exit")
   message(FATAL_ERROR "scoped bindings must expand and preserve the outer done target")
 endif()
+
+file(READ "${case_dir}/tests/language/composite.isp" qualified)
+foreach(expected IN ITEMS "_.Point::horizontal" ".Point::x" "imported.Types::Remote::value"
+                          "named.FromPrimitive::x" "anonymous._::unique")
+  string(FIND "${qualified}" "${expected}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "missing expected field selector in isprim: ${expected}")
+  endif()
+endforeach()
+
+file(READ "${case_dir}/tests/language/staging.isp" staging)
+foreach(expected IN ITEMS "use Scaled = const {" "use first = 20i32;" "use second = first + 22i32;"
+                          "use left = 20i32;" "use right = left + 22i32;" "done x = x + 22i32")
+  string(FIND "${staging}" "${expected}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "missing compile-time primitive: ${expected}")
+  endif()
+endforeach()
 
 file(READ "${case_dir}/tests/language/control.isp" labels)
 if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use inner[^\n]*@__exit2")
@@ -46,7 +64,7 @@ endif()
 file(READ "${case_dir}/tests/language/calls.isp" calls)
 if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
    NOT calls MATCHES "CombineValues<4i32><2i32>" OR
-   NOT calls MATCHES "Kinds::Form => form<B:literal>")
+   NOT calls MATCHES "Kinds::Form => form<B: ::Kinds::Literal>")
   message(FATAL_ERROR "grouped declarations and calls must emit nested fn and form primitives")
 endif()
 

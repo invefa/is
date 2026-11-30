@@ -436,6 +436,8 @@ class Projection {
             pending.emplace_back(length->operand);
             return std::monostate{};
         }
+        if (auto assignment = std::get_if<AssignmentExpr>(&expr))
+            return body(assignment->program, span, true);
         if (auto change = std::get_if<Update>(&expr))
             return project_update(*change, span);
         if (auto address = std::get_if<Address>(&expr))

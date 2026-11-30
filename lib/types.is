@@ -1,6 +1,6 @@
-pub use Pair = form<A:type, B:type>:type => struct {
+pub use Pair = form<A: ::Kinds::Type, B: ::Kinds::Type>: ::Kinds::Type => struct {
     first:A,
     second:B,
 };
 
-pub use ArrayOf = form<T:type, N:literal>:type => T[N];
+pub use ArrayOf = form<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type => T[N];

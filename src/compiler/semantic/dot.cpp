@@ -3,6 +3,57 @@
 #include <algorithm>
 
 namespace islang {
+namespace {
+const Bindings* type_members(const Compent& entity) {
+    if (const auto* space = std::get_if<Space>(&entity))
+        return &space->exports;
+    if (const auto* structure = std::get_if<Struct>(&entity))
+        return &structure->members;
+    if (const auto* choice = std::get_if<Union>(&entity))
+        return &choice->members;
+    return nullptr;
+}
+} // namespace
+
+void Elaborator::record_type_path(Span range, CompentRef type, const semantic::Scope& env) const {
+    if (!trace || std::ranges::any_of(form_definitions, [&](Span definition) {
+            return definition.begin <= range.begin && range.end <= definition.end;
+        }))
+        return;
+
+    auto unwrap = [&](CompentRef id) {
+        std::set<CompentRef> visited;
+        while (const auto* name = std::get_if<Name>(&ctx[id])) {
+            if (!name->target || !visited.insert(id).second)
+                break;
+            id = *name->target;
+        }
+        return id;
+    };
+    std::set<std::string_view> names;
+    std::vector<std::pair<CompentRef, std::string>> paths;
+    auto add = [&](const Binding& binding, std::string prefix) {
+        paths.emplace_back(unwrap(binding.target), std::move(prefix) + binding.name);
+    };
+    for (auto scope = &env; scope; scope = scope->parent)
+        for (const auto& binding : scope->bindings)
+            if (binding.name != "_" && names.insert(binding.name).second)
+                add(binding, {});
+
+    // Visit bare names before qualified ones and follow only visible members.
+    std::set<CompentRef> visited;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        auto [id, spelling] = paths[i];
+        if (id == type) {
+            trace->type_paths.insert_or_assign({range.begin, range.end}, std::move(spelling));
+            return;
+        }
+        if (const auto* members = type_members(ctx[id]); members && visited.insert(id).second)
+            for (const auto& member : *members)
+                add(member, spelling + "::");
+    }
+}
+
 Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const semantic::Scope& env) {
     auto lhs = [&]() -> Result<EntRef> {
         const auto& syntax = parsent[dot.lhs];
@@ -68,6 +119,9 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         return selector.error();
 
     auto applied = [&](CompentRef result) {
+        if ((declaration || !std::holds_alternative<parser::Name>(rhs.as)) &&
+            (std::holds_alternative<Struct>(ctx[*type]) || std::holds_alternative<Union>(ctx[*type])))
+            record_type_path(rhs.span, *type, env);
         if (std::holds_alternative<parser::Name>(rhs.as))
             record(rhs.span, result, OccurrenceRole::reference, declaration);
         return result;

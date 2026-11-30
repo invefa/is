@@ -342,6 +342,8 @@ class Evaluator {
 
     Result<Outcome> eval_expr(const Expr& expression, Span span, Frame& frame) {
         const auto& as = expression.as;
+        if (auto assignment = std::get_if<AssignmentExpr>(&as))
+            return block(assignment->program, frame);
         if (auto operation = std::get_if<Update>(&as))
             return update(*operation, span, frame);
         if (auto match = std::get_if<Match>(&as)) {

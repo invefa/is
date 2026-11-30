@@ -15,6 +15,10 @@ struct Update {
     bool      old_value;
 };
 
+struct AssignmentExpr {
+    SemTree program;
+};
+
 struct Read {
     CompentRef region;
 };
@@ -74,7 +78,8 @@ struct FnCall {
 };
 
 // constexpr is a property of an Expr under eval. It needs no separate payload.
-using ExprAs = std::variant<Read, BinaryExpr, Update, Comparison, Conditional, Match, SliceRange, Length, Address, Assert, While, Exit, FnCall>;
+using ExprAs = std::variant<Read, BinaryExpr, Update, AssignmentExpr, Comparison, Conditional,
+                            Match, SliceRange, Length, Address, Assert, While, Exit, FnCall>;
 
 struct Expr {
     CompentRef type;

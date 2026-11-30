@@ -120,7 +120,7 @@ check(--run "use S = space { pub use Build = @const { missing }; }; use B = @:S:
 
 check(--run "use A = (bool, i32); use i = 1; let a: A.(i) = 1; 1 + a" 0 "2")
 check(--run "use index = fn(n:i32):i32 => n - 1; let a: (i32, bool).(index(1)) = 42; a" 1 "fn calls are only allowed at runtime")
-check(--run "use index = form<N:literal>:literal => const (N - 1); let a: (i32, bool).(index<1>) = 42; a" 0 "42")
+check(--run "use index = form<N: ::Kinds::Literal>: ::Kinds::Literal => const (N - 1); let a: (i32, bool).(index<1>) = 42; a" 0 "42")
 check(--run "let i = 0; let a: (i32,).(i) = 42; a" 1 "compile-time constant")
 
 check(--run "use T = (x:i32, y:bool); const T::y == 1" 0 "true")
@@ -217,22 +217,22 @@ check(--run "let a = (i32,).(4294967296i64); a" 1 "tuple position is out of rang
 check(--run "let x:i32; loop { x = 42; continue; }" 1 "loop can initialize an immutable region more than once")
 
 check(--run "struct Pair<T> { a:T, b:T }; let p:Pair<i32> = _{20,22}; p.a + p.b" 0 "42")
-check(--run "use Make = form<T:type>:fn => fn(n:T):T => n; Make<i32>(42)" 0 "42")
-check(--run "use f = fn():i32 => 42; form Call<F:fn>:expr => F(); Call<f>" 0 "42")
+check(--run "use Make = form<T: ::Kinds::Type>: ::Kinds::Fn => fn(n:T):T => n; Make<i32>(42)" 0 "42")
+check(--run "use f = fn():i32 => 42; form Call<F: ::Kinds::Fn>: ::Kinds::Expr => F(); Call<f>" 0 "42")
 check(--run "use f = fn():i32 => 42; use call = const { { f() } }; call" 0 "42")
-check(--run "use f = fn():i32 => 42; form Call<F:fn>:expr => F(); const (Call<f>)" 1 "fn calls are only allowed at runtime")
+check(--run "use f = fn():i32 => 42; form Call<F: ::Kinds::Fn>: ::Kinds::Expr => F(); const (Call<f>)" 1 "fn calls are only allowed at runtime")
 check(--run "use f = fn():bool => true; assert_const<f()>;" 1 "fn calls are only allowed at runtime")
-check(--run "use Make = form<>:region => let:i32; use S = struct { use x = Make<>; use y = Make<>; use alias = x; }; let mut s = S{1,22}; s.alias = 20; s.x + s.y" 0 "42")
-check(--run "use Make = form<>:region => let mut:i32 = 21; use a = Make<>; use b = Make<>; a = 42; a + b" 0 "63")
-check(--run "use Base = form<>:literal => 40; struct S { n:i32 = Base<> + 2 }; let s = S{}; s.n" 0 "42")
-check(--run "use I = form<T:type>:type => T; let x:I<I<i32>>=42; x" 0 "42")
-check(--run "use I = form<N:literal>:literal => N; 1 < I<2>" 0 "true")
-check(--run "use I = form<T:type>:type => T; const (I<(bool,i32)>.1 == i32)" 0 "true")
+check(--run "use Make = form<>: ::Kinds::Region => let:i32; use S = struct { use x = Make<>; use y = Make<>; use alias = x; }; let mut s = S{1,22}; s.alias = 20; s.x + s.y" 0 "42")
+check(--run "use Make = form<>: ::Kinds::Region => let mut:i32 = 21; use a = Make<>; use b = Make<>; a = 42; a + b" 0 "63")
+check(--run "use Base = form<>: ::Kinds::Literal => 40; struct S { n:i32 = Base<> + 2 }; let s = S{}; s.n" 0 "42")
+check(--run "use I = form<T: ::Kinds::Type>: ::Kinds::Type => T; let x:I<I<i32>>=42; x" 0 "42")
+check(--run "use I = form<N: ::Kinds::Literal>: ::Kinds::Literal => N; 1 < I<2>" 0 "true")
+check(--run "use I = form<T: ::Kinds::Type>: ::Kinds::Type => T; const (I<(bool,i32)>.1 == i32)" 0 "true")
 check(--run "assert_const<(2 > 1)>; 4>=3" 0 "true")
 check(--run "assert_const<const i32 == i32>;" 0 "()")
 check(--run "use both = fn(l:bool,r:bool):bool => if(l) r else false; both(1 < 2, 3 > 2)" 0 "true")
 check(--run "use both = fn(l:bool,r:bool):bool => if(l) r else false; both(1 < 2, 3 >= -2)" 0 "true")
-check(--run "use I = form<T:type>:type => T; use A = I(i32);" 1 "form application requires '<...>'")
+check(--run "use I = form<T: ::Kinds::Type>: ::Kinds::Type => T; use A = I(i32);" 1 "form application requires '<...>'")
 check(--run "use f = fn(n:i32):i32 => n; f<42>" 1 "form application requires a form")
 
 check(--run "use inc = fn(n:i32):i32 => n + 1; assert((40->inc->inc()) == 42);" 0 "()")
@@ -243,15 +243,15 @@ check(--run "use f = fn(n:i32):i32 => n; const 42->f" 1 "fn calls are only allow
 check(--run "use f = fn(n:bool):bool => n; 42->f" 1 "argument type mismatch")
 check(--run "const 42->" 1 "expected identifier")
 
-check(--run "use F = form<A:literal,B:literal>:literal => const A + B; use G = form<A:literal,B:literal,C:literal>:literal => const A * B + C; 3^F<7>^G<4,2>" 0 "42")
-check(--run "use S = space { pub use F = form<N:literal>:literal => N; }; assert((42^S::F) == 42); assert((42^S::F<>) == 42);" 0 "()")
+check(--run "use F = form<A: ::Kinds::Literal,B: ::Kinds::Literal>: ::Kinds::Literal => const A + B; use G = form<A: ::Kinds::Literal,B: ::Kinds::Literal,C: ::Kinds::Literal>: ::Kinds::Literal => const A * B + C; 3^F<7>^G<4,2>" 0 "42")
+check(--run "use S = space { pub use F = form<N: ::Kinds::Literal>: ::Kinds::Literal => N; }; assert((42^S::F) == 42); assert((42^S::F<>) == 42);" 0 "()")
 check(--run "struct Box<T> { value:T }; let x:i32^Box = _{42}; x.value" 0 "42")
-check(--run "use Make = form<T:type>:fn => fn(n:T):T => n; 42->(i32^Make)" 0 "42")
-check(--run "use Choose = form<T:type>:type => T; const (i32,bool)^Choose.0 == i32" 0 "true")
-check(--run "use Add = form<A:literal,B:literal>:literal => const A + B; 40^Add<2^Add<0>>" 0 "42")
-check(--run "use Keep = form<N:literal>:literal => N; 41^Keep < 42" 0 "true")
-check(--run "use Keep = form<T:type>:type => T; 42^Keep" 1 "form argument must be of kind 'type'")
-check(--run "use Keep = form<T:type>:type => T; i32->Keep" 1 "form application requires '<...>'")
+check(--run "use Make = form<T: ::Kinds::Type>: ::Kinds::Fn => fn(n:T):T => n; 42->(i32^Make)" 0 "42")
+check(--run "use Choose = form<T: ::Kinds::Type>: ::Kinds::Type => T; const (i32,bool)^Choose.0 == i32" 0 "true")
+check(--run "use Add = form<A: ::Kinds::Literal,B: ::Kinds::Literal>: ::Kinds::Literal => const A + B; 40^Add<2^Add<0>>" 0 "42")
+check(--run "use Keep = form<N: ::Kinds::Literal>: ::Kinds::Literal => N; 41^Keep < 42" 0 "true")
+check(--run "use Keep = form<T: ::Kinds::Type>: ::Kinds::Type => T; 42^Keep" 1 "form argument must be of kind 'type'")
+check(--run "use Keep = form<T: ::Kinds::Type>: ::Kinds::Type => T; i32->Keep" 1 "form application requires '<...>'")
 check(--run "use f = fn(n:i32):i32 => n; 42^f" 1 "form application requires a form")
 check(--run [=[
 const Answer = if true { 40 + 2 } else { 0 };
@@ -352,10 +352,10 @@ assert(calls == 3);
 result
 ]=] 0 "123")
 check(--run [=[
-form Sum<A:literal; B:literal; C:literal>:literal => const A + B + C;
+form Sum<A: ::Kinds::Literal; B: ::Kinds::Literal; C: ::Kinds::Literal>: ::Kinds::Literal => const A + B + C;
 assert_const<Sum<10><20><12> == Sum<10;20;12>>;
 assert_const<10^Sum<><20><12> == 42>;
-form Outer<N:literal>:form => form<M:literal>:literal => const N + M;
+form Outer<N: ::Kinds::Literal>: ::Kinds::Form => form<M: ::Kinds::Literal>: ::Kinds::Literal => const N + M;
 assert_const<(Outer<20>)<22> == 42>;
 Sum<10><20><12>
 ]=] 0 "42")
@@ -486,7 +486,7 @@ check(--run "let mut x=20; use S=space { pub use addend=22; }; use S::* in x+=ad
 check(--run "let mut x=20; fn plus(a:i32):i32 { a+22 } in x=plus(x); x" 0 "42")
 check(--run "let v={ use a=42 in done a; }; v" 0 "42")
 check(--run "use C=const { use a=42 in done a; }; C" 0 "42")
-check(--run "use F=form<X:literal>:literal => X; const F<const 8 >> 1> + F<F<38>>" 0 "42")
+check(--run "use F=form<X: ::Kinds::Literal>: ::Kinds::Literal => X; const F<const 8 >> 1> + F<F<38>>" 0 "42")
 check(--run "let a=2; assert(-a == -2); let mut b=16u8; b >>= 2; b <<= 1; b xor= 34u8; b" 0 "42")
 check(--run "let mut x = 255u8; ++x" 1 "u8 overflow")
 check(--run "let mut x = -128i8; x--" 1 "i8 overflow")
@@ -512,7 +512,7 @@ row[0]+row[1]
 # Bindings refer to entities acquired at the time of each declaration.
 check(--run [=[
 let a:i32 = 42;
-use old:region = a;
+use old: ::Kinds::Region = a;
 let a:str = "some";
 assert(a == "some");
 use a:_= old;
@@ -523,7 +523,7 @@ check(--run "let n:_=42; n" 0 "42")
 
 # Every parameter group is called separately, including through stored fn values.
 check(--run [=[
-form Identity<T:type; K:type> => fn(value:T; unused:K) => value;
+form Identity<T: ::Kinds::Type; K: ::Kinds::Type> => fn(value:T; unused:K) => value;
 let choose = if false { Identity<i32;bool> } else { fn(a:i32; b:bool) { return a + 2; return false; } };
 fn apply(f:fn(i32; bool):i32) { f(40)(true) }
 let table = [choose, Identity<i32><bool>];
@@ -566,16 +566,16 @@ assert(value.item == "second");
 value.first
 ]=] 0 "42")
 
-check(--run "form F<T:type> => T; use F<i32> as T; use T* as Ptr; let n:T = 42; let p:Ptr = &n; *p" 0 "42")
+check(--run "form F<T: ::Kinds::Type> => T; use F<i32> as T; use T* as Ptr; let n:T = 42; let p:Ptr = &n; *p" 0 "42")
 
 # Alternate spellings still perform the same semantic and runtime checks.
 check(--run "let f = fn(a:i32; b:i32) => a + b; f(20)(true)" 1
   "argument type mismatch")
 check(--run "let apply:fn(i64):i32 = fn(x:i32) => x;" 1
   "incompatible region initializer")
-check(--run "form F<X:literal; Y:type> => Y; use T = F<1><2>;" 1
+check(--run "form F<X: ::Kinds::Literal; Y: ::Kinds::Type> => Y; use T = F<1><2>;" 1
   "form argument must be of kind 'type'")
-check(--run "form F<X:literal; Y:literal> => const X + Y; F<1,2>" 1
+check(--run "form F<X: ::Kinds::Literal; Y: ::Kinds::Literal> => const X + Y; F<1,2>" 1
   "wrong form argument count")
 check(--run "fn f(a:i32; b:i32) => a + b; f(20,22)" 1 "wrong argument count")
 check(--run "let x:i32; let f = fn() => x; f()" 1 "capture requires an initialized")

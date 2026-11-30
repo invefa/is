@@ -14,6 +14,7 @@ namespace parser {
 class Isprim {
     const Parsent& parsent;
     const Compctx* ctx;
+    const SemanticTrace* trace;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> resolved;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
@@ -31,7 +32,9 @@ class Isprim {
 
     std::optional<CompentRef> entity(ParsentRef ref) const;
     std::string type_spelling(CompentRef type, unsigned depth = 0) const;
+    std::string_view type_path(Span range) const;
     std::string inferred_constraint(const Declaration& declaration) const;
+    std::string constraint_spelling(ParsentRef ref) const;
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
     std::string block(const Scope& scope, bool arm = false) const;

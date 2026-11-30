@@ -44,10 +44,21 @@ Result<CompentRef> compile_time_assert(EntRef condition, Span call, Compctx& ctx
 }
 } // namespace
 
-std::optional<Kind> find_kind(std::string_view name) {
-    for (const auto& item : kind_names)
-        if (name == item.name)
-            return item.kind;
+std::optional<Kind> kind_reference(const parser::Parsent& source, parser::ParsentRef ref) {
+    const auto& syntax = source[ref];
+    if (const auto* name = std::get_if<parser::Name>(&syntax.as);
+        name && syntax.span.begin == syntax.span.end) {
+        for (const auto& item : kind_names)
+            if (name->text == item.name)
+                return item.kind;
+    }
+    if (const auto* path = std::get_if<parser::Path>(&syntax.as); path && path->names.size() == 1) {
+        const auto* base = std::get_if<parser::Name>(&source[path->base].as);
+        if (base && base->builtin && base->text == "Kinds")
+            for (const auto& item : kind_names)
+                if (path->names.front().text == item.member)
+                    return item.kind;
+    }
     return {};
 }
 
@@ -118,7 +129,6 @@ void bind_kinds(Compctx& ctx, semantic::Scope& builtins) {
     Space kinds;
     for (const auto& item : kind_names) {
         auto id = ctx.add(item.kind);
-        builtins.bindings.emplace_back(std::string(item.name), id);
         kinds.exports.emplace_back(std::string(item.member), id);
     }
     builtins.bindings.emplace_back("Kinds", ctx.add(std::move(kinds)));
@@ -126,9 +136,9 @@ void bind_kinds(Compctx& ctx, semantic::Scope& builtins) {
 
 Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env) {
     const auto& syntax = parsent[ref];
-    auto name = std::get_if<parser::Name>(&syntax.as);
-    if (name && syntax.span.begin == syntax.span.end && find_kind(name->text))
-        return *lookup(builtins.bindings, name->text);
+    if (syntax.span.begin == syntax.span.end)
+        if (auto kind = kind_reference(parsent, ref))
+            return builtin_kind(ctx, builtins, *kind);
     auto entity = use(ref, env);
     if (!entity)
         return entity.error();
@@ -146,14 +156,16 @@ bool Elaborator::matches_constraint(CompentRef target, CompentRef constraint) co
     return ctx.type_of_value(target) == constraint;
 }
 
+CompentRef builtin_kind(const Compctx& ctx, const semantic::Scope& builtins, Kind kind) {
+    const auto& kinds = std::get<Space>(ctx[*lookup(builtins.bindings, "Kinds")]);
+    return *lookup(kinds.exports, kind_member(kind));
+}
+
 std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& syntax, const Form& form,
                                                       parser::ParsentRef result) const {
     const auto& node = parsent[result].as;
-    auto descriptor = [&](Kind kind) {
-        return lookup(builtins.bindings, kind_spelling(kind));
-    };
     if (auto group = std::get_if<parser::Group>(&node))
-        return group->inner ? infer_form_result(syntax, form, *group->inner) : descriptor(Kind::literal);
+        return group->inner ? infer_form_result(syntax, form, *group->inner) : builtin_kind(ctx, builtins, Kind::literal);
     if (auto name = std::get_if<parser::Name>(&node)) {
         for (std::size_t i = 0; i < syntax.parameters.size(); ++i) {
             if (syntax.parameters[i].name.text != name->text || name->text == "_")
@@ -167,36 +179,36 @@ std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& synt
     }
     if (std::holds_alternative<parser::Literal>(node) ||
         std::holds_alternative<parser::StringLiteral>(node))
-        return descriptor(Kind::literal);
-    if (std::holds_alternative<parser::Type>(node)) return descriptor(Kind::type);
-    if (std::holds_alternative<parser::Struct>(node)) return descriptor(Kind::structure);
-    if (std::holds_alternative<parser::Enum>(node)) return descriptor(Kind::enumeration);
-    if (std::holds_alternative<parser::Union>(node)) return descriptor(Kind::union_);
-    if (std::holds_alternative<parser::Space>(node)) return descriptor(Kind::space);
-    if (std::holds_alternative<parser::Let>(node)) return descriptor(Kind::region);
-    if (std::holds_alternative<parser::FnFromProto>(node)) return descriptor(Kind::fn);
-    if (std::holds_alternative<parser::Form>(node)) return descriptor(Kind::form);
+        return builtin_kind(ctx, builtins, Kind::literal);
+    if (std::holds_alternative<parser::Type>(node)) return builtin_kind(ctx, builtins, Kind::type);
+    if (std::holds_alternative<parser::Struct>(node)) return builtin_kind(ctx, builtins, Kind::structure);
+    if (std::holds_alternative<parser::Enum>(node)) return builtin_kind(ctx, builtins, Kind::enumeration);
+    if (std::holds_alternative<parser::Union>(node)) return builtin_kind(ctx, builtins, Kind::union_);
+    if (std::holds_alternative<parser::Space>(node)) return builtin_kind(ctx, builtins, Kind::space);
+    if (std::holds_alternative<parser::Let>(node)) return builtin_kind(ctx, builtins, Kind::region);
+    if (std::holds_alternative<parser::FnFromProto>(node)) return builtin_kind(ctx, builtins, Kind::fn);
+    if (std::holds_alternative<parser::Form>(node)) return builtin_kind(ctx, builtins, Kind::form);
     if (auto fn = std::get_if<parser::Fn>(&node)) {
         if (fn->body)
-            return descriptor(Kind::fn);
+            return builtin_kind(ctx, builtins, Kind::fn);
         for (const auto& param : fn->parameters)
             if (param.name)
-                return descriptor(Kind::fnproto);
-        return descriptor(Kind::fntype);
+                return builtin_kind(ctx, builtins, Kind::fnproto);
+        return builtin_kind(ctx, builtins, Kind::fntype);
     }
     if (auto constant = std::get_if<parser::ConstExpr>(&node)) {
         auto operand = constant->operand;
         while (const auto* group = std::get_if<parser::Group>(&parsent[operand].as)) {
             if (!group->inner)
-                return descriptor(Kind::literal);
+                return builtin_kind(ctx, builtins, Kind::literal);
             operand = *group->inner;
         }
         if (std::holds_alternative<parser::Binary>(parsent[operand].as) ||
             std::holds_alternative<parser::Unary>(parsent[operand].as) ||
             std::holds_alternative<parser::LogicalNot>(parsent[operand].as))
-            return descriptor(Kind::literal);
+            return builtin_kind(ctx, builtins, Kind::literal);
         auto inferred = infer_form_result(syntax, form, operand);
-        if (inferred == descriptor(Kind::literal))
+        if (inferred == builtin_kind(ctx, builtins, Kind::literal))
             return inferred;
     }
     return {};

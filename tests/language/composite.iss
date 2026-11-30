@@ -4,8 +4,8 @@ struct Point {
     use horizontal = x;
 };
 use FromPrimitive = struct {
-    use x:region = let:i32;
-    use y:region = let:i32 = 22;
+    use x: ::Kinds::Region = let:i32;
+    use y: ::Kinds::Region = let:i32 = 22;
     use horizontal = x;
 };
 assert_const<const Point == FromPrimitive>;
@@ -17,6 +17,20 @@ let explicit = Point{_.x = 20; .y = _.x + 2;};
 assert(positional.x + positional.y == 42);
 assert(named.x + named.y == 42);
 assert(explicit.Point::x + explicit._::y == 42);
+
+space Types {
+    pub struct Remote { value:i32 };
+}
+let imported = Types::Remote{42};
+assert(imported.value == 42);
+
+{
+    use Point = i32;
+    assert(named.x == 20);
+};
+
+let anonymous = (struct { unique:i32 }){42};
+assert(anonymous.unique == 42);
 
 use Entry = (point:Point, ready:bool);
 let mut entry:Entry = (named, true);

@@ -34,7 +34,7 @@ std::string indent(std::string_view text) {
 } // namespace
 
 Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace)
-    : parsent(parsent), ctx(ctx) {
+    : parsent(parsent), ctx(ctx), trace(trace) {
     scope_positions.emplace(&parsent.root, std::pair<std::size_t, std::size_t>{0, 0});
     for (const auto& node : parsent.nodes) {
         if (auto name = std::get_if<Name>(&node.as))
@@ -116,11 +116,18 @@ std::string Isprim::inferred_constraint(const Declaration& declaration) const {
     return "_";
 }
 
+std::string Isprim::constraint_spelling(ParsentRef ref) const {
+    if (auto value = entity(ref); ctx && value)
+        if (const auto* kind = std::get_if<Kind>(&(*ctx)[*value]))
+            return "::Kinds::" + std::string(kind_member(*kind));
+    return expression(ref);
+}
+
 std::string Isprim::binding(const Declaration& declaration) const {
     std::string output = declaration.label->text;
     if (declaration.constraint) {
         const auto& constraint = *declaration.constraint;
-        auto term = constraint.term ? expression(*constraint.term) : inferred_constraint(declaration);
+        auto term = constraint.term ? constraint_spelling(*constraint.term) : inferred_constraint(declaration);
         output += term.starts_with("::") ? ": " + term : ":" + term;
     }
     return output + " = " + expression(declaration.target);
@@ -227,9 +234,17 @@ std::string Isprim::binary(const Binary& syntax, int minimum) const {
     return level < minimum ? "(" + output + ")" : output;
 }
 
+std::string_view Isprim::type_path(Span range) const {
+    if (trace)
+        if (auto path = trace->type_paths.find(key(range)); path != trace->type_paths.end())
+            return path->second;
+    return {};
+}
+
 std::string Isprim::dot(const Dot& syntax) const {
     auto left = operand(syntax.lhs);
     const auto& right = parsent[syntax.rhs];
+    auto owner = type_path(right.span);
     if (auto name = std::get_if<Name>(&right.as)) {
         auto member = member_references.find(key(right.span));
         if (ctx && member != member_references.end()) {
@@ -245,9 +260,21 @@ std::string Isprim::dot(const Dot& syntax) const {
                         return left + "." + std::to_string(*index);
                 }
             }
-            return left + "._::" + name->text;
+            return left + "." + (owner.empty() ? "_" : std::string(owner)) + "::" + name->text;
         }
         return left + "." + name->text;
+    }
+    if (!owner.empty()) {
+        auto ref = syntax.rhs;
+        while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
+            if (!group->inner)
+                break;
+            ref = *group->inner;
+        }
+        if (const auto* path = std::get_if<Path>(&parsent[ref].as))
+            if (const auto* name = std::get_if<Name>(&parsent[path->base].as); name && name->text == "_")
+                return left + "." + std::string(owner) + "::" +
+                    join(path->names, "::", [](const Name& item) { return item.text; });
     }
     return left + "." + expression(syntax.rhs);
 }
@@ -277,10 +304,8 @@ std::string Isprim::subscript(ParsentRef ref) const {
 std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const {
     return std::visit([&]<class T>(const T& item) -> std::string {
         if constexpr (std::is_same_v<T, Name>) {
-            if (item.span.begin == item.span.end) {
-                if (auto kind = find_kind(item.text))
-                    return "::Kinds::" + std::string(kind_member(*kind));
-            }
+            if (auto kind = kind_reference(parsent, ref))
+                return "::Kinds::" + std::string(kind_member(*kind));
             return item.builtin ? "::" + item.text : item.text;
         } else if constexpr (std::is_same_v<T, Literal>) {
             if (auto boolean = std::get_if<bool>(&item.value))
@@ -300,10 +325,13 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Let>) {
             std::string result = item.mut ? "let mut:" : "let:";
             auto type = item.type ? expression(*item.type) : std::string{};
-            if (type.empty())
+            if (type.empty()) {
                 if (auto value = entity(ref); ctx && value)
                     if (auto region = ctx->region_of(*value))
                         type = type_spelling(region->type);
+                if (type.empty())
+                    type = type_path(parsent[ref].span);
+            }
             if (type.starts_with("::"))
                 result += " ";
             result += type.empty() ? "_" : type;
@@ -324,6 +352,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return item.inner ? "(" + expression(*item.inner, receiver) + ")" : "()";
         } else if constexpr (std::is_same_v<T, Binary>) {
             return binary(item, 1);
+        } else if constexpr (std::is_same_v<T, Assignment>) {
+            return expression(item.lhs) + " = " + expression(item.rhs);
         } else if constexpr (std::is_same_v<T, Dot>) {
             return dot(item);
         } else if constexpr (std::is_same_v<T, ArrayInit>) {
@@ -395,8 +425,13 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return "enum {" + variants + "}";
         } else if constexpr (std::is_same_v<T, StructInit>) {
             auto output = operand(item.type);
-            if (output == "_" && !receiver.empty() && receiver != "_")
-                output = receiver;
+            if (output == "_") {
+                auto inferred = type_path(parsent[item.type].span);
+                if (!inferred.empty())
+                    output = inferred;
+                else if (!receiver.empty() && receiver != "_")
+                    output = receiver;
+            }
             if (!item.body)
                 return output + "{" + expression_list(item.arguments, ", ") + "}";
             auto syntax = *item.body;
@@ -431,11 +466,11 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return output;
         } else if constexpr (std::is_same_v<T, Form>) {
             auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
-                auto term = expression(parameter.constraint);
+                auto term = constraint_spelling(parameter.constraint);
                 return parameter.name.text + (term.starts_with("::") ? ": " : ":") + term;
             });
             auto output = "form<" + parameters + ">";
-            auto term = item.result ? expression(*item.result) : std::string{};
+            auto term = item.result ? constraint_spelling(*item.result) : std::string{};
             if (term.empty())
                 if (auto value = entity(ref); ctx && value)
                     if (auto form = std::get_if<islang::Form>(&(*ctx)[*value]); form && form->result) {

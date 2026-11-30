@@ -30,6 +30,7 @@ using Evaluations = std::map<CompentRef, std::optional<EvalValue>>;
 struct SemanticTrace {
     Occurrences occurrences;
     Evaluations evaluations;
+    std::map<std::pair<std::size_t, std::size_t>, std::string> type_paths;
     // Result entities have fixed values, even if their source spans were evaluated repeatedly.
     std::set<CompentRef> materialized_values;
 };

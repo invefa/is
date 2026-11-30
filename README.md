@@ -120,7 +120,7 @@ struct Box<T> {
     value:T,
 };
 
-use MakeBox = form<T:type>:type => struct { value:T };
+use MakeBox = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };
 assert_const<const Box<i32> == MakeBox<i32>>;
 
 let box:Box<i32> = _{42};

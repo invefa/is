@@ -74,6 +74,9 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
         const auto& node = parsent[ref];
         if (std::holds_alternative<parser::Name>(node.as))
             return result;
+        if (const auto* let = std::get_if<parser::Let>(&node.as); let && !let->type)
+            if (const auto* region = ctx.region_of(*result))
+                record_type_path(node.span, region->type, env);
         if (std::holds_alternative<parser::Struct>(node.as) ||
                    std::holds_alternative<parser::Union>(node.as) ||
                    std::holds_alternative<parser::Enum>(node.as) ||
@@ -237,6 +240,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return binary_expression(*binary, env);
     if (auto let = std::get_if<parser::Let>(&node.as))
         return region(*let, env, node.span, constructed_region);
+    if (auto assign = std::get_if<parser::Assignment>(&node.as))
+        return assignment_value(*assign, env, true);
     if (auto op = std::get_if<parser::LogicalNot>(&node.as))
         return logical_not(*op, env, node.span);
     if (auto constant = std::get_if<parser::ConstExpr>(&node.as))
@@ -270,12 +275,9 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
                             "compile-time scoped binding cannot exit a runtime scope"};
             return result->entity;
         }
-        std::optional<CompentRef> entity;
-        auto scope = body(*block, local, nullptr, {}, &entity);
+        auto scope = body(*block, local);
         if (!scope)
             return scope.error();
-        if (entity)
-            return *entity;
         return ctx.add(Scope{std::move(scope).value()});
     }
     if (auto form = std::get_if<parser::Enum>(&node.as))
@@ -328,10 +330,70 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
     return select_members(*known->second, std::span{syntax.path}.subspan(segments));
 }
 
+Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
+    const semantic::Scope& env, SemTree& scope, bool temporary) {
+    auto lhs = use(assign.lhs, env);
+    if (!lhs)
+        return lhs.error();
+    auto target_root = ctx.storage_root(lhs->id);
+    if (!target_root)
+        return Diag{DiagId::invalid_operation, lhs->span, "assignment requires a region"};
+    auto receiver = env.construction_subject();
+    // A region produced during compile-time construction can be used by an
+    // escaping assignment without admitting it into the caller's scope.
+    bool local_region = temporary && target_root != receiver &&
+                        std::holds_alternative<Region>(ctx[*target_root]) &&
+                        !ctx.region_of(*target_root)->is_static && !owned.contains(*target_root);
+    SemTree local{{}, {}, {}, Compctx::unit};
+    auto& program = local_region ? local : scope;
+    if (local_region) {
+        auto initial = ctx.region_of(*target_root)->initial;
+        declare_region(program, EntRef{*target_root, lhs->span}, initial);
+    }
+    if (assign.field_initializer && (!receiver || target_root != receiver))
+        return Diag{DiagId::invalid_initializer, lhs->span,
+                    "initializer requires a field of the current instance"};
+    auto op = binary_op(assign.compound);
+    auto expected_type = ctx.type_of_value(lhs->id);
+    auto rhs = runtime_value(assign.rhs, env,
+                             op && shifting(*op) ? std::nullopt : expected_type);
+    if (!rhs)
+        return rhs.error();
+    auto initializing = receiver && target_root == receiver &&
+        std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]);
+    if (op) {
+        if (initializing)
+            return Diag{DiagId::invalid_operation, lhs->span,
+                        "compound update requires a writable, initialized region"};
+        auto change = update(*lhs, *rhs, *op, false, assign.location);
+        if (!change)
+            return change.error();
+        Span span{lhs->span.begin, rhs->span.end};
+        record(span, *change, OccurrenceRole::expression);
+        program.statements.emplace_back(DoStmt{{*change, span}});
+    } else {
+        if (expected_type != ctx.type_of_value(rhs->id))
+            return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
+        program.statements.emplace_back(Assign{*lhs, *rhs, initializing});
+    }
+    if (local_region) {
+        auto value = ctx.add(Scope{std::move(local)});
+        scope.statements.emplace_back(DoStmt{{value, {lhs->span.begin, rhs->span.end}}});
+    }
+    return std::monostate{};
+}
+
+Result<CompentRef> Elaborator::assignment_value(const parser::Assignment& assign,
+    const semantic::Scope& env, bool temporary) {
+    SemTree steps{{}, {}, {}, Compctx::unit};
+    if (auto status = elaborate_assignment(assign, env, steps, temporary); !status)
+        return status.error();
+    return ctx.add(Expr{Compctx::unit, AssignmentExpr{std::move(steps)}});
+}
+
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
                                  std::vector<Diag>* diagnostics,
-                                 std::optional<CompentRef> expected,
-                                 std::optional<CompentRef>* entity_result) {
+                                 std::optional<CompentRef> expected) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.expected = expected;
     if (auto status = bind_exit_label(target, block.label, enclosing); !status)
@@ -352,41 +414,8 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             if (auto status = import(*include, env); !status)
                 return status.error();
         } else if (auto assign = std::get_if<parser::Assignment>(&item)) {
-            auto lhs = use(assign->lhs, env);
-            if (!lhs)
-                return lhs.error();
-            if (!ctx.storage_root(lhs->id))
-                return Diag{DiagId::invalid_operation, (*lhs).span, "assignment requires a region"};
-            auto receiver = env.construction_subject();
-            auto target_root = ctx.storage_root(lhs->id);
-            if (assign->field_initializer && (!receiver || target_root != receiver))
-                return Diag{DiagId::invalid_initializer, lhs->span,
-                            "initializer requires a field of the current instance"};
-            auto op = binary_op(assign->compound);
-            auto expected_type = ctx.type_of_value(lhs->id);
-            auto rhs = runtime_value(assign->rhs, env,
-                                     op && shifting(*op) ? std::nullopt : expected_type);
-            if (!rhs)
-                return rhs.error();
-            auto initializing = receiver && target_root == receiver &&
-                std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]);
-            if (op) {
-                if (initializing)
-                    return Diag{DiagId::invalid_operation, lhs->span,
-                                "compound update requires a writable, initialized region"};
-                auto change = update(*lhs, *rhs, *op, false, assign->location);
-                if (!change)
-                    return change.error();
-                Span span{lhs->span.begin, rhs->span.end};
-                record(span, *change, OccurrenceRole::expression);
-                if (falls_through)
-                    scope.statements.emplace_back(DoStmt{{*change, span}});
-            } else {
-                if (expected_type != ctx.type_of_value(rhs->id))
-                    return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
-                if (falls_through)
-                    scope.statements.emplace_back(Assign{*lhs, *rhs, initializing});
-            }
+            SemTree discarded;
+            return elaborate_assignment(*assign, env, falls_through ? scope : discarded, true);
         } else {
             auto operand = runtime_value(std::get<parser::DoStmt>(item).value, env);
             if (!operand)
@@ -402,14 +431,9 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         auto tail = hint ? runtime_value(*block.tail, env, hint) : use(*block.tail, env);
         if (!tail)
             return tail.error();
-        if (!ctx.type_of_value(tail->id)) {
-            if (entity_result && scope.statements.empty() && !target.used) {
-                *entity_result = tail->id;
-                return std::monostate{};
-            }
+        if (!ctx.type_of_value(tail->id))
             return Diag{DiagId::invalid_operation, tail->span,
-                        "scope with runtime work must produce a runtime value"};
-        }
+                        "ordinary scope must produce a runtime value; use const { ... } for an entity result"};
         if (falls_through)
             scope.tail = as_value(*tail);
         return std::monostate{};
@@ -525,8 +549,8 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     bind_kinds(module.ctx, builtins);
     auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
     auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
-    auto            assert_form = module.ctx.add(Form{{*lookup(builtins.bindings, "expr")},
-                                                      *lookup(builtins.bindings, "literal"),
+    auto            assert_form = module.ctx.add(Form{{builtin_kind(module.ctx, builtins, Kind::expr)},
+                                                      builtin_kind(module.ctx, builtins, Kind::literal),
                                                       BuiltinForm::assert_});
     builtins.bindings.emplace_back("assert", assert_fn);
     builtins.bindings.emplace_back("assert_const", assert_form);

@@ -44,18 +44,18 @@ fn apply(f:CombineProto) { f(4; 2) }
 assert(apply(choices[0]) == 42);
 assert(apply(choices[1]) == 42);
 
-form CombineValues<A:literal; B:literal> => const A * 10 + B;
+form CombineValues<A: ::Kinds::Literal; B: ::Kinds::Literal> => const A * 10 + B;
 use CombineFour = CombineValues<4>;
 assert_const<CombineFour<2> == CombineValues<4; 2>>;
 assert_const<CombineValues<4><2> == 42>;
 assert_const<(4^CombineValues)<2> == 42>;
 
-form MakeAdder<A:literal> => form<B:literal> => const A + B;
+form MakeAdder<A: ::Kinds::Literal> => form<B: ::Kinds::Literal> => const A + B;
 assert_const<(MakeAdder<40>)<2> == 42>;
 assert_const<CombineValues<const 8 >> 1><const 1 << 1> == 42>;
 assert_const<CombineValues<CombineValues<0; 4>; 2> == 42>;
 
-form Select<T:type; N:T> => N;
+form Select<T: ::Kinds::Type; N:T> => N;
 assert_const<Select<i32; 42> == 42>;
 
 fn add_three(a:i32, b:i32; c:i32; d:i32):i32 { a + b + c + d }

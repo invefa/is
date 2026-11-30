@@ -92,7 +92,7 @@ async function checkExamples() {
     for (const [name, type, count] of [
         ["Pair", "struct", 1], ["A", "typeParameter", 2], ["B", "typeParameter", 2],
         ["first", "property", 1], ["second", "property", 1], ["T", "typeParameter", 2],
-        ["N", "parameter", 2], ["literal", "keyword", 1],
+        ["N", "parameter", 2], ["Literal", "keyword", 1], ["Type", "keyword", 5],
     ]) {
         assert.equal(formTokens.filter(token => token[0] === name && token[1] === type).length,
             count, JSON.stringify(formTokens));
@@ -120,7 +120,7 @@ async function checkLanguageColors() {
             "use alias = array;",
             "let mut state = fixed;",
             "state += alias[0];",
-            "form Id<T:type>:type => T;",
+            "form Id<T: ::Kinds::Type>: ::Kinds::Type => T;",
             "use Scalar = Id<i32>;",
             "assert(state > fixed);",
             "assert_const<const Id<i32> == Id<Id<i32>>>;",
@@ -155,8 +155,8 @@ async function checkInspection() {
         "struct Packet { value:i32 }",
         "let p = Packet{40};",
         "use First = 1; use Second = 1;",
-        "use Make = form<T:type>:type => struct { value:T };",
-        "use Lift = form<>:form => Make;",
+        "use Make = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };",
+        "use Lift = form<>: ::Kinds::Form => Make;",
         "use Alias = Lift;",
         "p.value + 2 + Second",
     ].join("\n");
@@ -192,7 +192,8 @@ async function checkInspection() {
     assert.equal(document.getText(fieldDef.range), "value");
     const aliasDef = await definition(document, 6, 16);
     assert.equal(document.getText(aliasDef.range), "Second");
-    const parameterDef = await definition(document, 3, 47);
+    const parameter = document.lineAt(3).text.indexOf("value:T") + "value:".length;
+    const parameterDef = await definition(document, 3, parameter);
     assert.equal(document.getText(parameterDef.range), "T");
     const tokens = await tokensByName(document);
     assert.ok(tokens.some(([name, type]) => name === "Alias" && type === "struct"));
@@ -234,7 +235,7 @@ async function checkTokenHover() {
         "use x = 3; use y = 5;",
         "const folded = (x + 2) == y;",
         "assert(x == y);",
-        "form Vector<T:type, N:literal>:type {",
+        "form Vector<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type {",
         "    use length = const N + 1;",
         "    done T[length];",
         "}",
@@ -334,7 +335,7 @@ async function checkImportCompletion() {
 
 async function checkSignaturesAndLabels() {
     const content = [
-        "form Combine<A:literal; B:literal> => const A * 10 + B;",
+        "form Combine<A: ::Kinds::Literal; B: ::Kinds::Literal> => const A * 10 + B;",
         "fn Add(left:i32; right:i32) => left + right;",
         "let result = @out { done:@out 42; };",
         "Add(20; ",
@@ -347,7 +348,7 @@ async function checkSignaturesAndLabels() {
     const hover = await vscode.commands.executeCommand("vscode.executeHoverProvider",
         document.uri, new vscode.Position(0, 8));
     const contents = hover.flatMap(item => item.contents).map(item => item.value ?? item).join("\n");
-    assert.ok(contents.includes("form Combine<A: literal>: form"), contents);
+    assert.ok(contents.includes("form Combine<A: ::Kinds::Literal>: ::Kinds::Form"), contents);
     const reference = document.lineAt(2).text.lastIndexOf("@out") + 2;
     const labels = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
         document.uri, new vscode.Position(2, reference));

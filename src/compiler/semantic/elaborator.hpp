@@ -55,6 +55,10 @@ class Elaborator {
                                       std::optional<CompentRef> inferred_type = {});
 
     Result<CompentRef> elaborate_dot(const parser::Dot& dot, const semantic::Scope& env);
+    Status elaborate_assignment(const parser::Assignment& assign, const semantic::Scope& env,
+                                SemTree& scope, bool temporary);
+    Result<CompentRef> assignment_value(const parser::Assignment& assign,
+                                        const semantic::Scope& env, bool temporary);
     Result<CompentRef> elaborate_constexpr(parser::ParsentRef ref, const semantic::Scope& env);
     Result<CompentRef> constexpr_comparison(const parser::Binary& binary,
                                             const semantic::Scope& env);
@@ -79,6 +83,7 @@ class Elaborator {
 
     void record(Span range, CompentRef entity, OccurrenceRole role,
                 std::optional<Span> declaration = {}) const;
+    void record_type_path(Span range, CompentRef type, const semantic::Scope& env) const;
     Result<CompentRef> eval_constant(EntRef value);
 
     Result<CompentRef> interpret(CompentRef id, Span span, Access access,
@@ -199,8 +204,7 @@ public:
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
                          std::vector<Diag>* diagnostics = nullptr,
-                         std::optional<CompentRef> expected = {},
-                         std::optional<CompentRef>* entity_result = nullptr);
+                         std::optional<CompentRef> expected = {});
 
 private:
     Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,

@@ -48,6 +48,19 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return construct(*block, local, node.span, mode, position);
     }
 
+    if (auto assign = std::get_if<parser::Assignment>(&node.as)) {
+        const bool defer = position == ConstructUse::entity;
+        auto value = assignment_value(*assign, env, defer);
+        if (!value)
+            return value.error();
+        if (!defer) {
+            auto result = eval_constant({*value, node.span});
+            if (!result)
+                return result.error();
+        }
+        return Constructed{*value};
+    }
+
     if (mode == Construction::form) {
         auto entity = use(ref, env);
         if (!entity)
@@ -174,6 +187,15 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
                 auto value = construct_expression(expr->value, local, mode, ConstructUse::statement);
                 if (!value || value->done)
                     return value;
+                continue;
+            }
+            if (auto assign = std::get_if<parser::Assignment>(&item)) {
+                auto value = assignment_value(*assign, local, false);
+                if (!value)
+                    return value.error();
+                auto result = eval_constant({*value, assign->location});
+                if (!result)
+                    return result.error();
                 continue;
             }
             auto decl = std::get_if<parser::Declaration>(&item);
@@ -381,6 +403,7 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
         if (name && name->text == "_") {
             if (!expected)
                 return Diag{DiagId::expected_type, name->span, "cannot infer struct type for '_'"};
+            record_type_path(name->span, *expected, env);
             return *expected;
         }
         return elaborate_compent(form.type, env);

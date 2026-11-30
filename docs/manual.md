@@ -121,7 +121,7 @@ assert(文本 == "islang // 字符串中的斜杠");
 
 ### 更新 region
 
-`+=`、`-=`、`*=`、`/=`、`%=`、`&=`、`|=`、`xor=`、`<<=` 和 `>>=` 是复合赋值语句。算术复合赋值用于数值，位运算和移位的复合赋值用于整数。复合赋值先定位并读取左侧一次，再求右侧、计算新值和写回。普通 `=` 仍然先计算右侧，再写入目标。
+`+=`、`-=`、`*=`、`/=`、`%=`、`&=`、`|=`、`xor=`、`<<=` 和 `>>=` 是复合赋值语句。算术复合赋值用于数值，位运算和移位的复合赋值用于整数。复合赋值先定位并读取左侧一次，再求右侧、计算新值和写回。普通 `=` 计算右侧并写入目标。它也能作为表达式传递，执行完成后交付 unit。
 
 `++` 和 `--` 对已初始化、可写的数值位置加一或减一。前置形式返回新值，后置形式返回旧值。下标或指针形式的目标也只计算一次。整数更新沿用溢出检查，包含多次更新的表达式沿用普通求值顺序。
 
@@ -157,13 +157,13 @@ assert(later == 11);
 
 普通作用域按声明顺序解析名称，内层可以遮蔽外层的同名绑定。同一层的 `use x = expr;` 可以覆写现有绑定，编译器会发出警告。右侧先按已有绑定解析，覆写后已解析的引用和别名仍指向原来的实体。`space` 要求成员名唯一，重复声明会报错。在结构体的构造块里，重绑只改变名称引用。已经构造的 region 仍按原来的顺序参与字段布局。
 
-`use x: _ = expr;` 显式给出由编译器推导的指称，可以简写为 `use x := expr;`，两种写法都不会产生覆写警告。指称符 `:` 根据右侧决定检查哪个关系。 `use x: ::Kinds::Region = expr;` 检查实体类别，对应 is 关系。 `use x:i32 = expr;` 检查值类型，对应 fit 关系。类型检查使用实体已有的值类型，并保留实体身份。写成 `use a = 1, b = a + 1;` 或 `use { a = 1, b = a + 1, }` 时，仍按顺序逐条绑定。
+`use x: _ = expr;` 显式给出由编译器推导的指称，可以简写为 `use x := expr;`，两种写法都不会产生覆写警告。指称符 `:` 根据右侧决定检查哪个关系。 `use x: ::Kinds::Region = expr;` 检查实体类别，对应 is 关系。 `use x:i32 = expr;` 检查值类型，对应 fit 关系。类型检查使用实体已有的值类型，并保留实体身份。写成 `use a = 1, b = a + 1;` 或 `use { a = 1, b = a + 1, }` 时，都会按顺序展开为 `use a = 1;` 和 `use b = a + 1;`。如果后面接 `in`，展开后的绑定仍只在同一个后件内可见。
 
 语句也可先写实体再写名字，例如 `use 1 + 1 as x;`，或者 `let 1 + 1 as x:i32;`。前一条绑定表达式，后一条建立 region。两种形态也能作为子表达式。非 const 表达式中的绑定按源码顺序插入当前语句之前，即使原位置处于短路的右侧或未选择的分支，具名 region 的初始化也会先执行。显式块和函数体各自建立词法边界。
 
 ### 内置名称与指称
 
-前置 `::` 从内置环境查找名称，可以在同名局部绑定存在时使用 `::i32`、`::Kinds::Region` 等引用。类别本身也是实体，可以先取别名，再把别名用在 `use` 或泛式的形参和结果指称中。指称为类型时检查目标已有的值类型，保留原来绑定的实体。
+前置 `::` 从内置环境查找名称，可以在同名局部绑定存在时使用 `::i32`、`::Kinds::Region` 等引用。内置类别通过 `::Kinds::成员` 引用。`region`、`scope` 等拼写可以用于普通名称。类别本身也是实体，可以先取别名，再把别名用在 `use` 或泛式的形参和结果指称中。指称为类型时检查目标已有的值类型，保留原来绑定的实体。
 
 ~~~is
 use i32 = str;
@@ -176,7 +176,7 @@ assert(cell == 42);
 
 ### 单语句作用域
 
-`use ... in` 将绑定或导入放进只覆盖一个后件的词法环境。正常完成时交付后件的语义值，例如 `use T = i32 in T` 交付 `i32` 类型。后件自身显式要求编译期执行时，局部绑定按 constscope 处理。在后件中另写一对花括号时，由该块接收它自己的 `done`。具名 `let`、`const`、`fn`、`form`、`struct` 和模块绑定沿用这条规则。控制转移沿用原来所属的目标，例如 `use result = 42 in done result;` 结束外层块。原语输出用块表达局部绑定，必要时给退出目标生成标记。
+`use ... in` 将绑定或导入放进只覆盖一个后件的词法环境。正常完成时交付后件的语义值，例如 `use T = i32 in const T` 交付 `i32` 类型。后件自身显式要求编译期执行时，局部绑定按 constscope 处理，isprim 会写出 `const { ... }`。在后件中另写一对花括号时，由该块接收它自己的 `done`。具名 `let`、`const`、`fn`、`form`、`struct` 和模块绑定沿用这条规则。控制转移沿用原来所属的目标，例如 `use result = 42 in done result;` 结束外层块。原语输出用块表达局部绑定，必要时给退出目标生成标记。
 
 ~~~is
 let mut answer = 20;
@@ -187,7 +187,7 @@ assert(answer == 42);
 let scoped = (use x = 20 in x + 22);
 assert(scoped == 42);
 
-use T = (use Item = i32 in Item);
+use T = (use Item = i32 in const Item);
 let value: T = 42;
 assert(value == 42);
 
@@ -199,10 +199,10 @@ assert_const<total == 42>;
 
 region 是存储描述。运行进入相应的作用域时会建立存储实例。在赋值左侧使用 region 取得位置，在值位使用它会读取内容。`let n:i32 = 1;` 对应 `use n: ::Kinds::Region = let:i32 = 1;`。语法糖补全了名称的 region 类别指称，所以同一普通作用域内重复用具名 `let` 建立 region 不会产生覆写警告。新旧 region 各自独立，可以具有不同类型。已有别名继续引用旧 region。`let n = 1;` 由初值推导类型，相当于 `use n: ::Kinds::Region = let:_ = 1;`。`:` 是指称符，此处指定 region 的类型。`let { a:i32 = 1, b = 2, }` 和 `let a = 1, b = 2;` 都会构造两个 region。
 
-可以单独写 `let:i32` 或 `let mut:_ = 20` 来构造未赋名的 region。泛式也可以交付一个新 region。当声明处接纳尚未归属的 region 时，后续执行会在该作用域建立存储实例。再次绑定已经接纳的 region 只建立别名。下面两次泛式应用各构造了一个 region，因此改写其中一个不会改动另一个。
+可以单独写 `let:i32` 或 `let mut:_ = 20` 来构造未赋名的 region。这里的「匿名」表示该实体没有绑定名称，取得别名也不会改变它的身份。泛式也可以交付一个新 region。当声明处接纳尚未归属的 region 时，后续执行会在该作用域建立存储实例。再次绑定已经接纳的 region 只建立别名。下面两次泛式应用各构造了一个 region，因此改写其中一个不会改动另一个。
 
 ~~~is
-form Cell<>: region => let mut:_ = 20;
+form Cell<>: ::Kinds::Region => let mut:_ = 20;
 use first = Cell<>;
 use other = Cell<>;
 use alias = first;
@@ -233,7 +233,7 @@ assert(n == 43);
 
 ### 块、尾表达式和 done
 
-普通 `{ ... }` 建立自己的词法作用域。块末尾无分号的表达式是结果，省略尾表达式的块得到 unit。不含运行时语句的块也可以在实体位置交付编译期实体，例如 `{ use T = i32; T }`。`done value` 提前给最近的普通块交付结果。`done` 交付 unit。能正常交付的路径需要同型。下面的 `if(true) done 40` 中，主体直接是 `done`，所以它退出外面的块。若把 `done` 写进新的花括号块，它会先作用于那个新块。
+普通 `{ ... }` 建立自己的词法作用域。块末尾无分号的表达式是结果，省略尾表达式的块得到 unit。普通块的尾表达式和 `done` 必须交付运行时值。即使块里只有名称绑定，要交付类型等编译期实体，也要显式写 `const { ... }`。`done value` 提前给最近的普通块交付结果。`done` 交付 unit。能正常交付的路径需要同型。下面的 `if(true) done 40` 中，主体直接是 `done`，所以它退出外面的块。若把 `done` 写进新的花括号块，它会先作用于那个新块。
 
 ~~~is
 let answer = 2 + {
@@ -458,7 +458,7 @@ assert(double(21) == 42);
 
 ### const 的范围
 
-在普通 scope 中，`const if (cond) expr else expr` 先在编译期求出条件，再解析选中的操作数。如果选中的操作数是普通 scope，结果就是该 scope，内部语句在运行时值位使用它时执行。写成 `const if cond { ... } else { ... }` 时，编译器先检查两个分支的名称和类型，再在编译期执行选中的分支。直接出现在 constscope 中的 `if` 只构造选中的分支。
+在普通 scope 中，`const if (cond) expr else expr` 先在编译期求出条件，再解释选中的操作数。如果选中的操作数是普通 scope，结果就是该 scope，内部语句在运行时值位使用它时执行。写成 `const if cond { ... } else { ... }` 时，花括号是该条件表达式的分支体，选中的分支按 constscope 规则构造。两种写法都会解析完整语法，编译期只对选中的分支进行语义构造。前一种写法若要在分支中交付类型，应显式写 `const { ... }`。
 
 ~~~is
 assert_const<(const if (true) 42 else missing) == 42>;
@@ -475,9 +475,16 @@ assert_const<Answer == 42>;
 ~~~
 
 ~~~is
-// Expected diagnostic: unknown name
-const if true { 42 } else { missing }
+use ByExpression = const if (true) const { done i32; } else missing;
+use ByBlock = const if true { done i32; } else { missing; };
+assert_const<const ByExpression == ByBlock>;
 ~~~
+
+### 开放形式和封闭形式
+
+括号条件后接表达式，是 `if` 的开放形式。两个后件各自按表达式解释，可以直接写值，也可以显式选择普通 scope 或 constscope。无括号条件后接块，是封闭形式。分支体由 `if` 自身的语义决定其执行阶段。
+
+名称绑定和函数体同样有不同的边界。`use name = expr` 由后续的语法边界结束右侧表达式，`use expr as name` 用名字结束这次赋名。`fn` 和 `form` 的 `=> expr` 是开放的表达式体，`{ ... }` 给出由花括号封闭的定义体。选择开放形式时可以交付一个块实体，选择封闭形式时则直接书写该构造要执行的体。
 
 `const expr` 要求后面的完整表达式在编译期求值，直到遇到当前语法位置的边界，例如分号、实参间的逗号、右括号或泛式实参列表的右尖括号。运算符仍按自己的优先级分组。`const (20 + 1) * 2` 会把乘法一起求值。若只想让左侧在编译期完成，要围住整个 `const` 表达式。
 
@@ -541,7 +548,7 @@ const Later = { { read() } };
 assert(Later == 42);
 ~~~
 
-交付表达式与求值该表达式是两步。`const { 20 + 22 }` 交付算术表达式描述。需要在这里得到字面量时，可以写 `const { const 20 + 22 }`。对于需要使用 region 和控制流进行标量计算的普通块，可显式写 `const ({ ... })`，括号里的普通块作为 `const` 的操作数。
+可求值的算术会在 constscope 内归约。`const a = 20;` 等价于 `use a = const 20;`，建立编译期常量绑定。`a = 20` 是对 region 的赋值表达式，沿用初始化和可写性检查。对于需要使用 region 和控制流进行标量计算的普通块，可显式写 `const ({ ... })`，括号里的普通块作为 `const` 的操作数。
 
 ~~~is
 use Build = const {
@@ -568,6 +575,27 @@ use a = Build;
 use b = Build!;
 b = 42;
 assert(a == 42);
+~~~
+
+constscope 中的 region 声明只构造存储描述。仅在编译期局部绑定它时，运行时不会建立该存储，也不会运行它的初值。可以用 `done x` 把描述交给外层声明接纳。也可以用 `done x = value` 交付赋值表达式，运行这个表达式时才为其中尚未接纳的目标 region 建立临时存储。临时 region 的名称仍只在原 constscope 内可见。
+
+~~~is
+let mut count = 0;
+fn initial() {
+    count += 1;
+    20
+}
+const Work = {
+    let mut x = initial();
+    done x = x + 22;
+};
+assert(count == 0);
+
+Work;
+Work;
+assert(count == 2);
+
+(let mut=1) = 2;
 ~~~
 
 ### 惰化符、解语义符和导入
@@ -667,7 +695,7 @@ assert(first.value == 42);
 | `x.value` | 先按左侧类型找成员，再应用该字段描述 |
 | `x.(selector)` | 按使用处的词法环境解释 selector |
 
-对裸名称短写，找不到同名成员时会查使用处的词法作用域，再检查得到的实体能否应用。若同名成员已存在，就用该成员作为后件。链式指派从左到右执行。`x.value` 放在值位时读取，放在赋值左侧时使用该位置。
+对裸名称短写，找不到同名成员时会查使用处的词法作用域，再检查得到的实体能否应用。若同名成员已存在，就用该成员作为后件。链式指派从左到右执行。`x.value` 放在值位时读取，放在赋值左侧时使用该位置。isprim 在当前位置能找到同一类型的名称时，会把 `x.value` 或 `x._::value` 写成 `x.S::value`。构造体内会写成 `_.S::value`，其中前件 `_` 指当前实例。
 
 显式 `const` 直接修饰的 `==` 和 `!=` 可以比较类型实体，也可以比较 region 或字段位置的身份。下面的 `x` 和 `y` 各自有一个字段位置，内容相同时普通值比较为真。字段位置比较不要求先给字段初始化。
 
@@ -890,7 +918,7 @@ assert(const A == Alias);
 泛式形参也可以用分号分组。每一组构造下一层泛式，最终的结果指称约束最后一层的产物。前一层的形参可供后续层引用。`F<A; B>` 展开为 `F<A><B>`，每一层先完成构造，再把结果作为下一层的前件。倒置符也只在第一组插入前件，例如 `A^F<B; C>` 展开为 `F<A, B><C>`。
 
 ~~~is
-form Add<A: literal; B: literal>: literal => const A + B;
+form Add<A: ::Kinds::Literal; B: ::Kinds::Literal>: ::Kinds::Literal => const A + B;
 use Add20 = Add<20>;
 assert_const<Add20<22> == 42>;
 assert_const<Add<20; 22> == Add<20><22>>;
@@ -903,30 +931,30 @@ assert_const<Add<20; 22> == Add<20><22>>;
 `form` 在编译期接收实体并执行构造，然后交付一个实体。下面的 `Vector` 接受一个类型和一个字面量，结果是类型。`Bump` 使用表达式体，显式要求算术在编译期求值，以便返回字面量。
 
 ~~~is
-form Vector<T:type, N:literal>:type {
+form Vector<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type {
     use length = const N + 1;
     done T[length];
 }
 
-use Bump = form<N:literal>:literal => const N + 1;
+use Bump = form<N: ::Kinds::Literal>: ::Kinds::Literal => const N + 1;
 assert(const Vector<i32, 2> == i32[3]);
 assert_const<Bump<41> == 42>;
 ~~~
 
-泛式参数和结果的 `:` 与 `use` 共用指称规则。右侧解析为类别实体时检查类别，解析为类型时检查值类型。内置 `Kinds` 提供如 `Kinds::Type`、`Kinds::Scope` 和 `Kinds::Literal` 的类别实体，可直接引用或用 `use` 绑定别名。已有类别短名仍可通过词法环境引用。以 `::` 开头可直接从内置环境查找，避免局部同名绑定影响原语。下表用短名列出已有类别。
+泛式参数和结果的 `:` 与 `use` 共用指称规则。右侧解析为类别实体时检查类别，解析为类型时检查值类型。内置 `Kinds` 提供如 `Kinds::Type`、`Kinds::Scope` 和 `Kinds::Literal` 的类别实体，可直接引用或用 `use` 绑定别名。以 `::` 开头可直接从内置环境查找。下表列出 isprim 使用的内置类别路径。
 
 | 类别 | 匹配实体 |
 | --- | --- |
-| `type` | 数据类型，以及结构、元组、数组、枚举、联合体、fntype 等具体类型 |
-| `basetype` | 基础类型 |
-| `struct`、`tuple`、`array`、`enum`、`union` | 对应的复合类型 |
-| `literal` | 字面量，包括当前作为 unit 使用的 `()` |
-| `expr` | 表达式、字面量及可作为表达式交付的块和结构体构造 |
-| `region`、`name` | region 或字段位置，以及由惰化符取得的名称实体 |
-| `scope`、`constscope`、`space` | 对应的作用域或命名空间实体 |
-| `fn`、`fntype`、`fnproto` | 函数、函数类型和函数原型 |
-| `form` | 泛式 |
-| `kind` | 类别实体，例如 `Kinds::Type` |
+| `::Kinds::Type` | 数据类型，以及结构、元组、数组、枚举、联合体、fntype 等具体类型 |
+| `::Kinds::Basetype` | 基础类型 |
+| `::Kinds::Struct`、`::Kinds::Tuple`、`::Kinds::Array`、`::Kinds::Enum`、`::Kinds::Union` | 对应的复合类型 |
+| `::Kinds::Literal` | 字面量，包括当前作为 unit 使用的 `()` |
+| `::Kinds::Expr` | 表达式、字面量及可作为表达式交付的块和结构体构造 |
+| `::Kinds::Region`、`::Kinds::Name` | region 或字段位置，以及由惰化符取得的名称实体 |
+| `::Kinds::Scope`、`::Kinds::Constscope`、`::Kinds::Space` | 对应的作用域或命名空间实体 |
+| `::Kinds::Fn`、`::Kinds::FnType`、`::Kinds::FnProto` | 函数、函数类型和函数原型 |
+| `::Kinds::Form` | 泛式 |
+| `::Kinds::Kind` | 类别实体，例如 `::Kinds::Type` |
 
 实参按实体解释。普通算术写法提供一个表达式，如果形参要求 `literal`，可以通过 `F<const 20 + 22>` 显式求出字面量。块式泛式可以用尾置实体或直接 `done` 交付结果。编译器检查实参数量，并按各自的指称检查实参与结果的类别或值类型。编译期可以传入或构造一个运行时调用表达式，等到把它放在运行时值位才执行。
 
@@ -938,14 +966,14 @@ assert_const<Bump<41> == 42>;
 
 ~~~is
 use Offset = 1;
-use Count = form<N:literal>:literal => const N + Offset;
+use Count = form<N: ::Kinds::Literal>: ::Kinds::Literal => const N + Offset;
 
 {
     use Offset = 2;
     assert_const<Count<41> == 42>;
 };
 
-use NewType = form<T:type>:type => type T;
+use NewType = form<T: ::Kinds::Type>: ::Kinds::Type => type T;
 use A = NewType<i32>;
 use B = NewType<i32>;
 assert(const A != B);
@@ -956,8 +984,8 @@ assert(const A != B);
 `a^F<b,c>` 把前件实体 `a` 插入第一个泛式实参位置，等价于 `F<a,b,c>`。`a^F` 和 `a^F<>` 都等价于 `F<a>`。目标可以写成名称、路径或括号表达式。链式应用从左到右构造，上一项交付的实体进入下一项。应用由普通泛式规则检查参数类别及结果类别，左尖括号照常紧接目标。
 
 ~~~is
-use Add = form<A:literal, B:literal>:literal => const A + B;
-use Double = form<N:literal>:literal => const N * 2;
+use Add = form<A: ::Kinds::Literal, B: ::Kinds::Literal>: ::Kinds::Literal => const A + B;
+use Double = form<N: ::Kinds::Literal>: ::Kinds::Literal => const N * 2;
 
 assert_const<20^Add<1>^Double == 42>;
 ~~~
@@ -972,7 +1000,7 @@ a^!         // !a
 
 ### 具名泛化声明
 
-在具名声明的名称后加泛式形参，可以在应用时构造对应的实体。省略形参指称时，`T` 是 `T: type` 的简写。显式指称依旧可以约束实体类别或值类型。形参列表支持用分号分层，每次应用只处理一层。
+在具名声明的名称后加泛式形参，可以在应用时构造对应的实体。省略形参指称时，`T` 是 `T: ::Kinds::Type` 的简写。显式指称依旧可以约束实体类别或值类型。形参列表支持用分号分层，每次应用只处理一层。
 
 | 写法 | 完成应用后交付 |
 | --- | --- |
@@ -983,7 +1011,7 @@ a^!         // !a
 | `space Toolbox<T> { pub use Element = T; }` | 命名空间 |
 | `type Key<T> = T;` | 名义类型 |
 
-具名泛化声明和相应的显式 `form` 使用同一套应用规则。例如 `struct Box<T>` 和 `form<T: type> => struct { value: T }` 可以构造出同一个结构类型。
+具名泛化声明和相应的显式 `form` 使用同一套应用规则。例如 `struct Box<T>` 和 `form<T: ::Kinds::Type> => struct { value: T }` 可以构造出同一个结构类型。
 
 #### 泛化结构体
 
@@ -992,14 +1020,14 @@ struct Box<T> {
     value:T,
 };
 
-use MakeBox = form<T:type>:type => struct { value:T };
+use MakeBox = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };
 assert_const<const Box<i32> == MakeBox<i32>>;
 
 let mut box:Box<i32> = _{20};
 box.value = 42;
 assert(box.value == 42);
 
-use Make = form<T:type>:fn => fn(x:T):T => x;
+use Make = form<T: ::Kinds::Type>: ::Kinds::Fn => fn(x:T):T => x;
 assert(Make<i64>(4294967296) == 4294967296i64);
 ~~~
 

@@ -51,6 +51,17 @@ class SyntaxTree {
         parent.child(add(std::move(node)));
     }
 
+    void constraint_child(Node& parent, ParsentRef ref) {
+        if (auto kind = kind_reference(parsent, ref)) {
+            const auto& node = parsent[ref];
+            const auto* path = std::get_if<Path>(&node.as);
+            auto span = path ? path->names.back().span : node.span;
+            named_child(parent, "kind", Name{std::string(kind_spelling(*kind)), span});
+            return;
+        }
+        parent.child(ref);
+    }
+
     void write_node(std::ostream& out, const Node& node) const {
         out << "{\"kind\":";
         write_string(out, node.kind);
@@ -148,6 +159,10 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, Group>) {
                 node.kind = item.inner ? "group" : "unit";
                 node.child(item.inner);
+            } else if constexpr (std::is_same_v<T, Assignment>) {
+                node.kind = "assignment";
+                node.label = "=";
+                node.children = {item.lhs, item.rhs};
             } else if constexpr (std::is_same_v<T, FnFromProto>) {
                 node.kind = "fn";
                 node.children = {item.prototype, item.body};
@@ -257,21 +272,12 @@ class SyntaxTree {
                     Node param{parameter.name.span, "parameter", parameter.name.text,
                                parameter.name.span};
                     auto constraint = parameter.constraint;
-                    if (auto kind = std::get_if<Name>(&parsent[constraint].as);
-                        kind && find_kind(kind->text))
-                        named_child(param, "kind", *kind);
-                    else
-                        param.child(constraint);
+                    constraint_child(param, constraint);
                     param.span.end = std::max(parameter.name.span.end, parsent[constraint].span.end);
                     node.child(add(std::move(param)));
                 }
-                if (item.result) {
-                    auto kind = std::get_if<Name>(&parsent[*item.result].as);
-                    if (kind && find_kind(kind->text))
-                        named_child(node, "kind", *kind);
-                    else
-                        node.child(item.result);
-                }
+                if (item.result)
+                    constraint_child(node, *item.result);
                 if (auto ref = std::get_if<ParsentRef>(&item.body))
                     node.child(*ref);
                 else

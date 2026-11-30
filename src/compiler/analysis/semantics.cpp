@@ -168,6 +168,8 @@ class Entities {
             } else if constexpr (std::is_same_v<T, Update>) {
                 link("region", op.target);
                 link("operand", op.operand);
+            } else if constexpr (std::is_same_v<T, AssignmentExpr>) {
+                result.detail = "assignment: " + type(expr.type);
             } else if constexpr (std::is_same_v<T, BinaryExpr> || std::is_same_v<T, Comparison>) {
                 link("left", op.lhs);
                 link("right", op.rhs);
@@ -414,7 +416,7 @@ public:
         const auto& form = std::get<Form>(entity);
         auto constraint = [&](CompentRef ref) {
             if (auto kind = std::get_if<Kind>(&ctx[ref]))
-                return std::string(kind_spelling(*kind));
+                return "::Kinds::" + std::string(kind_member(*kind));
             return type(ref);
         };
         const parser::Form* syntax = nullptr;

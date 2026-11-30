@@ -21,8 +21,8 @@ class Products {
                                      std::optional<parser::ParsentRef> ref) {
         if (!ref)
             return {};
-        if (auto name = std::get_if<parser::Name>(&source[*ref].as))
-            return name->text;
+        if (auto kind = kind_reference(source, *ref))
+            return kind_spelling(*kind);
         return {};
     }
 

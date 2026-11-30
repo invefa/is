@@ -41,7 +41,7 @@ test("returns syntax and resolved entities with precise UTF-8 ranges", async () 
 });
 
 test("shows all analyzed instantiations at the same form parameter", async () => {
-    const text = "use Keep = form<T:type>:type => T; use A = Keep<i32>; use B = Keep<str>;";
+    const text = "use Keep = form<T: ::Kinds::Type>: ::Kinds::Type => T; use A = Keep<i32>; use B = Keep<str>;";
     const { diagnostics, semantics } = await report(text);
     assert.deepEqual(diagnostics, []);
     const types = semantics.occurrences.filter(item => item.role === "parameter")
@@ -115,11 +115,11 @@ test("resolves a library from a buffer and places errors in the dependency file"
 });
 
 test("keeps a form definition before application and resolves retained names", async () => {
-    const source = "use Keep = form<T:type>:type => T; use Build = @const { 42 }; use R = (@Build)!;";
+    const source = "use Keep = form<T: ::Kinds::Type>: ::Kinds::Type => T; use Build = @const { 42 }; use R = (@Build)!;";
     const { diagnostics, semantics } = await report(source);
     assert.deepEqual(diagnostics, []);
     const bindings = new Map(semantics.bindings.map(binding => [binding.name, binding.target]));
-    assert.equal(semantics.entities[bindings.get("Keep")].definition.text, "form<T:type>:type => T");
+    assert.equal(semantics.entities[bindings.get("Keep")].definition.text, "form<T: ::Kinds::Type>: ::Kinds::Type => T");
     assert.equal(semantics.entities[bindings.get("Build")].definition.text, "const { 42 }");
     assert.ok(semantics.occurrences.some(item => item.role === "reference" &&
         item.target === bindings.get("Build")));
@@ -146,8 +146,8 @@ test("reports declaration sites separately from entity identity and describes co
     const source = [
         "use First = 42; use Second = First;",
         "struct Packet { value:i64 }",
-        "use Make = form<T:type>:type => struct { value:T };",
-        "use Lift = form<>:form => form<T:type>:struct => struct { value:T };",
+        "use Make = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };",
+        "use Lift = form<>: ::Kinds::Form => form<T: ::Kinds::Type>: ::Kinds::Struct => struct { value:T };",
         "use Alias = Lift; let p = Packet{42};",
         "let n = p.value; Second",
     ].join("\n");
@@ -197,7 +197,7 @@ test("reports exact operator spans, types, and observed compile-time values", as
 
 test("keeps each form application observation separate from its source declaration", async () => {
     const source = [
-        "form Vector<T:type, N:literal>:type {",
+        "form Vector<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type {",
         "    use length = const N + 1;",
         "    done T[length];",
         "}",
@@ -219,7 +219,7 @@ test("keeps each form application observation separate from its source declarati
 test("reports inline struct bindings, grouped calls and array initializers", async () => {
     const source = "let s:struct S { a:i32 } = S{42};\n" +
         "fn f(a:i32; b:i32):i32 { a+b }\n" +
-        "form Element<A:expr>:expr => A[0];\n" +
+        "form Element<A: ::Kinds::Expr>: ::Kinds::Expr => A[0];\n" +
         "let list = [s.a, f(20)(22)]; list[1]";
     const { diagnostics, syntax, semantics } = await report(source);
     assert.deepEqual(diagnostics, []);
@@ -316,6 +316,6 @@ test("shares lowered expression spelling with isprim output", async () => {
     const analysis = await report(source);
     assert.deepEqual(analysis.diagnostics, []);
     const primitives = analysis.semantics.primitives.map(item => item.text);
-    assert.ok(primitives.includes("add(value._::field)"));
-    assert.ok(primitives.includes("add(value._::field)(22i32)"));
+    assert.ok(primitives.includes("add(value.S::field)"));
+    assert.ok(primitives.includes("add(value.S::field)(22i32)"));
 });
