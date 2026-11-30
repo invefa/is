@@ -5,9 +5,14 @@
 #include <cstdint>
 
 namespace islang {
-enum class PatternOp { any, exact, constraint, capture, either, tuple, variant, shape };
+enum class PatternOp { any, exact, constraint, capture, either, tuple, array, structure, variant, shape };
 
 struct Pattern {
+    struct Field {
+        std::string name;
+        std::size_t position{};
+    };
+
     PatternOp op;
     std::vector<CompentRef> parts{};
     std::optional<CompentRef> operand{};
@@ -16,6 +21,8 @@ struct Pattern {
     bool rest{};
     bool writable{};
     std::optional<Kind> category{};
+    // Each field selects the subject for the corresponding entry in parts.
+    std::vector<Field> fields{};
 };
 
 class Compctx;

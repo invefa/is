@@ -144,7 +144,8 @@ struct Group {
 };
 
 enum class PatternSyntax {
-    any, exact, constraint, capture, either, tuple, variant, scope, constscope, region, literal
+    any, exact, constraint, capture, either, tuple, array, structure, variant, scope, constscope,
+    region, literal
 };
 
 struct PatternTerm {
@@ -154,6 +155,8 @@ struct PatternTerm {
     std::optional<Name> name{};
     bool rest{};
     bool writable{};
+    // Structure patterns pair each field name with the corresponding entry in parts.
+    std::vector<Name> fields{};
 };
 
 struct PatternExpression {

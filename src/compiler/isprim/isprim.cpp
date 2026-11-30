@@ -680,13 +680,27 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::literal: return "const _";
                 case Syntax::region: return std::string(item.writable ? "let mut: " : "let: ") +
                     (item.parts.empty() ? "_" : expression(item.parts.front()));
-                case Syntax::tuple: {
+                case Syntax::structure: {
+                    std::string entries;
+                    for (std::size_t i = 0; i < item.fields.size(); ++i) {
+                        if (i)
+                            entries += ", ";
+                        entries += item.fields[i].text + ": " + expression(item.parts[i]);
+                    }
+                    if (item.rest)
+                        entries += entries.empty() ? "..." : ", ...";
+                    auto head = item.operand ? expression(*item.operand) : "struct";
+                    return head + (entries.empty() ? " {}" : " { " + entries + " }");
+                }
+                case Syntax::tuple:
+                case Syntax::array: {
+                    const bool tuple = item.kind == Syntax::tuple;
                     auto entries = expression_list(item.parts, ", ");
                     if (item.rest)
                         entries += entries.empty() ? "..." : ", ...";
-                    else if (item.parts.size() == 1)
+                    else if (tuple && item.parts.size() == 1)
                         entries += ",";
-                    return "(" + entries + ")";
+                    return tuple ? "(" + entries + ")" : "[" + entries + "]";
                 }
             }
             return {};

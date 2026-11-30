@@ -56,41 +56,49 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm) {
     return node(begin, PatternTerm{PatternSyntax::capture, {*part}, {}, *capture}, {marker});
 }
 
+Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm) {
+    const bool tuple = term.kind == PatternSyntax::tuple;
+    const bool structure = term.kind == PatternSyntax::structure;
+    const auto close = tuple ? ")" : structure ? "}" : "]";
+    while (token.text != close) {
+        if (take("...")) {
+            term.rest = true;
+            break;
+        }
+        if (structure) {
+            auto field = name();
+            if (!field)
+                return field.error();
+            if (!take(":"))
+                return expected("expected ':' after pattern field name");
+            term.fields.push_back(std::move(*field));
+        }
+        auto item = parse_pattern(match_arm);
+        if (!item)
+            return item.error();
+        if (tuple && term.parts.empty() && take(")"))
+            return node(begin, Group{*item});
+        term.parts.push_back(*item);
+        if (!take(","))
+            break;
+    }
+    if (!take(close))
+        return expected(std::string("expected '") + close + "' after pattern");
+    return node(begin, std::move(term));
+}
+
 Result<ParsentRef> Parser::pattern_atom(bool match_arm) {
     const auto begin = token.span.begin;
     if (take("_"))
         return node(begin, PatternTerm{PatternSyntax::any});
-    if (take("(")) {
-        if (take(")"))
-            return node(begin, PatternTerm{PatternSyntax::tuple});
-        PatternTerm tuple{PatternSyntax::tuple};
-        if (take("...")) {
-            tuple.rest = true;
-        } else {
-            auto first = parse_pattern(match_arm);
-            if (!first)
-                return first.error();
-            if (take(")"))
-                return node(begin, Group{*first});
-            if (!take(","))
-                return expected("expected ',' or ')' in pattern");
-            tuple.parts.push_back(*first);
-            while (token.text != ")") {
-                if (take("...")) {
-                    tuple.rest = true;
-                    break;
-                }
-                auto item = parse_pattern(match_arm);
-                if (!item)
-                    return item.error();
-                tuple.parts.push_back(*item);
-                if (!take(","))
-                    break;
-            }
-        }
-        if (!take(")"))
-            return expected("expected ')' after tuple pattern");
-        return node(begin, std::move(tuple));
+    if (take("("))
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::tuple}, match_arm);
+    if (take("["))
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::array}, match_arm);
+    if (take("struct")) {
+        if (!take("{"))
+            return expected("expected '{' after 'struct' in pattern");
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::structure}, match_arm);
     }
     const bool constant = take("const");
     if (take("{")) {
@@ -120,6 +128,8 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm) {
     if (token.text == "<")
         if (auto applied = try_form_application(*ref, begin))
             ref = *applied;
+    if (take("{"))
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::structure, {}, *ref}, match_arm);
     if (!take("("))
         return node(begin, PatternTerm{PatternSyntax::exact, {}, *ref});
 

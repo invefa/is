@@ -599,5 +599,14 @@ check(--run "let grid:i32[2;3] = [[1,2],[3,4],[5,6]];" 1
   "array initializer length mismatch")
 check(--run "let grid = [[20,22]]; grid^[0;1]" 1 "array index out of bounds")
 check(--run "let x = [1,2]; x^[..1]" 1 "cannot reverse slice bounds")
+check(--run "let pattern [as x] = [20,22];" 1 "let pattern must match every value of the type")
+check(--run "let pattern [42] = [42];" 1 "let pattern must match every value of the type")
+check(--run "use pattern [_, ... , _] = [20,22];" 1 "expected ']' after pattern")
+check(--run "struct S { x:i32, y:i32 }; use P = pattern S { absent: _, ... };" 1
+  "unknown instance field 'absent'")
+check(--run "struct S { x:i32; use alias = x; }; use P = pattern S { x: _, alias: _, ... };" 1
+  "struct pattern names the same field twice")
+check(--run "struct S { x:i32, y:i32 }; let pattern S { x: as x } = S{20,22};" 1
+  "let pattern must match every value of the type")
 check(--run "fn addr():i32* { let local = 42; &local } *addr()" 1
   "pointer refers to a region outside its lifetime")

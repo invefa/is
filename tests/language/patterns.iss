@@ -94,3 +94,47 @@ use Built = const {
 };
 assert_const<concept { Built <=> i32 }>;
 assert((let pattern (as p, as q) = (20, 22) in p + q) == 42);
+
+use pair_array = [20, 22];
+use pattern [as first, _: i32 as second] = pair_array;
+assert_const<first + second == 42>;
+assert_const<!concept { pair_array <=> pattern [as only] }>;
+assert_const<!concept { i32[2] <=> pattern [...] }>;
+let empty: i32[0] = [];
+assert((match empty { [] => 42 }) == 42);
+assert(match const [20 + 22, 0] { [42, ...] => true, _ => false });
+assert_const<concept { (const [[20 + 22]]) <=> pattern [[42]] }>;
+
+struct Point {
+    x: i32,
+    y: i32 = 22,
+    use horizontal = x;
+};
+use XField = pattern struct { horizontal: (let: i32) as field, ... };
+use pattern XField = Point;
+assert_const<concept { field <=> Point::x }>;
+assert_const<!concept { Point <=> pattern struct { x: let: i32 } }>;
+assert_const<!concept { Point <=> pattern struct { absent: _, ... } }>;
+assert_const<!concept { Point <=> pattern struct { x: _, horizontal: _ } }>;
+
+use raw = Point{20};
+use pattern Point { y: as default_y, horizontal: as raw_x } = raw;
+assert_const<default_y + raw_x == 42>;
+use folded_point = const Point { x: 20 };
+assert_const<concept { folded_point <=> pattern Point { x: 20, y: 22 } }>;
+assert_const<!concept { Point <=> pattern Point { x: _, ... } }>;
+
+fn read_points() {
+    calls += 1;
+    [Point{20}, Point{0, 1}]
+}
+let pattern [Point { x: as px, y: as py }, ...] = read_points();
+assert(px + py == 42);
+assert(calls == 3);
+assert(match read_points() {
+    [Point { horizontal: 21, ... }, ...] => 0,
+    [Point { y: as n, x: 20 }, Point { y: 1, ... }] => n + 20,
+    _ => 0,
+} == 42);
+assert(calls == 4);
+assert_const<const (match (Point{20}) { Point { x: as n, y: 22 } => n + 22, _ => 0 } == 42)>;

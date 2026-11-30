@@ -59,6 +59,43 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
             break;
         case Syntax::either: pattern.op = PatternOp::either; break;
         case Syntax::tuple:  pattern.op = PatternOp::tuple; break;
+        case Syntax::array:  pattern.op = PatternOp::array; break;
+        case Syntax::structure: {
+            pattern.op = PatternOp::structure;
+            if (syntax.operand) {
+                auto type = elaborate_compent(*syntax.operand, env);
+                if (!type)
+                    return type.error();
+                if (!std::holds_alternative<Struct>(ctx[*type]))
+                    return Diag{DiagId::expected_type, parsent[*syntax.operand].span,
+                                "expected a struct type in value pattern"};
+                pattern.operand = *type;
+            }
+            std::set<std::string_view> names;
+            std::set<std::size_t> positions;
+            for (const auto& field : syntax.fields) {
+                if (!names.insert(field.text).second)
+                    return Diag{DiagId::duplicate_binding, field.span,
+                                "duplicate struct pattern field '" + field.text + "'"};
+                if (!pattern.operand) {
+                    pattern.fields.push_back({field.text});
+                    continue;
+                }
+                const auto& fields = std::get<Struct>(ctx[*pattern.operand]).fields;
+                const auto* member = lookup_member(*pattern.operand, field.text);
+                auto found = member ? std::ranges::find(fields, member->target) : fields.end();
+                if (found == fields.end())
+                    return Diag{DiagId::unknown_member, field.span,
+                                "unknown instance field '" + field.text + "'"};
+                auto position = static_cast<std::size_t>(found - fields.begin());
+                if (!positions.insert(position).second)
+                    return Diag{DiagId::duplicate_binding, field.span,
+                                "struct pattern names the same field twice"};
+                pattern.fields.push_back({field.text, position});
+                record(field.span, member->target, OccurrenceRole::reference, member->declaration);
+            }
+            break;
+        }
         case Syntax::scope:
         case Syntax::constscope:
             pattern.op = PatternOp::shape;
@@ -160,6 +197,25 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
         for (auto& item : next.captures)
             current.captures.push_back(std::move(item));
     };
+    auto match_parts = [&](std::size_t extent, auto part_at) -> Result<PatternMatch> {
+        if (extent < pattern.parts.size() || (!pattern.rest && extent != pattern.parts.size()))
+            return unmatched;
+        PatternMatch result;
+        for (std::size_t i = 0; i < pattern.parts.size() && result.possible; ++i) {
+            auto component = part_at(i);
+            if (!component)
+                return unmatched;
+            auto next = match_pattern(pattern.parts[i], *component, runtime);
+            if (!next)
+                return next.error();
+            merge(result, std::move(next).value());
+        }
+        return result;
+    };
+    auto project = [&](CompentRef type, std::size_t position) {
+        auto index = ctx.intern_literal(Number{ValueType::usize, position});
+        return EntRef{ctx.add(ArrayIndex{type, subject, {index, span}}), span};
+    };
 
     switch (pattern.op) {
         case PatternOp::any:
@@ -252,42 +308,74 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
             return match_pattern(pattern.parts.front(), {ctx.region_of(subject.id)->type, span});
         }
         case PatternOp::tuple: {
-            std::vector<EntRef> parts;
-            if (subject.id != Compctx::unit) {
-                if (auto tuple = std::get_if<Tuple>(&ctx[subject.id])) {
-                    for (auto part : tuple->parts)
-                        parts.push_back({part, span});
-                } else if (auto init = std::get_if<TupleInit>(&ctx[subject.id])) {
-                    parts = init->parts;
-                } else if (runtime) {
-                    auto type = ctx.type_of_value(subject.id);
-                    if (!type)
-                        return unmatched;
-                    if (*type != Compctx::unit) {
-                        auto tuple = std::get_if<Tuple>(&ctx[*type]);
-                        if (!tuple)
-                            return unmatched;
-                        const auto types = tuple->parts;
-                        for (std::size_t i = 0; i < types.size(); ++i) {
-                            auto index = ctx.intern_literal(Number{ValueType::usize, i});
-                            auto id = ctx.add(ArrayIndex{types[i], subject, {index, span}});
-                            parts.push_back({id, span});
-                        }
-                    }
-                } else {
-                    return unmatched;
-                }
+            if (subject.id == Compctx::unit ||
+                (runtime && ctx.type_of_value(subject.id) == Compctx::unit))
+                return match_parts(0, [](std::size_t) { return std::optional<EntRef>{}; });
+            if (auto tuple = std::get_if<Tuple>(&ctx[subject.id])) {
+                return match_parts(tuple->parts.size(), [&](std::size_t i) {
+                    return std::optional{EntRef{std::get<Tuple>(ctx[subject.id]).parts[i], span}};
+                });
             }
-            if (parts.size() < pattern.parts.size() || (!pattern.rest && parts.size() != pattern.parts.size()))
+            if (auto init = std::get_if<TupleInit>(&ctx[subject.id])) {
+                return match_parts(init->parts.size(), [&](std::size_t i) {
+                    return std::optional{std::get<TupleInit>(ctx[subject.id]).parts[i]};
+                });
+            }
+            auto type = ctx.type_of_value(subject.id);
+            auto tuple = runtime && type ? std::get_if<Tuple>(&ctx[*type]) : nullptr;
+            if (!tuple)
                 return unmatched;
-            PatternMatch result;
-            for (std::size_t i = 0; i < pattern.parts.size() && result.possible; ++i) {
-                auto next = match_pattern(pattern.parts[i], parts[i], runtime);
-                if (!next)
-                    return next.error();
-                merge(result, std::move(next).value());
+            return match_parts(tuple->parts.size(), [&](std::size_t i) {
+                return std::optional{project(std::get<Tuple>(ctx[*type]).parts[i], i)};
+            });
+        }
+        case PatternOp::array: {
+            if (auto init = std::get_if<ArrayInit>(&ctx[subject.id])) {
+                return match_parts(init->elements.size(), [&](std::size_t i) {
+                    return std::optional{std::get<ArrayInit>(ctx[subject.id]).elements[i]};
+                });
             }
-            return result;
+            auto type = ctx.type_of_value(subject.id);
+            auto array = runtime && type ? std::get_if<Array>(&ctx[*type]) : nullptr;
+            if (!array)
+                return unmatched;
+            const auto element = array->element;
+            return match_parts(static_cast<std::size_t>(array->extent), [&](std::size_t i) {
+                return std::optional{project(element, i)};
+            });
+        }
+        case PatternOp::structure: {
+            if (!pattern.operand) {
+                const auto* structure = std::get_if<Struct>(&ctx[subject.id]);
+                if (!structure)
+                    return unmatched;
+                std::set<CompentRef> seen;
+                return match_parts(structure->fields.size(), [&](std::size_t i) -> std::optional<EntRef> {
+                    const auto& fields = std::get<Struct>(ctx[subject.id]).fields;
+                    auto member = lookup_member(subject.id, pattern.fields[i].name);
+                    if (!member || std::ranges::find(fields, member->target) == fields.end() ||
+                        !seen.insert(member->target).second)
+                        return {};
+                    return EntRef{member->target, span};
+                });
+            }
+            auto type = *pattern.operand;
+            if (ctx.type_of_value(subject.id) != type)
+                return unmatched;
+            const bool construct = std::holds_alternative<StructInit>(ctx[subject.id]);
+            if (!construct && !runtime)
+                return unmatched;
+            return match_parts(std::get<Struct>(ctx[type]).fields.size(),
+                [&](std::size_t i) -> std::optional<EntRef> {
+                    const auto position = pattern.fields[i].position;
+                    auto field = std::get<Struct>(ctx[type]).fields[position];
+                    if (!construct)
+                        return project(ctx.region_of(field)->type, position);
+                    const auto& args = std::get<StructInit>(ctx[subject.id]).arguments;
+                    if (position < args.size())
+                        return args[position];
+                    return ctx.region_of(field)->initial;
+                });
         }
         case PatternOp::variant: {
             const auto variant = std::get<EnumVariant>(ctx[*pattern.operand]);

@@ -391,3 +391,23 @@ test("reports pattern captures and keeps failed destructuring atomic", async () 
     assert.equal(semantics.entities[bindings.get("next")].valueType, "i32");
     assert.equal(bindings.has("partial"), false);
 });
+
+test("resolves named struct pattern fields and nested array captures", async () => {
+    const source = [
+        "struct Point { x: i32; use horizontal = x; y: i32; };",
+        "let pattern [Point { horizontal: as px, ... }, ...] = [Point{42, 0}];",
+        "px",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const offset = source.indexOf("horizontal:");
+    const field = semantics.occurrences.find(item =>
+        item.role === "reference" && item.range[0] === offset);
+    assert.ok(field);
+    assert.equal(semantics.entities[field.target].ownerType, "Point");
+    assert.equal(semantics.entities[field.target].valueType, "i32");
+    assert.equal(source.slice(...field.declaration.range), "horizontal");
+    const capture = semantics.bindings.find(item => item.name === "px");
+    assert.equal(semantics.entities[capture.target].valueType, "i32");
+    assert.ok(syntax.nodes.some(node => node.kind === "member" && node.range[0] === offset));
+});

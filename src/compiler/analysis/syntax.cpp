@@ -188,6 +188,8 @@ class SyntaxTree {
                 node.child(item.operand);
                 if (item.name)
                     named_child(node, "binding", *item.name);
+                for (const auto& field : item.fields)
+                    named_child(node, "member", field);
             } else if constexpr (std::is_same_v<T, Concept>) {
                 node.kind = "concept";
                 for (const auto& requirement : item.requirements) {

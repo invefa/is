@@ -66,6 +66,7 @@ class Parser {
     Result<ParsentRef> parse_pattern(bool match_arm = false);
     Result<ParsentRef> pattern_item(bool match_arm);
     Result<ParsentRef> pattern_atom(bool match_arm);
+    Result<ParsentRef> pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm);
     Result<ParsentRef> parse_control(std::size_t begin, bool is_while);
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind);
 
