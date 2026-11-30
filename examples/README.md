@@ -12,11 +12,14 @@
 在 PowerShell 中可以一次运行 `examples/` 下的全部可运行示例，遇到失败时停在对应文件。
 
 ```powershell
-foreach ($example in Get-ChildItem .\examples -File -Filter '*.iss') {
-    Write-Host $example.Name
-    .\build\gcc\isc.exe --run $example.FullName
+$examples = @(Get-ChildItem .\examples -File -Filter '*.iss' | ForEach-Object FullName)
+$examples += '.\examples\library\batch_plan.iss'
+$examples += '.\examples\probes\inline_struct_name.iss'
+foreach ($example in $examples) {
+    Write-Host $example
+    .\build\gcc\isc.exe --run $example
     if ($LASTEXITCODE -ne 0) {
-        throw "Example failed: $($example.Name)"
+        throw "Example failed: $example"
     }
 }
 ```
@@ -40,6 +43,8 @@ foreach ($example in Get-ChildItem .\examples -File -Filter '*.iss') {
 - [inline_struct_name.iss](probes/inline_struct_name.iss) 验证在 `let` 的类型位置构造并绑定具名结构体，使同一条声明的初值能引用它。
 - [static_regions.iss](static_regions.iss) 逐步检查归并的结构类型共享静态域，以及指派静态域时左侧块中的副作用被跳过。
 - [type_entities.iss](type_entities.iss) 用编译期比较检查元组的成员绑定、名义类型、数组维度、枚举变体顺序、联合体成员绑定。也可以用默认模式观察实体编号。
+
+带标记的退出、表达式中的绑定以及原型构造函数也有可直接运行的断言用例，分别见 [控制流](../tests/language/control.iss)、[绑定](../tests/language/bindings.iss)和[调用](../tests/language/calls.iss)。
 
 ### 使用源码库
 

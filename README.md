@@ -4,7 +4,7 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 
 [使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
 
-[VS Code 扩展](editors/vscode/README.md)支持 `.is`、`.iss` 和 `.isp`，提供语法高亮、编译器诊断、补全、定义跳转、实体悬停和语法树。
+[VS Code 扩展](editors/vscode/README.md)支持 `.is`、`.iss` 和 `.isp`，提供语法高亮、编译器诊断、补全、参数提示、定义跳转、实体悬停和语法树。
 
 [islang 源码库](lib/README.md)提供整数算法、字符串操作和类型泛式，以及使用这些接口的例子。
 
@@ -26,7 +26,7 @@ cmake --build --preset gcc
 $env:Path = 'D:\Applications\MinGW\64\14.2\bin;' + $env:Path
 ```
 
-Windows 上构建得到的 isc 已静态链接 MinGW 运行库，运行时可以直接从普通终端启动。Linux 上同一预设的可执行文件为 `./build/gcc/isc` 。
+Windows 上构建得到的 isc 已静态链接 MinGW 运行库，可以直接从普通终端启动。运行 CTest 时，请在当前终端保留构建所用的 MinGW `bin` 路径。C++ 测试程序需要加载同版本的运行库。若 Windows 报出 `0xc0000139`，请检查 `PATH` 中是否有旧版 MinGW 排在前面。Linux 上同一预设的可执行文件为 `./build/gcc/isc` 。
 
 ## 写一个程序试试
 
@@ -111,7 +111,7 @@ assert(via_block == 42);
 
 ## 用泛式构造实体
 
-应用 `form` 时写 `S<i32>`，左尖括号紧接前件。编译器按类别检查实参与结果，并在编译期执行构造。普通 `fn` 调用写作 `f(x)`，在运行时执行。
+应用 `form` 时写 `S<i32>`，左尖括号紧接前件。编译器按指称检查实参与结果的类别或值类型，并在编译期执行构造。普通 `fn` 调用写作 `f(x)`，在运行时执行。
 
 ```is
 struct Box<T> {
