@@ -1,0 +1,6 @@
+#pragma once
+#include <string_view>
+
+namespace islang {
+inline constexpr std::string_view kinds_source = R"islangKinds(@ISLANG_KINDS_SOURCE@)islangKinds";
+}

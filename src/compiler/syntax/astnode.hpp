@@ -143,10 +143,35 @@ struct Group {
     std::optional<ParsentRef> inner;
 };
 
+enum class PatternSyntax {
+    any, exact, constraint, capture, either, tuple, variant, scope, constscope, region, literal
+};
+
+struct PatternTerm {
+    PatternSyntax kind;
+    std::vector<ParsentRef> parts{};
+    std::optional<ParsentRef> operand{};
+    std::optional<Name> name{};
+    bool rest{};
+    bool writable{};
+};
+
+struct PatternExpression {
+    ParsentRef term;
+};
+
+struct Concept {
+    struct Requirement {
+        ParsentRef subject, constraint;
+        Span relation;
+        bool exact;
+    };
+
+    std::vector<Requirement> requirements;
+};
+
 struct MatchArm {
-    std::optional<ParsentRef> variant;
-    std::optional<Name>       payload;
-    ParsentRef                 value;
+    ParsentRef pattern, value;
 };
 
 struct Match {
@@ -204,6 +229,11 @@ struct Import {
     bool       exported{};
 };
 
+struct Destructure {
+    ParsentRef pattern, subject;
+    bool region, mut;
+};
+
 struct Assignment {
     ParsentRef lhs, rhs;
     Span       location;
@@ -222,7 +252,7 @@ struct Export {
     bool       shorthand{};
 };
 
-using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export>;
+using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export, Destructure>;
 
 struct Scope {
     std::vector<Statement>    statements;
@@ -280,7 +310,7 @@ using AstNodeAs =
     std::variant<Name, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Assignment, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
-                 Retain, ConstScope, Form, Mod>;
+                 Retain, ConstScope, Form, Mod, PatternTerm, PatternExpression, Concept>;
 
 struct AstNode {
     Span      span;

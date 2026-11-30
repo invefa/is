@@ -15,6 +15,13 @@ CompentRef Compctx::add(Compent value) {
     return id;
 }
 
+CompentRef Compctx::register_kind(Kind kind, Pattern pattern) {
+    pattern.category = kind;
+    auto id = add(std::move(pattern));
+    kind_patterns[static_cast<std::size_t>(kind)] = id;
+    return id;
+}
+
 CompentRef Compctx::intern_literal(Scalar value) {
     auto [entry, fresh] = literals.try_emplace(value);
     if (fresh)

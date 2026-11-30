@@ -32,15 +32,13 @@ struct Conditional {
     EntRef condition, consequent, alternative;
 };
 
-struct MatchArm {
-    std::optional<std::size_t> ordinal;
-    std::optional<CompentRef>  binding;
-    EntRef                     value;
+struct Match {
+    SemTree program;
 };
 
-struct Match {
-    EntRef                subject;
-    std::vector<MatchArm> arms;
+struct EnumComponent {
+    EntRef subject;
+    bool tag;
 };
 
 struct SliceRange {
@@ -79,7 +77,7 @@ struct FnCall {
 
 // constexpr is a property of an Expr under eval. It needs no separate payload.
 using ExprAs = std::variant<Read, BinaryExpr, Update, Assign, AssignmentExpr, Comparison, Conditional,
-                            Match, SliceRange, Length, Address, Assert, While, Exit, FnCall>;
+                            Match, EnumComponent, SliceRange, Length, Address, Assert, While, Exit, FnCall>;
 
 struct Expr {
     CompentRef type;

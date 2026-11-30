@@ -120,7 +120,7 @@ std::string Isprim::inferred_constraint(const Declaration& declaration) const {
 
 std::string Isprim::constraint_spelling(ParsentRef ref) const {
     if (auto value = resolved_compent(ref); ctx && value)
-        if (const auto* kind = std::get_if<Kind>(&(*ctx)[*value]))
+        if (const auto kind = constraint_kind(*value, *ctx))
             return "::Kinds::" + std::string(kind_member(*kind));
     return expression(ref);
 }
@@ -160,6 +160,10 @@ std::string Isprim::statement(const Statement& statement) const {
     if (auto control = std::get_if<Export>(&statement))
         return "#export(" + control->abi.text + ", " + expression(control->target) + ", " +
                expression(control->symbol) + ")";
+    if (auto destructure = std::get_if<Destructure>(&statement))
+        return std::string(destructure->region ? (destructure->mut ? "let mut " : "let ") : "use ") +
+            "pattern " + expression(destructure->pattern) + " = " +
+            expression(destructure->subject) + ";";
     return expression(std::get<DoStmt>(statement).value) + ";";
 }
 
@@ -273,7 +277,7 @@ std::string Isprim::fn_result(ParsentRef ref) const {
 std::string Isprim::form_result(ParsentRef ref) const {
     if (auto value = resolved_compent(ref); ctx && value)
         if (auto form = std::get_if<islang::Form>(&(*ctx)[*value]); form && form->result) {
-            if (auto kind = std::get_if<Kind>(&(*ctx)[*form->result]))
+            if (auto kind = constraint_kind(*form->result, *ctx))
                 return "::Kinds::" + std::string(kind_member(*kind));
             return type_spelling(*form->result);
         }
@@ -642,14 +646,56 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return output;
         } else if constexpr (std::is_same_v<T, Match>) {
             auto arms = join(item.arms, ",\n", [&](const auto& arm) {
-                auto pattern = arm.variant ? expression(*arm.variant) : "_";
-                if (arm.payload)
-                    pattern += "(" + arm.payload->text + ")";
-                else if (arm.variant)
-                    pattern += "()";
-                return indent(pattern + " => " + expression(arm.value));
+                return indent(expression(arm.pattern) + " => " + expression(arm.value));
             });
             return "match " + operand(item.subject) + " {\n" + arms + "\n}";
+        } else if constexpr (std::is_same_v<T, PatternExpression>) {
+            return "pattern " + expression(item.term);
+        } else if constexpr (std::is_same_v<T, PatternTerm>) {
+            using Syntax = PatternSyntax;
+            switch (item.kind) {
+                case Syntax::any: return "_";
+                case Syntax::exact: return expression(*item.operand);
+                case Syntax::constraint: return expression(item.parts.front()) + ": " +
+                                                expression(*item.operand);
+                case Syntax::capture: {
+                    const auto part = item.parts.front();
+                    if (retain(Sugar::pattern_capture_omission)) {
+                        auto term = std::get_if<PatternTerm>(&parsent[part].as);
+                        if (term && term->kind == Syntax::any)
+                            return "as " + item.name->text;
+                        if (term && term->kind == Syntax::constraint) {
+                            const auto* subject = std::get_if<PatternTerm>(&parsent[term->parts.front()].as);
+                            if (subject && subject->kind == Syntax::any)
+                                return "as " + item.name->text + ": " + expression(*term->operand);
+                        }
+                    }
+                    return expression(part) + " as " + item.name->text;
+                }
+                case Syntax::either: return expression_list(item.parts, " | ");
+                case Syntax::variant: return expression(*item.operand) + "(" +
+                                             expression_list(item.parts, ", ") + ")";
+                case Syntax::scope: return "{ _ }";
+                case Syntax::constscope: return "const { _ }";
+                case Syntax::literal: return "const _";
+                case Syntax::region: return std::string(item.writable ? "let mut: " : "let: ") +
+                    (item.parts.empty() ? "_" : expression(item.parts.front()));
+                case Syntax::tuple: {
+                    auto entries = expression_list(item.parts, ", ");
+                    if (item.rest)
+                        entries += entries.empty() ? "..." : ", ...";
+                    else if (item.parts.size() == 1)
+                        entries += ",";
+                    return "(" + entries + ")";
+                }
+            }
+            return {};
+        } else if constexpr (std::is_same_v<T, Concept>) {
+            auto requirements = join(item.requirements, ",\n", [&](const auto& requirement) {
+                return indent(expression(requirement.subject) +
+                    (requirement.exact ? " <=> " : " => ") + expression(requirement.constraint));
+            });
+            return "concept {\n" + requirements + "\n}";
         }
     }, parsent[ref].as);
 }

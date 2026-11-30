@@ -2,6 +2,7 @@
 #include "expr.hpp"
 #include "form.hpp"
 #include "kind.hpp"
+#include "pattern.hpp"
 #include "base/value.hpp"
 #include "semnode.hpp"
 #include "scope.hpp"
@@ -179,5 +180,5 @@ struct Scope {
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form, Kind>;
+                             Type, FnType, FnProto, Fn, Form, Pattern>;
 } // namespace islang

@@ -436,6 +436,13 @@ while i < 2 {
 check(--run "use E = enum { a }; fn f():i64 { match E::a() { a => { done 42; } } } f()" 0 "42")
 check(--run "use E = enum { a, b }; match E::a() { a => 42 }" 1 "non-exhaustive match")
 check(--run "use E = enum { a, b }; use Alias = E::a; match E::a() { a => 0, Alias => 42, _ => 1 }" 1 "duplicate match variant")
+check(--run "use Invalid = pattern (as x, as x);" 1 "duplicate pattern capture")
+check(--run "use Invalid = pattern ((0, as x) | (1, as y));" 1 "pattern alternatives must capture the same names")
+check(--run "use pattern (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
+check(--run "let pattern (0, as x) = (42, 1);" 1 "let pattern must match every value of the type")
+check(--run "use S: pattern { _ } = 42;" 1 "binding does not match its pattern")
+check(--run "concept { unknown => i32 }" 1 "unknown name 'unknown'")
+check(--run "form Wrong<X: pattern _> => 42; concept { 0 => Wrong }" 1 "concept form must return bool")
 check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "match arm result type mismatch")
 check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(x) => x, _ => 0 }" 0 "42")
 check(--run [=[

@@ -13,6 +13,7 @@ class Parser {
     std::optional<std::size_t>            angle_end;
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
+    std::optional<std::size_t>           requirement_arrow;
     std::vector<Diag>*                    analysis_errors{};
     FileControls                          controls;
     std::optional<ParsentRef>             root_label;
@@ -61,6 +62,10 @@ class Parser {
                         std::vector<Diag>* diagnostics = nullptr);
     Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true);
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
+    Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
+    Result<ParsentRef> parse_pattern(bool match_arm = false);
+    Result<ParsentRef> pattern_item(bool match_arm);
+    Result<ParsentRef> pattern_atom(bool match_arm);
     Result<ParsentRef> parse_control(std::size_t begin, bool is_while);
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind);
 

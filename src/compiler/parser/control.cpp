@@ -108,31 +108,16 @@ Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
     Match match{*subject, {}};
     std::vector<Span> operators{keyword, previous()};
     while (token.text != "}") {
-        std::optional<ParsentRef> variant;
-        std::optional<Name> payload;
-        if (!take("_")) {
-            auto label = path();
-            if (!label)
-                return label.error();
-            variant = *label;
-            if (take("(")) {
-                if (token.text != ")") {
-                    auto binding = name();
-                    if (!binding)
-                        return binding.error();
-                    payload = std::move(binding).value();
-                }
-                if (!take(")"))
-                    return expected("expected ')' after match binding");
-            }
-        }
+        auto pattern = parse_pattern(true);
+        if (!pattern)
+            return pattern.error();
         if (!take("=>"))
             return expected("expected '=>' after match pattern");
         operators.push_back(previous());
         auto value = expression();
         if (!value)
             return value.error();
-        match.arms.push_back({variant, std::move(payload), *value});
+        match.arms.push_back({*pattern, *value});
         if (!take(",") && !take(";"))
             break;
     }

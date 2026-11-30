@@ -96,7 +96,7 @@ bool Parser::is_name(const Token& token) {
     constexpr std::string_view reserved[]{
         "let", "mut", "enum", "union", "static", "use", "struct", "const", "space",
         "pub", "type", "as", "mod", "in", "xor", "fn", "form", "if", "match", "while", "loop",
-        "return", "done", "break", "continue", "else", "true", "false",
+        "return", "done", "break", "continue", "else", "true", "false", "pattern", "concept",
     };
     return token.kind == TokenKind::word &&
            std::ranges::find(reserved, token.text) == std::end(reserved);

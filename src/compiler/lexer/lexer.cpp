@@ -164,6 +164,9 @@ public:
                           c == U'*' || c == U'/' || c == U'%' || c == U'&' || c == U'|') &&
                          next == U'=')) {
                         advance();
+                        if ((c == U'.' && next == U'.' && current && current->value == U'.') ||
+                            (c == U'<' && next == U'=' && current && current->value == U'>'))
+                            advance();
                         if (c == U'<' && next == U'<' && current && current->value == U'=')
                             advance();
                     }

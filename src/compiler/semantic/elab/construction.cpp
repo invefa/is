@@ -185,6 +185,11 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
         local.exit_target = &target;
     auto construct_body = [&]() -> Result<Constructed> {
         for (const auto& item : block.statements) {
+            if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
+                if (auto status = destructure(*destructuring, local, nullptr); !status)
+                    return status.error();
+                continue;
+            }
             if (auto include = std::get_if<parser::Import>(&item)) {
                 if (auto status = import(*include, local); !status)
                     return status.error();
@@ -234,10 +239,17 @@ Status Elaborator::check_constraint(const std::optional<parser::BindingConstrain
     auto value = elaborate_constraint(term, env);
     if (!value)
         return value.error();
-    if (!matches_constraint(target, *value)) {
-        if (auto kind = std::get_if<Kind>(&ctx[*value]))
+    auto matched = matches_constraint({target, node.span}, *value);
+    if (!matched)
+        return matched.error();
+    if (!*matched) {
+        if (auto kind = constraint_kind(*value, ctx))
             return Diag{DiagId::invalid_operation, node.span,
                         "binding requires an entity of kind '" + std::string(kind_spelling(*kind)) + "'"};
+        if (std::holds_alternative<Pattern>(ctx[*value]))
+            return Diag{DiagId::invalid_operation, node.span, "binding does not match its pattern"};
+        if (std::holds_alternative<Form>(ctx[*value]))
+            return Diag{DiagId::invalid_operation, node.span, "binding does not satisfy its concept"};
         return Diag{DiagId::invalid_operation, node.span, "binding does not fit its type"};
     }
     return std::monostate{};

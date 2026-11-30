@@ -29,6 +29,29 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     const auto first = body.statements.size();
     const auto start = token.span.begin;
     bool exported = take("pub");
+    const bool destructure_region = token.text == "let";
+    const bool mutable_pattern = destructure_region && tokens[index + 1].text == "mut";
+    if ((token.text == "use" || destructure_region) &&
+        tokens[index + (mutable_pattern ? 2 : 1)].text == "pattern") {
+        if (exported || members)
+            return expected("destructuring requires a scope");
+        advance();
+        if (mutable_pattern)
+            advance();
+        advance(); // pattern
+        auto pattern = parse_pattern();
+        if (!pattern)
+            return pattern.error();
+        if (!take("="))
+            return expected("expected '=' after a destructuring pattern");
+        auto subject = expression();
+        if (!subject)
+            return subject.error();
+        body.statements.emplace_back(Destructure{*pattern, *subject, destructure_region, mutable_pattern});
+        if (auto status = finish_binding(body, first, start, false, operand); !status)
+            return status.error();
+        return true;
+    }
     if (token.text == "fn" && tokens[index + 1].kind == TokenKind::word) {
         use_sugar(Sugar::named_entity, token.span);
         const auto begin = token.span.begin;

@@ -98,7 +98,28 @@ class Elaborator {
 
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::Scope& env);
     Result<CompentRef> elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env);
-    bool matches_constraint(CompentRef target, CompentRef constraint) const;
+    Result<bool> matches_constraint(EntRef target, CompentRef constraint);
+    Result<bool> test_concept_form(CompentRef form, EntRef argument);
+    Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span);
+
+    struct PatternCapture {
+        parser::Name name;
+        EntRef       value;
+    };
+    struct PatternMatch {
+        bool possible = true;
+        std::optional<EntRef> condition;
+        std::vector<PatternCapture> captures;
+    };
+    Result<CompentRef> elaborate_pattern(parser::ParsentRef ref, const semantic::Scope& env,
+                                          std::optional<CompentRef> enumeration = {});
+    Status validate_pattern(CompentRef pattern, Span span) const;
+    Result<PatternMatch> match_pattern(CompentRef pattern, EntRef subject, bool runtime = false,
+                                       std::optional<CompentRef> variant = {});
+    Result<CompentRef> elaborate_concept(const parser::Concept& concept_, const semantic::Scope& env);
+    Status destructure(const parser::Destructure& form, semantic::Scope& env, SemTree* program);
+    Status bind_captures(const std::vector<PatternCapture>& captures, semantic::Scope& env,
+                         SemTree* program = nullptr, bool mut = false);
     std::optional<CompentRef> infer_form_result(const parser::Form& syntax, const Form& form,
                                                parser::ParsentRef result) const;
 

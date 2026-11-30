@@ -53,72 +53,100 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
 
 Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const semantic::Scope& env,
                                                 Span span, std::optional<CompentRef> expected) {
-    auto subject = runtime_value(form.subject, env);
-    if (!subject)
-        return subject.error();
-    auto type = ctx.type_of_value(subject->id);
-    auto enumeration = type ? std::get_if<Enum>(&ctx[*type]) : nullptr;
-    if (!enumeration || enumeration->variants.empty())
-        return Diag{DiagId::invalid_operation, subject->span, "match requires a nonempty enum type"};
+    auto value = runtime_value(form.subject, env);
+    if (!value)
+        return value.error();
+    const auto type = *ctx.type_of_value(value->id);
+    const bool enumeration = std::holds_alternative<Enum>(ctx[type]);
+    if (enumeration && std::get<Enum>(ctx[type]).variants.empty())
+        return Diag{DiagId::invalid_operation, value->span, "match requires a nonempty enum type"};
 
-    const auto variant_count = enumeration->variants.size();
-    std::set<std::size_t> covered;
+    // Keep the subject in one region so tests and capture projections share an evaluation.
+    auto temporary = ctx.add(Region{type, RegionAccess::immutable, *value});
+    owned.insert(temporary);
+    auto subject = as_value({temporary, value->span});
+    SemTree program{};
+    program.statements.emplace_back(Declare{{temporary, value->span}, *value});
+
+    struct Arm {
+        std::optional<EntRef> condition;
+        EntRef value;
+    };
+    std::vector<Arm> arms;
+    std::vector<std::optional<CompentRef>> uncovered;
+    if (const auto* enumeration = std::get_if<Enum>(&ctx[type])) {
+        for (const auto& variant : enumeration->variants)
+            uncovered.push_back(variant.target);
+    } else if (type == Compctx::bool_type) {
+        uncovered = {Compctx::boolean(false), Compctx::boolean(true)};
+    } else {
+        uncovered.push_back(std::nullopt);
+    }
+
     std::optional<CompentRef> result;
-    bool fallback = false;
-    Match match{*subject, {}};
     for (const auto& arm : form.arms) {
-        auto arm_span = parsent[arm.value].span;
-        if (fallback || covered.size() == variant_count)
+        const auto arm_span = parsent[arm.pattern].span;
+        if (uncovered.empty())
             return Diag{DiagId::invalid_operation, arm_span, "unreachable match arm"};
+        auto pattern = elaborate_pattern(arm.pattern, env, enumeration ? std::optional{type} :
+                                        std::nullopt);
+        if (!pattern)
+            return pattern.error();
+        if (auto status = validate_pattern(*pattern, arm_span); !status)
+            return status.error();
+        auto checked = match_pattern(*pattern, subject, true);
+        if (!checked)
+            return checked.error();
+        if (!checked->possible)
+            return Diag{DiagId::invalid_operation, arm_span, "match pattern cannot match the subject type"};
+
+        bool reachable = false;
+        std::vector<std::optional<CompentRef>> remaining;
+        for (auto candidate : uncovered) {
+            auto test_subject = candidate && type == Compctx::bool_type
+                ? EntRef{*candidate, subject.span} : subject;
+            auto test = match_pattern(*pattern, test_subject, true, enumeration ? candidate :
+                                      std::nullopt);
+            if (!test)
+                return test.error();
+            reachable |= test->possible;
+            if (!test->possible || test->condition)
+                remaining.push_back(candidate);
+        }
+        if (!reachable)
+            return Diag{DiagId::invalid_operation, arm_span,
+                        enumeration ? "duplicate match variant" : "unreachable match arm"};
+        uncovered = std::move(remaining);
 
         semantic::Scope local{&env};
-        std::optional<std::size_t> ordinal;
-        std::optional<CompentRef> binding;
-        if (arm.variant) {
-            const auto& pattern = parsent[*arm.variant];
-            auto target = [&]() -> Result<CompentRef> {
-                if (auto name = std::get_if<parser::Name>(&pattern.as)) {
-                    if (auto member = lookup_member(*type, name->text)) {
-                        record(name->span, member->target, OccurrenceRole::reference, member->declaration);
-                        return member->target;
-                    }
-                }
-                return elaborate_compent(*arm.variant, env);
-            }();
-            if (!target)
-                return target.error();
-            auto variant = std::get_if<EnumVariant>(&ctx[*target]);
-            if (!variant || variant->owner != *type)
-                return Diag{DiagId::invalid_operation, pattern.span, "pattern belongs to a different enum"};
-            ordinal = variant->index;
-            if (!covered.insert(*ordinal).second)
-                return Diag{DiagId::invalid_operation, pattern.span, "duplicate match variant"};
-            if (arm.payload) {
-                if (variant->payload == Compctx::unit)
-                    return Diag{DiagId::invalid_operation, arm.payload->span, "variant has no payload"};
-                if (arm.payload->text != "_") {
-                    binding = ctx.add(Region{variant->payload, RegionAccess::immutable, {}});
-                    local.bindings.emplace_back(arm.payload->text, *binding, arm.payload->span);
-                    record(arm.payload->span, *binding, OccurrenceRole::binding);
-                }
-            }
-        } else {
-            fallback = true;
-        }
-
-        auto value = runtime_value(arm.value, local, expected ? expected : result);
-        if (!value)
-            return value.error();
-        auto arm_type = ctx.type_of_value(value->id);
+        SemTree branch{};
+        if (auto status = bind_captures(checked->captures, local, &branch); !status)
+            return status.error();
+        auto body = runtime_value(arm.value, local, expected ? expected : result);
+        if (!body)
+            return body.error();
+        auto arm_type = *ctx.type_of_value(body->id);
         if (arm_type != Compctx::never_type) {
-            if (!arm_type || (result && result != arm_type) || (expected && expected != arm_type))
-                return Diag{DiagId::invalid_operation, arm_span, "match arm result type mismatch"};
+            if ((result && result != arm_type) || (expected && expected != arm_type))
+                return Diag{DiagId::invalid_operation, body->span, "match arm result type mismatch"};
             result = arm_type;
         }
-        match.arms.push_back({ordinal, binding, *value});
+        auto branch_value = *body;
+        if (!branch.statements.empty()) {
+            branch.tail = *body;
+            branch.result = arm_type;
+            branch_value = {ctx.add(Scope{std::move(branch)}), body->span};
+        }
+        arms.push_back({checked->condition, branch_value});
     }
-    if (!fallback && covered.size() != variant_count)
+    if (!uncovered.empty())
         return Diag{DiagId::invalid_operation, span, "non-exhaustive match"};
-    return ctx.add(Expr{result.value_or(Compctx::never_type), std::move(match)});
+    auto result_type = result.value_or(Compctx::never_type);
+    auto body = arms.back().value;
+    for (auto it = std::next(arms.rbegin()); it != arms.rend(); ++it)
+        body = {ctx.add(Expr{result_type, Conditional{*it->condition, it->value, body}}), span};
+    program.tail = body;
+    program.result = result_type;
+    return ctx.add(Expr{result_type, Match{std::move(program)}});
 }
 } // namespace islang

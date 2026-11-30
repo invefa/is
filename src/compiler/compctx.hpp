@@ -1,6 +1,7 @@
 #pragma once
 #include "base/value.hpp"
 #include "compiler/semantic/compent.hpp"
+#include <array>
 #include <map>
 #include <set>
 
@@ -17,6 +18,7 @@ class Compctx {
     std::map<Scalar, CompentRef>                            literals;
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
     std::set<CompentRef> composite_literals;
+    std::array<CompentRef, static_cast<std::size_t>(Kind::count)> kind_patterns{};
     std::map<std::pair<std::string, std::optional<CompentRef>>, CompentRef> retained_names;
     std::map<ValueType, CompentRef>                         basetypes{
         {ValueType::i32, CompentRef{0}}, {ValueType::i64, CompentRef{5}},
@@ -51,6 +53,12 @@ public:
     }
 
     CompentRef add(Compent value);
+
+    CompentRef kind_pattern(Kind kind) const {
+        return kind_patterns[static_cast<std::size_t>(kind)];
+    }
+
+    CompentRef register_kind(Kind kind, Pattern pattern);
 
     CompentRef next_ref() const {
         return CompentRef{compents.size()};

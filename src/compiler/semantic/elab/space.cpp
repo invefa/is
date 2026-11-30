@@ -20,6 +20,14 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
         if (std::holds_alternative<parser::Import>(item) ||
             std::holds_alternative<parser::Export>(item))
             continue;
+        if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
+            auto error = Diag{DiagId::invalid_operation, parsent[destructuring->pattern].span,
+                              "destructuring requires a scope"};
+            if (!diagnostics)
+                return error;
+            diagnostics->push_back(std::move(error));
+            continue;
+        }
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl || !decl->label) {
             auto ref = decl ? decl->target : std::holds_alternative<parser::Assignment>(item)

@@ -31,6 +31,15 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     if (take("match"))
         return parse_match(begin, previous());
+    if (take("concept"))
+        return parse_concept(begin, previous());
+    if (take("pattern")) {
+        auto keyword = previous();
+        auto term = parse_pattern();
+        if (!term)
+            return term.error();
+        return node(begin, PatternExpression{*term}, {keyword});
+    }
     if (take("true"))
         return node(begin, Literal{true});
     if (take("false"))
@@ -301,7 +310,7 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
         auto span = assign->location;
         return node(begin, std::move(assign).value(), {span});
     }
-    if (minimum == 1 && index != angle_end && take("=>")) {
+    if (minimum == 1 && index != angle_end && index != requirement_arrow && take("=>")) {
         const auto arrow = previous();
         auto body = function_operand();
         if (!body)

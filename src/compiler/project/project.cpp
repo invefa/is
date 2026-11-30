@@ -260,63 +260,6 @@ class Projection {
         return std::monostate{};
     }
 
-    Status match_expr(const Match& match, Span span) {
-        if (auto status = value(match.subject); !status)
-            return status;
-        auto subject = routine.slots++;
-        routine.code.push_back({lir::StV{subject}, span});
-        auto entry = locals;
-        std::optional<Locals> incoming;
-        std::vector<std::size_t> joins;
-        for (std::size_t i = 0; i < match.arms.size(); ++i) {
-            const auto& arm = match.arms[i];
-            locals = entry;
-            std::optional<std::size_t> next;
-            // Exhaustiveness guarantees that the last arm covers every remaining tag.
-            if (i + 1 != match.arms.size()) {
-                routine.code.push_back({lir::LdV{subject}, span});
-                push_index(0, span);
-                routine.code.push_back({lir::ArrayGet{}, span});
-                push_index(*arm.ordinal, span);
-                routine.code.push_back({lir::Compare{Relation::equal, ValueType::usize}, span});
-                next = routine.code.size();
-                routine.code.push_back({lir::JumpFalse{}, span});
-            }
-            block_slots.emplace_back();
-            if (arm.binding) {
-                auto slot = local_slot();
-                routine.code.push_back({lir::LdV{subject}, span});
-                push_index(1, span);
-                routine.code.push_back({lir::ArrayGet{}, span});
-                routine.code.push_back({lir::StV{slot}, span});
-                locals.emplace(*arm.binding, Local{slot, true, true});
-            }
-            if (auto status = value(arm.value); !status)
-                return status;
-            if (completes(arm.value)) {
-                close_blocks(block_slots.size() - 1, arm.value.span);
-                auto outgoing = entry;
-                for (auto& [id, local] : outgoing)
-                    local = locals.at(id);
-                if (incoming)
-                    merge_locals(*incoming, outgoing);
-                else
-                    incoming = std::move(outgoing);
-                if (next) {
-                    joins.push_back(routine.code.size());
-                    routine.code.push_back({lir::Jump{}, span});
-                }
-            }
-            block_slots.pop_back();
-            if (next)
-                std::get<lir::JumpFalse>(routine.code[*next].op).target = routine.code.size();
-        }
-        for (auto join : joins)
-            std::get<lir::Jump>(routine.code[join].op).target = routine.code.size();
-        locals = incoming ? std::move(*incoming) : std::move(entry);
-        return std::monostate{};
-    }
-
     Status while_expr(const While& loop, Span span) {
         auto entry = locals;
 
@@ -445,7 +388,14 @@ class Projection {
         if (auto address = std::get_if<Address>(&expr))
             return pointer_to(address->place);
         if (auto match = std::get_if<Match>(&expr))
-            return match_expr(*match, span);
+            return body(match->program, span, true);
+        if (auto component = std::get_if<EnumComponent>(&expr)) {
+            pending.emplace_back(lir::Lir{lir::ArrayGet{}, span});
+            pending.emplace_back(lir::Lir{
+                lir::Push{Number{ValueType::usize, component->tag ? 0u : 1u}}, span});
+            pending.emplace_back(component->subject);
+            return std::monostate{};
+        }
         if (auto branch = std::get_if<Conditional>(&expr))
             return conditional(*branch);
         if (auto call = std::get_if<FnCall>(&expr))

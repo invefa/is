@@ -115,6 +115,9 @@ class SyntaxTree {
                 } else if constexpr (std::is_same_v<T, Export>) {
                     parent.child(add({statement.span, "control", "export", {},
                                       {statement.target, statement.symbol}}));
+                } else if constexpr (std::is_same_v<T, Destructure>) {
+                    parent.child(statement.pattern);
+                    parent.child(statement.subject);
                 } else {
                     parent.child(statement.value);
                 }
@@ -173,10 +176,23 @@ class SyntaxTree {
                 node.kind = "match";
                 node.child(item.subject);
                 for (const auto& arm : item.arms) {
-                    node.child(arm.variant);
-                    if (arm.payload)
-                        named_child(node, "parameter", *arm.payload);
+                    node.child(arm.pattern);
                     node.child(arm.value);
+                }
+            } else if constexpr (std::is_same_v<T, PatternExpression>) {
+                node.kind = "pattern";
+                node.child(item.term);
+            } else if constexpr (std::is_same_v<T, PatternTerm>) {
+                node.kind = "pattern";
+                node.children = item.parts;
+                node.child(item.operand);
+                if (item.name)
+                    named_child(node, "binding", *item.name);
+            } else if constexpr (std::is_same_v<T, Concept>) {
+                node.kind = "concept";
+                for (const auto& requirement : item.requirements) {
+                    node.child(requirement.subject);
+                    node.child(requirement.constraint);
                 }
             } else if constexpr (std::is_same_v<T, Conditional>) {
                 node.kind = "if";

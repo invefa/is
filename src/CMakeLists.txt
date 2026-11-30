@@ -1,3 +1,8 @@
+set(kinds_module "${CMAKE_CURRENT_SOURCE_DIR}/../lib/kinds.is")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kinds_module}")
+file(READ "${kinds_module}" ISLANG_KINDS_SOURCE)
+configure_file(compiler/semantic/kinds_source.hpp.in kinds_source.hpp @ONLY)
+
 add_library(islang_compiler STATIC
   base/number.cpp
 
@@ -17,9 +22,11 @@ add_library(islang_compiler STATIC
   compiler/parser/directive.cpp
   compiler/parser/expression.cpp
   compiler/parser/path.cpp
+  compiler/parser/pattern.cpp
 
   compiler/semantic/captures.cpp
   compiler/semantic/kind.cpp
+  compiler/semantic/pattern.cpp
   compiler/semantic/scope.cpp
 
   compiler/semantic/elab/elaborate.cpp
@@ -30,6 +37,7 @@ add_library(islang_compiler STATIC
   compiler/semantic/elab/fn.cpp
   compiler/semantic/elab/form.cpp
   compiler/semantic/elab/linkage.cpp
+  compiler/semantic/elab/pattern.cpp
   compiler/semantic/elab/space.cpp
   compiler/semantic/elab/storage.cpp
   compiler/semantic/elab/type.cpp
@@ -55,4 +63,5 @@ add_library(islang_compiler STATIC
   vm/storage.cpp
   vm/vm.cpp)
 target_include_directories(islang_compiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(islang_compiler PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_features(islang_compiler PUBLIC cxx_std_20)

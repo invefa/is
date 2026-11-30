@@ -292,12 +292,10 @@ class CompentDescriptions {
                 link("then", op.consequent);
                 link("else", op.alternative);
             } else if constexpr (std::is_same_v<T, Match>) {
+                if (op.program.tail)
+                    link("decision", *op.program.tail);
+            } else if constexpr (std::is_same_v<T, EnumComponent>) {
                 link("subject", op.subject);
-                for (const auto& arm : op.arms) {
-                    if (arm.binding)
-                        result.links.emplace_back("payload binding", *arm.binding);
-                    link("arm", arm.value);
-                }
             } else if constexpr (std::is_same_v<T, SliceRange>) {
                 link("base", op.base);
                 if (op.lower)
@@ -542,11 +540,13 @@ public:
             return result;
         }
 
-        if (auto kind = std::get_if<Kind>(&compent))
+        if (auto kind = constraint_kind(id, ctx))
             return {"kind", std::string(kind_spelling(*kind))};
+        if (std::holds_alternative<Pattern>(compent))
+            return {"pattern", {}};
         const auto& form = std::get<Form>(compent);
         auto constraint = [&](CompentRef ref) {
-            if (auto kind = std::get_if<Kind>(&ctx[ref]))
+            if (auto kind = constraint_kind(ref, ctx))
                 return "::Kinds::" + std::string(kind_member(*kind));
             return type(ref);
         };

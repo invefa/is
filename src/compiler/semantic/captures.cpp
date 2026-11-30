@@ -54,14 +54,8 @@ class Collect {
         add(item.alternative);
     }
 
-    void visit(const Match& item) {
-        add(item.subject);
-        for (const auto& arm : item.arms) {
-            if (arm.binding)
-                refs.locals.insert(*arm.binding);
-            add(arm.value);
-        }
-    }
+    void visit(const Match& item) { visit(item.program); }
+    void visit(const EnumComponent& item) { add(item.subject); }
 
     void visit(const SliceRange& item) { add(item.base); add(item.lower); add(item.upper); }
     void visit(const Length& item) { add(item.operand); }

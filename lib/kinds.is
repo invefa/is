@@ -1,0 +1,28 @@
+pub use Scope = pattern { _ };
+pub use Constscope = pattern const { _ };
+pub use Region = pattern let: _;
+pub use Literal = pattern const _;
+
+pub use Pattern = ::Primitive::Pattern;
+pub use Kind = Pattern;
+pub use Name = ::Primitive::Name;
+pub use Space = ::Primitive::Space;
+pub use Basetype = ::Primitive::Basetype;
+pub use Struct = ::Primitive::Struct;
+pub use Tuple = pattern (::Primitive::Tuple | ::Primitive::Unit);
+pub use Array = ::Primitive::Array;
+pub use Enum = ::Primitive::Enum;
+pub use Union = ::Primitive::Union;
+pub use FnType = ::Primitive::FnType;
+pub use FnProto = ::Primitive::FnProto;
+pub use Fn = ::Primitive::Fn;
+pub use Form = ::Primitive::Form;
+
+pub use Type = pattern (Basetype | Tuple | Array | Struct | Enum | Union |
+    ::Primitive::Slice | ::Primitive::Pointer | ::Primitive::Nominal | FnType);
+
+pub use Construct = pattern (::Primitive::StructInit | ::Primitive::InstanceInit |
+    ::Primitive::ArrayInit | ::Primitive::TupleInit | ::Primitive::EnumInit | ::Primitive::UnionInit);
+
+pub use Expr = pattern (Scope | Literal | Construct | ::Primitive::Computation |
+    ::Primitive::ArrayIndex | ::Primitive::UnionMember | ::Primitive::Dereference);

@@ -351,21 +351,16 @@ class Evaluator {
             return block(assignment->program, frame);
         if (auto operation = std::get_if<Update>(&as))
             return update(*operation, span, frame);
-        if (auto match = std::get_if<Match>(&as)) {
-            auto subject = eval(match->subject, frame);
+        if (auto match = std::get_if<Match>(&as))
+            return block(match->program, frame);
+        if (auto component = std::get_if<EnumComponent>(&as)) {
+            auto subject = eval(component->subject, frame);
             if (!subject || subject->target)
                 return subject;
             const auto& value = *std::get<std::shared_ptr<const ConstantElements>>(subject->value);
-            auto ordinal = std::get<EnumVariant>(ctx[*value.variant]).index;
-            for (const auto& arm : match->arms) {
-                if (arm.ordinal && *arm.ordinal != ordinal)
-                    continue;
-                Frame local{{}, &frame};
-                if (arm.binding)
-                    local.slots.emplace(*arm.binding, value.elements.front());
-                return eval(arm.value, local);
-            }
-            return error(span, "unexpected enum variant in match");
+            if (component->tag)
+                return Outcome{Number{ValueType::usize, std::get<EnumVariant>(ctx[*value.variant]).index}};
+            return Outcome{value.elements.front()};
         }
         if (auto length = std::get_if<Length>(&as)) {
             auto value = eval(length->operand, frame);

@@ -1,5 +1,6 @@
 #pragma once
 #include "compent_ref.hpp"
+#include "report/result.hpp"
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -15,13 +16,14 @@ struct Scope;
 
 enum class Kind {
     type, basetype, literal, construct, expr, region, name, scope, constscope, space, structure,
-    tuple, array, enumeration, union_, fntype, fnproto, fn, form, kind,
+    tuple, array, enumeration, union_, fntype, fnproto, fn, form, kind, pattern, count,
 };
 
 class Compctx;
 std::string_view kind_spelling(Kind kind);
 std::string_view kind_member(Kind kind);
-void bind_kinds(Compctx& ctx, semantic::Scope& builtins);
+Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition);
+std::optional<Kind> constraint_kind(CompentRef id, const Compctx& ctx);
 CompentRef builtin_kind(const Compctx& ctx, const semantic::Scope& builtins, Kind kind);
 std::optional<Kind> kind_reference(const parser::Parsent& source, parser::ParsentRef ref);
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx);

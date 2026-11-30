@@ -1,0 +1,190 @@
+#include "state.hpp"
+#include <utility>
+
+namespace islang::parser {
+Result<ParsentRef> Parser::parse_pattern(bool match_arm) {
+    auto first = pattern_item(match_arm);
+    if (!first || token.text != "|")
+        return first;
+    PatternTerm choice{PatternSyntax::either, {*first}};
+    std::vector<Span> operators;
+    while (take("|")) {
+        operators.push_back(previous());
+        auto next = pattern_item(match_arm);
+        if (!next)
+            return next.error();
+        choice.parts.push_back(*next);
+    }
+    return node(parsent[*first].span.begin, std::move(choice), std::move(operators));
+}
+
+Result<ParsentRef> Parser::pattern_item(bool match_arm) {
+    const auto begin = token.span.begin;
+    const bool implicit = token.text == "as";
+    Result<ParsentRef> part = implicit ? node(begin, PatternTerm{PatternSyntax::any})
+                                      : pattern_atom(match_arm);
+    if (!part)
+        return part.error();
+    if (implicit) {
+        use_sugar(Sugar::pattern_capture_omission, token.span);
+        parsent.nodes.back().span.end = begin;
+    }
+    auto qualify = [&]() -> Status {
+        if (take(":")) {
+            auto colon = previous();
+            auto constraint = postfix(false);
+            if (!constraint)
+                return constraint.error();
+            part = node(begin, PatternTerm{PatternSyntax::constraint, {*part}, *constraint}, {colon});
+        }
+        return std::monostate{};
+    };
+    if (auto status = qualify(); !status)
+        return status.error();
+    if (!take("as"))
+        return part;
+    auto marker = previous();
+    auto capture = name();
+    if (!capture)
+        return capture.error();
+    if (token.text == ":") {
+        if (!implicit)
+            use_sugar(Sugar::pattern_capture_omission, token.span);
+        if (auto status = qualify(); !status)
+            return status.error();
+    }
+    return node(begin, PatternTerm{PatternSyntax::capture, {*part}, {}, *capture}, {marker});
+}
+
+Result<ParsentRef> Parser::pattern_atom(bool match_arm) {
+    const auto begin = token.span.begin;
+    if (take("_"))
+        return node(begin, PatternTerm{PatternSyntax::any});
+    if (take("(")) {
+        if (take(")"))
+            return node(begin, PatternTerm{PatternSyntax::tuple});
+        PatternTerm tuple{PatternSyntax::tuple};
+        if (take("...")) {
+            tuple.rest = true;
+        } else {
+            auto first = parse_pattern(match_arm);
+            if (!first)
+                return first.error();
+            if (take(")"))
+                return node(begin, Group{*first});
+            if (!take(","))
+                return expected("expected ',' or ')' in pattern");
+            tuple.parts.push_back(*first);
+            while (token.text != ")") {
+                if (take("...")) {
+                    tuple.rest = true;
+                    break;
+                }
+                auto item = parse_pattern(match_arm);
+                if (!item)
+                    return item.error();
+                tuple.parts.push_back(*item);
+                if (!take(","))
+                    break;
+            }
+        }
+        if (!take(")"))
+            return expected("expected ')' after tuple pattern");
+        return node(begin, std::move(tuple));
+    }
+    const bool constant = take("const");
+    if (take("{")) {
+        if (!take("_") || !take("}"))
+            return expected("expected '{ _ }' scope pattern");
+        return node(begin, PatternTerm{constant ? PatternSyntax::constscope : PatternSyntax::scope});
+    }
+    if (constant) {
+        if (!take("_"))
+            return expected("expected '_' in a constant value pattern");
+        return node(begin, PatternTerm{PatternSyntax::literal});
+    }
+    if (take("let")) {
+        PatternTerm region{PatternSyntax::region};
+        region.writable = take("mut");
+        if (take(":")) {
+            auto type = pattern_atom(false);
+            if (!type)
+                return type.error();
+            region.parts.push_back(*type);
+        }
+        return node(begin, std::move(region));
+    }
+    auto ref = is_name(token) || token.text == "::" ? path(take("::")) : primary(false);
+    if (!ref)
+        return ref.error();
+    if (token.text == "<")
+        if (auto applied = try_form_application(*ref, begin))
+            ref = *applied;
+    if (!take("("))
+        return node(begin, PatternTerm{PatternSyntax::exact, {}, *ref});
+
+    PatternTerm variant{PatternSyntax::variant, {}, *ref};
+    if (token.text != ")") {
+        if (match_arm && is_name(token) && token.text != "_" && tokens[index + 1].text == ")") {
+            auto capture = take_name();
+            use_sugar(Sugar::pattern_capture_omission, capture.span);
+            auto any = node(capture.span.begin, PatternTerm{PatternSyntax::any});
+            variant.parts.push_back(node(capture.span.begin,
+                PatternTerm{PatternSyntax::capture, {any}, {}, std::move(capture)}));
+        } else {
+            auto item = parse_pattern(match_arm);
+            if (!item)
+                return item.error();
+            variant.parts.push_back(*item);
+        }
+    }
+    if (!take(")"))
+        return expected("expected ')' after variant pattern");
+    return node(begin, std::move(variant));
+}
+
+Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
+    if (!take("{"))
+        return expected("expected '{' after concept");
+    Concept form;
+    std::vector<Span> operators{keyword};
+    while (token.text != "}") {
+        // The first top-level arrow belongs to the requirement. Grouped function
+        // construction retains the ordinary expression grammar.
+        std::optional<std::size_t> arrow;
+        unsigned depth = 0;
+        for (auto i = index; i < tokens.size() && tokens[i].kind != TokenKind::end; ++i) {
+            auto op = tokens[i].text;
+            if (depth == 0 && (op == "=>" || op == "<=>" || op == "," || op == ";" || op == "}")) {
+                arrow = i;
+                break;
+            }
+            if (op == "(" || op == "{" || op == "[")
+                ++depth;
+            else if (depth && (op == ")" || op == "}" || op == "]"))
+                --depth;
+            else if (op == "<" && angle_closes[i])
+                i = *angle_closes[i];
+        }
+        auto saved = std::exchange(requirement_arrow, arrow);
+        auto subject = expression();
+        requirement_arrow = saved;
+        if (!subject)
+            return subject.error();
+        const bool exact = take("<=>");
+        if (!exact && !take("=>"))
+            return expected("expected '=>' or '<=>' in a concept requirement");
+        auto relation = previous();
+        operators.push_back(relation);
+        auto constraint = expression();
+        if (!constraint)
+            return constraint.error();
+        form.requirements.push_back({*subject, *constraint, relation, exact});
+        if (!take(",") && !take(";"))
+            break;
+    }
+    if (!take("}"))
+        return expected("expected '}' after concept");
+    return node(begin, std::move(form), std::move(operators));
+}
+} // namespace islang::parser

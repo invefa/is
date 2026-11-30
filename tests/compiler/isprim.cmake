@@ -81,6 +81,12 @@ if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use in
   message(FATAL_ERROR "generated labels must avoid source labels and follow target order")
 endif()
 
+file(READ "${case_dir}/tests/language/patterns.isp" patterns)
+if(NOT patterns MATCHES "pattern [(]_: i32 as a, _: i32 as b[)]" OR
+   NOT patterns MATCHES "R.*got[(][(]_ as n, true[)][)]")
+  message(FATAL_ERROR "isprim must expand constrained captures and enum payload patterns")
+endif()
+
 file(READ "${case_dir}/tests/language/calls.isp" calls)
 if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
    NOT calls MATCHES "CombineValues<4i32><2i32>" OR

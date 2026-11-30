@@ -374,3 +374,20 @@ test("describes the regions owned and referenced by retained expressions", async
         references: [],
     });
 });
+
+test("reports pattern captures and keeps failed destructuring atomic", async () => {
+    const source = [
+        "use Pair = pattern (as good: i32, as next: i32);",
+        "let pattern Pair = (20, 22);",
+        "use pattern (as partial, 0) = (42, 1);",
+        "good + next",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.ok(syntax.nodes.some(node => node.kind === "pattern"));
+    assert.ok(diagnostics.some(item => /destructuring pattern did not match/.test(item.message)));
+    const bindings = new Map(semantics.bindings.map(binding => [binding.name, binding.target]));
+    assert.equal(semantics.entities[bindings.get("Pair")].kind, "pattern");
+    assert.equal(semantics.entities[bindings.get("good")].valueType, "i32");
+    assert.equal(semantics.entities[bindings.get("next")].valueType, "i32");
+    assert.equal(bindings.has("partial"), false);
+});

@@ -1,5 +1,6 @@
 #include "kind.hpp"
 #include "compiler/compctx.hpp"
+#include <algorithm>
 
 namespace islang {
 namespace {
@@ -29,6 +30,7 @@ constexpr KindName kind_names[]{
     {"fn", "Fn", Kind::fn},
     {"form", "Form", Kind::form},
     {"kind", "Kind", Kind::kind},
+    {"pattern", "Pattern", Kind::pattern},
 };
 } // namespace
 
@@ -51,47 +53,19 @@ std::optional<Kind> kind_reference(const parser::Parsent& source, parser::Parsen
 }
 
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
-    const auto& compent = ctx[id];
-    switch (kind) {
-        case Kind::type:        return ctx.is_type(id);
-        case Kind::basetype:    return std::holds_alternative<Basetype>(compent);
-        case Kind::literal:     return ctx.is_literal(id);
-        case Kind::construct:
-            return !ctx.is_literal(id) &&
-                   (std::holds_alternative<StructInit>(compent) ||
-                    std::holds_alternative<InstanceInit>(compent) ||
-                    std::holds_alternative<ArrayInit>(compent) ||
-                    std::holds_alternative<TupleInit>(compent) ||
-                    std::holds_alternative<EnumInit>(compent) ||
-                    std::holds_alternative<UnionInit>(compent));
-        case Kind::expr:
-            return std::holds_alternative<Expr>(compent) || std::holds_alternative<Scope>(compent) ||
-                   fits_kind(id, Kind::construct, ctx) ||
-                   std::holds_alternative<UnionMember>(compent) ||
-                   std::holds_alternative<Dereference>(compent) ||
-                   std::holds_alternative<ArrayIndex>(compent) || fits_kind(id, Kind::literal, ctx);
-        case Kind::region:      return ctx.region_of(id) != nullptr;
-        case Kind::name:        return std::holds_alternative<Name>(compent);
-        case Kind::scope:       return std::holds_alternative<Scope>(compent);
-        case Kind::constscope:  return std::holds_alternative<ConstScope>(compent);
-        case Kind::space:       return std::holds_alternative<Space>(compent);
-        case Kind::structure:   return std::holds_alternative<Struct>(compent);
-        case Kind::tuple:       return std::holds_alternative<Tuple>(compent) || id == Compctx::unit;
-        case Kind::array:       return std::holds_alternative<Array>(compent);
-        case Kind::enumeration: return std::holds_alternative<Enum>(compent);
-        case Kind::union_:      return std::holds_alternative<Union>(compent);
-        case Kind::fntype:      return std::holds_alternative<FnType>(compent);
-        case Kind::fnproto:     return std::holds_alternative<FnProto>(compent);
-        case Kind::fn:          return std::holds_alternative<Fn>(compent);
-        case Kind::form:        return std::holds_alternative<Form>(compent);
-        case Kind::kind:        return std::holds_alternative<Kind>(compent);
-    }
-    return false;
+    const auto& pattern = std::get<Pattern>(ctx[ctx.kind_pattern(kind)]);
+    return (pattern.shapes & compent_shape(id, ctx)) != 0;
+}
+
+std::optional<Kind> constraint_kind(CompentRef id, const Compctx& ctx) {
+    if (auto pattern = std::get_if<Pattern>(&ctx[id]))
+        return pattern->category;
+    return std::nullopt;
 }
 
 std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
-        Kind::kind, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
+        Kind::pattern, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
         Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
         Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::basetype, Kind::type,
         Kind::expr,
@@ -116,17 +90,23 @@ std::string_view kind_member(Kind kind) {
     return {};
 }
 
-void bind_kinds(Compctx& ctx, semantic::Scope& builtins) {
-    Space kinds;
+Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition) {
+    auto kinds = std::get<Space>(ctx[definition]);
     for (const auto& item : kind_names) {
-        auto id = ctx.add(item.kind);
-        kinds.exports.emplace_back(std::string(item.member), id);
+        auto member = std::ranges::find(kinds.exports, item.member, &Binding::name);
+        if (member == kinds.exports.end())
+            return Diag{DiagId::invalid_operation, {}, "missing prelude kind " + std::string(item.member)};
+        const auto* pattern = std::get_if<Pattern>(&ctx[member->target]);
+        if (!pattern || pattern->op != PatternOp::shape || pattern->writable || !pattern->parts.empty())
+            return Diag{DiagId::invalid_operation, {}, "prelude kind requires a shape pattern"};
+        member->target = ctx.register_kind(item.kind, *pattern);
+        member->declaration.reset();
     }
     builtins.bindings.emplace_back("Kinds", ctx.add(std::move(kinds)));
+    return std::monostate{};
 }
 
-CompentRef builtin_kind(const Compctx& ctx, const semantic::Scope& builtins, Kind kind) {
-    const auto& kinds = std::get<Space>(ctx[*lookup(builtins.bindings, "Kinds")]);
-    return *lookup(kinds.exports, kind_member(kind));
+CompentRef builtin_kind(const Compctx& ctx, const semantic::Scope&, Kind kind) {
+    return ctx.kind_pattern(kind);
 }
 } // namespace islang

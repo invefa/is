@@ -1,4 +1,6 @@
 #include "elaborator.hpp"
+#include "compiler/parser/parser.hpp"
+#include "kinds_source.hpp"
 #include <algorithm>
 #include "compiler/semantic/eval/eval.hpp"
 #include "compiler/source/sources.hpp"
@@ -198,6 +200,16 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     }
     if (auto invocation = std::get_if<parser::Call>(&node.as))
         return call_fn(*invocation, env, node.span);
+    if (auto pattern = std::get_if<parser::PatternExpression>(&node.as)) {
+        auto result = elaborate_pattern(pattern->term, env);
+        if (!result)
+            return result.error();
+        if (auto status = validate_pattern(*result, node.span); !status)
+            return status.error();
+        return *result;
+    }
+    if (auto concept_ = std::get_if<parser::Concept>(&node.as))
+        return elaborate_concept(*concept_, env);
     if (auto application = std::get_if<parser::FormApplication>(&node.as))
         return apply_form(*application, env, node.span, constructed_region);
     if (std::holds_alternative<parser::Form>(node.as))
@@ -436,6 +448,9 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             if (!exported)
                 return exported.error();
             native_exports.push_back(std::move(*exported));
+        } else if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
+            SemTree discarded{};
+            return destructure(*destructuring, env, falls_through ? &scope : &discarded);
         } else if (auto assign = std::get_if<parser::Assignment>(&item)) {
             SemTree discarded;
             return elaborate_assignment(*assign, env, falls_through ? scope : discarded, true);
@@ -569,7 +584,23 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     semantic::Scope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
     for (auto type : numeric_types)
         builtins.bindings.emplace_back(std::string(number_name(type)), module.ctx.basetype(type));
-    bind_kinds(module.ctx, builtins);
+    static const auto prelude = []() -> Result<std::shared_ptr<const parser::Parsent>> {
+        auto parsed = parse(kinds_source);
+        if (!parsed)
+            return parsed.error();
+        return std::make_shared<const parser::Parsent>(std::move(*parsed));
+    }();
+    if (!prelude)
+        return prelude.error();
+    bind_primitive_patterns(module.ctx, builtins);
+    semantic::Scope prelude_scope{&builtins};
+    Elaborator prelude_elab(*prelude, module.ctx, nullptr, nullptr, builtins, nullptr,
+                            module.native_exports);
+    auto categories = prelude_elab.space((*prelude)->root, prelude_scope, {});
+    if (!categories)
+        return categories.error();
+    if (auto status = bind_kinds(module.ctx, builtins, *categories); !status)
+        return status.error();
     auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
     auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
     auto            assert_form = module.ctx.add(Form{{builtin_kind(module.ctx, builtins, Kind::expr)},

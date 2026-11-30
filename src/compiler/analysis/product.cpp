@@ -144,7 +144,7 @@ public:
 
     std::optional<Product> resolve(const Form& form, unsigned depth) const {
         if (form.result)
-            if (auto category = std::get_if<Kind>(&(*ctx)[*form.result]))
+            if (auto category = constraint_kind(*form.result, *ctx))
                 if (auto kind = constructor_kind(kind_spelling(*category)); !kind.empty())
                     return Product{kind, 1};
         auto body = std::get_if<FormBody>(&form.body);
