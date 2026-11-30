@@ -3,6 +3,7 @@
 const vscode = require("vscode");
 const { range, tokenType } = require("./providers");
 const { documentOffsets } = require("./positions");
+const { signatureInfo, signatureText } = require("./signature");
 
 const declarationKinds = new Set(["binding", "export", "module", "parameter"]);
 const memberKinds = new Set(["space", "struct", "tuple", "union", "enum"]);
@@ -71,11 +72,23 @@ function membersOf(entities, target, viaValue) {
     return entity.links.filter(link => identifier.test(link.name));
 }
 
+function referenceEnding(state, end) {
+    const { semantics } = state.report;
+    let best;
+    for (const item of semantics?.occurrences ?? []) {
+        if (item.instantiated) continue;
+        const [start, finish] = documentOffsets(state.offsets, item.range);
+        if (finish === end && start < end && (!best || start < best.start))
+            best = { start, target: item.target };
+    }
+    return best?.target;
+}
+
 function selectorReceiver(state, operatorOffset) {
     const { syntax, semantics } = state.report;
     const selector = syntax?.nodes.find(node => node.kind === "dot" &&
         (node.operators ?? []).some(span => documentOffsets(state.offsets, span)[0] === operatorOffset));
-    if (!selector) return undefined;
+    if (!selector) return referenceEnding(state, operatorOffset);
     const receiver = syntax.nodes[selector.children[0]];
     return semantics?.occurrences.find(item => !item.instantiated &&
         item.range[0] === receiver.range[0] && item.range[1] === receiver.range[1])?.target;
@@ -130,33 +143,146 @@ function completions(document, position, state) {
             const [operator, name] = parts.splice(0, 2);
             target = membersOf(entities, target, operator === ".").find(member => member.name === name)?.target;
         }
-        if (separator === ".") {
-            const operator = document.offsetAt(position) - prefix.length - 1;
-            target = selectorReceiver(state, operator) ?? target;
-        }
+        const operator = document.offsetAt(position) - prefix.length - separator.length;
+        const source = document.getText();
+        let end = operator;
+        while (end > 0 && /\s/.test(source[end - 1])) end--;
+        target = (separator === "." ? selectorReceiver(state, operator) :
+            referenceEnding(state, end)) ?? target;
         proposals = membersOf(entities, target, separator === ".");
     } else {
         proposals = [...names].map(([name, entry]) => ({ name, ...entry }));
         for (const name of basetypes) {
             if (!names.has(name)) proposals.push({ name, hint: { kind: "basetype" } });
         }
-        for (const [name, kind] of [["assert", "fn"], ["assert_const", "form"]]) {
+        for (const [name, kind] of [["assert", "fn"], ["assert_const", "form"], ["Kinds", "space"]]) {
             if (!names.has(name)) proposals.push({ name, hint: { kind } });
         }
         for (const name of keywords) {
             if (!names.has(name)) proposals.push({ name, keyword: true });
         }
     }
-    const replace = new vscode.Range(position.translate(0, -prefix.length), position);
-    return proposals.filter(item => item.name.startsWith(prefix)).map(item => {
+    const start = position.translate(0, -prefix.length);
+    const after = document.lineAt(position.line).text.slice(position.character);
+    const trailing = after.match(/^[_\p{XID_Continue}]*/u)[0];
+    const replace = {
+        inserting: new vscode.Range(start, position),
+        replacing: new vscode.Range(start, position.translate(0, trailing.length)),
+    };
+    const annotation = /[^:]:\s*$/.test(before);
+    const reference = /^\s*(?:pub\s+)?use\b/.test(before) || annotation;
+    const call = activeCall(document, position, state);
+    const parameter = call?.signature.parameters[call.active]?.text;
+    const expected = parameter?.match(/(?<!:):(?!:)\s*(.*)$/)?.[1] ?? parameter;
+    return proposals.filter(item => matches(item.name, prefix)).map(item => {
         const entity = entities[item.target] ?? item.hint;
         const kind = item.keyword ? vscode.CompletionItemKind.Keyword :
             entity ? completionKind(entity) : vscode.CompletionItemKind.Variable;
         const result = new vscode.CompletionItem(item.name, kind);
         result.range = replace;
-        result.detail = entity?.valueType ?? entity?.detail;
+        const bound = entity?.valueTypeRef !== undefined ? entities[entity.valueTypeRef] : undefined;
+        const signature = signatureInfo(entity) ?? signatureInfo(bound);
+        result.detail = signature ? signatureText(signature, item.name) : entity?.valueType ?? entity?.detail;
+        const kindMatch = annotation && ["kind", "type", "basetype", "fntype", "fnproto", "struct", "enum",
+            "union", "tuple", "array", "slice", "pointer"].includes(entity?.kind);
+        const expectedMatch = expected && (entity?.valueType === expected || entity?.kind === expected);
+        const relevance = kindMatch || expectedMatch ? "0" : item.keyword ? "4" :
+            item.name.startsWith(prefix) ? "1" : "2";
+        result.sortText = relevance + item.name;
+        if (signature && !reference && entity?.kind !== "fntype" && entity?.kind !== "fnproto" &&
+            !/^\s*[<(]/.test(after.slice(trailing.length))) {
+            const snippet = new vscode.SnippetString().appendText(item.name + signature.open);
+            signature.parameters.forEach((parameter, index) => {
+                if (parameter.separator) snippet.appendText(parameter.separator + " ");
+                snippet.appendPlaceholder(parameter.name ?? "arg" + (index + 1));
+            });
+            result.insertText = snippet.appendText(signature.close);
+        }
         return result;
     });
 }
 
-module.exports = { completions };
+function matches(name, prefix) {
+    const needle = prefix.toLowerCase();
+    let index = 0;
+    for (const character of name.toLowerCase()) {
+        if (index < needle.length && character === needle[index]) index++;
+    }
+    return index === needle.length;
+}
+
+function activeCall(document, position, state) {
+    const source = document.getText().slice(0, document.offsetAt(position));
+    const stack = [];
+    const opening = new Map([["(", ")"], ["<", ">"], ["[", "]"], ["{", "}"]]);
+    let quote = false;
+    for (let i = 0; i < source.length; i++) {
+        const c = source[i];
+        const next = source[i + 1];
+        if (quote) {
+            if (c === "\\") i++;
+            else if (c === '"') quote = false;
+            continue;
+        }
+        if (c === '"') {
+            quote = true;
+        } else if (c === "/" && (next === "/" || next === "*")) {
+            const end = source.indexOf(next === "/" ? "\n" : "*/", i + 2);
+            i = end < 0 ? source.length : end + (next === "*" ? 1 : 0);
+        } else if (opening.has(c)) {
+            const lineStart = source.lastIndexOf("\n", i - 1) + 1;
+            const before = source.slice(lineStart, i).trimEnd();
+            const name = expressionEnd.exec(before)?.[0];
+            if (c === "<" && (!name || before.length + lineStart !== i || next === "=" || next === "<"))
+                continue;
+            stack.push({ close: opening.get(c), name: c === "(" || c === "<" ? name : undefined,
+                dynamic: c === "(" && /[)\]]$/.test(before), end: lineStart + before.length, active: 0 });
+        } else if (stack.at(-1)?.close === c) {
+            stack.pop();
+        } else if ((c === "," || c === ";") && stack.length) {
+            stack.at(-1).active++;
+        }
+    }
+    const frame = [...stack].reverse().find(item => item.name || item.dynamic);
+    if (!frame) return undefined;
+    const entities = state.report.semantics?.entities ?? [];
+    const definitions = namesAt(document, position, state);
+    const parts = frame.name?.split(/(::|\.)/) ?? [];
+    let target = definitions.get(parts.shift())?.target;
+    while (parts.length) {
+        const [operator, name] = parts.splice(0, 2);
+        target = membersOf(entities, target, operator === ".").find(member => member.name === name)?.target;
+    }
+    const entity = entities[referenceEnding(state, frame.end) ?? target];
+    const signature = signatureInfo(entity) ?? signatureInfo(entities[entity?.valueTypeRef]);
+    if (!signature || signature.close !== frame.close) return undefined;
+    return { ...frame, signature };
+}
+
+function signatureHelp(document, position, state) {
+    const call = activeCall(document, position, state);
+    if (!call) return undefined;
+    const help = new vscode.SignatureHelp();
+    const info = new vscode.SignatureInformation(signatureText(call.signature, call.name ?? ""));
+    info.parameters = call.signature.parameters.map(parameter => new vscode.ParameterInformation(parameter.text));
+    help.signatures = [info];
+    help.activeSignature = 0;
+    help.activeParameter = Math.min(call.active, Math.max(0, info.parameters.length - 1));
+    return help;
+}
+
+function probeSource(document, position) {
+    const offset = document.offsetAt(position);
+    const source = document.getText();
+    const identifier = source.slice(0, offset).match(suffix)[0];
+    const member = offset - identifier.length;
+    if (!source.slice(0, member).endsWith(".") && !source.slice(0, member).endsWith("::"))
+        return undefined;
+    const rest = source.slice(offset);
+    const replace = rest.match(/^[_\p{XID_Continue}]*/u)[0].length;
+    const remaining = rest.slice(replace);
+    const terminator = /^\s*(?:\n|$)/.test(remaining) ? ";" : "";
+    return source.slice(0, member) + "__islang_completion" + terminator + remaining;
+}
+
+module.exports = { completions, signatureHelp, probeSource, namesAt, keywords };

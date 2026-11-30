@@ -2,6 +2,7 @@
 
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
+const { signatureInfo, signatureText } = require("./signature");
 
 const binaryOperators = new Map([
     ["==", "Equality comparison"], ["!=", "Inequality comparison"],
@@ -118,39 +119,20 @@ function appendDefinition(markdown, definition) {
     }
 }
 
-function annotated(source, type) {
-    return source && type ? source.trim() + ": " + type : source?.trim() || type;
+function annotated(source, type, whole = false) {
+    const text = source?.trim();
+    if (!text || !type) return text || type;
+    return (whole ? "(" + text + ")" : text) + ": " + type;
 }
 
-function closingParenthesis(signature) {
-    const open = signature.indexOf("(");
-    let depth = 0;
-    for (let i = open; i >= 0 && i < signature.length; i++) {
-        if (signature[i] === "(") depth++;
-        if (signature[i] === ")" && --depth === 0) return i;
-    }
-    return -1;
+function appendConstant(markdown, entity, type) {
+    if (entity.constant === undefined) return;
+    const materialized = entity.constexpr || entity.kind === "literal";
+    if (!materialized) markdown.appendText("Compile-time evaluation");
+    markdown.appendCodeblock(annotated((materialized ? "const " : "") + entity.constant, type), "islang");
 }
 
-function callablePrototype(entity, name, definition) {
-    const keyword = entity.kind === "form" ? "form" : "fn";
-    const preview = definition?.preview ?? "";
-    const marker = preview.search(keyword === "fn" ? /\bfn\b/ : /\bform\b/);
-    const open = keyword === "fn" ? "(" : "<";
-    const start = marker < 0 ? -1 : preview.indexOf(open, marker);
-    let header = start < 0 ? entity.detail.slice(entity.detail.indexOf(open)) :
-        preview.slice(start).replace(/\s*(?:\{ … \}|=> …)$/, "");
-    if (keyword === "fn" && start >= 0) {
-        const closing = closingParenthesis(header);
-        if (closing >= 0 && !header.slice(closing + 1).trim() && entity.valueType) {
-            const semanticClosing = closingParenthesis(entity.valueType);
-            if (semanticClosing >= 0) header += entity.valueType.slice(semanticClosing + 1);
-        }
-    }
-    return keyword + (name ? " " + name : "") + header;
-}
-
-function describe(entity, id, spelling, definition, config, detailed) {
+function describe(entity, id, spelling, definition, config, detailed, definitionHere) {
     const result = new vscode.MarkdownString();
     result.appendText(entity.kind + " #" + id);
     if (entity.product) {
@@ -158,18 +140,20 @@ function describe(entity, id, spelling, definition, config, detailed) {
         result.appendText(" · " + kind + (order === 1 ? " form" : " " + order + "-form"));
     }
     const preview = detailed && config.get("showDefinition", true) ? definition ?? entity.definition : undefined;
-    if (["fn", "fnproto", "fntype", "form"].includes(entity.kind)) {
-        result.appendCodeblock(callablePrototype(entity, spelling, preview?.preview ? preview : entity.definition), "islang");
+    const signature = signatureInfo(entity, preview?.preview ? preview : entity.definition);
+    if (signature) {
+        result.appendCodeblock(signatureText(signature, spelling), "islang");
+        if (!signature.result && entity.kind === "form")
+            result.appendText("Result kind determined at application.");
     } else {
         if (entity.valueType) {
             result.appendCodeblock(annotated(spelling, entity.valueType), "islang");
-            if (entity.constant !== undefined)
-                result.appendCodeblock(annotated("const " + entity.constant, entity.valueType), "islang");
+            appendConstant(result, entity, entity.valueType);
         } else if (entity.detail) {
             if (detailed) result.appendCodeblock(entity.detail, "islang");
             else result.appendText(" · " + entity.detail);
         }
-        appendDefinition(result, preview);
+        if (!definitionHere) appendDefinition(result, preview);
     }
     if (detailed && entity.ownerType && config.get("showOwnerType", true)) {
         const owner = entity.ownerType;
@@ -220,13 +204,13 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         result.appendText((type ? " Expression" : " Result " + entity.kind) + " #" + occurrence.target);
     }
     if (type) {
-        result.appendCodeblock(annotated(document.getText(range(document, state, node.range)), type), "islang");
+        result.appendCodeblock(annotated(document.getText(range(document, state, node.range)), type, true), "islang");
     } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "fn", "fnproto", "fntype", "form"]
         .includes(entity.kind)) {
         result.appendCodeblock(entity.detail, "islang");
     }
     if (detailed && entity?.constant !== undefined) {
-        result.appendCodeblock(annotated("const " + entity.constant, type), "islang");
+        appendConstant(result, entity, type);
     } else if (detailed && !entity &&
         state.formRanges.some(([begin, end]) => begin <= node.range[0] && node.range[1] <= end)) {
         result.appendText(" In form definition. Evaluation depends on the application.");
@@ -280,7 +264,7 @@ function hover(document, position, state) {
     const spelling = isName(first) ? referenceSpelling(document, state, first) : "";
     const contents = [...ids].slice(0, detailed ? 6 : 1)
         .map(([id, binding]) => describe(entities[id], id, spelling, bindingSources[binding],
-            config, detailed));
+            config, detailed, first.role === "binding" || first.role === "definition"));
     if (ids.size > contents.length) {
         const more = new vscode.MarkdownString();
         more.appendText((ids.size - contents.length) + " more entities at this source position.");
@@ -293,7 +277,7 @@ function hover(document, position, state) {
             const expression = new vscode.MarkdownString();
             expression.appendText("expr #" + enclosing.target);
             const source = document.getText(range(document, state, enclosing.range));
-            expression.appendCodeblock(annotated(source, entities[enclosing.target].valueType), "islang");
+            expression.appendCodeblock(annotated(source, entities[enclosing.target].valueType, true), "islang");
             appendPrimitive(expression, state, enclosing.range);
             contents.push(expression);
         }

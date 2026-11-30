@@ -105,6 +105,7 @@ struct FnType {
 struct FnProto {
     CompentRef               signature;
     std::vector<std::string> names;
+    std::vector<std::optional<Span>> declarations{};
 };
 
 enum class BuiltinFn { assert_ };
@@ -115,6 +116,7 @@ struct Fn {
     std::optional<EntRef>    body;
     std::optional<BuiltinFn> builtin;
     std::optional<ExitId>    return_target;
+    std::vector<std::string> names{};
 };
 
 struct Type {

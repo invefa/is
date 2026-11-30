@@ -5,6 +5,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
                                             Span span, bool defer_body) {
     FnType                   signature{};
     std::vector<std::string> names;
+    std::vector<std::optional<Span>> declarations;
     std::vector<CompentRef>  parameters;
     semantic::Scope          local{&env};
     bool                     named = false;
@@ -17,6 +18,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
             return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
+        declarations.push_back(parameter.name ? std::optional{parameter.name->span} : std::nullopt);
         auto slot = ctx.add(Region{*type, RegionAccess::immutable, {}});
         owned.insert(slot);
         parameters.push_back(slot);
@@ -37,11 +39,11 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     }
     auto type        = ctx.intern_type(std::move(signature));
     if (!form.body) {
-        auto id = named ? ctx.add(FnProto{type, std::move(names)}) : type;
+        auto id = named ? ctx.add(FnProto{type, std::move(names), std::move(declarations)}) : type;
         record(span, id, OccurrenceRole::definition);
         return id;
     }
-    auto   id = ctx.add(Fn{type, std::move(parameters), {}});
+    auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names)});
     record(span, id, OccurrenceRole::definition);
     FnBody body{*form.body, std::move(local), !form.result};
     if (defer_body) {
@@ -70,9 +72,10 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
         parameters.push_back(slot);
         const auto& name = description.names[i];
         if (!name.empty() && name != "_")
-            local.bindings.emplace_back(name, slot);
+            local.bindings.emplace_back(name, slot, i < description.declarations.size() ?
+                                         description.declarations[i] : std::nullopt);
     }
-    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}});
+    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}, {}, {}, description.names});
     pending_fns.emplace(id, FnBody{std::move(definition), std::move(local), false, span});
     if (auto status = complete_fn(id); !status)
         return status.error();
@@ -135,6 +138,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
         if (signature->parameters.size() != form.arguments.size())
             return Diag{DiagId::invalid_operation, span, "wrong number of fnproto parameter names"};
         std::vector<std::string> names;
+        std::vector<std::optional<Span>> declarations;
         std::set<std::string_view> used;
         for (auto argument : form.arguments) {
             auto name = std::get_if<parser::Name>(&parsent[argument].as);
@@ -143,8 +147,9 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
             if (name->text != "_" && !used.insert(name->text).second)
                 return Diag{DiagId::duplicate_binding, name->span, "duplicate parameter"};
             names.push_back(name->text);
+            declarations.push_back(name->span);
         }
-        return ctx.add(FnProto{callee->id, std::move(names)});
+        return ctx.add(FnProto{callee->id, std::move(names), std::move(declarations)});
     }
     if (std::holds_alternative<EnumVariant>(target))
         return construct_variant(callee->id, form, env, span);

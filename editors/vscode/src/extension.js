@@ -5,7 +5,8 @@ const { Analysis, islang } = require("./analysis");
 const { AnalysisTree, reveal } = require("./tree");
 const { Problems } = require("./problems");
 const providers = require("./providers");
-const { completions } = require("./completion");
+const { completions, signatureHelp, probeSource } = require("./completion");
+const { moduleCompletions } = require("./modules");
 
 function activate(context) {
     const analysis = new Analysis(context);
@@ -90,9 +91,29 @@ function activate(context) {
         vscode.languages.registerCompletionItemProvider(selector, {
             async provideCompletionItems(document, position, token) {
                 const state = await ready(document, token);
-                return state ? completions(document, position, state) : [];
+                if (!state) return [];
+                const items = completions(document, position, state);
+                if (token.isCancellationRequested) return items;
+                const source = probeSource(document, position);
+                if (!source) {
+                    const version = document.version;
+                    const modules = await moduleCompletions(document, position, state, analysis, token);
+                    return version === document.version && !token.isCancellationRequested ?
+                        [...items, ...modules] : [];
+                }
+                if (items.length) return items;
+                const version = document.version;
+                const probed = await analysis.probe(document, source, token);
+                return probed && version === document.version && !token.isCancellationRequested
+                    ? completions(document, position, probed) : items;
             },
         }, ".", ":"),
+        vscode.languages.registerSignatureHelpProvider(selector, {
+            async provideSignatureHelp(document, position, token) {
+                const state = await ready(document, token);
+                return state && signatureHelp(document, position, state);
+            },
+        }, "(", "<", ",", ";"),
         vscode.languages.registerDefinitionProvider(selector, {
             async provideDefinition(document, position, token) {
                 const state = await ready(document, token);

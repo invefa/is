@@ -138,6 +138,19 @@ class Entities {
         return result;
     }
 
+    std::string callable_type(CompentRef ref, const std::vector<std::string>& names) const {
+        const auto& signature = std::get<FnType>(ctx[ref]);
+        std::string result = "fn(";
+        for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
+            if (i)
+                result += ", ";
+            if (i < names.size() && !names[i].empty())
+                result += names[i] + ": ";
+            result += type(signature.parameters[i]);
+        }
+        return result + "): " + type(signature.result);
+    }
+
     static void append_positions(Entity& entity, const std::vector<CompentRef>& refs,
                                  std::string_view label) {
         for (std::size_t i = 0; i < refs.size(); ++i)
@@ -387,9 +400,9 @@ public:
             return result;
         }
         if (auto prototype = std::get_if<FnProto>(&entity))
-            return {"fnproto", type(prototype->signature), {{"signature", prototype->signature}}};
+            return {"fnproto", callable_type(prototype->signature, prototype->names), {{"signature", prototype->signature}}};
         if (auto fn = std::get_if<Fn>(&entity)) {
-            Entity result{"fn", type(fn->signature), {{"signature", fn->signature}}};
+            Entity result{"fn", callable_type(fn->signature, fn->names), {{"signature", fn->signature}}};
             append_positions(result, fn->parameters, "parameter");
             if (fn->body)
                 result.links.emplace_back("body", fn->body->id);
@@ -404,15 +417,20 @@ public:
                 return std::string(kind_spelling(*kind));
             return type(ref);
         };
+        const parser::Form* syntax = nullptr;
+        if (auto body = std::get_if<FormBody>(&form.body))
+            syntax = std::get_if<parser::Form>(&(*body->source)[body->definition].as);
         std::string signature = "form<";
         for (std::size_t i = 0; i < form.parameters.size(); ++i) {
             if (i != 0)
                 signature += ", ";
+            if (syntax)
+                signature += syntax->parameters[i].name.text + ": ";
             signature += constraint(form.parameters[i]);
         }
         signature += ">";
         if (form.result) {
-            signature += ":";
+            signature += ": ";
             signature += constraint(*form.result);
         }
         return {"form", std::move(signature)};

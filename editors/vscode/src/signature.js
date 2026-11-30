@@ -1,0 +1,68 @@
+"use strict";
+
+function signatureParts(text, opening) {
+    const closing = opening === "(" ? ")" : ">";
+    const start = text.indexOf(opening);
+    if (start < 0) return undefined;
+    const delimiters = [];
+    const parameters = [];
+    let part = start + 1;
+    let separator = "";
+    for (let i = part; i < text.length; i++) {
+        const character = text[i];
+        if (!delimiters.length && (character === closing || character === "," || character === ";")) {
+            const spelling = text.slice(part, i).trim();
+            if (spelling) parameters.push({ spelling, separator });
+            if (character === closing) {
+                const rest = text.slice(i + 1).trim();
+                return { parameters, result: rest.startsWith(":") ? rest.slice(1).trim() : "" };
+            }
+            separator = character;
+            part = i + 1;
+        } else if ("(<[{".includes(character)) {
+            delimiters.push(")>]}"["(<[{".indexOf(character)]);
+        } else if (delimiters.at(-1) === character) {
+            delimiters.pop();
+        }
+    }
+    return undefined;
+}
+
+function formatTerm(text) {
+    return text.trim().replace(/(?<!:):(?!:)\s*/g, ": ").replace(/([,;])\s*/g, "$1 ");
+}
+
+function signatureInfo(entity, definition) {
+    if (!["fn", "fnproto", "fntype", "form"].includes(entity?.kind)) return undefined;
+    const keyword = entity.kind === "form" ? "form" : "fn";
+    const open = keyword === "form" ? "<" : "(";
+    const close = keyword === "form" ? ">" : ")";
+    const semantic = signatureParts(entity.detail ?? entity.valueType ?? "", open);
+    const preview = (definition?.preview ?? entity.definition?.preview ?? "").replace(/\s*(?:\{ … \}|=> …)$/, "");
+    const formStart = preview.search(keyword === "form" ? /\bform\b/ : /\bfn\b/);
+    const declared = formStart < 0 ? undefined : signatureParts(preview.slice(formStart), open);
+    if (!semantic && !declared) return undefined;
+    const source = declared?.parameters.length === semantic?.parameters.length ? declared : semantic ?? declared;
+    const parameters = source.parameters.map((parameter, index) => {
+        const actual = semantic?.parameters[index]?.spelling;
+        const specific = /^(\p{XID_Continue}+):(?!=|:)/u.exec(parameter.spelling);
+        return {
+            separator: parameter.separator || (index ? "," : ""),
+            name: specific?.[1],
+            text: formatTerm(actual && specific && !actual.startsWith(specific[0])
+                ? specific[1] + ": " + actual : actual || parameter.spelling),
+        };
+    });
+    // The completed signature supplies the return type or kind when syntax omits it.
+    const result = semantic?.result || declared?.result || "";
+    return { keyword, open, close, parameters, result: result ? formatTerm(result) : "" };
+}
+
+function signatureText(info, spelling = "", withKeyword = true) {
+    const parameters = info.parameters.map(p => (p.separator ? p.separator + " " : "") + p.text);
+    const lead = (withKeyword ? info.keyword : "") + (spelling ? (withKeyword ? " " : "") + spelling : "");
+    return lead + info.open + parameters.join("") + info.close + (info.result ? ": " + info.result : "");
+}
+
+module.exports = { signatureInfo, signatureText };
+

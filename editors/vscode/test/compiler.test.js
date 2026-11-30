@@ -313,5 +313,5 @@ test("shares lowered expression spelling with isprim output", async () => {
     const source = "struct S { field:i32 }; let value = S{20}; fn add(a:i32; b:i32) { a + b } value.field->add(22)";
     const analysis = await report(source);
     assert.deepEqual(analysis.diagnostics, []);
-    assert.ok(analysis.semantics.primitives.some(item => item.text === "add(value._::field, 22)"));
+    assert.ok(analysis.semantics.primitives.some(item => item.text === "add(value._::field, 22i32)"));
 });

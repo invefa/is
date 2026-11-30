@@ -141,6 +141,24 @@ class Analysis {
         return job.promise;
     }
 
+    async probe(document, source, token) {
+        if (!vscode.workspace.isTrusted || token.isCancellationRequested ||
+            Buffer.byteLength(source, "utf8") > maxSourceSize) return undefined;
+        const controller = new AbortController();
+        const cleanup = token.onCancellationRequested(() => controller.abort());
+        try {
+            const executable = await compilerPath(this.context, document);
+            const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
+            const report = await analyze(executable, source, controller.signal, sourcePath);
+            return report ? { report, offsets: utf8Offsets(source) } : undefined;
+        } catch (error) {
+            // A completion probe is speculative. Keep the existing analysis if it fails.
+            return undefined;
+        } finally {
+            cleanup.dispose();
+        }
+    }
+
     schedule(document) {
         void this.request(document, debounceMs);
     }

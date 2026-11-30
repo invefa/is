@@ -33,7 +33,7 @@ async function checkModules() {
         );
         const signatures = hovers.flatMap(hover => hover.contents)
             .map(item => (typeof item === "string" ? item : item.value).replaceAll("\\", ""));
-        assert.ok(signatures.some(text => text.includes("fn math::step(n:i32):i32")),
+        assert.ok(signatures.some(text => text.includes("fn math::step(n: i32): i32")),
             JSON.stringify(signatures));
         assert.ok(signatures.every(text => !text.includes("n + 1")));
 
@@ -181,10 +181,10 @@ async function checkInspection() {
 
     const field = await hover(6, 4);
     assert.match(field, /value: i32/);
-    assert.match(field, /p\.value \+ 2: i32/);
+    assert.match(field, /\(p\.value \+ 2\): i32/);
     assert.match(field, /type Packet/);
     assert.ok(field.includes("```islang"), field);
-    assert.match(await hover(6, 8), /p\.value \+ 2: i32/);
+    assert.match(await hover(6, 8), /\(p\.value \+ 2\): i32/);
     assert.match(await hover(5, 8), /struct 2\\?-form/);
 
     const fieldDef = await definition(document, 6, 4);
@@ -207,7 +207,7 @@ async function checkInspection() {
         "vscode.executeHoverProvider", batch.uri, batch.positionAt(clampOffset),
     );
     const clampText = clamp.flatMap(hover => hover.contents).map(item => item.value ?? item).join("\n");
-    assert.ok(clampText.includes("fn Math::clamp(value:i32, lower:i32, upper:i32):i32"));
+    assert.ok(clampText.includes("fn Math::clamp(value: i32, lower: i32, upper: i32): i32"));
     assert.ok(!clampText.includes("assert(lower"));
     const gcd = await definition(batch, gcdLine, batch.lineAt(gcdLine).text.indexOf("gcd") + 1);
     assert.equal(path.normalize(gcd.uri.fsPath), path.join(repo, "lib", "math.is"));
@@ -262,11 +262,11 @@ async function checkTokenHover() {
     assert.deepEqual(await hover(1, eqColumn + 1), first);
     assert.match(first.content, /Equality comparison/);
     assert.match(first.content, /Expression #\d+/);
-    assert.match(first.content, /\(x \+ 2\) == y: bool/);
-    assert.match(first.content, /const true: bool/);
+    assert.match(first.content, /\(\(x \+ 2\) == y\): bool/);
+    assert.match(first.content, /(?:const |Compile-time evaluation[\s\S]*)true: bool/);
     assert.ok(!(await hover(2, doc.lineAt(2).text.indexOf("=="))).content.includes("const true: bool"));
     assert.match((await hover(1, doc.lineAt(1).text.indexOf("+"))).content,
-        /Addition[\s\S]*x \+ 2: i32[\s\S]*const 5: i32/);
+        /Addition[\s\S]*\(x \+ 2\): i32[\s\S]*5: i32/);
 
     for (const line of [4, 5]) {
         const result = await hover(line, doc.lineAt(line).text.indexOf("length") + 1);
@@ -304,9 +304,56 @@ async function checkCompletions() {
     assert.deepEqual(await complete(
         "struct Thing { item:i32 }; let values = [Thing{42}]; values[0].|"
     ), ["item"]);
+    assert.deepEqual(await complete(
+        "struct Thing { answer:i32 }; fn make():Thing { Thing{42} } make().|"
+    ), ["answer"]);
     const local = await complete("let item = 42; { let inner = item; in|ner };");
     assert.ok(local.includes("inner"), JSON.stringify(local));
     assert.ok(!(await complete("in|; let inner = 42;")).includes("inner"));
+}
+
+async function checkImportCompletion() {
+    const repo = path.resolve(__dirname, "../../..");
+    const dir = await fs.mkdtemp(path.join(repo, "build", "vscode-completion-"));
+    const entry = path.join(dir, "example.iss");
+    try {
+        await fs.writeFile(entry, "let x = cei");
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(entry));
+        const position = document.positionAt(document.getText().length);
+        const choices = await vscode.commands.executeCommand(
+            "vscode.executeCompletionItemProvider", document.uri, position);
+        const item = choices.items.find(candidate => candidate.label.label === "ceil_div");
+        assert.ok(item, JSON.stringify(choices.items.map(candidate => candidate.label)));
+        assert.equal(item.insertText, "math::ceil_div");
+        assert.match(item.additionalTextEdits[0].newText, /use math = mod .*lib\/math\.is/);
+    } finally {
+        await fs.unlink(entry);
+        await fs.rmdir(dir);
+    }
+}
+
+async function checkSignaturesAndLabels() {
+    const content = [
+        "form Combine<A:literal; B:literal> => const A * 10 + B;",
+        "fn Add(left:i32; right:i32) => left + right;",
+        "let result = @out { done:@out 42; };",
+        "Add(20; ",
+    ].join("\n");
+    const document = await vscode.workspace.openTextDocument({ content, language: "islang" });
+    const signatures = await vscode.commands.executeCommand("vscode.executeSignatureHelpProvider",
+        document.uri, document.positionAt(content.length));
+    assert.equal(signatures?.activeParameter, 1);
+    assert.match(signatures.signatures[0].label, /Add\(left: i32; right: i32\): i32/);
+    const hover = await vscode.commands.executeCommand("vscode.executeHoverProvider",
+        document.uri, new vscode.Position(0, 8));
+    const contents = hover.flatMap(item => item.contents).map(item => item.value ?? item).join("\n");
+    assert.ok(contents.includes("form Combine<A: literal; B: literal>: literal"), contents);
+    const reference = document.lineAt(2).text.lastIndexOf("@out") + 2;
+    const labels = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
+        document.uri, new vscode.Position(2, reference));
+    const definition = labels[0]?.targetSelectionRange ?? labels[0]?.range;
+    assert.equal(document.getText(definition), "out");
+    assert.ok(definition.start.character < reference);
 }
 
 async function run() {
@@ -379,6 +426,8 @@ async function run() {
     await checkInspection();
     await checkTokenHover();
     await checkCompletions();
+    await checkImportCompletion();
+    await checkSignaturesAndLabels();
     console.log("islang extension host: hover, outline, semantic tokens, view and live diagnostics passed.");
     if (process.env.ISLANG_TEST_RESULT) {
         await fs.writeFile(process.env.ISLANG_TEST_RESULT, "passed\n");

@@ -45,8 +45,10 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
     if (!std::holds_alternative<Name>(ctx[entity->id]))
         return Diag{DiagId::invalid_operation, entity->span, "control label requires a name entity"};
     target.label = entity->id;
-    target.label_span = entity->span;
-    record(entity->span, entity->id, OccurrenceRole::definition);
+    const auto& syntax = parsent[*label];
+    auto retained = std::get_if<parser::Retain>(&syntax.as);
+    target.label_span = retained ? parsent[retained->operand].span : entity->span;
+    record(*target.label_span, entity->id, OccurrenceRole::binding);
     return std::monostate{};
 }
 
@@ -69,7 +71,10 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
             continue;
         if (target->compiletime != compiletime)
             return Diag{DiagId::runtime_dependency, entity->span, "control label targets a different execution stage"};
-        record(entity->span, *target->label, OccurrenceRole::reference, target->label_span);
+        const auto& syntax = parsent[label];
+        auto retained = std::get_if<parser::Retain>(&syntax.as);
+        auto reference = retained ? parsent[retained->operand].span : entity->span;
+        record(reference, *target->label, OccurrenceRole::reference, target->label_span);
         return target;
     }
     return Diag{DiagId::invalid_operation, entity->span, "unknown control label '" + name->spelling + "'"};
