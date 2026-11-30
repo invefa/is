@@ -17,7 +17,8 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
     };
     std::vector<Member> declarations;
     for (const auto& item : block.statements) {
-        if (std::holds_alternative<parser::Import>(item))
+        if (std::holds_alternative<parser::Import>(item) ||
+            std::holds_alternative<parser::Export>(item))
             continue;
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl || !decl->label) {
@@ -80,6 +81,17 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
                         return status.error();
                     diagnostics->push_back(status.error());
                 }
+            }
+        }
+        for (const auto& item : block.statements) {
+            if (auto control = std::get_if<parser::Export>(&item)) {
+                auto exported = elaborate_export(*control, local);
+                if (exported)
+                    native_exports.push_back(std::move(*exported));
+                else if (diagnostics)
+                    diagnostics->push_back(exported.error());
+                else
+                    return exported.error();
             }
         }
         return ctx.add(std::move(result));

@@ -1,6 +1,7 @@
 #include "isprim.hpp"
 #include "operators.hpp"
 #include "compiler/compctx.hpp"
+#include "compiler/source/sources.hpp"
 #include <algorithm>
 
 namespace islang::parser {
@@ -33,8 +34,9 @@ std::string indent(std::string_view text) {
 }
 } // namespace
 
-Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace)
-    : parsent(parsent), ctx(ctx), trace(trace) {
+Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace,
+               Sugars sugars)
+    : parsent(parsent), ctx(ctx), trace(trace), sugars(std::move(sugars)) {
     scope_positions.emplace(&parsent.root, std::pair<std::size_t, std::size_t>{0, 0});
     for (const auto& node : parsent.nodes) {
         if (auto name = std::get_if<Name>(&node.as))
@@ -127,6 +129,8 @@ std::string Isprim::binding(const Declaration& declaration) const {
     std::string output = declaration.label->text;
     if (declaration.constraint) {
         const auto& constraint = *declaration.constraint;
+        if (!constraint.term && retain(Sugar::use_constraint_omission))
+            return output + " := " + expression(declaration.target);
         auto term = constraint.term ? constraint_spelling(*constraint.term) : inferred_constraint(declaration);
         output += term.starts_with("::") ? ": " + term : ":" + term;
     }
@@ -153,6 +157,9 @@ std::string Isprim::statement(const Statement& statement) const {
         return std::string(import->exported ? "pub use " : "use ") + expression(import->space) + ";";
     if (auto assign = std::get_if<Assignment>(&statement))
         return expression(assign->lhs) + " " + assign->compound + "= " + expression(assign->rhs) + ";";
+    if (auto control = std::get_if<Export>(&statement))
+        return "#export(" + control->abi.text + ", " + expression(control->target) + ", " +
+               expression(control->symbol) + ")";
     return expression(std::get<DoStmt>(statement).value) + ";";
 }
 
@@ -241,6 +248,108 @@ std::string_view Isprim::type_path(Span range) const {
     return {};
 }
 
+std::string Isprim::region_type(ParsentRef ref) const {
+    if (auto value = entity(ref); ctx && value)
+        if (auto region = ctx->region_of(*value))
+            if (auto spelling = type_spelling(region->type); !spelling.empty())
+                return spelling;
+    return std::string(type_path(parsent[ref].span));
+}
+
+std::string Isprim::fn_result(ParsentRef ref) const {
+    if (auto value = entity(ref); ctx && value)
+        if (auto fn = std::get_if<islang::Fn>(&(*ctx)[*value])) {
+            auto type = std::get<FnType>((*ctx)[fn->signature]).result;
+            auto spelling = type_spelling(type);
+            if (spelling.empty())
+                return std::string(type_path(parsent[ref].span));
+            if (std::holds_alternative<FnType>((*ctx)[type]))
+                return "(" + spelling + ")";
+            return spelling;
+        }
+    return {};
+}
+
+std::string Isprim::form_result(ParsentRef ref) const {
+    if (auto value = entity(ref); ctx && value)
+        if (auto form = std::get_if<islang::Form>(&(*ctx)[*value]); form && form->result) {
+            if (auto kind = std::get_if<Kind>(&(*ctx)[*form->result]))
+                return "::Kinds::" + std::string(kind_member(*kind));
+            return type_spelling(*form->result);
+        }
+    return {};
+}
+
+std::string_view Isprim::number_suffix(ParsentRef ref) const {
+    if (auto value = entity(ref); ctx && value)
+        return number_name(ctx->value_type(*value));
+    return {};
+}
+
+const Path* Isprim::implicit_owner(ParsentRef ref) const {
+    while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
+        if (!group->inner)
+            return nullptr;
+        ref = *group->inner;
+    }
+    if (const auto* path = std::get_if<Path>(&parsent[ref].as))
+        if (const auto* base = std::get_if<Name>(&parsent[path->base].as); base && base->text == "_")
+            return path;
+    return nullptr;
+}
+
+bool Isprim::retain(Sugar sugar) const {
+    if (!sugars.contains(sugar))
+        return false;
+    emitted_sugars.insert(sugar);
+    return true;
+}
+
+std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
+    std::vector<Diag> diagnostics;
+    for (std::size_t i = 0; i < parsent.nodes.size(); ++i) {
+        const auto& node = parsent.nodes[i];
+        const auto& controls = sources.containing(node.span).controls;
+        if (!controls.restricted)
+            continue;
+        auto require = [&](Sugar sugar, Span span, std::string_view primitive) {
+            if (!controls.sugars.contains(sugar))
+                diagnostics.push_back({DiagId::invalid_operation, span,
+                    std::string(sugar_name(sugar)) + " requires #sugar; write " + std::string(primitive)});
+        };
+        const auto ref = ParsentRef{i};
+        if (const auto* let = std::get_if<Let>(&node.as); let && !let->type) {
+            if (auto type = region_type(ref); !type.empty())
+                require(Sugar::let_type_omission, node.span, "let:" + type);
+        } else if (const auto* dot = std::get_if<Dot>(&node.as)) {
+            const auto& right = parsent[dot->rhs];
+            const auto owner = type_path(right.span);
+            if (const auto* path = implicit_owner(dot->rhs); path && !owner.empty())
+                require(Sugar::field_owner_omission, right.span,
+                        std::string(owner) + "::" +
+                            join(path->names, "::", [](const Name& name) { return name.text; }));
+            if (std::holds_alternative<Name>(right.as) && member_references.contains(key(right.span)))
+                require(Sugar::field_access, right.span, "an explicit selector");
+        } else if (const auto* fn = std::get_if<Fn>(&node.as); fn && !fn->result) {
+            if (auto type = fn_result(ref); !type.empty())
+                require(Sugar::fn_result_omission, node.span, "the result type " + type);
+        } else if (const auto* form = std::get_if<Form>(&node.as); form && !form->result) {
+            if (auto term = form_result(ref); !term.empty())
+                require(Sugar::form_result_omission, node.span, "the result constraint " + term);
+        } else if (const auto* literal = std::get_if<Literal>(&node.as); literal && !literal->suffix) {
+            if (auto suffix = number_suffix(ref); !suffix.empty())
+                require(Sugar::numeric_suffix_omission, node.span,
+                        std::get<std::string>(literal->value) + std::string(suffix));
+        } else if (const auto* construction = std::get_if<StructInit>(&node.as)) {
+            const auto& target = parsent[construction->type];
+            if (const auto* name = std::get_if<Name>(&target.as); name && name->text == "_")
+                if (auto type = type_path(target.span); !type.empty())
+                    require(Sugar::constructor_type_omission, target.span, type);
+        }
+    }
+    return diagnostics;
+}
+
 std::string Isprim::dot(const Dot& syntax) const {
     auto left = operand(syntax.lhs);
     const auto& right = parsent[syntax.rhs];
@@ -248,34 +357,33 @@ std::string Isprim::dot(const Dot& syntax) const {
     if (auto name = std::get_if<Name>(&right.as)) {
         auto member = member_references.find(key(right.span));
         if (ctx && member != member_references.end()) {
+            if (retain(Sugar::field_access))
+                return left + "." + name->text;
             const auto& compent = (*ctx)[member->second];
             if (auto position = std::get_if<ArrayIndex>(&compent)) {
                 if (auto index = ctx->integer_value(position->index.id))
-                    return left + "." + std::to_string(*index);
+                    return left + "." + std::to_string(*index) + "i32";
             }
             if (auto lhs = entity(syntax.lhs)) {
                 if (auto tuple = std::get_if<islang::Tuple>(&(*ctx)[*lhs])) {
                     auto position = lookup(tuple->members, name->text);
                     if (auto index = position ? ctx->integer_value(*position) : std::nullopt)
-                        return left + "." + std::to_string(*index);
+                        return left + "." + std::to_string(*index) + "i32";
                 }
             }
-            return left + "." + (owner.empty() ? "_" : std::string(owner)) + "::" + name->text;
+            if (owner.empty() || retain(Sugar::field_owner_omission))
+                owner = "_";
+            return left + "." + std::string(owner) + "::" + name->text;
         }
         return left + "." + name->text;
     }
-    if (!owner.empty()) {
-        auto ref = syntax.rhs;
-        while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
-            if (!group->inner)
-                break;
-            ref = *group->inner;
+    if (!owner.empty())
+        if (const auto* path = implicit_owner(syntax.rhs)) {
+            if (retain(Sugar::field_owner_omission))
+                owner = "_";
+            return left + "." + std::string(owner) + "::" +
+                join(path->names, "::", [](const Name& item) { return item.text; });
         }
-        if (const auto* path = std::get_if<Path>(&parsent[ref].as))
-            if (const auto* name = std::get_if<Name>(&parsent[path->base].as); name && name->text == "_")
-                return left + "." + std::string(owner) + "::" +
-                    join(path->names, "::", [](const Name& item) { return item.text; });
-    }
     return left + "." + expression(syntax.rhs);
 }
 
@@ -313,8 +421,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             auto output = std::get<std::string>(item.value);
             if (item.suffix)
                 output += number_name(*item.suffix);
-            else if (auto value = entity(ref); ctx && value && is_number(ctx->value_type(*value)))
-                output += number_name(ctx->value_type(*value));
+            else if (auto suffix = number_suffix(ref); !suffix.empty() &&
+                     !retain(Sugar::numeric_suffix_omission))
+                output += suffix;
             return output;
         } else if constexpr (std::is_same_v<T, StringLiteral>) {
             return item.spelling;
@@ -325,16 +434,12 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Let>) {
             std::string result = item.mut ? "let mut:" : "let:";
             auto type = item.type ? expression(*item.type) : std::string{};
-            if (type.empty()) {
-                if (auto value = entity(ref); ctx && value)
-                    if (auto region = ctx->region_of(*value))
-                        type = type_spelling(region->type);
-                if (type.empty())
-                    type = type_path(parsent[ref].span);
-            }
-            if (type.starts_with("::"))
+            if (type.empty())
+                type = region_type(ref);
+            const bool omit_type = !item.type && !type.empty() && retain(Sugar::let_type_omission);
+            if (!omit_type && type.starts_with("::"))
                 result += " ";
-            result += type.empty() ? "_" : type;
+            result += type.empty() || omit_type ? "_" : type;
             if (item.initial)
                 result += " = " + expression(*item.initial, type);
             return result;
@@ -347,6 +452,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return member.name->text + " as " + member.alias->text;
                 return member.name ? member.name->text : "*";
             });
+            if (members == "*" && retain(Sugar::wildcard_selection))
+                return operand(item.base) + "::*";
             return operand(item.base) + "::{" + members + "}";
         } else if constexpr (std::is_same_v<T, Group>) {
             return item.inner ? "(" + expression(*item.inner, receiver) + ")" : "()";
@@ -364,7 +471,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             auto output = operand(item.base) + "[";
             if (item.lower)
                 output += expression(*item.lower);
-            else if (item.range)
+            else if (item.range && !retain(Sugar::slice_start_omission))
                 output += "0usize";
             if (item.range)
                 output += "..";
@@ -427,10 +534,10 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             auto output = operand(item.type);
             if (output == "_") {
                 auto inferred = type_path(parsent[item.type].span);
-                if (!inferred.empty())
+                if (inferred.empty() && receiver != "_")
+                    inferred = receiver;
+                if (!inferred.empty() && !retain(Sugar::constructor_type_omission))
                     output = inferred;
-                else if (!receiver.empty() && receiver != "_")
-                    output = receiver;
             }
             if (!item.body)
                 return output + "{" + expression_list(item.arguments, ", ") + "}";
@@ -451,18 +558,18 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             });
             auto output = "fn(" + parameters + ")";
             auto result = item.result ? expression(*item.result) : std::string{};
-            if (result.empty())
-                if (auto value = entity(ref); ctx && value)
-                    if (auto fn = std::get_if<islang::Fn>(&(*ctx)[*value])) {
-                        auto type = std::get<FnType>((*ctx)[fn->signature]).result;
-                        result = type_spelling(type);
-                        if (std::holds_alternative<FnType>((*ctx)[type]) && !result.empty())
-                            result = "(" + result + ")";
-                    }
+            if (result.empty()) {
+                result = fn_result(ref);
+                if (!result.empty() && retain(Sugar::fn_result_omission))
+                    result.clear();
+            }
             if (!result.empty())
                 output += (result.starts_with("::") ? ": " : ":") + result;
-            if (item.body)
-                output += " => " + expression(*item.body);
+            if (item.body) {
+                const auto* scope = std::get_if<Scope>(&parsent[*item.body].as);
+                const bool block_body = scope && !scope->label && retain(Sugar::fn_block_body);
+                output += (block_body ? " " : " => ") + expression(*item.body);
+            }
             return output;
         } else if constexpr (std::is_same_v<T, Form>) {
             auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
@@ -471,14 +578,11 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             });
             auto output = "form<" + parameters + ">";
             auto term = item.result ? constraint_spelling(*item.result) : std::string{};
-            if (term.empty())
-                if (auto value = entity(ref); ctx && value)
-                    if (auto form = std::get_if<islang::Form>(&(*ctx)[*value]); form && form->result) {
-                        if (auto kind = std::get_if<Kind>(&(*ctx)[*form->result]))
-                            term = "::Kinds::" + std::string(kind_member(*kind));
-                        else
-                            term = type_spelling(*form->result);
-                    }
+            if (term.empty()) {
+                term = form_result(ref);
+                if (!term.empty() && retain(Sugar::form_result_omission))
+                    term.clear();
+            }
             if (!term.empty())
                 output += term.starts_with("::") ? ": " + term : ":" + term;
             if (auto value = std::get_if<ParsentRef>(&item.body))
@@ -553,17 +657,34 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
 std::string Isprim::render_file() const {
     done_frames.push_back({&parsent.root, false});
     std::string body;
-    for (const auto& item : parsent.root.statements)
-        body += statement(item) + "\n";
+    const auto& statements = parsent.root.statements;
+    for (std::size_t i = 0; i < statements.size(); ++i) {
+        const auto* binding = std::get_if<Declaration>(&statements[i]);
+        const auto* control = i + 1 < statements.size() ? std::get_if<Export>(&statements[i + 1]) : nullptr;
+        if (control && control->shorthand && binding && binding->label &&
+            std::holds_alternative<Fn>(parsent[binding->target].as) &&
+            sugars.contains(Sugar::named_entity) && retain(Sugar::export_shorthand)) {
+            retain(Sugar::named_entity);
+            // A named fn in the shorthand always expands to this adjacent pair.
+            auto definition = expression(binding->target);
+            definition.insert(2, " " + binding->label->text);
+            body += "#export(" + control->abi.text + ") ";
+            if (binding->exported)
+                body += "pub ";
+            body += definition + ";\n";
+            ++i;
+        } else {
+            body += statement(statements[i]) + "\n";
+        }
+    }
     if (parsent.root.tail)
         body += expression(*parsent.root.tail) + "\n";
     done_frames.pop_back();
-    if (auto label = exit_labels.find(&parsent.root); label != exit_labels.end())
-        return label->second + " {\n" + indent(body) + "}\n";
     return body;
 }
 
 std::string Isprim::file(bool module) const {
+    emitted_sugars.clear();
     auto output = render_file();
     if (exit_labels.size() > 1) {
         // Discover the targets first, then number them in source order rather than transfer order.
@@ -583,8 +704,17 @@ std::string Isprim::file(bool module) const {
         next_label = 0;
         for (auto scope : scopes)
             exit_labels[scope] = next_exit_label();
+        emitted_sugars.clear();
         output = render_file();
     }
-    return (module ? "// isprim module\n" : "// isprim script\n") + output;
+    std::string header = module ? "#isprim(module" : "#isprim(script";
+    if (parsent.root.label)
+        header += ", " + expression(*parsent.root.label);
+    else if (auto label = exit_labels.find(&parsent.root); label != exit_labels.end())
+        header += ", " + label->second;
+    header += ")\n";
+    if (!emitted_sugars.empty())
+        header += "#sugar([" + join(emitted_sugars, ", ", sugar_name) + "])\n";
+    return header + output;
 }
 } // namespace islang::parser

@@ -1,0 +1,99 @@
+#pragma once
+#include <optional>
+#include <set>
+#include <string_view>
+#include <utility>
+
+namespace islang::parser {
+enum class Sugar {
+    field_owner_omission, let_type_omission, use_constraint_omission, field_access,
+    named_entity,
+    named_region,
+    const_binding,
+    binding_list,
+    scoped_binding,
+    postposed_binding,
+    inferred_binding_name,
+    wildcard_selection,
+    implicit_subject,
+    field_initializer,
+    field_declaration,
+    inline_type_binding,
+    parameter_groups,
+    argument_groups,
+    array_groups,
+    array_reversal,
+    operator_reversal,
+    wrapper_call,
+    reversed_form_call,
+    form_type_omission,
+    fn_block_body,
+    control_label_prefix,
+    slice_start_omission,
+    export_shorthand,
+    bare_let,
+    numeric_suffix_omission,
+    fn_result_omission,
+    form_result_omission,
+    constructor_type_omission,
+};
+using Sugars = std::set<Sugar>;
+
+inline constexpr std::pair<Sugar, std::string_view> sugar_names[]{
+    {Sugar::field_owner_omission, "field_owner_omission"},
+    {Sugar::let_type_omission, "let_type_omission"},
+    {Sugar::use_constraint_omission, "use_constraint_omission"},
+    {Sugar::field_access, "field_access"},
+    {Sugar::named_entity, "named_entity"},
+    {Sugar::named_region, "named_region"},
+    {Sugar::const_binding, "const_binding"},
+    {Sugar::binding_list, "binding_list"},
+    {Sugar::scoped_binding, "scoped_binding"},
+    {Sugar::postposed_binding, "postposed_binding"},
+    {Sugar::inferred_binding_name, "inferred_binding_name"},
+    {Sugar::wildcard_selection, "wildcard_selection"},
+    {Sugar::implicit_subject, "implicit_subject"},
+    {Sugar::field_initializer, "field_initializer"},
+    {Sugar::field_declaration, "field_declaration"},
+    {Sugar::inline_type_binding, "inline_type_binding"},
+    {Sugar::parameter_groups, "parameter_groups"},
+    {Sugar::argument_groups, "argument_groups"},
+    {Sugar::array_groups, "array_groups"},
+    {Sugar::array_reversal, "array_reversal"},
+    {Sugar::operator_reversal, "operator_reversal"},
+    {Sugar::wrapper_call, "wrapper_call"},
+    {Sugar::reversed_form_call, "reversed_form_call"},
+    {Sugar::form_type_omission, "form_type_omission"},
+    {Sugar::fn_block_body, "fn_block_body"},
+    {Sugar::control_label_prefix, "control_label_prefix"},
+    {Sugar::slice_start_omission, "slice_start_omission"},
+    {Sugar::export_shorthand, "export_shorthand"},
+    {Sugar::bare_let, "bare_let"},
+    {Sugar::numeric_suffix_omission, "numeric_suffix_omission"},
+    {Sugar::fn_result_omission, "fn_result_omission"},
+    {Sugar::form_result_omission, "form_result_omission"},
+    {Sugar::constructor_type_omission, "constructor_type_omission"},
+};
+
+constexpr std::optional<Sugar> find_sugar(std::string_view spelling) {
+    for (const auto& [sugar, name] : sugar_names)
+        if (spelling == name)
+            return sugar;
+    return {};
+}
+
+constexpr std::string_view sugar_name(Sugar sugar) {
+    for (const auto& [value, spelling] : sugar_names)
+        if (value == sugar)
+            return spelling;
+    return {};
+}
+
+enum class FileMode { script, module };
+
+struct FileControls {
+    std::optional<FileMode> isprim;
+    Sugars                  sugars;
+    bool                    restricted{};
+};
+} // namespace islang::parser

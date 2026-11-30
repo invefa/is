@@ -138,9 +138,12 @@ public:
 };
 } // namespace
 
-FnCaptures find_captures(const SemTree& entry, const Compctx& ctx) {
+FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
+                         std::span<const FnExport> exports) {
     auto roots = Collect(ctx).scan(entry);
     std::vector<CompentRef> pending(roots.fns.begin(), roots.fns.end());
+    for (const auto& item : exports)
+        pending.push_back(item.target.id);
     std::map<CompentRef, References> functions;
     while (!pending.empty()) {
         auto id = pending.back();

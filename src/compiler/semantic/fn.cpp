@@ -65,7 +65,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     }
     auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names)});
     record(span, id, OccurrenceRole::definition);
-    FnBody body{*form.body, std::move(local), !form.result};
+    FnBody body{*form.body, std::move(local), !form.result, span};
     if (defer_body) {
         // The surrounding space can resolve aliases as soon as it has the signature.
         pending_fns.emplace(id, std::move(body));
@@ -151,6 +151,7 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
         signature.result = result_type;
         auto type = ctx.intern_type(std::move(signature));
         ctx.set_fn_signature(id, type);
+        record_type_path(description.location, result_type, *description.environment.parent);
     }
     ctx.complete_fn(id, *body, target.used ? std::optional{target.id} : std::nullopt);
     return std::monostate{};

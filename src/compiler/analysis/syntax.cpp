@@ -112,6 +112,9 @@ class SyntaxTree {
                     Node node{span, "assignment", statement.compound.empty() ? "=" : statement.compound + "=", {}, {statement.lhs, statement.rhs}};
                     node.operators.push_back(statement.location);
                     parent.child(add(std::move(node)));
+                } else if constexpr (std::is_same_v<T, Export>) {
+                    parent.child(add({statement.span, "control", "export", {},
+                                      {statement.target, statement.symbol}}));
                 } else {
                     parent.child(statement.value);
                 }

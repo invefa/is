@@ -1,5 +1,5 @@
 #include "project.hpp"
-#include "captures.hpp"
+#include "compiler/semantic/captures.hpp"
 
 namespace islang {
 namespace {
@@ -857,15 +857,26 @@ class Projection {
     }
 
 public:
-    Projection(const Compctx& ctx, const SemTree& entry) : ctx(ctx), captures(find_captures(entry, ctx)) {}
+    Projection(const Compctx& ctx, const SemTree& entry, std::span<const FnExport> exports)
+        : ctx(ctx), captures(find_captures(entry, ctx, exports)) {}
 
-    Result<lir::Module> run(const SemTree& entry, Span end) {
+    Result<lir::Module> run(const SemTree& entry, Span end, std::span<const FnExport> exports) {
         if (auto status = body(entry, end); !status)
             return status.error();
         auto kind = ctx.value_type_of(entry.result);
         if (kind != ValueType::never)
             emit_return(kind, end);
         module.entry = std::move(routine);
+
+        for (const auto& exported : exports) {
+            const auto& fn = std::get<Fn>(ctx[exported.target.id]);
+            const auto& signature = std::get<FnType>(ctx[fn.signature]);
+            NativeExport link{exported.abi, exported.symbol, fn_index(exported.target),
+                              {}, ctx.value_type_of(signature.result)};
+            for (auto parameter : signature.parameters)
+                link.parameters.push_back(ctx.value_type_of(parameter));
+            module.native_exports.push_back(std::move(link));
+        }
 
         // Each fn may append additional callees, including targets in recursive cycles.
         for (std::size_t i = 0; i < fns.size(); ++i) {
@@ -877,7 +888,8 @@ public:
 };
 } // namespace
 
-Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end) {
-    return Projection(ctx, entry).run(entry, end);
+Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end,
+                            std::span<const FnExport> exports) {
+    return Projection(ctx, entry, exports).run(entry, end, exports);
 }
 } // namespace islang

@@ -50,6 +50,10 @@
     "language": {
       "patterns": [
         {
+          "name": "keyword.control.directive.islang",
+          "match": "#(?:[ \\t]*\\[)?[ \\t]*(?:export|isprim|sugar)\\b"
+        },
+        {
           "name": "entity.name.function.islang",
           "match": "\\b[\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*(?=\\s*=\\s*(?:fn|form)\\b)"
         },

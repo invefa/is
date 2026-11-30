@@ -3,6 +3,7 @@
 本手册描述当前仓库中的 islang 和编译器 isc。标为 `is` 的代码默认可以保存为 UTF-8 编码的 `.iss` 文件，再用 `--run` 执行。需要多个文件的模块示例会注明文件名，预期报错的示例会注明诊断。
 
 - [构建与运行](#构建与运行)
+- [编译器控制项与原语源码](#编译器控制项与原语源码)
 - [源码与基本值](#源码与基本值)
 - [名称与存储](#名称与存储)
 - [控制表达式](#控制表达式)
@@ -30,7 +31,8 @@ cmake --build --preset gcc
 | `isc file.iss` | 解析并检查源码，输出顶层绑定和本次编译中的实体编号 |
 | `isc --run file.iss` | 编译到内存中的 ISVM 程序并执行，输出入口结果 |
 | `isc --emit-prim -o file.isp file.iss` | 展开语法糖，写出可重新编译的 isprim 源码 |
-| `isc --emit-vm file.iss` | 输出 ISVM 指令和局部槽信息，便于观察编译结果 |
+| `isc --emit-prim --sugar readable file.iss` | 输出原语源码并按预设保留可读的短写 |
+| `isc --emit-vm file.iss` | 输出 ISVM 指令、局部槽及外部导出记录 |
 | `isc --analyze file.iss` | 输出 JSON 语法树、实体和编译诊断，供编辑器使用 |
 | `isc --analyze --source-path file.iss -` | 分析标准输入，用 `file.iss` 的路径解析依赖模块 |
 | `isc --run -` | 从标准输入读取 islang 源码并执行 |
@@ -52,6 +54,63 @@ double(n)
 默认的检查模式主要展示实体构造和名称绑定。使用 `--run` 可以继续检查投影、VM 执行和运行时断言。同一次检查中，两个名字显示同一个实体编号，表示它们引用同一个实体。编号是本次编译的展示信息。
 
 用 `isc --emit-prim -o file.isp file.iss` 可以查看展开后的写法。省略 `-o` 时，isc 将 isprim 写到标准输出。输出会补写可确定的指称、数字类型后缀以及可表达的推导签名。展开 `in` 时需要显式指定退出目标的，生成的标记按目标在源码中的顺序编号，避开已有标记。输出保留源文件是脚本还是模块，并沿用相对模块路径，所以可以放在源文件旁边再运行。泛式体中依赖形参的操作会保留待应用时判定的部分。
+
+## 编译器控制项与原语源码
+
+编译器控制项使用 `#`。开放的 `#名称(参数)` 和封闭的 `#[名称(参数)]` 采用同一语义，换行可按阅读需要安排。文件级单参数控制项也接受 `#[名称 = 参数]`，例如 `#[isprim = module]`。控制项各自规定目标和有效位置。
+
+`#isprim(script)` 和 `#isprim(module)` 位于文件头，分别选用脚本和模块语义。脚本可用 `#isprim(script, @out)` 给隐式顶层 scope 加标记。isprim 在展开后仍需退出原脚本顶层时会写出这个标记。旧的 `// isprim module` 文件头仍可辨别模块。
+
+### 语法糖开关
+
+`.isp` 只允许显式启用的语法糖。文件头用 `#sugar([规则名, ...])` 列出可用规则，或用 `#[sugar = [规则名, ...]]`。生成时列表写在 `#isprim` 之后。手写的 `.isp` 也可以直接以 `#sugar` 开头。没有列表时，启用集合为空。编译器在用到受限规则的位置报告规则名。位置确实无法展开时，例如匿名结构没有类型路径、泛式定义尚无可补全的结果指称，原语可保留相应的缺省形式。
+
+生成 isprim 时，`--sugar strict` 是默认规则，展开可展开的语法糖。`--sugar readable` 允许保留字段所属类型、region 类型和 `use` 指称这三项省略。也可以逐项指定，例如 `--sugar field_access,let_type_omission`。文件头只记录实际出现在产物里的规则名。预设之后调整，也不会改变已有文件的选项。
+
+| 生成器可保留的规则 | 形式 |
+| --- | --- |
+| `field_owner_omission` | 有可引用类型时保留 `p._::x`。也可以将 `p.x` 展开到这一层 |
+| `field_access` | 保留成员指派简写 `p.x` |
+| `let_type_omission` | 保留 `let:_ = expr` |
+| `use_constraint_omission` | 保留 `use x := expr;` 的明确覆写语义 |
+| `wildcard_selection` | 将仅含通配项的 `S::{*}` 写成 `S::*` |
+| `slice_start_omission` | 保留 `a[..hi]` 的默认起点 |
+| `numeric_suffix_omission` | 保留数值字面量的缺省后缀 |
+| `fn_result_omission`、`form_result_omission` | 保留可推导的结果类型或结果指称 |
+| `constructor_type_omission` | 保留可推导类型的 `_{...}` |
+| `fn_block_body` | 将带普通块的函数体紧接在签名后 |
+| `export_shorthand` 与 `named_entity` | 两项同时开启时保留 `#export(c) fn name(...)` |
+
+下列规则也可在手写的 `.isp` 中显式启用。除了上面的导出组合，生成器会展开这些写法。
+
+| 规则 | 形式 |
+| --- | --- |
+| `named_entity`、`named_region`、`const_binding` | 具名构造、具名 `let`、`const name = expr;` |
+| `binding_list`、`scoped_binding`、`postposed_binding` | 多项绑定、`in` 绑定、`use` 或 `let` 的后置 `as` 赋名 |
+| `inferred_binding_name` | 从 `use mod a;` 或 `use S::item;` 取得绑定名 |
+| `implicit_subject`、`field_initializer`、`field_declaration`、`inline_type_binding` | 构造体内的 `.field`、`field: expr` 初值、字段声明简写及 region 类型位的具名结构声明 |
+| `parameter_groups`、`argument_groups`、`form_type_omission` | 以分号分组的形参和实参，以及具名构造中的泛式形参默认指称 |
+| `array_groups`、`array_reversal`、`operator_reversal` | 数组分号组、`^[...]` 和一元运算符倒置 |
+| `wrapper_call`、`reversed_form_call`、`control_label_prefix` | `x->f()`、`x^F<>` 及在 `if` 或 `match` 后紧贴的块标记 |
+| `bare_let` | 匿名 region 的 `let=expr` |
+
+### 外部导出
+
+`#export(c, fn表达式, "符号名")` 在文件顶层建立一条带 C ABI 的外部导出记录。目标在该处按普通实体规则解析，可引用名称、别名、模块成员或 `form` 生成的 fn。写 `#export(c) fn name(...)` 时，外部名从这个具名声明取得。两种写法降解为同一条导出操作。默认的 isprim 输出显式写出目标和符号名。
+
+~~~is
+fn add(x: i32, y: i32): i32 => x + y;
+#export(c, add, "add_i32")
+
+#[export(c)] fn twice(x: i32): i32 => x * 2;
+
+assert(add(20, 22) == 42);
+assert(twice(21) == 42);
+~~~
+
+导出记录归定义该控制项的文件。一个 fn 可有多个外部名称，单次编译的模块集合内每个外部符号名应唯一。普通的 `pub use` 和 `use` 仍按模块绑定规则工作。当前支持无运行时捕获的用户函数，参数及结果可用固定宽度数值类型或 `bool`，结果也可用 `()`。
+
+`isc --emit-vm examples/exports.iss` 会在指令前列出导出符号和 fn 编号。只有导出、没有 `main` 的模块也可以查看这份输出。当前后端将导出信息保留到编译产物，原生目标文件和 C 调用入口留待原生后端实现。
 
 ## 源码与基本值
 

@@ -4,6 +4,7 @@
 #include "compiler/semantic/elaborate.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/codegen/codegen.hpp"
+#include <iomanip>
 #include <ostream>
 
 namespace islang {
@@ -14,31 +15,42 @@ Result<Module> elaborate_source(const Sources& sources, std::vector<Diag>* warni
         return *sources.entry().error;
     if (!sources.diagnostics().empty())
         return sources.diagnostics().front();
-    return elaborate(sources.parsent(), trace, &sources, nullptr, warnings);
+    std::optional<SemanticTrace> local_trace;
+    const bool check_sugars = sources.has_primitive_syntax();
+    if (check_sugars && !trace)
+        trace = &local_trace.emplace();
+    auto module = elaborate(sources.parsent(), trace, &sources, nullptr, warnings);
+    if (module && check_sugars) {
+        auto errors = parser::Isprim(sources.parsent(), &module->ctx, trace).check_sugars(sources);
+        if (!errors.empty())
+            return std::move(errors.front());
+    }
+    return module;
 }
 } // namespace
 
-Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings) {
+Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings,
+                         CompileMode mode) {
     auto result = elaborate_source(sources, warnings);
     if (!result)
         return result.error();
     const auto& module = *result;
-    if (module.entry_error)
+    if (module.entry_error && (mode == CompileMode::run || module.native_exports.empty()))
         return *module.entry_error;
     auto        end    = sources.entry().text.size();
-    auto        lir    = project(module.entry, module.ctx, {end, end});
+    auto        lir    = project(module.entry, module.ctx, {end, end}, module.native_exports);
     if (!lir)
         return lir.error();
     return codegen(*lir);
 }
 
 std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,
-                              std::vector<Diag>* warnings) {
+                              std::vector<Diag>* warnings, const parser::Sugars& sugars) {
     SemanticTrace trace;
     auto module = elaborate_source(sources, warnings, &trace);
     if (!module)
         return module.error();
-    parser::Isprim writer(sources.parsent(), &module->ctx, &trace);
+    parser::Isprim writer(sources.parsent(), &module->ctx, &trace, sugars);
     output << writer.file(sources.entry().is_module());
     return {};
 }
@@ -61,6 +73,9 @@ std::optional<Diag> inspect(const Sources& sources, std::ostream& output,
             output << " enum variants=" << enum_type->variants.size();
         output << '\n';
     }
+    for (const auto& item : module.native_exports)
+        output << "export " << abi_name(item.abi) << ' ' << std::quoted(item.symbol)
+               << " = #" << static_cast<std::size_t>(item.target.id) << '\n';
     return {};
 }
 

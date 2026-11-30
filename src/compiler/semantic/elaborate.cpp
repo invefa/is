@@ -312,6 +312,8 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
             return *file.error;
         semantic::Scope local{&builtins};
         const auto extent = Span{file.origin, file.origin + file.text.size()};
+        if (!file.is_module())
+            return Diag{DiagId::invalid_module, span, "mod requires a module, not a script"};
         auto result = space(file.root, local, extent, true);
         if (result)
             record(extent, *result, OccurrenceRole::definition);
@@ -413,6 +415,11 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         } else if (auto include = std::get_if<parser::Import>(&item)) {
             if (auto status = import(*include, env); !status)
                 return status.error();
+        } else if (auto control = std::get_if<parser::Export>(&item)) {
+            auto exported = elaborate_export(*control, env);
+            if (!exported)
+                return exported.error();
+            native_exports.push_back(std::move(*exported));
         } else if (auto assign = std::get_if<parser::Assignment>(&item)) {
             SemTree discarded;
             return elaborate_assignment(*assign, env, falls_through ? scope : discarded, true);
@@ -557,7 +564,8 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
 
     semantic::Scope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
-    Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings);
+    Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings,
+                          module.native_exports);
     if (sources && sources->entry().is_module()) {
         const auto end = sources->entry().text.size();
         auto exports = elaborator.space(source->root, root, {0, end}, true, diagnostics);
@@ -594,6 +602,8 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
         module.entry = std::move(entry).value();
         module.bindings = std::move(root.bindings);
     }
+    if (auto status = validate_exports(module.native_exports, module.ctx, diagnostics); !status)
+        return status.error();
     return module;
 }
 } // namespace islang

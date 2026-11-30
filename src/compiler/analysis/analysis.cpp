@@ -4,6 +4,7 @@
 #include "source.hpp"
 #include "syntax.hpp"
 #include "compiler/project/project.hpp"
+#include "compiler/parser/isprim.hpp"
 #include "compiler/source/sources.hpp"
 
 namespace islang {
@@ -46,6 +47,11 @@ void analyze(const Sources& sources, std::ostream& out) {
     auto module = elaborate(parsent, &trace, &sources, &elab_errors, &warnings);
     if (module) {
         analysis::write_semantics(out, *module, trace, sources);
+        if (sources.has_primitive_syntax()) {
+            const parser::Isprim primitive(parsent, &module->ctx, &trace);
+            for (auto& error : primitive.check_sugars(sources))
+                elab_errors.push_back(std::move(error));
+        }
     } else {
         out << "null";
         elab_errors.push_back(module.error());
@@ -71,7 +77,7 @@ void analyze(const Sources& sources, std::ostream& out) {
     }
     if (first && module) {
         auto end = entry.text.size();
-        auto lir = project(module->entry, module->ctx, {end, end});
+        auto lir = project(module->entry, module->ctx, {end, end}, module->native_exports);
         if (!lir)
             emit("project", lir.error());
     }

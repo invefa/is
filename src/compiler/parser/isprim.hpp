@@ -2,11 +2,13 @@
 
 #include "compiler/semantic/occurrence.hpp"
 #include "compiler/parser/astnode.hpp"
+#include "sugar.hpp"
 #include <map>
 #include <set>
 
 namespace islang {
 class Compctx;
+class Sources;
 
 namespace parser {
 // Render the parsed entity construction with the binding and call sugar expanded.
@@ -15,6 +17,8 @@ class Isprim {
     const Parsent& parsent;
     const Compctx* ctx;
     const SemanticTrace* trace;
+    Sugars sugars;
+    mutable Sugars emitted_sugars;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> resolved;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
@@ -33,6 +37,12 @@ class Isprim {
     std::optional<CompentRef> entity(ParsentRef ref) const;
     std::string type_spelling(CompentRef type, unsigned depth = 0) const;
     std::string_view type_path(Span range) const;
+    std::string region_type(ParsentRef ref) const;
+    std::string fn_result(ParsentRef ref) const;
+    std::string form_result(ParsentRef ref) const;
+    std::string_view number_suffix(ParsentRef ref) const;
+    const Path* implicit_owner(ParsentRef ref) const;
+    bool retain(Sugar sugar) const;
     std::string inferred_constraint(const Declaration& declaration) const;
     std::string constraint_spelling(ParsentRef ref) const;
     std::string statement(const Statement& statement) const;
@@ -49,9 +59,10 @@ class Isprim {
 
 public:
     explicit Isprim(const Parsent& parsent, const Compctx* ctx = nullptr,
-                    const SemanticTrace* trace = nullptr);
+                    const SemanticTrace* trace = nullptr, Sugars sugars = {});
     std::string expression(ParsentRef ref, std::string_view receiver = {}) const;
     std::string file(bool module) const;
+    std::vector<Diag> check_sugars(const Sources& sources) const;
 };
 } // namespace parser
 } // namespace islang

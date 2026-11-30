@@ -1,5 +1,6 @@
 #pragma once
 #include "base/arithmetic.hpp"
+#include "base/linkage.hpp"
 #include "base/value.hpp"
 #include "compiler/lexer/location.hpp"
 #include <cstdint>
@@ -146,5 +147,6 @@ struct Module {
     Fn                  entry;
     std::vector<Fn>     fns;
     std::vector<Scalar> static_initializers;
+    std::vector<NativeExport> native_exports;
 };
 } // namespace islang::lir

@@ -20,6 +20,15 @@ class Parser {
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
     std::vector<Diag>*                    analysis_errors{};
+    FileControls                          controls;
+    std::optional<ParsentRef>             root_label;
+    std::vector<Diag>                      sugar_errors;
+
+    void use_sugar(Sugar sugar, Span span) {
+        if (controls.restricted && !controls.sugars.contains(sugar))
+            sugar_errors.push_back({DiagId::invalid_operation, span,
+                std::string(sugar_name(sugar)) + " requires #sugar in isprim"});
+    }
 
     // An attached '<' can open a form application at the current delimiter level.
     void pair_angles() {
@@ -111,6 +120,7 @@ class Parser {
     Result<ParsentRef> select_space(ParsentRef base, Span op) {
         SpaceSelection selection{base, {}};
         if (take("*")) {
+            use_sugar(Sugar::wildcard_selection, previous());
             selection.items.push_back({{}, {}, previous()});
         } else {
             advance(); // Opening brace.
@@ -341,6 +351,7 @@ class Parser {
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword) {
         std::optional<ParsentRef> marker;
         if (token.text == "@" && is_name(tokens[index + 1])) {
+            use_sugar(Sugar::control_label_prefix, token.span);
             auto label = control_label();
             if (!label)
                 return label.error();
@@ -456,6 +467,7 @@ class Parser {
         auto begin = token.span.begin;
         if (take(".")) {
             auto op = previous();
+            use_sugar(Sugar::implicit_subject, op);
             return dot(implicit_subject(begin), begin, op);
         }
         const auto& next = token.kind == TokenKind::end ? token : tokens[index + 1];
@@ -468,6 +480,7 @@ class Parser {
             advance();
             std::vector<Span> operators{op.span};
             if (reversed) {
+                use_sugar(Sugar::operator_reversal, token.span);
                 operators.push_back(token.span);
                 advance();
             }
@@ -677,6 +690,8 @@ class Parser {
         std::vector<Span> operators{previous()};
         std::optional<ParsentRef> label;
         if (token.text == "@" && is_name(tokens[index + 1])) {
+            if (!is_while)
+                use_sugar(Sugar::control_label_prefix, token.span);
             auto marker = control_label();
             if (!marker)
                 return marker.error();
@@ -764,10 +779,12 @@ class Parser {
                 if (!type)
                     return type.error();
                 groups.back().push_back({std::move(label), *type});
-                if (take(";"))
+                if (take(";")) {
+                    use_sugar(Sugar::parameter_groups, previous());
                     groups.emplace_back();
-                else if (!take(","))
+                } else if (!take(",")) {
                     break;
+                }
             }
         }
         if (!take(")"))
@@ -787,6 +804,8 @@ class Parser {
         std::optional<std::size_t> body_start;
         if (token.text == "{" || token.text == "=>") {
             const bool block = token.text == "{";
+            if (block)
+                use_sugar(Sugar::fn_block_body, token.span);
             if (block_body)
                 *block_body = block;
             body_start = token.span.begin;
@@ -869,12 +888,14 @@ class Parser {
                     return term.error();
                 constraint = *term;
             } else if (default_type) {
+                use_sugar(Sugar::form_type_omission, label->span);
                 constraint = kind_term("type", label->span.end);
             } else {
                 return expected("expected ':' after form parameter");
             }
             groups.back().push_back({std::move(label).value(), *constraint});
             if (take(";")) {
+                use_sugar(Sugar::parameter_groups, previous());
                 if (token.text == ">")
                     return expected("expected form parameter group after ';'");
                 groups.emplace_back();
@@ -983,6 +1004,7 @@ class Parser {
         const auto open       = index;
         const auto prior_end  = end;
         const auto node_count = parsent.nodes.size();
+        const auto sugar_count = sugar_errors.size();
         const auto outer_end  = angle_end;
         angle_end             = close;
         std::vector<ParsentRef> arguments;
@@ -1005,6 +1027,7 @@ class Parser {
                     break;
                 }
                 const auto boundary = previous();
+                use_sugar(Sugar::argument_groups, boundary);
                 operators.push_back(boundary);
                 callee = node(begin, FormApplication{callee, std::move(arguments)},
                               std::move(operators));
@@ -1023,6 +1046,7 @@ class Parser {
 
         // An unmatched comparison must leave the ordinary infix parse intact.
         parsent.nodes.resize(node_count);
+        sugar_errors.resize(sugar_count);
         index = open;
         token = tokens[open];
         end   = prior_end;
@@ -1046,6 +1070,7 @@ class Parser {
                     arguments.push_back(*arg);
                     if (take(";")) {
                         const auto boundary = previous();
+                        use_sugar(Sugar::argument_groups, boundary);
                         operators.push_back(boundary);
                         callee = node(begin, Call{callee, std::move(arguments)}, std::move(operators));
                         arguments.clear();
@@ -1065,6 +1090,7 @@ class Parser {
     Result<ParsentRef> parse_call_sugar(ParsentRef first, std::size_t begin) {
         const bool wrapper = token.text == "->";
         const auto op = token.span;
+        use_sugar(wrapper ? Sugar::wrapper_call : Sugar::reversed_form_call, op);
         advance();
         auto callee = token.text == "(" ? primary(false) : path();
         if (!callee)
@@ -1106,6 +1132,8 @@ class Parser {
             if (reversal)
                 return Diag{DiagId::expected_token, *reversal, "cannot reverse slice bounds"};
             auto range = previous();
+            if (!lower)
+                use_sugar(Sugar::slice_start_omission, range);
             std::optional<ParsentRef> upper;
             if (token.text != "]") {
                 auto index = expression();
@@ -1121,6 +1149,7 @@ class Parser {
         std::vector<ParsentRef> indices{*lower};
         std::vector<Span> separators{open};
         while (take(";")) {
+            use_sugar(Sugar::array_groups, previous());
             separators.push_back(previous());
             auto index = expression();
             if (!index)
@@ -1196,6 +1225,7 @@ class Parser {
                 if (!label)
                     return label.error();
                 auto colon = token.span;
+                use_sugar(Sugar::field_initializer, colon);
                 advance();
                 auto rhs = expression();
                 if (!rhs)
@@ -1275,6 +1305,7 @@ class Parser {
                     return lhs.error();
             } else if (token.text == "^" && tokens[index + 1].text == "[") {
                 auto reversal = token.span;
+                use_sugar(Sugar::array_reversal, reversal);
                 advance();
                 auto open = token.span;
                 advance();
@@ -1283,6 +1314,7 @@ class Parser {
                     return lhs.error();
             } else if (token.text == "^" && is_prefix(tokens[index + 1].text)) {
                 auto marker = token.span;
+                use_sugar(Sugar::operator_reversal, marker);
                 advance();
                 auto op = token;
                 advance();
@@ -1356,7 +1388,10 @@ class Parser {
 
     Result<ParsentRef> region_after_name(std::size_t begin, bool mut, Scope* enclosing = nullptr) {
         std::vector<Span> operators;
-        if (token.text != "=") {
+        if (token.text == "=") {
+            if (!enclosing)
+                use_sugar(Sugar::bare_let, token.span);
+        } else {
             if (!take(":"))
                 return expected("expected ':'");
             operators.push_back(previous());
@@ -1367,6 +1402,7 @@ class Parser {
         if (token.text != "=") {
             if (enclosing && token.text == "struct" && tokens[index + 1].kind == TokenKind::word) {
                 auto start = token.span.begin;
+                use_sugar(Sugar::inline_type_binding, token.span);
                 advance();
                 auto label = name();
                 if (!label)
@@ -1400,6 +1436,7 @@ class Parser {
     Status single_statement_scope(Scope& body, std::size_t first, std::size_t begin,
                                   bool exported, bool operand) {
         auto keyword = previous();
+        use_sugar(Sugar::scoped_binding, keyword);
         if (exported)
             return Diag{DiagId::expected_token, keyword, "scoped binding cannot be exported"};
         if (token.kind == TokenKind::end || token.text == "}")
@@ -1455,7 +1492,8 @@ class Parser {
 
     Result<BindingConstraint> binding_constraint() {
         if (token.text == "=" || (token.text == "_" && tokens[index + 1].text == "=")) {
-            take("_");
+            if (!take("_"))
+                use_sugar(Sugar::use_constraint_omission, token.span);
             return BindingConstraint{};
         }
         auto term = postfix(false);
@@ -1469,6 +1507,8 @@ class Parser {
                             bool operand = false) {
         auto first = body.statements.size();
         bool grouped = !implicit_fields && take("{");
+        if (grouped)
+            use_sugar(Sugar::binding_list, previous());
         do {
             auto begin = token.span.begin;
             bool mut   = regions && take("mut");
@@ -1498,6 +1538,8 @@ class Parser {
                 return std::monostate{};
             if (!take(","))
                 break;
+            if (!grouped)
+                use_sugar(Sugar::binding_list, previous());
             if ((grouped || implicit_fields) && token.text == "}")
                 break;
         } while (true);
@@ -1527,6 +1569,7 @@ class Parser {
     }
 
     Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand) {
+        use_sugar(Sugar::postposed_binding, token.span);
         advance(); // let
         auto mut = take("mut");
         auto initial = expression();
@@ -1566,11 +1609,142 @@ class Parser {
         return result;
     }
 
+    bool starts_control(std::string_view control) const {
+        return token.text == "#" &&
+               tokens[index + (tokens[index + 1].text == "[" ? 2 : 1)].text == control;
+    }
+
+    Status close_control(bool closed, bool assignment) {
+        if (!assignment && !take(")"))
+            return expected("expected ')' after control arguments");
+        if (closed && !take("]"))
+            return expected("expected ']' after compiler control");
+        return std::monostate{};
+    }
+
+    Status file_control(bool& has_sugars) {
+        advance();
+        const bool closed = take("[");
+        const auto directive = token;
+        advance();
+        const bool assignment = closed && take("=");
+        if (!assignment && !take("("))
+            return expected("expected '(' after compiler control");
+
+        if (directive.text == "isprim") {
+            if (controls.isprim)
+                return Diag{DiagId::duplicate_binding, directive.span, "duplicate isprim control"};
+            controls.restricted = true;
+            if (take("script"))
+                controls.isprim = FileMode::script;
+            else if (take("module"))
+                controls.isprim = FileMode::module;
+            else
+                return expected("expected script or module in isprim control");
+            if (*controls.isprim == FileMode::script && !assignment && take(",")) {
+                auto label = control_label();
+                if (!label)
+                    return label.error();
+                root_label = *label;
+            }
+        } else {
+            if (!controls.restricted)
+                return Diag{DiagId::invalid_operation, directive.span,
+                            "sugar control requires isprim syntax"};
+            if (has_sugars)
+                return Diag{DiagId::duplicate_binding, directive.span, "duplicate sugar control"};
+            has_sugars = true;
+            if (!take("["))
+                return expected("expected '[' to list enabled syntax sugar");
+            while (token.text != "]") {
+                auto sugar = find_sugar(token.text);
+                if (!sugar)
+                    return expected("unknown syntax sugar '" + std::string(token.text) + "'");
+                if (!controls.sugars.insert(*sugar).second)
+                    return expected("duplicate syntax sugar '" + std::string(token.text) + "'");
+                advance();
+                if (!take(","))
+                    break;
+            }
+            if (!take("]"))
+                return expected("expected ']' after syntax sugar list");
+        }
+        return close_control(closed, assignment);
+    }
+
+    Status export_control(Scope& body) {
+        const auto start = token.span.begin;
+        advance();
+        const bool closed = take("[");
+        if (!take("export"))
+            return expected("unknown compiler control");
+        if (!take("("))
+            return expected("expected '(' after export");
+        auto abi = name();
+        if (!abi)
+            return abi.error();
+        if (take(")")) {
+            if (closed && !take("]"))
+                return expected("expected ']' after export control");
+            const Span control{start, end};
+            use_sugar(Sugar::export_shorthand, control);
+            const auto fn_index = index + (token.text == "pub");
+            if (tokens[fn_index].text != "fn" || !is_name(tokens[fn_index + 1]))
+                return expected("expected a named fn after export ABI");
+            const auto label = tokens[fn_index + 1];
+            const auto first = body.statements.size();
+            auto declaration = statement_contents(body, false, false, false);
+            if (!declaration)
+                return declaration.error();
+            const auto* binding = body.statements.size() == first + 1
+                ? std::get_if<Declaration>(&body.statements[first]) : nullptr;
+            if (!binding || !binding->label || binding->label->text != label.text)
+                return Diag{DiagId::invalid_operation, control,
+                            "export shorthand requires a file-scope fn binding"};
+            // Insert the same export record immediately after the name binding.
+            const Span implicit{label.span.end, label.span.end};
+            const auto target = node(implicit.begin, Name{std::string(label.text), implicit});
+            parsent.nodes[static_cast<std::size_t>(target)].span = implicit;
+            const auto symbol = node(implicit.begin, StringLiteral{"\"" + std::string(label.text) + "\""});
+            parsent.nodes[static_cast<std::size_t>(symbol)].span = implicit;
+            body.statements.emplace_back(Export{std::move(*abi), target, symbol, control, true});
+            return std::monostate{};
+        }
+        if (!take(","))
+            return expected("expected ',' after export ABI");
+        auto target = expression(1, true, false);
+        if (!target)
+            return target.error();
+        if (!take(","))
+            return expected("expected ',' after export target");
+        if (token.kind != TokenKind::string)
+            return expected("expected an external symbol string");
+        const auto symbol_begin = token.span.begin;
+        std::string spelling(token.text);
+        advance();
+        auto symbol = node(symbol_begin, StringLiteral{std::move(spelling)});
+        if (auto status = close_control(closed, false); !status)
+            return status.error();
+        body.statements.emplace_back(Export{std::move(*abi), *target, symbol, {start, end}});
+        take(";");
+        return std::monostate{};
+    }
+
     Result<bool> statement_contents(Scope& body, bool braced, bool members, bool operand) {
+        if (token.text == "#") {
+            if (starts_control("isprim") || starts_control("sugar"))
+                return expected("file control must appear in the file header");
+            if (braced || operand)
+                return expected("export control requires file scope");
+            if (auto status = export_control(body); !status)
+                return status.error();
+            return true;
+        }
         const auto first = body.statements.size();
         const auto start = token.span.begin;
         bool exported = take("pub");
         if (token.text == "fn" && tokens[index + 1].kind == TokenKind::word) {
+            use_sugar(Sugar::named_entity, token.span);
             const auto begin = token.span.begin;
             advance();
             auto label = name();
@@ -1606,6 +1780,7 @@ class Parser {
             tokens[index + 2].text == "=")
         {
             const auto begin = token.span.begin;
+            use_sugar(Sugar::const_binding, token.span);
             advance();
             auto label = name();
             if (!label)
@@ -1637,16 +1812,20 @@ class Parser {
                 const bool postposed = take("as");
                 auto label = postposed ? std::optional<Name>{} : referenced_name(*target);
                 if (postposed) {
+                    use_sugar(Sugar::postposed_binding, previous());
                     auto alias = name();
                     if (!alias)
                         return alias.error();
                     label = std::move(*alias);
                 }
-                if (label)
+                if (label) {
+                    if (!postposed)
+                        use_sugar(Sugar::inferred_binding_name, label->span);
                     body.statements.emplace_back(Declaration{std::move(label), *target, exported,
                         false, {}, postposed ? std::nullopt : std::optional{BindingConstraint{}}});
-                else
+                } else {
                     body.statements.emplace_back(Import{*target, exported});
+                }
                 if (auto status = finish_binding(body, first, start, exported, operand); !status)
                     return status.error();
                 return true;
@@ -1656,6 +1835,7 @@ class Parser {
             return true;
         }
         if (token.text == "form" && tokens[index + 1].kind == TokenKind::word) {
+            use_sugar(Sugar::named_entity, token.span);
             auto begin = token.span.begin;
             advance();
             auto label = name();
@@ -1687,6 +1867,7 @@ class Parser {
                  (tokens[index + 2].text == "=" ||
                   (tokens[index + 2].text == "<" && angle_closes[index + 2] &&
                    tokens[*angle_closes[index + 2] + 1].text == "="))))) {
+            use_sugar(Sugar::named_entity, token.span);
             auto begin = token.span.begin;
             advance();
             auto label = name();
@@ -1741,6 +1922,7 @@ class Parser {
                   (tokens[start_of_region + 1].text == ":" || tokens[start_of_region + 1].text == "=")))
                 return postposed_region(body, first, start, operand);
             if (next.kind == TokenKind::word || next.text == "{") {
+                use_sugar(Sugar::named_region, token.span);
                 advance();
                 if (auto status = declaration_list(body, true, false, exported, false, start, operand); !status)
                     return status.error();
@@ -1758,6 +1940,7 @@ class Parser {
             (tokens[index + 1].text == ":" || tokens[index + 1].text == "=") &&
             token.text != "let")
         {
+            use_sugar(Sugar::field_declaration, token.span);
             if (auto status = declaration_list(body, true, true); !status)
                 return status.error();
             return true;
@@ -1801,7 +1984,7 @@ class Parser {
             if (i > start && i >= index && braces == 0 &&
                 (spelling == "use" || spelling == "pub" || spelling == "mod" ||
                  spelling == "let" || spelling == "fn" || spelling == "form" ||
-                 spelling == "struct" || spelling == "const"))
+                 spelling == "struct" || spelling == "const" || spelling == "#"))
             {
                 while (index < i)
                     advance();
@@ -1827,6 +2010,7 @@ class Parser {
         while (token.kind != TokenKind::end && !(braced && token.text == "}")) {
             const auto start = index;
             const auto nodes = parsent.nodes.size();
+            const auto sugars = sugar_errors.size();
             const auto statements = body.statements.size();
             auto result = statement(body, braced, members);
             if (result) {
@@ -1839,6 +2023,7 @@ class Parser {
             if (token.kind != TokenKind::invalid || result.error().span.begin != token.span.begin)
                 diagnostics->push_back(result.error());
             parsent.nodes.resize(nodes);
+            sugar_errors.resize(sugars);
             body.statements.resize(statements);
             angle_end.reset();
             recover_statement(start);
@@ -1852,9 +2037,42 @@ public:
         pair_angles();
     }
 
-    Result<Scope> run(std::vector<Diag>* diagnostics) {
+    Result<Scope> run(std::vector<Diag>* diagnostics, FileControls* file) {
         analysis_errors = diagnostics;
-        return block(false, false, diagnostics);
+        if (file)
+            controls.restricted = file->restricted;
+        bool has_sugars = false;
+        while (starts_control("isprim") || starts_control("sugar")) {
+            const auto start = index;
+            const auto nodes = parsent.nodes.size();
+            auto previous_controls = controls;
+            const auto previous_label = root_label;
+            const auto previous_sugars = has_sugars;
+            if (auto status = file_control(has_sugars); !status) {
+                if (!diagnostics)
+                    return status.error();
+                diagnostics->push_back(status.error());
+                controls = std::move(previous_controls);
+                root_label = previous_label;
+                has_sugars = previous_sugars;
+                parsent.nodes.resize(nodes);
+                recover_statement(start);
+            }
+        }
+        auto result = block(false, false, diagnostics);
+        if (!result)
+            return result.error();
+        if (!sugar_errors.empty()) {
+            if (!diagnostics)
+                return std::move(sugar_errors.front());
+            diagnostics->insert(diagnostics->end(), std::make_move_iterator(sugar_errors.begin()),
+                                std::make_move_iterator(sugar_errors.end()));
+        }
+        auto root = std::move(result).value();
+        root.label = root_label;
+        if (file)
+            *file = std::move(controls);
+        return root;
     }
 };
 } // namespace
@@ -1869,7 +2087,8 @@ Result<parser::Parsent> parse(std::string_view source) {
 }
 
 Result<parser::Scope> parse_into(std::string_view source, std::size_t origin,
-                                 parser::Parsent& parsent, std::vector<Diag>* diagnostics) {
+                                 parser::Parsent& parsent, std::vector<Diag>* diagnostics,
+                                 parser::FileControls* controls) {
     const auto first_diagnostic = diagnostics ? diagnostics->size() : 0;
     auto tokens = lex(source, diagnostics);
     if (!tokens) {
@@ -1889,6 +2108,6 @@ Result<parser::Scope> parse_into(std::string_view source, std::size_t origin,
         token.span.begin += origin;
         token.span.end += origin;
     }
-    return Parser(input, parsent).run(diagnostics);
+    return Parser(input, parsent).run(diagnostics, controls);
 }
 } // namespace islang

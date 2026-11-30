@@ -1,5 +1,6 @@
 #pragma once
 #include "report/result.hpp"
+#include "compiler/parser/sugar.hpp"
 #include "vm/vm.hpp"
 #include <optional>
 #include <string_view>
@@ -7,9 +8,12 @@
 namespace islang {
 class Sources;
 
-[[nodiscard]] Result<Artifact>    compile(const Sources& sources, std::vector<Diag>* warnings = nullptr);
+enum class CompileMode { run, emit };
+
+[[nodiscard]] Result<Artifact>    compile(const Sources& sources, std::vector<Diag>* warnings = nullptr,
+                                          CompileMode mode = CompileMode::run);
 [[nodiscard]] std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,
-                              std::vector<Diag>* warnings = nullptr);
+                              std::vector<Diag>* warnings = nullptr, const parser::Sugars& sugars = {});
 [[nodiscard]] std::optional<Diag> inspect(const Sources& sources, std::ostream& output,
                                           std::vector<Diag>* warnings = nullptr);
 [[nodiscard]] Result<Artifact>    compile(std::string_view source);

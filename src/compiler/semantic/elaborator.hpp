@@ -12,6 +12,7 @@ class Elaborator {
     const Sources*                         sources;
     const semantic::Scope&                 builtins;
     std::vector<Diag>*                     warnings;
+    std::vector<FnExport>&                 native_exports;
     std::map<std::size_t, Result<CompentRef>> modules;
     std::set<CompentRef>                   owned;
     std::set<CompentRef>                   deferred_expressions;
@@ -48,6 +49,7 @@ class Elaborator {
     Status elaborate_fn_body(CompentRef id, const FnBody& body);
 
     Result<CompentRef> elaborate_mod(parser::ParsentRef ref, Span span);
+    Result<FnExport> elaborate_export(const parser::Export& control, const semantic::Scope& env);
 
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
 
@@ -198,9 +200,10 @@ public:
                              bool file_scope = false, std::vector<Diag>* diagnostics = nullptr);
 
     Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, SemanticTrace* trace,
-               const Sources* sources, const semantic::Scope& builtins, std::vector<Diag>* warnings)
+               const Sources* sources, const semantic::Scope& builtins, std::vector<Diag>* warnings,
+               std::vector<FnExport>& native_exports)
         : parsent(*input), source(std::move(input)), ctx(ctx), trace(trace),
-          sources(sources), builtins(builtins), warnings(warnings) {}
+          sources(sources), builtins(builtins), warnings(warnings), native_exports(native_exports) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
                          std::vector<Diag>* diagnostics = nullptr,

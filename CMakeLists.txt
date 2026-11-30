@@ -31,7 +31,8 @@ add_library(islang_compiler STATIC
   src/compiler/semantic/space.cpp
   src/compiler/semantic/storage.cpp
   src/compiler/semantic/type.cpp
-  src/compiler/project/captures.cpp
+  src/compiler/semantic/captures.cpp
+  src/compiler/semantic/linkage.cpp
   src/compiler/project/project.cpp
   src/compiler/codegen/isvm.cpp
   src/report/diag.cpp
@@ -54,6 +55,8 @@ if(BUILD_TESTING)
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/vm/execution.cmake)
   add_test(NAME isprim COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/isprim.cmake)
+  add_test(NAME compiler_controls COMMAND ${CMAKE_COMMAND}
+    -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/controls.cmake)
   add_test(NAME modules COMMAND ${CMAKE_COMMAND}
     -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler/modules.cmake)
   foreach(case IN ITEMS bindings calls captures composite control modules operators staging unicode)

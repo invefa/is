@@ -277,6 +277,7 @@ Result<Artifact> codegen(const lir::Module& module) {
             return vm_fn.error();
         artifact.fns.push_back(std::move(vm_fn).value());
     }
+    artifact.native_exports = module.native_exports;
     return artifact;
 }
 } // namespace islang

@@ -1,5 +1,6 @@
 #pragma once
-#include "compiler/semantic/semnode.hpp"
+#include "semnode.hpp"
+#include "linkage.hpp"
 #include <map>
 #include <set>
 
@@ -9,5 +10,6 @@ class Compctx;
 using FnCaptures = std::map<CompentRef, std::set<CompentRef>>;
 
 // Captures name region descriptions; each closure binds them to its live storage.
-FnCaptures find_captures(const SemTree& entry, const Compctx& ctx);
+FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
+                         std::span<const FnExport> exports = {});
 } // namespace islang

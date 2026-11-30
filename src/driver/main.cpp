@@ -14,7 +14,31 @@
 #include <string_view>
 
 namespace {
-constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-prim|--analyze] [-o FILE] [--source-path PATH] [--] FILE|-\n";
+constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-prim|--analyze] "
+                       "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--] FILE|-\n";
+
+std::optional<islang::parser::Sugars> select_sugars(std::string_view option) {
+    using namespace islang::parser;
+    if (option == "strict")
+        return Sugars{};
+    if (option == "readable")
+        return Sugars{Sugar::field_owner_omission, Sugar::let_type_omission,
+                      Sugar::use_constraint_omission};
+
+    Sugars result;
+    for (;;) {
+        const auto comma = option.find(',');
+        const auto name = option.substr(0, comma);
+        const auto sugar = find_sugar(name);
+        if (!sugar || !result.insert(*sugar).second) {
+            std::cerr << "Unknown or duplicate syntax sugar: " << name << '\n';
+            return std::nullopt;
+        }
+        if (comma == std::string_view::npos)
+            return result;
+        option.remove_prefix(comma + 1);
+    }
+}
 
 int run(std::span<const std::string> args) {
     const auto argc = args.size();
@@ -26,8 +50,19 @@ int run(std::span<const std::string> args) {
             mode = args[index++];
     }
     std::filesystem::path output_path;
-    if (mode == "--emit-prim" && index + 1 < argc && args[index] == "-o") {
-        output_path = islang::source_path(args[index + 1]);
+    islang::parser::Sugars sugars;
+    bool selected_sugars = false;
+    while (mode == "--emit-prim" && index + 1 < argc) {
+        if (args[index] == "-o" && output_path.empty())
+            output_path = islang::source_path(args[index + 1]);
+        else if (args[index] == "--sugar" && !selected_sugars) {
+            auto selection = select_sugars(args[index + 1]);
+            if (!selection)
+                return 2;
+            sugars = std::move(*selection);
+            selected_sugars = true;
+        } else
+            break;
         index += 2;
     }
     std::filesystem::path source_path;
@@ -47,7 +82,9 @@ int run(std::span<const std::string> args) {
         std::cout << usage <<
                      "Inspect declarations, run an entry block, print VM instructions, "
                      "emit primitive source, or emit a JSON analysis report. Use - for stdin.\n"
-                     "--source-path sets the base file for modules imported from stdin.\n";
+                     "--source-path sets the base file for modules imported from stdin.\n"
+                     "--sugar selects strict (default), readable, or a comma-separated list "
+                     "of syntax sugar names for --emit-prim.\n";
         return 0;
     }
     if (!escaped && path == "--version") {
@@ -96,7 +133,7 @@ int run(std::span<const std::string> args) {
     };
     if (mode == "--emit-prim") {
         std::ostringstream primitive;
-        auto diagnostic = islang::emit_prim(text, primitive, &warnings);
+        auto diagnostic = islang::emit_prim(text, primitive, &warnings, sugars);
         render_warnings();
         if (diagnostic) {
             text.render(*diagnostic, std::cerr);
@@ -121,7 +158,8 @@ int run(std::span<const std::string> args) {
         return 0;
     }
     if (!mode.empty()) {
-        auto artifact = islang::compile(text, &warnings);
+        const auto target = mode == "--emit-vm" ? islang::CompileMode::emit : islang::CompileMode::run;
+        auto artifact = islang::compile(text, &warnings, target);
         render_warnings();
         if (!artifact) {
             text.render(artifact.error(), std::cerr);

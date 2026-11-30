@@ -2,6 +2,7 @@
 #include "storage.hpp"
 #include "base/arithmetic.hpp"
 #include <bit>
+#include <iomanip>
 #include <ostream>
 #include <span>
 
@@ -222,6 +223,9 @@ void render_array(const VmArray& array, const Artifact& artifact, std::ostream& 
 }
 
 void disassemble(const Artifact& artifact, std::ostream& output) {
+    for (const auto& item : artifact.native_exports)
+        output << "export " << abi_name(item.abi) << ' ' << std::quoted(item.symbol)
+               << " = fn " << item.fn << '\n';
     for (std::size_t i = 0; i < artifact.static_initializers.size(); ++i)
         output << "static " << i << " = " << artifact.static_initializers[i] << '\n';
     for (std::size_t i = 0; i < artifact.closures.size(); ++i) {

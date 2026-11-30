@@ -51,6 +51,7 @@ assert(result == 42);
 | 运行并打印结果 | `.\build\gcc\isc.exe --run .\build\try.iss` |
 | 查看 ISVM 指令 | `.\build\gcc\isc.exe --emit-vm .\build\try.iss` |
 | 导出原语源码 | `.\build\gcc\isc.exe --emit-prim -o .\build\try.isp .\build\try.iss` |
+| 按可读预设生成原语 | `.\build\gcc\isc.exe --emit-prim --sugar readable .\build\try.iss` |
 | 查看顶层绑定和实体编号 | `.\build\gcc\isc.exe .\build\try.iss` |
 
 修改 `.iss` 源码后直接重新执行命令即可。语法或语义诊断由 isc 打印在终端，格式包含文件名、行和列。只想试一行表达式时，可以从标准输入传入源码。

@@ -215,7 +215,14 @@ struct DoStmt {
     ParsentRef value;
 };
 
-using Statement = std::variant<Declaration, Assignment, DoStmt, Import>;
+struct Export {
+    Name       abi;
+    ParsentRef target, symbol;
+    Span       span;
+    bool       shorthand{};
+};
+
+using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export>;
 
 struct Scope {
     std::vector<Statement>    statements;

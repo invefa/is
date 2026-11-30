@@ -3,6 +3,7 @@
 #include "compiler/compctx.hpp"
 #include "compiler/parser/astnode.hpp"
 #include "occurrence.hpp"
+#include "linkage.hpp"
 
 namespace islang {
 class Sources;
@@ -12,6 +13,7 @@ struct Module {
     Bindings bindings;
     SemTree  entry;
     std::optional<Diag> entry_error;
+    std::vector<FnExport> native_exports;
 };
 
 Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace = nullptr,

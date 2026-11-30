@@ -32,7 +32,9 @@ Sources::Sources(std::string_view text, fs::path path, bool recover) {
 void Sources::parse_file(std::size_t index, bool recover) {
     auto& file = files[index];
     auto first_node = syntax.nodes.size();
-    auto root = parse_into(file.text, file.origin, syntax, recover ? &parse_errors : nullptr);
+    file.controls.restricted = file.path.extension() == ".isp";
+    auto root = parse_into(file.text, file.origin, syntax, recover ? &parse_errors : nullptr,
+                           &file.controls);
     if (!root) {
         file.error = root.error();
         return;
@@ -122,6 +124,10 @@ Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstN
 const Result<ModuleImport>* Sources::imported_file(parser::ParsentRef ref) const {
     auto imported = imports.find(ref);
     return imported == imports.end() ? nullptr : &imported->second;
+}
+
+bool Sources::has_primitive_syntax() const {
+    return std::ranges::any_of(files, [](const SourceFile& file) { return file.controls.restricted; });
 }
 
 const SourceFile& Sources::containing(Span span) const {
