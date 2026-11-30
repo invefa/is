@@ -78,7 +78,7 @@ struct FnCall {
 };
 
 // constexpr is a property of an Expr under eval. It needs no separate payload.
-using ExprAs = std::variant<Read, BinaryExpr, Update, AssignmentExpr, Comparison, Conditional,
+using ExprAs = std::variant<Read, BinaryExpr, Update, Assign, AssignmentExpr, Comparison, Conditional,
                             Match, SliceRange, Length, Address, Assert, While, Exit, FnCall>;
 
 struct Expr {

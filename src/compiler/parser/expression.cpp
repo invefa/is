@@ -293,8 +293,9 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
             return rhs.error();
         lhs = node(begin, Binary{std::string(op.text), op.span, *lhs, *rhs}, {op.span});
     }
-    if (minimum == 1 && index != angle_end && allow_assignment && token.text == "=") {
-        auto assign = parse_assignment(*lhs, token);
+    auto op = statement_operator();
+    if (minimum == 1 && index != angle_end && allow_assignment && assignment(op.text)) {
+        auto assign = parse_assignment(*lhs, op, allow_struct_init);
         if (!assign)
             return assign.error();
         auto span = assign->location;
@@ -363,9 +364,9 @@ bool Parser::assignment(std::string_view op) {
            op == "<<=" || op == ">>=";
 }
 
-Result<Assignment> Parser::parse_assignment(ParsentRef lhs, Token op) {
+Result<Assignment> Parser::parse_assignment(ParsentRef lhs, Token op, bool allow_struct_init) {
     consume(op);
-    auto rhs = expression();
+    auto rhs = expression(1, allow_struct_init);
     if (!rhs)
         return rhs.error();
     auto compound = op.text == "=" ? std::string{} :

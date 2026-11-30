@@ -260,8 +260,11 @@ class Evaluator {
             return location.error();
         if (auto exit = std::get_if<Outcome>(&*location))
             return *exit;
-        return write_place(std::get<Place>(*location), assignment.target, source->value,
-                           frame, assignment.initializing);
+        auto written = write_place(std::get<Place>(*location), assignment.target, source->value,
+                                   frame, assignment.initializing);
+        if (!written || written->target)
+            return written;
+        return source;
     }
 
     Result<Outcome> update(const Update& op, Span span, Frame& frame) {
@@ -342,6 +345,8 @@ class Evaluator {
 
     Result<Outcome> eval_expr(const Expr& expression, Span span, Frame& frame) {
         const auto& as = expression.as;
+        if (auto assignment = std::get_if<Assign>(&as))
+            return store(*assignment, frame);
         if (auto assignment = std::get_if<AssignmentExpr>(&as))
             return block(assignment->program, frame);
         if (auto operation = std::get_if<Update>(&as))

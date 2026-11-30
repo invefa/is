@@ -12,6 +12,7 @@ constexpr KindName kind_names[]{
     {"type", "Type", Kind::type},
     {"basetype", "Basetype", Kind::basetype},
     {"literal", "Literal", Kind::literal},
+    {"construct", "Construct", Kind::construct},
     {"expr", "Expr", Kind::expr},
     {"region", "Region", Kind::region},
     {"name", "Name", Kind::name},
@@ -54,15 +55,18 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
     switch (kind) {
         case Kind::type:        return ctx.is_type(id);
         case Kind::basetype:    return std::holds_alternative<Basetype>(compent);
-        case Kind::literal:     return std::holds_alternative<Literal>(compent) || id == Compctx::unit;
+        case Kind::literal:     return ctx.is_literal(id);
+        case Kind::construct:
+            return !ctx.is_literal(id) &&
+                   (std::holds_alternative<StructInit>(compent) ||
+                    std::holds_alternative<InstanceInit>(compent) ||
+                    std::holds_alternative<ArrayInit>(compent) ||
+                    std::holds_alternative<TupleInit>(compent) ||
+                    std::holds_alternative<EnumInit>(compent) ||
+                    std::holds_alternative<UnionInit>(compent));
         case Kind::expr:
             return std::holds_alternative<Expr>(compent) || std::holds_alternative<Scope>(compent) ||
-                   std::holds_alternative<StructInit>(compent) ||
-                   std::holds_alternative<InstanceInit>(compent) ||
-                   std::holds_alternative<ArrayInit>(compent) ||
-                   std::holds_alternative<TupleInit>(compent) ||
-                   std::holds_alternative<EnumInit>(compent) ||
-                   std::holds_alternative<UnionInit>(compent) ||
+                   fits_kind(id, Kind::construct, ctx) ||
                    std::holds_alternative<UnionMember>(compent) ||
                    std::holds_alternative<Dereference>(compent) ||
                    std::holds_alternative<ArrayIndex>(compent) || fits_kind(id, Kind::literal, ctx);
@@ -87,7 +91,7 @@ bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
 
 std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
-        Kind::kind, Kind::name, Kind::literal, Kind::region, Kind::constscope, Kind::space,
+        Kind::kind, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
         Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
         Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::basetype, Kind::type,
         Kind::expr,

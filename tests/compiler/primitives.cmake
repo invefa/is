@@ -130,7 +130,15 @@ check("use r = let:i32; use Keep = form<R: ::Kinds::Region>: ::Kinds::Region => 
   "r = @r\nKeep = @Keep\nS = @S struct fields=0\nx = @r")
 check("@site { break:@site; };" 1 "break and continue labels must mark a loop")
 check("done:@unknown;" 1 "unknown control label 'unknown'")
-check("use x = 1 / 0 in const y = 2;" 1 "division by zero")
+check("use x = 1 / 0 in const y = 2;" 0 "")
+check("use x = 1 / 0 in const x;" 1 "division by zero")
+check("use Result = const { use x: ::Kinds::Literal = 20 + 22; done x; };" 1
+  "binding requires an entity of kind 'literal'")
+check("use Result = const { use x: ::Kinds::Literal = const 20 + 22; done x; };" 0
+  "Result = @Result")
+check("const Type = { done i32; };" 1 "binding requires an entity of kind 'literal'")
+check("fn initial() => 20; const Store = { let mut x = initial(); done x = x + 22; };"
+  1 "binding requires an entity of kind 'literal'")
 check("use F = form<T: ::Kinds::Type>: ::Kinds::Type => T; use A = F<42>;" 1 "form argument must be of kind 'type'")
 check("use F = form<N: ::Kinds::Literal>: ::Kinds::Literal => N; use A = F<20 + 22>;" 1 "form argument must be of kind 'literal'")
 check("use F = form<>: ::Kinds::Type => 42; use A = F<>;" 1 "form result must be of kind 'type'")

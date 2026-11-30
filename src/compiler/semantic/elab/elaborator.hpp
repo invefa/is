@@ -58,7 +58,7 @@ class Elaborator {
 
     Result<CompentRef> elaborate_dot(const parser::Dot& dot, const semantic::Scope& env);
     Status elaborate_assignment(const parser::Assignment& assign, const semantic::Scope& env,
-                                SemTree& scope, bool temporary);
+                                SemTree& scope, bool temporary, bool yields_value = false);
     Result<CompentRef> assignment_value(const parser::Assignment& assign,
                                         const semantic::Scope& env, bool temporary);
     Result<CompentRef> elaborate_constexpr(parser::ParsentRef ref, const semantic::Scope& env);
@@ -161,7 +161,7 @@ class Elaborator {
                                     bool defer_body = false);
 
     enum class Construction { form, constscope };
-    enum class ConstructUse { compent, statement, condition };
+    enum class ConstructUse { binding, compent, statement, condition };
 
     struct Constructed {
         CompentRef compent;

@@ -170,7 +170,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
                     record(name->span, slot ? *slot->target : *target, OccurrenceRole::reference,
                            binding->declaration);
             }
-            auto id = ctx.add(Name{spelling, target});
+            auto id = ctx.intern_name(spelling, target);
             record(node.span, id, OccurrenceRole::definition);
             return id;
         }
@@ -333,7 +333,7 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span) 
 }
 
 Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
-    const semantic::Scope& env, SemTree& scope, bool temporary) {
+    const semantic::Scope& env, SemTree& scope, bool temporary, bool yields_value) {
     auto lhs = use(assign.lhs, env);
     if (!lhs)
         return lhs.error();
@@ -363,6 +363,7 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
         return rhs.error();
     auto initializing = receiver && target_root == receiver &&
         std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]);
+    const Span span{lhs->span.begin, rhs->span.end};
     if (op) {
         if (initializing)
             return Diag{DiagId::invalid_operation, lhs->span,
@@ -370,17 +371,32 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
         auto change = update(*lhs, *rhs, *op, false, assign.location);
         if (!change)
             return change.error();
-        Span span{lhs->span.begin, rhs->span.end};
         record(span, *change, OccurrenceRole::expression);
-        program.statements.emplace_back(DoStmt{{*change, span}});
+        if (yields_value)
+            program.tail = EntRef{*change, span};
+        else
+            program.statements.emplace_back(DoStmt{{*change, span}});
     } else {
         if (expected_type != ctx.type_of_value(rhs->id))
             return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
-        program.statements.emplace_back(Assign{*lhs, *rhs, initializing});
+        Assign write{*lhs, *rhs, initializing};
+        if (yields_value)
+            program.tail = EntRef{ctx.add(Expr{*expected_type, write}), span};
+        else
+            program.statements.emplace_back(write);
     }
+    if (yields_value)
+        program.result = *expected_type;
+
     if (local_region) {
-        auto value = ctx.add(Scope{std::move(local)});
-        scope.statements.emplace_back(DoStmt{{value, {lhs->span.begin, rhs->span.end}}});
+        if (yields_value) {
+            scope.result = local.result;
+            auto value = ctx.add(Expr{scope.result, AssignmentExpr{std::move(local)}});
+            scope.tail = EntRef{value, span};
+        } else {
+            auto value = ctx.add(Scope{std::move(local)});
+            scope.statements.emplace_back(DoStmt{{value, span}});
+        }
     }
     return std::monostate{};
 }
@@ -388,9 +404,9 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
 Result<CompentRef> Elaborator::assignment_value(const parser::Assignment& assign,
     const semantic::Scope& env, bool temporary) {
     SemTree steps{{}, {}, {}, Compctx::unit};
-    if (auto status = elaborate_assignment(assign, env, steps, temporary); !status)
+    if (auto status = elaborate_assignment(assign, env, steps, temporary, true); !status)
         return status.error();
-    return ctx.add(Expr{Compctx::unit, AssignmentExpr{std::move(steps)}});
+    return steps.tail->id;
 }
 
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,

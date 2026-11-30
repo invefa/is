@@ -48,6 +48,17 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return construct(*block, local, node.span, mode, position);
     }
 
+    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
+        return construct_expression(*group->inner, env, mode, position);
+
+    // A binding takes the compent as written. Explicit const still asks elab to evaluate.
+    if (position == ConstructUse::binding && !std::holds_alternative<parser::ConstScope>(node.as)) {
+        auto compent = elaborate_compent(ref, env);
+        if (!compent)
+            return compent.error();
+        return Constructed{*compent};
+    }
+
     if (auto assign = std::get_if<parser::Assignment>(&node.as)) {
         const bool defer = position == ConstructUse::compent;
         auto value = assignment_value(*assign, env, defer);
@@ -72,9 +83,6 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         }
         return Constructed{compent->id};
     }
-
-    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
-        return construct_expression(*group->inner, env, mode, position);
 
     if (auto branch = std::get_if<parser::Conditional>(&node.as)) {
         auto condition = construct_expression(branch->condition, env, mode, ConstructUse::condition);
@@ -131,6 +139,9 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     if (!resolved)
         return resolved.error();
 
+    if (position == ConstructUse::binding)
+        return Constructed{*resolved};
+
     const auto& compent = ctx[*resolved];
     if (std::holds_alternative<Scope>(compent)) {
         if (position == ConstructUse::condition)
@@ -139,15 +150,10 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return Constructed{*resolved};
     }
     const bool expression = std::holds_alternative<Expr>(compent) ||
-                            std::holds_alternative<ArrayInit>(compent) ||
-                            std::holds_alternative<TupleInit>(compent) ||
-                            std::holds_alternative<StructInit>(compent) ||
-                            std::holds_alternative<InstanceInit>(compent) ||
-                            std::holds_alternative<EnumInit>(compent) ||
-                            std::holds_alternative<UnionInit>(compent) ||
+                            fits_kind(*resolved, Kind::construct, ctx) ||
                             (std::holds_alternative<UnionMember>(compent) && !ctx.storage_root(*resolved)) ||
                             (std::holds_alternative<ArrayIndex>(compent) && !ctx.storage_root(*resolved));
-    if (position == ConstructUse::compent && !expression)
+    if (position == ConstructUse::compent && (ctx.is_literal(*resolved) || !expression))
         return Constructed{*resolved};
 
     auto constant = eval_constant(as_value({*resolved, node.span}));
@@ -201,7 +207,7 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
             auto decl = std::get_if<parser::Declaration>(&item);
             if (!decl)
                 return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
-            auto binding = construct_expression(decl->target, local, mode, ConstructUse::compent);
+            auto binding = construct_expression(decl->target, local, mode, ConstructUse::binding);
             if (!binding || binding->done)
                 return binding;
             if (auto status = establish_binding(*decl, binding->compent, local); !status)

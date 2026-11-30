@@ -460,7 +460,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Binary>) {
             return binary(item, 1);
         } else if constexpr (std::is_same_v<T, Assignment>) {
-            return expression(item.lhs) + " = " + expression(item.rhs);
+            return expression(item.lhs) + " " + item.compound + "= " + expression(item.rhs);
         } else if constexpr (std::is_same_v<T, Dot>) {
             return dot(item);
         } else if constexpr (std::is_same_v<T, ArrayInit>) {

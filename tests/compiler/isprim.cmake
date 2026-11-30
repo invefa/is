@@ -67,7 +67,8 @@ foreach(expected IN ITEMS "_.Point::horizontal" ".Point::x" "imported.Types::Rem
 endforeach()
 
 file(READ "${case_dir}/tests/language/staging.isp" staging)
-foreach(expected IN ITEMS "use Scaled = const {" "use first = 20i32;" "use second = first + 22i32;"
+foreach(expected IN ITEMS "use Scaled = const {" "use Folded: ::Kinds::Literal = const {"
+                          "use first = 20i32;" "use second = first + 22i32;"
                           "use left = 20i32;" "use right = left + 22i32;" "done x = x + 22i32")
   string(FIND "${staging}" "${expected}" position)
   if(position EQUAL -1)

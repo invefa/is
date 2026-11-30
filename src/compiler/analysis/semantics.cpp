@@ -170,6 +170,10 @@ class CompentDescriptions {
                 link("operand", op.operand);
             } else if constexpr (std::is_same_v<T, AssignmentExpr>) {
                 result.detail = "assignment: " + type(expr.type);
+            } else if constexpr (std::is_same_v<T, Assign>) {
+                result.detail = "assignment: " + type(expr.type);
+                link("region", op.target);
+                link("operand", op.source);
             } else if constexpr (std::is_same_v<T, BinaryExpr> || std::is_same_v<T, Comparison>) {
                 link("left", op.lhs);
                 link("right", op.rhs);

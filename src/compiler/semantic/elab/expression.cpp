@@ -298,7 +298,9 @@ Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary
     bool equality = binary.op == "==";
     bool types    = ctx.is_type(lhs->id) && ctx.is_type(rhs->id);
     bool places   = ctx.region_of(lhs->id) && ctx.region_of(rhs->id);
-    if (types || places)
+    bool names    = std::holds_alternative<Name>(ctx[lhs->id]) &&
+                    std::holds_alternative<Name>(ctx[rhs->id]);
+    if (types || places || names)
         return Compctx::boolean((lhs->id == rhs->id) == equality);
 
     auto kind = ctx.value_type(lhs->id);

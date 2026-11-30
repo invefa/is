@@ -180,7 +180,7 @@ assert(文本 == "islang // 字符串中的斜杠");
 
 ### 更新 region
 
-`+=`、`-=`、`*=`、`/=`、`%=`、`&=`、`|=`、`xor=`、`<<=` 和 `>>=` 是复合赋值语句。算术复合赋值用于数值，位运算和移位的复合赋值用于整数。复合赋值先定位并读取左侧一次，再求右侧、计算新值和写回。普通 `=` 计算右侧并写入目标。它也能作为表达式传递，执行完成后交付 unit。
+`+=`、`-=`、`*=`、`/=`、`%=`、`&=`、`|=`、`xor=`、`<<=` 和 `>>=` 是复合赋值。算术复合赋值用于数值，位运算和移位的复合赋值用于整数。复合赋值先定位并读取左侧一次，再求右侧、计算新值并写回。普通 `=` 先求右侧，再定位左侧并写入。两者都交付实际写入的值，分号可以丢弃这个结果。赋值从右结合，`a = b = 42` 先写入 `b`，再将这次写入的值写入 `a`。
 
 `++` 和 `--` 对已初始化、可写的数值位置加一或减一。前置形式返回新值，后置形式返回旧值。下标或指针形式的目标也只计算一次。整数更新沿用溢出检查，包含多次更新的表达式沿用普通求值顺序。
 
@@ -560,7 +560,13 @@ assert(mixed == 42);
 
 编译期可以求整数运算、布尔和字符串比较以及受支持的控制表达式。它可以使用本次求值中建立的局部存储。仅凭运行时 region 写了常量初值，编译期也无法读取它。要引用一个编译期字面量，可以写 `use n = 21;`。
 
-`const name = expr;` 可简写 `use name = const expr;`。右侧仍遵守原来的阶段和语法规则。例如 `const answer = 6 * 7;` 绑定已求值的字面量，而 `const Build = { done i64; };` 复用 `const { ... }` 的构造语义。可导出的位置也支持 `pub const name = expr;`。
+`const name = expr;` 展开为 `use name: ::Kinds::Literal = const expr;`。形式为花括号时，右侧按 constscope 构造，交付的结果同样接受 `Literal` 检查。标量和已经求出的复合值都满足这个指称。要绑定一个类型、region 或待执行的表达式，可以用 `use name = const { ... };` 取得构造结果。可导出的位置也支持 `pub const name = expr;`。
+
+~~~is
+const answer = 6 * 7;
+const coefficients = [20, 22];
+use Build = const { done i64; };
+~~~
 
 `fn` 的调用是运行时操作。编译期可以构造 `fn` 实体和描述调用的表达式。需要当场执行一个普通 `fn` 调用时会报阶段错误，即使所有实参都已知。要复用具名编译期构造，使用[泛式](#泛式)。
 
@@ -586,7 +592,7 @@ assert(input * 7 == 42);
 
 `const { ... }` 构造 constscope，它组织编译期声明和构造。尾置实体或 `done` 提供结果，可交付类型、region、space、函数或表达式等实体。`done` 结束当前构造，之后的语句不再处理。省略结果时交付 unit。
 
-直接处于 constscope 中的表达式默认尝试编译期求值。直接出现的 `if` 要求条件能在编译期求得 bool，只构造选中的分支。分支的花括号继承当前构造阶段，分支中的 `done` 可以结束整个 constscope。命名位置引用 region 时仍保留 region 实体。
+constscope 内的 `use` 按普通绑定位解释右侧。比如 `use sum = 20 + 22;` 绑定算术表达式，`use sum = const 20 + 22;` 绑定已经求出的 `42`。构造中直接出现的 `if` 要求条件能在编译期求得 bool，只构造选中的分支。分支的花括号继承当前构造阶段，分支中的 `done` 可以结束整个 constscope。
 
 ~~~is
 const Answer = {
@@ -599,15 +605,15 @@ const Answer = {
 assert_const<Answer == 42>;
 ~~~
 
-命名或交付表达式时，若求值依赖运行时输入或普通 fn，编译器会警告并保留表达式。需要立即得到结果的位置会报告错误，包括 `if` 条件和直接执行的语句。除零等求值错误也会报错。独立作为实体使用的 `{ ... }` 形成普通 scope，可以显式保留待运行的代码及其结果。
+用尾表达式或 `done` 交付计算时，constscope 尝试求值。如果计算依赖运行时输入或普通 fn，编译器可以保留表达式并给出警告。直接交付赋值表达式会保留赋值操作。需要立即得到结果的位置会报告阶段错误，包括显式 `const`、`if` 条件和直接执行的语句。除零等求值错误也会报错。独立作为实体使用的 `{ ... }` 形成普通 scope，可以显式保留待运行的代码及其结果。
 
 ~~~is
 fn read(): i32 { 42 }
-const Later = { { read() } };
+use Later = const { { read() } };
 assert(Later == 42);
 ~~~
 
-可求值的算术会在 constscope 内归约。`const a = 20;` 等价于 `use a = const 20;`，建立编译期常量绑定。`a = 20` 是对 region 的赋值表达式，沿用初始化和可写性检查。对于需要使用 region 和控制流进行标量计算的普通块，可显式写 `const ({ ... })`，括号里的普通块作为 `const` 的操作数。
+数组长度、元组序号、编译期条件以及要求常量的初值也会按需求值。当前 ISVM 路径会将普通的 `20 + 22` 生成为运行时加法。需要在编译期执行一个带局部 region 和控制流的普通块时，可以写 `const ({ ... })`。
 
 ~~~is
 use Build = const {
@@ -644,14 +650,14 @@ fn initial() {
     count += 1;
     20
 }
-const Work = {
+use Work = const {
     let mut x = initial();
     done x = x + 22;
 };
 assert(count == 0);
 
-Work;
-Work;
+assert(Work == 42);
+assert(Work == 42);
 assert(count == 2);
 
 (let mut=1) = 2;
@@ -696,6 +702,13 @@ use Pending: ::Kinds::Name = @unbound;
 ~~~
 
 取得未绑定的名称实体是合法操作。通过 `!` 解析名称链时，若到达未绑定的名称，就会报告 `unbound name`。
+
+名称实体按拼写和直接绑定目标判等。`const` 可以要求在编译期取得比较结果。
+
+~~~is
+use a = 42;
+assert_const<(use ata = @a in const @:ata == @a)>;
+~~~
 
 ## 结构体和字段
 
@@ -1007,8 +1020,9 @@ assert_const<Bump<41> == 42>;
 | `::Kinds::Type` | 数据类型，以及结构、元组、数组、枚举、联合体、fntype 等具体类型 |
 | `::Kinds::Basetype` | 基础类型 |
 | `::Kinds::Struct`、`::Kinds::Tuple`、`::Kinds::Array`、`::Kinds::Enum`、`::Kinds::Union` | 对应的复合类型 |
-| `::Kinds::Literal` | 字面量，包括当前作为 unit 使用的 `()` |
-| `::Kinds::Expr` | 表达式、字面量及可作为表达式交付的块和结构体构造 |
+| `::Kinds::Literal` | 内容已在编译期确定的类型值，包括标量、复合值和 `()` |
+| `::Kinds::Construct` | 仍待执行的数组、元组、结构体、枚举值和联合体构造 |
+| `::Kinds::Expr` | 表达式，包括字面量、构造和值位使用的普通 scope |
 | `::Kinds::Region`、`::Kinds::Name` | region 或字段位置，以及由惰化符取得的名称实体 |
 | `::Kinds::Scope`、`::Kinds::Constscope`、`::Kinds::Space` | 对应的作用域或命名空间实体 |
 | `::Kinds::Fn`、`::Kinds::FnType`、`::Kinds::FnProto` | 函数、函数类型和函数原型 |

@@ -255,7 +255,7 @@ check(--run "use Keep = form<T: ::Kinds::Type>: ::Kinds::Type => T; i32->Keep" 1
 check(--run "use f = fn(n:i32):i32 => n; 42^f" 1 "form application requires a form")
 check(--run [=[
 const Answer = if true { 40 + 2 } else { 0 };
-const Build = { done i64; };
+use Build = const { done i64; };
 let number:Build = 4294967296;
 assert(number == 4294967296i64);
 use S = space { pub const answer = 21 * 2; };
@@ -275,13 +275,13 @@ const Answer = {
     };
     0
 };
-const Choice = { if true { i32 } else { str } };
+use Choice = const { if true { i32 } else { str } };
 let result:Choice = Answer;
 result
 ]=] 0 "42")
 check(--run [=[
 fn read():i32 { 42 }
-const Later = { { read() } };
+use Later = const { { read() } };
 Later
 ]=] 0 "42")
 check(--run "fn test():bool { true } const Choice = { if test() { 42 } else { 0 } }; Choice"
@@ -293,7 +293,7 @@ check(--run "fn read():i32 { 42 } const Lost = { read(); 0 }; Lost"
 set(warning_source "${CMAKE_CURRENT_BINARY_DIR}/constscope_runtime_dependency.iss")
 file(WRITE "${warning_source}" [=[
 fn read():i32 { 42 }
-const Deferred = { read() + 1 };
+use Deferred = const { read() + 1 };
 Deferred
 ]=])
 execute_process(COMMAND "${PROGRAM}" --run "${warning_source}"

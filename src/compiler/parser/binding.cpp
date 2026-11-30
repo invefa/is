@@ -76,8 +76,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         auto target = parse_const(begin);
         if (!target)
             return target.error();
+        auto constraint = binding_kind("literal", label->span.end);
         body.statements.emplace_back(
-            Declaration{std::move(label).value(), *target, exported, false, equal, BindingConstraint{}});
+            Declaration{std::move(label).value(), *target, exported, false, equal, constraint});
         if (take("in")) {
             auto status = single_statement_scope(body, first, start, exported, operand);
             if (!status)
@@ -240,6 +241,10 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             auto item = parse_assignment(*lhs, op);
             if (!item)
                 return item.error();
+            if (operand || token.kind == TokenKind::end || (braced && token.text == "}")) {
+                body.tail = node(parsent[*lhs].span.begin, std::move(*item), {op.span});
+                return false;
+            }
             body.statements.emplace_back(std::move(item).value());
         } else if (operand) {
             body.tail = *lhs;

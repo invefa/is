@@ -134,12 +134,12 @@ test("a superseded analysis can be canceled", async () => {
 
 test("reports compile-time staging warnings without suppressing projection", async () => {
     const result = await report(
-        "fn runtime():i32 { 42 } const Deferred = { runtime() }; let n:i32; n + Deferred",
+        "fn runtime():i32 { 42 } use Deferred = const { runtime() }; let n:i32; n + Deferred",
     );
     const warning = result.diagnostics.find(item => item.severity === "warning");
     assert.match(warning.message, /expression will execute at runtime/);
     assert.ok(result.diagnostics.some(item => item.stage === "project" && !item.severity));
-    assert.deepEqual((await report("fn runtime():i32 { 42 } const Deferred = { { runtime() } }; Deferred")).diagnostics, []);
+    assert.deepEqual((await report("fn runtime():i32 { 42 } use Deferred = const { { runtime() } }; Deferred")).diagnostics, []);
 });
 
 test("reports declaration sites separately from entity identity and describes construction products", async () => {

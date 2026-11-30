@@ -2,6 +2,7 @@
 #include "base/value.hpp"
 #include "compiler/semantic/compent.hpp"
 #include <map>
+#include <set>
 
 namespace islang {
 class Compctx {
@@ -15,6 +16,8 @@ class Compctx {
                                   Basetype{ValueType::str}};
     std::map<Scalar, CompentRef>                            literals;
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
+    std::set<CompentRef> composite_literals;
+    std::map<std::pair<std::string, std::optional<CompentRef>>, CompentRef> retained_names;
     std::map<ValueType, CompentRef>                         basetypes{
         {ValueType::i32, CompentRef{0}}, {ValueType::i64, CompentRef{5}},
         {ValueType::boolean, CompentRef{2}}, {ValueType::str, CompentRef{7}}
@@ -91,6 +94,8 @@ public:
 
     CompentRef    intern_literal(Scalar value);
     CompentRef    intern_constant(CompentRef type, std::vector<CompentRef> parts, Compent value);
+    bool          is_literal(CompentRef id) const;
+    CompentRef    intern_name(std::string spelling, std::optional<CompentRef> target);
     bool          is_type(CompentRef id) const;
     std::optional<CompentRef> find_field_place(CompentRef base, CompentRef field) const;
     std::size_t field_position(const FieldPlace& place) const;

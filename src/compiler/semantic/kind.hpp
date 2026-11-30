@@ -14,7 +14,7 @@ struct Scope;
 }
 
 enum class Kind {
-    type, basetype, literal, expr, region, name, scope, constscope, space, structure,
+    type, basetype, literal, construct, expr, region, name, scope, constscope, space, structure,
     tuple, array, enumeration, union_, fntype, fnproto, fn, form, kind,
 };
 

@@ -24,8 +24,23 @@ CompentRef Compctx::intern_literal(Scalar value) {
 
 CompentRef Compctx::intern_constant(CompentRef type, std::vector<CompentRef> parts, Compent value) {
     auto [entry, fresh] = constants.try_emplace(std::pair{type, std::move(parts)});
-    if (fresh)
+    if (fresh) {
         entry->second = add(std::move(value));
+        // Evaluated composites retain the same payload shape as pending constructors.
+        composite_literals.insert(entry->second);
+    }
+    return entry->second;
+}
+
+bool Compctx::is_literal(CompentRef id) const {
+    return id == unit || std::holds_alternative<Literal>((*this)[id]) ||
+           composite_literals.contains(id);
+}
+
+CompentRef Compctx::intern_name(std::string spelling, std::optional<CompentRef> target) {
+    auto [entry, fresh] = retained_names.try_emplace({std::move(spelling), target});
+    if (fresh)
+        entry->second = add(Name{entry->first.first, target});
     return entry->second;
 }
 

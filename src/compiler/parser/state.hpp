@@ -44,7 +44,7 @@ class Parser {
     Token statement_operator() const;
     void consume(Token op);
     static bool assignment(std::string_view op);
-    Result<Assignment> parse_assignment(ParsentRef lhs, Token op);
+    Result<Assignment> parse_assignment(ParsentRef lhs, Token op, bool allow_struct_init = true);
     Result<ParsentRef> dot(ParsentRef lhs, std::size_t begin, Span op);
     bool pointer_suffix() const;
 

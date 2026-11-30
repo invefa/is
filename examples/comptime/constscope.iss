@@ -34,11 +34,11 @@ fn initial() {
     count += 1;
     20
 }
-const Store = {
+use Store: ::Kinds::Expr = const {
     let mut x = initial();
     done x = x + 22;
 };
 assert(count == 0);
-Store;
-Store;
+assert(Store == 42);
+assert(Store == 42);
 assert(count == 2);

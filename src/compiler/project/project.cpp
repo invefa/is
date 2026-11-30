@@ -438,6 +438,8 @@ class Projection {
         }
         if (auto assignment = std::get_if<AssignmentExpr>(&expr))
             return body(assignment->program, span, true);
+        if (auto assignment = std::get_if<Assign>(&expr))
+            return assign(*assignment, true);
         if (auto change = std::get_if<Update>(&expr))
             return project_update(*change, span);
         if (auto address = std::get_if<Address>(&expr))
@@ -695,11 +697,29 @@ class Projection {
         return write(place.root);
     }
 
-    Status statement(const Assign& op) {
+    Status assign(const Assign& op, bool yields_value) {
         if (auto status = value(op.source); !status)
             return status;
-        if (ctx.value_type(op.target.id) == ValueType::unit)
+        const bool unit = ctx.value_type(op.target.id) == ValueType::unit;
+        std::optional<std::size_t> result;
+        if (yields_value && !unit) {
+            // Preserve this write's value across location evaluation and the store.
+            result = routine.slots++;
+            routine.code.push_back({lir::StV{*result}, op.source.span});
+            routine.code.push_back({lir::LdV{*result}, op.source.span});
+        }
+        if (unit)
             routine.code.push_back({lir::Push{false}, op.source.span});
+        if (auto status = assign_to(op); !status)
+            return status;
+        if (result) {
+            routine.code.push_back({lir::LdV{*result}, op.target.span});
+            routine.code.push_back({lir::CloseLocal{*result}, op.target.span});
+        }
+        return std::monostate{};
+    }
+
+    Status assign_to(const Assign& op) {
         if (auto member = std::get_if<UnionMember>(&ctx[op.target.id]))
             return assign_union(op.target, *member);
         auto place = place_path(op.target);
@@ -722,6 +742,10 @@ class Projection {
             return status;
         routine.code.push_back({lir::ArraySet{place.indices.size()}, op.target.span});
         return write(place.root);
+    }
+
+    Status statement(const Assign& op) {
+        return assign(op, false);
     }
 
     Status statement(const Default& op) {

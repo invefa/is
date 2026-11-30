@@ -31,6 +31,44 @@ const updated = ({
 assert_const<updated == 43>;
 assert(updated == cell[0] + next);
 
+let first:i32;
+let second:i32;
+let mut calls = 0;
+fn next_value() {
+    calls += 1;
+    42
+}
+assert((first = second = next_value()) == 42);
+assert(first == second);
+assert(calls == 1);
+
+let mut index = 0;
+let mut cells = [20, 22];
+let assigned = { cells[index++] += cells[1] };
+assert(assigned == 42);
+assert(cells[0] == 42);
+assert(index == 1);
+
+let mut order = 0;
+let assigned_element = cells[{ order = order * 10 + 2; 1 }] = { order = 1; 42 };
+assert(assigned_element == 42);
+assert(cells[1] == 42);
+assert(order == 12);
+
+let mut first_pair = [0, 0];
+let mut second_pair = [0, 0];
+let pair = first_pair = second_pair = [20, 22];
+first_pair[0] = 0;
+assert(pair[0] + second_pair[1] == 42);
+
+const chain = ({
+    let outer:i32;
+    let inner:i32;
+    let result = outer = inner = 42;
+    result + outer + inner
+});
+assert_const<chain == 126>;
+
 let mut bits = 128u8;
 bits >>= 3;
 bits <<= 1;
