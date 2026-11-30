@@ -65,8 +65,8 @@
           "islang"
         ],
         "icon": {
-          "light": "./assets/icon_light.png",
-          "dark": "./assets/icon.png"
+          "light": "./assets/file_light.svg",
+          "dark": "./assets/file_dark.svg"
         },
         "extensions": [
           ".is",
