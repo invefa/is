@@ -7,6 +7,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const { analyze } = require("../src/compiler");
 const { mergeTokens, translateTokens } = require("../src/coloring");
+const { declaredKinds } = require("../src/declared_kinds");
 const { documentOffsets, utf8Offsets } = require("../src/positions");
 
 const executable = process.env.ISLANG_TEST_ISC || path.resolve(
@@ -410,4 +411,16 @@ test("resolves named struct pattern fields and nested array captures", async () 
     const capture = semantics.bindings.find(item => item.name === "px");
     assert.equal(semantics.entities[capture.target].valueType, "i32");
     assert.ok(syntax.nodes.some(node => node.kind === "member" && node.range[0] === offset));
+});
+
+test("indexes declarations in files with pattern captures and space selection aliases", async () => {
+    const source = [
+        "use S = space { pub use item = 42; };",
+        "use Selected = S::{item as alias};",
+        "let pattern [as count] = [Selected::alias];",
+        "count",
+    ].join("\n");
+    const { diagnostics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    assert.doesNotThrow(() => declaredKinds(syntax, new Map()));
 });

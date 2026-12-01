@@ -87,6 +87,19 @@ async function checkExamples() {
     assert.ok(batchTokens.some(([name, type]) => name === "gcd" && type === "function"));
     assert.deepEqual(vscode.languages.getDiagnostics(batch.uri), []);
 
+    const patterns = await open("examples/composite/patterns.iss");
+    const patternTokens = await tokensByName(patterns);
+    assert.ok(patternTokens.some(([name, type]) => name === "first_ready" && type === "function"));
+    assert.ok(patternTokens.some(([name, type]) => name === "first" && type === "variable"));
+    const captureRead = patterns.getText().indexOf("first + second");
+    const captureHovers = await vscode.commands.executeCommand(
+        "vscode.executeHoverProvider", patterns.uri, patterns.positionAt(captureRead + 1),
+    );
+    assert.ok(captureHovers.some(hover => hover.contents.some(
+        item => (typeof item === "string" ? item : item.value).includes("first: i32"),
+    )), JSON.stringify(captureHovers));
+    assert.deepEqual(vscode.languages.getDiagnostics(patterns.uri), []);
+
     const types = await open("lib/types.is");
     const formTokens = await tokensByName(types);
     for (const [name, type, count] of [

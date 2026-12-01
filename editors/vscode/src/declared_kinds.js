@@ -8,6 +8,11 @@ const knownKinds = new Set([
     "scope", "constscope", "space", "fn", "form",
 ]);
 
+function hasDeclarationTarget(node) {
+    // Pattern captures and selection aliases also use "binding" nodes, with no initializer.
+    return declarations.has(node.kind) && node.children.length > 0;
+}
+
 // A form can have a known lexical binding before its body has ever been
 // instantiated. Track those names without trying to elaborate dependent code.
 function declaredKinds(syntax, resolved) {
@@ -63,7 +68,7 @@ function declaredKinds(syntax, resolved) {
 
     function visit(node, env, deferred, fields = false) {
         const children = node.children.map(id => nodes[id]);
-        if (declarations.has(node.kind)) {
+        if (hasDeclarationTarget(node)) {
             const entity = binding(node, env, fields);
             const target = { kind: "binding", ...entity, declaration: node.selection,
                 definition: node.range };
@@ -116,7 +121,7 @@ function declaredKinds(syntax, resolved) {
         }
         const local = scopes.has(node.kind) ? nested(env) : env;
         if (node.kind === "space") {
-            for (const child of children.filter(child => declarations.has(child.kind))) {
+            for (const child of children.filter(hasDeclarationTarget)) {
                 local.bindings.set(child.label, binding(child, local, false));
             }
         }
