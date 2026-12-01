@@ -299,7 +299,7 @@ test("reports composite value types, field owners and slice operators", async ()
         "use E = enum { none, value(i32) };",
         "use Bits = union { byte:u8, word:u32 };",
         "let bits = Bits{byte: 1}; let byte = bits.byte;",
-        "match E::value(*p) { none => 0, value(payload) => payload }",
+        "match E::value(*p) { none => 0, value(as payload) => payload }",
     ].join("\n");
     const { diagnostics, syntax, semantics } = await report(source);
     assert.deepEqual(diagnostics, []);
@@ -399,6 +399,28 @@ test("describes the regions owned and referenced by retained expressions", async
         text: "20 + 22",
         references: [],
     });
+});
+
+test("warns at the legacy payload capture without changing its binding", async () => {
+    const source = [
+        "enum E { value(i32) }",
+        "use n = 0;",
+        "let result = match E::value(42) { value(n) => n };",
+        "assert(result == 42);",
+    ].join("\n");
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.equal(diagnostics.length, 1);
+    const [warning] = diagnostics;
+    assert.equal(warning.severity, "warning");
+    assert.equal(source.slice(...warning.range), "n");
+    assert.match(warning.message, /write 'as n'/);
+    const selector = syntax.nodes.find(node => node.kind === "pattern capture");
+    assert.equal(source.slice(...selector.selection), "n");
+    const wildcard = syntax.nodes[selector.children[0]];
+    assert.equal(wildcard.range[0], wildcard.range[1]);
+    const reference = semantics.occurrences.find(item => item.role === "reference" &&
+        source.slice(...item.range) === "n" && item.range[0] > warning.range[0]);
+    assert.deepEqual(reference.declaration.range, warning.range);
 });
 
 test("reports pattern captures and keeps failed destructuring atomic", async () => {

@@ -855,17 +855,23 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             switch (item.kind) {
                 case Syntax::any: return "_";
                 case Syntax::exact: return expression(*item.operand);
-                case Syntax::constraint: return expression(item.parts.front()) + ": " +
-                                                expression(*item.operand);
+                case Syntax::constraint: {
+                    const auto part = item.parts.front();
+                    auto subject = expression(part);
+                    if (const auto* inner = std::get_if<PatternTerm>(&parsent[part].as);
+                        inner && inner->kind == Syntax::constraint)
+                        subject = "(" + subject + ")";
+                    return subject + ": " + expression(*item.operand);
+                }
                 case Syntax::capture: {
                     const auto part = item.parts.front();
-                    if (retain(Sugar::pattern_capture_omission)) {
-                        auto term = std::get_if<PatternTerm>(&parsent[part].as);
-                        if (term && term->kind == Syntax::any)
+                    if (const auto* term = std::get_if<PatternTerm>(&parsent[part].as)) {
+                        if (term->kind == Syntax::any && retain(Sugar::pattern_capture_omission))
                             return "as " + item.name->text;
-                        if (term && term->kind == Syntax::constraint) {
+                        if (term->kind == Syntax::constraint) {
                             const auto* subject = std::get_if<PatternTerm>(&parsent[term->parts.front()].as);
-                            if (subject && subject->kind == Syntax::any)
+                            if (subject && subject->kind == Syntax::any &&
+                                retain(Sugar::pattern_capture_omission))
                                 return "as " + item.name->text + ": " + expression(*term->operand);
                         }
                     }

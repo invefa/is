@@ -458,7 +458,7 @@ check(--run "use S: pattern { _ } = 42;" 1 "binding does not match its pattern")
 check(--run "concept { unknown => i32 }!" 1 "unknown name 'unknown'")
 check(--run "form Wrong<X: pattern _> => 42; concept { 0 => Wrong }!" 1 "constraint form must return a concept or comptime bool")
 check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "match arm result type mismatch")
-check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(x) => x, _ => 0 }" 0 "42")
+check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(as x) => x, _ => 0 }" 0 "42")
 check(--run [=[
 use E = enum { absent, value(i32) };
 fn pick(count:i32*):E {
@@ -469,7 +469,7 @@ let mut count = 0;
 let result:i32;
 match (pick(&count)) {
     absent => { result = 0; },
-    value(x) => { result = x; },
+    value(as x) => { result = x; },
 };
 assert(count == 1);
 result

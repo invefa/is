@@ -62,7 +62,7 @@ use Reading = enum { missing, ready(i32, bool) };
 fn read(r:Reading) {
     match r {
         missing => 0,
-        ready(payload) => if(payload.1) payload.0 else 0,
+        ready(as payload) => if(payload.1) payload.0 else 0,
     }
 }
 assert(read(Reading::ready(42, true)) == 42);

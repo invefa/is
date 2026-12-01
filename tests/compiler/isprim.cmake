@@ -82,6 +82,41 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "emitted unapplied enum factory failed on import: ${error}")
 endif()
 
+file(WRITE "${case_dir}/legacy_capture.iss" [=[
+enum E { payload(i32) }
+assert(match E::payload(42) { payload(n) => n } == 42);
+]=])
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}"
+  -o "${case_dir}/legacy_capture.isp" "${case_dir}/legacy_capture.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT error MATCHES "warning: bare variant payload capture is deprecated; write 'as n'")
+  message(FATAL_ERROR "expected a migration warning for legacy capture: ${error}")
+endif()
+file(READ "${case_dir}/legacy_capture.isp" legacy_capture)
+if(NOT legacy_capture MATCHES "payload[(]_ as n[)]")
+  message(FATAL_ERROR "isprim did not expand the legacy variant capture")
+endif()
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/legacy_capture.isp"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT error STREQUAL "")
+  message(FATAL_ERROR "lowered variant capture should run without a migration warning: ${error}")
+endif()
+
+file(WRITE "${case_dir}/capture_options.iss" "use pattern 42i32 as exact = 42i32;")
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar pattern_capture_omission
+  "${case_dir}/capture_options.iss" RESULT_VARIABLE status OUTPUT_VARIABLE exact_capture)
+if(NOT status EQUAL 0 OR exact_capture MATCHES "#sugar" OR
+   NOT exact_capture MATCHES "42i32 as exact")
+  message(FATAL_ERROR "an exact capture should not emit an unused sugar directive")
+endif()
+file(WRITE "${case_dir}/capture_options.iss" "use pattern _: i32 as value = 42i32;")
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar pattern_capture_omission
+  "${case_dir}/capture_options.iss" RESULT_VARIABLE status OUTPUT_VARIABLE short_capture)
+if(NOT status EQUAL 0 OR NOT short_capture MATCHES "#sugar.*pattern_capture_omission" OR
+   NOT short_capture MATCHES "as value: i32")
+  message(FATAL_ERROR "expected enabled capture shorthand with its emitted directive")
+endif()
+
 if(NOT SUGAR STREQUAL "strict")
   return()
 endif()
@@ -127,7 +162,8 @@ endif()
 
 file(READ "${case_dir}/tests/language/patterns.isp" patterns)
 if(NOT patterns MATCHES "pattern [(]_: i32 as a, _: i32 as b[)]" OR
-   NOT patterns MATCHES "R.*got[(][(]_ as n, true[)][)]")
+   NOT patterns MATCHES "R.*got[(][(]_ as n, true[)][)]" OR
+   NOT patterns MATCHES "[(]_: i32[)]: const as twice_checked")
   message(FATAL_ERROR "isprim must expand constrained captures and enum payload patterns")
 endif()
 

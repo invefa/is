@@ -984,17 +984,17 @@ use U = union {
 assert(const U::alias == U::integer);
 ~~~
 
-变体调用简写可用于有载荷或 unit 载荷的标签。元组和结构体载荷可整体传入，也可以按位置传入各分量。`match` 求值一次，然后执行第一个匹配的分支。可以用 `E::pair(_ as payload)` 捕获整个载荷，或者在括号内写子模式匹配载荷内容。`pair(payload)` 是已有的枚举捕获简写，展开为 `pair(_ as payload)`。分支用逗号或分号分隔，各正常结束分支须有同一结果类型。被匹配的值及所选分支都可在编译期求值时，可以用 `const match` 计算结果。
+变体调用简写可用于有载荷或 unit 载荷的标签。元组和结构体载荷可整体传入，也可以按位置传入各分量。`match` 求值一次，然后执行第一个匹配的分支。可以用 `E::pair(_ as payload)` 捕获整个载荷，或者在括号内写子模式匹配载荷内容。推荐用 `pair(as payload)` 捕获。旧写法 `pair(payload)` 继续按捕获解释，编译器会在该名字上提示迁移。若要匹配已绑定的 `payload`，可以写 `pair((payload))`。分支用逗号或分号分隔，各正常结束分支须有同一结果类型。被匹配的值及所选分支都可在编译期求值时，可以用 `const match` 计算结果。
 
 ~~~is
 enum E { empty, number(i32), pair(i32, bool) };
 let result = match E::pair(42, true) {
     empty => 0,
-    number(n) => n,
-    pair(value) => if value.1 { value.0 } else { 0 },
+    number(as n) => n,
+    pair(as value) => if value.1 { value.0 } else { 0 },
 };
 assert(result == 42);
-assert_const<(const match E::number(42) { number(n) => n; _ => 0; }) == 42>;
+assert_const<(const match E::number(42) { number(as n) => n; _ => 0; }) == 42>;
 ~~~
 
 联合体实例可用 `U{member: value}` 选择初始解释。用 `let mut x:U` 或 `U{}` 建立尚无已初始化字节的实例。当前 ISVM 为整数、浮点数和 `bool` 成员提供重叠存储。所有成员从首字节开始，低位字节在前。写入某成员覆盖它所占的字节，保留宽成员的其余字节。读取时按成员类型解读这些字节，并检查所需字节已初始化以及 `bool` 的编码有效。
@@ -1139,7 +1139,7 @@ use Empty = space {};
 assert_const<!CanMake<Empty>!>;
 ~~~
 
-`::Kinds` 是预导入的 space，编译器构建时嵌入 [类别库](../lib/kinds.is)。成员是可直接用于指称的模式。例如 `::Kinds::Region` 在库中定义为 `pattern let: _`，可在指称位直接写 `let`。isprim 对可直接表达的类别输出关键词，其余类别继续引用模式。isprim 的 `pattern_capture_omission` 控制捕获短写，严格输出采用 `_ as name` 和 `_: C as name`。
+`::Kinds` 是预导入的 space，编译器构建时嵌入 [类别库](../lib/kinds.is)。成员是可直接用于指称的模式。例如 `::Kinds::Region` 在库中定义为 `pattern let: _`，可在指称位直接写 `let`。isprim 对可直接表达的类别输出关键词，其余类别继续引用模式。isprim 的 `pattern_capture_omission` 控制捕获短写，严格输出采用 `P: C as name` 和 `_ as name`。`P: C as name: D` 会保留两次检查，写成 `(P: C): D as name`。
 
 ## 泛式
 
@@ -1287,7 +1287,7 @@ type Key<T> = T;
 
 let n: Toolbox<i32>::Element = identity<i32>(42);
 let item = Maybe<i32>::some(n);
-assert((match item { some(value) => value, _ => 0 }) == 42);
+assert((match item { some(as value) => value, _ => 0 }) == 42);
 
 let bits = Bits<u32>{word: 42};
 assert(bits.byte == 42u8);

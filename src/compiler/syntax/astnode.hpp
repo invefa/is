@@ -163,6 +163,7 @@ struct PatternTerm {
     std::optional<Name> name{};
     bool rest{};
     bool writable{};
+    bool legacy_capture{};
     // Structure patterns pair each field name with the corresponding entry in parts.
     std::vector<Name> fields{};
 };

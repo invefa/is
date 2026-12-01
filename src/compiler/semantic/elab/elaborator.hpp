@@ -16,6 +16,7 @@ class Elaborator {
     std::map<std::size_t, Result<CompentRef>> modules;
     std::set<CompentRef>                   owned;
     std::set<CompentRef>                   deferred_expressions;
+    std::set<parser::ParsentRef>           warned_legacy_captures;
 
     std::size_t next_exit{};
     std::size_t form_depth{};

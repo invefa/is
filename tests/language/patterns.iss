@@ -168,3 +168,23 @@ concept CanMake<S: pattern _> { S::make => fn(i32): i32 }
 form SelectMaker<S: CanMake> => S::make;
 use selected_make = SelectMaker<Factory>;
 assert(selected_make(41) == 42);
+
+
+use pattern (_: i32 as twice_checked: const) = 42;
+assert_const<twice_checked == 42>;
+assert_const<!concept { 42 <=> pattern (_: bool as blocked: const) }!>;
+assert_const<!concept { (20 + 22) <=> pattern (_: i32 as blocked: const) }!>;
+
+enum CaptureChoice { checked(i32), missing }
+use expected_payload = 42;
+fn matches_expected(value: CaptureChoice): bool => match value {
+    checked((expected_payload)) => true,
+    _ => false,
+};
+fn explicit_capture(value: CaptureChoice): i32 => match value {
+    checked(as expected_payload: i32) => expected_payload,
+    _ => 0,
+};
+assert(matches_expected(CaptureChoice{ _.checked = 42 }));
+assert(!matches_expected(CaptureChoice{ _.checked = 41 }));
+assert(explicit_capture(CaptureChoice{ _.checked = 41 }) == 41);

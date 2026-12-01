@@ -139,9 +139,12 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm) {
         if (match_arm && is_name(token) && token.text != "_" && tokens[index + 1].text == ")") {
             auto capture = take_name();
             use_sugar(Sugar::pattern_capture_omission, capture.span);
-            auto any = node(capture.span.begin, PatternTerm{PatternSyntax::any});
-            variant.parts.push_back(node(capture.span.begin,
-                PatternTerm{PatternSyntax::capture, {any}, {}, std::move(capture)}));
+            const auto start = capture.span.begin;
+            auto any = node(start, PatternTerm{PatternSyntax::any});
+            parsent.nodes.back().span.end = start;
+            PatternTerm binding{PatternSyntax::capture, {any}, {}, std::move(capture)};
+            binding.legacy_capture = true;
+            variant.parts.push_back(node(start, std::move(binding)));
         } else {
             auto item = parse_pattern(match_arm);
             if (!item)

@@ -62,6 +62,10 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
         case Syntax::capture:
             if (syntax.name->text == "_")
                 return Diag{DiagId::expected_name, syntax.name->span, "expected a capture name"};
+            if (syntax.legacy_capture && warnings && warned_legacy_captures.insert(ref).second)
+                warnings->push_back({DiagId::invalid_operation, syntax.name->span,
+                    "bare variant payload capture is deprecated; write 'as " + syntax.name->text + "'",
+                    Severity::warning});
             pattern.op = PatternOp::capture;
             pattern.capture = syntax.name;
             break;
