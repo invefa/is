@@ -218,7 +218,7 @@ const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view nam
         if (auto union_type = std::get_if<Union>(&compent))
             return find_binding(union_type->members, name);
         if (auto enum_type = std::get_if<Enum>(&compent))
-            return find_binding(enum_type->variants, name);
+            return find_binding(enum_type->members, name);
         if (auto tuple = std::get_if<Tuple>(&compent))
             return find_binding(tuple->members, name);
         if (auto space = std::get_if<Space>(&compent))

@@ -112,6 +112,7 @@ Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* 
         if (auto constant = std::get_if<ConstScope>(&node.as))
             scope = &constant->body;
         else if (auto form = std::get_if<Form>(&node.as)) {
+            form_ranges.push_back(node.span);
             scope = std::get_if<Scope>(&form->body);
             find_comptime_form_scopes(parsent, *form, deferred_comptime_scopes);
         }
@@ -460,8 +461,13 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
                 require(Sugar::field_owner_omission, right.span,
                         std::string(owner) + "::" +
                             join(path->names, "::", [](const Name& name) { return name.text; }));
-            if (std::holds_alternative<Name>(right.as) && member_references.contains(key(right.span)))
+            if (!enum_selector(*dot) && std::holds_alternative<Name>(right.as) &&
+                member_references.contains(key(right.span)))
                 require(Sugar::field_access, right.span, "an explicit selector");
+        } else if (std::holds_alternative<Call>(node.as) && trace) {
+            const auto selected = trace->enum_calls.find(key(node.span));
+            if (selected != trace->enum_calls.end() && selected->second.saw_variant)
+                require(Sugar::enum_variant_call, node.span, "an enum construction with '_.name = value'");
         } else if (const auto* fn = std::get_if<Fn>(&node.as); fn && !fn->result) {
             if (auto type = fn_result(ref); !type.empty())
                 require(Sugar::fn_result_omission, node.span, "the result type " + type);
@@ -482,11 +488,53 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
     return diagnostics;
 }
 
+bool Isprim::enum_selector(const Dot& syntax) const {
+    const auto* subject = std::get_if<Name>(&parsent[syntax.lhs].as);
+    if (!subject || subject->text != "_" || !ctx)
+        return false;
+    const auto member = member_references.find(key(parsent[syntax.rhs].span));
+    return member != member_references.end() &&
+           std::holds_alternative<islang::EnumVariant>((*ctx)[member->second]);
+}
+
+std::string Isprim::enum_call(const Call& syntax, const EnumCall& selection, Span span) const {
+    const auto& variant = std::get<islang::EnumVariant>((*ctx)[selection.variant]);
+    const auto& owner = std::get<islang::Enum>((*ctx)[variant.owner]);
+    std::string type(type_path(parsent[syntax.callee].span));
+    std::string name = owner.variants[variant.index].name;
+    if (const auto* path = std::get_if<Path>(&parsent[syntax.callee].as); path && !path->names.empty()) {
+        type = operand(path->base);
+        for (std::size_t i = 0; i + 1 < path->names.size(); ++i)
+            type += "::" + path->names[i].text;
+        name = path->names.back().text;
+    }
+    if (type.empty())
+        return {};
+    std::string value;
+    switch (selection.payload) {
+        case EnumPayload::unit: value = "()"; break;
+        case EnumPayload::single: value = expression(syntax.arguments.front()); break;
+        case EnumPayload::tuple:
+            value = "(" + expression_list(syntax.arguments, ", ") +
+                (syntax.arguments.size() == 1 ? ",)" : ")");
+            break;
+        case EnumPayload::structure: {
+            auto payload_type = type_path(span);
+            value = std::string(payload_type.empty() ? "_" : payload_type) + "{" +
+                expression_list(syntax.arguments, ", ") + "}";
+            break;
+        }
+    }
+    return type + "{ _." + name + " = " + value + " }";
+}
+
 std::string Isprim::dot(const Dot& syntax) const {
     auto left = operand(syntax.lhs);
     const auto& right = parsent[syntax.rhs];
     auto owner = type_path(right.span);
     if (auto name = std::get_if<Name>(&right.as)) {
+        if (enum_selector(syntax))
+            return left + "." + name->text;
         auto member = member_references.find(key(right.span));
         if (ctx && member != member_references.end()) {
             if (retain(Sugar::field_access))
@@ -663,11 +711,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Union>) {
             return "union " + block(item.body);
         } else if constexpr (std::is_same_v<T, Enum>) {
-            auto variants = join(item.variants, ", ", [&](const auto& variant) {
-                return variant.name.text + (variant.payload ?
-                    "(" + expression(*variant.payload) + ")" : std::string{});
-            });
-            return "enum {" + variants + "}";
+            return "enum " + block(item.body);
         } else if constexpr (std::is_same_v<T, StructInit>) {
             auto output = operand(item.type);
             if (output == "_") {
@@ -729,6 +773,25 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, FnFromProto>) {
             return operand(item.prototype) + " => " + expression(item.body);
         } else if constexpr (std::is_same_v<T, Call>) {
+            if (ctx && trace) {
+                auto selected = trace->enum_calls.find(key(parsent[ref].span));
+                if (selected != trace->enum_calls.end() && selected->second.saw_variant) {
+                    if (const auto& choice = selected->second.selection;
+                        choice && !retain(Sugar::enum_variant_call)) {
+                        auto lowered = enum_call(item, *choice, parsent[ref].span);
+                        if (!lowered.empty())
+                            return "(" + lowered + ")";
+                    }
+                    emitted_sugars.insert(Sugar::enum_variant_call);
+                } else if (selected == trace->enum_calls.end() && !resolved_compent(item.callee) &&
+                           std::ranges::any_of(form_ranges, [&](Span form) {
+                               const auto span = parsent[ref].span;
+                               return form.begin <= span.begin && span.end <= form.end;
+                           })) {
+                    // Unapplied forms can receive a variant in a later compilation.
+                    emitted_sugars.insert(Sugar::enum_variant_call);
+                }
+            }
             return operand(item.callee) + "(" + expression_list(item.arguments, ", ") + ")";
         } else if constexpr (std::is_same_v<T, FormApplication>) {
             return operand(item.callee) + "<" + expression_list(item.arguments, ", ") + ">";

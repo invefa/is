@@ -97,6 +97,19 @@ check("use A = enum { empty, item(i32, bool), }; use B = enum { empty(), item((i
   "A = @A enum variants=2\nB = @A enum variants=2\nx = @x\ny = @x")
 check("use A = enum { one(i32), two }; use B = enum { two, one(i32) }; use C = enum { one(bool), two }; use D = enum {};" 0
   "A = @A enum variants=2\nB = @B enum variants=2\nC = @C enum variants=2\nD = @D enum variants=0")
+check("#isprim(script)\nuse E: enum = enum { empty };" 1 "enum_variant_declaration requires #sugar")
+check("#isprim(script)\nuse E: enum = enum { use empty: let = let:(); }; use x = E::empty();" 1
+  "enum_variant_call requires #sugar")
+check("#isprim(script)\n#sugar([enum_variant_declaration, enum_variant_call])\nuse E: enum = enum { empty }; use x = E::empty();" 0
+  "E = @E enum variants=1\nx = @x")
+check("enum E { one(i32), empty }; use x = E{};" 1 "exactly one variant assignment")
+check("enum E { one(i32), empty }; use x = E{ _.one = 1; _.empty = (); };" 1 "exactly one variant assignment")
+check("enum E { one(i32) }; use x = E{ _.one = 1; _.one = 2; };" 1 "exactly one variant assignment")
+check("enum E { one(i32) }; use x = E{ _.one += 1 };" 1 "exactly one variant assignment")
+check("enum E { one(i32) }; use x = E{ _.bad = 1 };" 1 "unknown enum variant 'bad'")
+check("enum E { empty }; use x = E{ _.empty = 1 };" 1 "enum payload type mismatch")
+check("enum E { use one: let = let:i32 = 1; };" 1 "requires an uninitialized, non-static region")
+check("let external: i32; enum E { use one = external; };" 1 "enum variant must belong to this enum")
 check("use A = enum { one, one(i32) };" 1 "duplicate enum variant")
 check("use A = enum { item(1) };" 1 "expected type")
 check("use A = enum { first }; use b = A::other;" 1 "unknown member")

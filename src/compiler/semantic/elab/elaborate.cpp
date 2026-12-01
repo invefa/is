@@ -310,7 +310,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return ctx.add(Scope{std::move(scope).value()});
     }
     if (auto form = std::get_if<parser::Enum>(&node.as))
-        return elaborate_enum(*form, env);
+        return elaborate_enum(*form, env, node.span);
     if (auto form = std::get_if<parser::Union>(&node.as)) {
         auto regions = elaborate_regions(form->body, local, node.span, nullptr);
         if (!regions)

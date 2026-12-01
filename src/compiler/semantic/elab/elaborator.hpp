@@ -210,7 +210,11 @@ class Elaborator {
                                           const semantic::Scope& env, Span span);
     Result<CompentRef> elaborate_match(const parser::Match& form, const semantic::Scope& env,
                                         Span span, std::optional<CompentRef> expected = {});
-    Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env);
+    Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env, Span span);
+    Result<CompentRef> elaborate_enum_init(const parser::StructInit& syntax,
+                                           const semantic::Scope& env, CompentRef type);
+    Result<CompentRef> initialize_variant(CompentRef id, parser::ParsentRef payload,
+                                           const semantic::Scope& env);
     EntRef variant_test(EntRef subject, const EnumVariant& variant);
     EntRef variant_payload(EntRef subject, const EnumVariant& variant);
     Result<EntRef> inject_sum(EntRef value, CompentRef sum);

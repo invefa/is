@@ -446,6 +446,8 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& f
     }
     if (!ctx.is_type(*type))
         return Diag{DiagId::expected_type, parsent[form.type].span, "expected type"};
+    if (std::holds_alternative<Enum>(ctx[*type]))
+        return elaborate_enum_init(form, env, *type);
     if (form.body)
         return elaborate_instance(form, env, *type);
     if (std::holds_alternative<Union>(ctx[*type])) {

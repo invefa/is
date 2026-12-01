@@ -2,13 +2,66 @@
 #include <set>
 
 namespace islang {
+Result<CompentRef> Elaborator::elaborate_enum_init(const parser::StructInit& syntax,
+                                                   const semantic::Scope& env, CompentRef type) {
+    const auto span = parsent[syntax.type].span;
+    if (!syntax.arguments.empty() || !syntax.body || syntax.body->statements.size() != 1)
+        return Diag{DiagId::invalid_initializer, span, "enum constructor requires exactly one variant assignment"};
+    const auto* assignment = std::get_if<parser::Assignment>(&syntax.body->statements.front());
+    if (!assignment || !assignment->compound.empty())
+        return Diag{DiagId::invalid_initializer, span, "enum constructor requires exactly one variant assignment"};
+
+    const auto& lhs = parsent[assignment->lhs];
+    const auto* selection = std::get_if<parser::Dot>(&lhs.as);
+    const auto* subject = selection ? std::get_if<parser::Name>(&parsent[selection->lhs].as) : nullptr;
+    const auto* member = selection ? std::get_if<parser::Name>(&parsent[selection->rhs].as) : nullptr;
+    if (!subject || subject->text != "_" || !member)
+        return Diag{DiagId::invalid_initializer, lhs.span, "expected an enum variant selector '_.name'"};
+
+    const auto* binding = lookup_member(type, member->text);
+    if (!binding)
+        return Diag{DiagId::unknown_member, member->span, "unknown enum variant '" + member->text + "'"};
+    const auto variant = binding->target;
+    record(member->span, variant, OccurrenceRole::reference, binding->declaration);
+    return initialize_variant(variant, assignment->rhs, env);
+}
+
+Result<CompentRef> Elaborator::initialize_variant(CompentRef id, parser::ParsentRef payload,
+                                                   const semantic::Scope& env) {
+    const auto type = std::get<EnumVariant>(ctx[id]).payload;
+    const auto span = parsent[payload].span;
+    if (type != Compctx::unit && !is_stored_value(ctx.value_type_of(type)))
+        return Diag{DiagId::invalid_initializer, span, "enum payload has no runtime storage"};
+    auto value = runtime_value(payload, env, type);
+    if (!value)
+        return value.error();
+    if (ctx.type_of_value(value->id) != type)
+        return Diag{DiagId::invalid_initializer, span, "enum payload type mismatch"};
+    return ctx.add(EnumInit{id, value->id == Compctx::unit ? std::nullopt : std::optional{*value}});
+}
+
 Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Call& call,
                                                   const semantic::Scope& env, Span span) {
     const auto variant = std::get<EnumVariant>(ctx[id]);
+    const auto lower = [&](EnumPayload payload, std::optional<EntRef> value) {
+        if (trace) {
+            auto& site = trace->enum_calls[{span.begin, span.end}];
+            if (!site.saw_variant && !site.saw_function)
+                site.selection = EnumCall{id, payload};
+            else if (site.selection &&
+                     (site.selection->variant != id || site.selection->payload != payload))
+                site.selection.reset();
+            site.saw_variant = true;
+            record_type_path(parsent[call.callee].span, variant.owner, env);
+            if (payload == EnumPayload::structure)
+                record_type_path(span, variant.payload, env);
+        }
+        return ctx.add(EnumInit{id, value});
+    };
     if (variant.payload == Compctx::unit) {
         if (!call.arguments.empty())
             return Diag{DiagId::invalid_initializer, span, "enum variant has no payload"};
-        return ctx.add(EnumInit{id, {}});
+        return lower(EnumPayload::unit, {});
     }
     if (!is_stored_value(ctx.value_type_of(variant.payload)))
         return Diag{DiagId::invalid_initializer, span, "enum payload has no runtime storage"};
@@ -18,7 +71,7 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
         if (!value)
             return value.error();
         if (ctx.type_of_value(value->id) == variant.payload)
-            return ctx.add(EnumInit{id, *value});
+            return lower(EnumPayload::single, *value);
     }
 
     // A positional constructor can supply the fields of a compound payload directly.
@@ -48,7 +101,7 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
     }
     auto packed = tuple_payload ? ctx.add(TupleInit{variant.payload, std::move(arguments)})
                                 : ctx.add(StructInit{variant.payload, std::move(arguments)});
-    return ctx.add(EnumInit{id, EntRef{packed, span}});
+    return lower(tuple_payload ? EnumPayload::tuple : EnumPayload::structure, EntRef{packed, span});
 }
 
 Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const semantic::Scope& env,

@@ -507,10 +507,16 @@ public:
                 return collect({init->type, {}}, arguments);
             }
             if (auto init = std::get_if<EnumInit>(&compent)) {
-                auto owner = std::get<EnumVariant>(ctx[init->variant]).owner;
+                const auto& variant = std::get<EnumVariant>(ctx[init->variant]);
                 auto parts = init->payload ? std::span<const EntRef>(&*init->payload, 1) :
                                               std::span<const EntRef>{};
-                return collect({owner, {}, init->variant}, parts);
+                if (init->payload && variant.payload == Compctx::unit) {
+                    auto unit = eval(*init->payload, frame);
+                    if (!unit || unit->target)
+                        return unit;
+                    parts = {};
+                }
+                return collect({variant.owner, {}, init->variant}, parts);
             }
             if (auto init = std::get_if<UnionInit>(&compent)) {
                 ConstantUnion result{init->type, {}};

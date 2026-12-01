@@ -40,13 +40,16 @@ class SyntaxTree {
     }
 
     void named_child(Node& parent, std::string_view kind, const Name& name,
-                     std::optional<ParsentRef> target = {}, std::optional<Span> op = {}) {
+                     std::optional<ParsentRef> target = {}, std::optional<Span> op = {},
+                     std::optional<ParsentRef> constraint = {}) {
         Node node{name.span, kind, name.text, name.span};
         if (target) {
             auto span = parsent[*target].span;
             node.span = {std::min(span.begin, name.span.begin), std::max(span.end, name.span.end)};
             node.child(target);
         }
+        if (constraint)
+            constraint_child(node, *constraint);
         if (op)
             node.operators.push_back(*op);
         parent.child(add(std::move(node)));
@@ -111,7 +114,8 @@ class SyntaxTree {
                         auto kind = std::holds_alternative<Mod>(parsent[statement.target].as)
                             ? "module" : statement.exported ? "export" : "binding";
                         named_child(parent, kind, *statement.label, statement.target,
-                                    statement.binding_operator);
+                                    statement.binding_operator,
+                                    statement.constraint ? statement.constraint->term : std::nullopt);
                     } else
                         parent.child(statement.target);
                 } else if constexpr (std::is_same_v<T, Import>) {
@@ -264,8 +268,10 @@ class SyntaxTree {
                 scope(node, item.body);
             } else if constexpr (std::is_same_v<T, Enum>) {
                 node.kind = "enum";
-                for (const auto& variant : item.variants)
-                    named_child(node, "variant", variant.name, variant.payload);
+                for (const auto& entry : item.body.statements)
+                    if (const auto* variant = std::get_if<Declaration>(&entry); variant && variant->label)
+                        named_child(node, "variant", *variant->label, variant->target, variant->binding_operator,
+                                    variant->constraint ? variant->constraint->term : std::nullopt);
             } else if constexpr (std::is_same_v<T, Tuple>) {
                 node.kind = "tuple";
                 for (const auto& part : item.parts) {

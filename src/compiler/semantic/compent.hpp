@@ -167,6 +167,7 @@ struct EnumVariant {
     CompentRef  owner;
     std::size_t index;
     CompentRef  payload;
+    std::optional<CompentRef> region{};
 };
 
 struct EnumInit {
@@ -176,6 +177,7 @@ struct EnumInit {
 
 struct Enum {
     Bindings variants;
+    Bindings members;
 };
 
 struct Sum {

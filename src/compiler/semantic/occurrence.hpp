@@ -27,6 +27,19 @@ using EvalValue = std::variant<std::monostate, Number, bool, std::string>;
 // A null value marks a site whose repeated evaluations produced different results.
 using Evaluations = std::map<CompentRef, std::optional<EvalValue>>;
 
+enum class EnumPayload { unit, single, tuple, structure };
+
+struct EnumCall {
+    CompentRef variant;
+    EnumPayload payload;
+};
+
+struct EnumCallSite {
+    bool saw_variant{};
+    bool saw_function{};
+    std::optional<EnumCall> selection;
+};
+
 struct SemanticTrace {
     Occurrences occurrences;
     Evaluations evaluations;
@@ -35,6 +48,7 @@ struct SemanticTrace {
     std::set<CompentRef> materialized_values;
     std::set<std::pair<std::size_t, std::size_t>> scoped_compents;
     Occurrences pattern_fields;
+    std::map<std::pair<std::size_t, std::size_t>, EnumCallSite> enum_calls;
     std::map<std::pair<std::size_t, std::size_t>, unsigned> probes;
 };
 

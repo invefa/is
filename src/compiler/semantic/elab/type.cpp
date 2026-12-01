@@ -145,28 +145,48 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& form,
 }
 
 Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    form,
-                                              const semantic::Scope& env) {
-    Bindings payloads;
-    for (const auto& variant : form.variants) {
-        const auto& name = variant.name;
-        if (lookup(payloads, name.text))
-            return Diag{DiagId::duplicate_binding, name.span,
-                        "duplicate enum variant '" + name.text + "'"};
+                                              const semantic::Scope& env, Span span) {
+    semantic::Scope local{&env};
+    const auto first_occurrence = trace ? trace->occurrences.size() : 0;
+    std::vector<CompentRef> regions;
+    for (const auto& statement : form.body.statements) {
+        const auto* decl = std::get_if<parser::Declaration>(&statement);
+        if (!decl || !decl->label)
+            return Diag{DiagId::invalid_operation, span, "enum requires named variant region declarations"};
+        const auto& name = *decl->label;
+        if (lookup(local.bindings, name.text))
+            return Diag{DiagId::duplicate_binding, name.span, "duplicate enum variant '" + name.text + "'"};
 
-        auto payload = Compctx::unit;
-        if (variant.payload) {
-            auto type = elaborate_type(*variant.payload, env);
-            if (!type)
-                return type.error();
-            payload = *type;
+        bool constructed = false;
+        auto target = elaborate_compent(decl->target, local, Access::normal, &constructed);
+        if (!target)
+            return target.error();
+        const auto* region = std::get_if<Region>(&ctx[*target]);
+        if (!region || decl->is_static || region->is_static || region->initial)
+            return Diag{DiagId::invalid_initializer, name.span,
+                        "enum variant requires an uninitialized, non-static region"};
+        if (std::ranges::find(regions, *target) == regions.end()) {
+            if (!constructed)
+                return Diag{DiagId::invalid_initializer, name.span, "enum variant must belong to this enum"};
+            regions.push_back(*target);
         }
-        payloads.emplace_back(name.text, payload, name.span);
+        if (auto status = check_constraint(decl->constraint, *target, local); !status)
+            return status.error();
+        local.bindings.emplace_back(name.text, *target, name.span);
     }
-    auto result = ctx.intern_enum(payloads);
+    auto result = ctx.intern_enum(regions, local.bindings);
     if (trace) {
-        const auto& variants = std::get<Enum>(ctx[result]).variants;
-        for (std::size_t i = 0; i < variants.size(); ++i)
-            record(form.variants[i].name.span, variants[i].target, OccurrenceRole::member);
+        const auto& enumeration = std::get<Enum>(ctx[result]);
+        for (auto i = first_occurrence; i < trace->occurrences.size(); ++i) {
+            auto& occurrence = trace->occurrences[i];
+            if (occurrence.role != OccurrenceRole::reference)
+                continue;
+            auto region = std::ranges::find(regions, occurrence.compent);
+            if (region != regions.end())
+                occurrence.compent = enumeration.variants[region - regions.begin()].target;
+        }
+        for (const auto& member : local.bindings)
+            record(*member.declaration, *lookup(enumeration.members, member.name), OccurrenceRole::member);
     }
     return result;
 }

@@ -39,6 +39,8 @@ enum class Sugar {
     form_result_omission,
     constructor_type_omission,
     pattern_capture_omission,
+    enum_variant_declaration,
+    enum_variant_call,
 };
 using Sugars = std::set<Sugar>;
 
@@ -79,6 +81,8 @@ inline constexpr std::pair<Sugar, std::string_view> sugar_names[]{
     {Sugar::form_result_omission, "form_result_omission"},
     {Sugar::constructor_type_omission, "constructor_type_omission"},
     {Sugar::pattern_capture_omission, "pattern_capture_omission"},
+    {Sugar::enum_variant_declaration, "enum_variant_declaration"},
+    {Sugar::enum_variant_call, "enum_variant_call"},
 };
 
 constexpr std::optional<Sugar> find_sugar(std::string_view spelling) {

@@ -114,9 +114,7 @@ std::map<std::size_t, Span> binding_sources(const Sources& sources) {
                     if (param.name)
                         remember(*param.name, parsent[param.type].span);
             } else if constexpr (std::is_same_v<T, parser::Enum>) {
-                for (const auto& variant : item.variants)
-                    remember(variant.name,
-                             variant.payload ? parsent[*variant.payload].span : variant.name.span);
+                declarations(item.body);
             } else if constexpr (std::is_same_v<T, parser::Tuple>) {
                 for (const auto& part : item.parts)
                     if (part.name)

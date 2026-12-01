@@ -61,6 +61,27 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "emitted scoped forms lost their comptime result: ${error}")
 endif()
 
+file(WRITE "${case_dir}/enum_factory.is" [=[
+pub enum Reading { empty, number(i32) }
+pub form Make<> => Reading::number(42);
+]=])
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}"
+  -o "${case_dir}/enum_factory_core.isp" "${case_dir}/enum_factory.is"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "enum factory emission failed: ${error}")
+endif()
+configure_file("${case_dir}/enum_factory_core.isp" "${case_dir}/enum_factory_core.is" COPYONLY)
+file(WRITE "${case_dir}/enum_factory_consumer.iss" [=[
+use mod enum_factory_core;
+assert(match enum_factory_core::Make<> { number(as n) => n, empty => 0 } == 42);
+]=])
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/enum_factory_consumer.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "emitted unapplied enum factory failed on import: ${error}")
+endif()
+
 if(NOT SUGAR STREQUAL "strict")
   return()
 endif()
@@ -123,5 +144,15 @@ foreach(expected IN ITEMS "use Cell: let =" "use Computed: const =" "<=> struct"
   string(FIND "${categories}" "${expected}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "missing expected category in isprim: ${expected}")
+  endif()
+endforeach()
+
+
+file(READ "${case_dir}/tests/language/enum_regions.isp" enum_regions)
+foreach(expected IN ITEMS "use empty: let = let:();" "Local{ _.count = 42i32 }"
+                          "Local{ _.empty = () }" "Reading{ _.pair = (42i32, true) }")
+  string(FIND "${enum_regions}" "${expected}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "missing expected enum primitive: ${expected}")
   endif()
 endforeach()

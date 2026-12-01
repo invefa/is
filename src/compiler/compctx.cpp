@@ -286,29 +286,37 @@ CompentRef Compctx::intern_union(Union value) {
     return add(std::move(value));
 }
 
-CompentRef Compctx::intern_enum(const Bindings& payloads) {
+CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bindings& members) {
+    const auto position = [&](CompentRef region) {
+        return static_cast<std::size_t>(std::ranges::find(regions, region) - regions.begin());
+    };
     for (std::size_t i = 0; i < compents.size(); ++i) {
-        auto other = std::get_if<Enum>(&compents[i]);
-        if (!other || other->variants.size() != payloads.size())
+        const auto* other = std::get_if<Enum>(&compents[i]);
+        if (!other || other->variants.size() != regions.size() ||
+            other->members.size() != members.size())
             continue;
-
-        if (std::equal(payloads.begin(), payloads.end(), other->variants.begin(),
-                       [this](const auto& declared, const auto& interned) {
-                           const auto& variant = std::get<EnumVariant>((*this)[interned.target]);
-                           return declared.name == interned.name &&
-                                  declared.target == variant.payload;
-                       }))
+        if (std::equal(members.begin(), members.end(), other->members.begin(),
+                       [&](const auto& declared, const auto& interned) {
+            const auto& variant = std::get<EnumVariant>((*this)[interned.target]);
+            const auto* region = region_of(declared.target);
+            return declared.name == interned.name && position(declared.target) == variant.index &&
+                   region->type == variant.payload && region->access == region_of(*variant.region)->access;
+        }))
             return CompentRef{i};
     }
 
-    // Create variants only after deciding that the enclosing enum has a new identity.
-    auto     owner = add(Enum{});
-    Bindings variants;
-    for (const auto& binding : payloads) {
-        auto variant = add(EnumVariant{owner, variants.size(), binding.target});
-        variants.emplace_back(binding.name, variant, binding.declaration);
+    const auto owner = add(Enum{});
+    Enum value;
+    for (const auto& member : members) {
+        const auto index = position(member.target);
+        if (index == value.variants.size()) {
+            const auto payload = region_of(member.target)->type;
+            const auto variant = add(EnumVariant{owner, index, payload, member.target});
+            value.variants.emplace_back(member.name, variant, member.declaration);
+        }
+        value.members.emplace_back(member.name, value.variants[index].target, member.declaration);
     }
-    std::get<Enum>(compents[static_cast<std::size_t>(owner)]).variants = std::move(variants);
+    std::get<Enum>(compents[static_cast<std::size_t>(owner)]) = std::move(value);
     return owner;
 }
 

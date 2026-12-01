@@ -50,18 +50,32 @@ Result<ParsentRef> Parser::parse_enum(std::size_t begin) {
     const auto body_start = previous().begin;
     Enum form;
     while (token.text != "}") {
+        if (starts_binding()) {
+            auto declared = statement(form.body, true, false);
+            if (!declared)
+                return declared.error();
+            if (form.body.tail)
+                return expected("expected enum variant declaration");
+            continue;
+        }
         auto label = name();
         if (!label)
             return label.error();
-        std::optional<ParsentRef> payload;
+        const auto at = label->span.end;
+        use_sugar(Sugar::enum_variant_declaration, label->span);
+        ParsentRef payload;
         if (token.text == "(") {
-            // Reuse the type forms for a single payload, tuple payload, and unit.
             auto type = primary();
             if (!type)
                 return type.error();
             payload = *type;
+        } else {
+            payload = node(at, Group{});
         }
-        form.variants.push_back({std::move(label).value(), payload});
+        auto region = node(at, Let{false, payload, {}});
+        form.body.statements.emplace_back(Declaration{
+            std::move(*label), region, false, false, {}, binding_kind("region", at),
+        });
         if (!take(","))
             break;
     }

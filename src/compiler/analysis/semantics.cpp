@@ -498,7 +498,7 @@ public:
             return {"union", std::to_string(choice->regions.size()) + " regions", choice->members};
         if (auto enumeration = std::get_if<Enum>(&compent))
             return {"enum", std::to_string(enumeration->variants.size()) + " variants",
-                    enumeration->variants};
+                    enumeration->members};
         if (auto sum = std::get_if<Sum>(&compent)) {
             CompentDescription result{"sum", type(id, 0, false)};
             for (auto ref : sum->variants) {
@@ -507,9 +507,13 @@ public:
             }
             return result;
         }
-        if (auto variant = std::get_if<EnumVariant>(&compent))
-            return {"enum variant", type(variant->owner) + " · " + type(variant->payload),
-                    {{"enum", variant->owner}, {"payload", variant->payload}}};
+        if (auto variant = std::get_if<EnumVariant>(&compent)) {
+            CompentDescription result{"enum variant", type(variant->payload),
+                                       {{"enum", variant->owner}, {"payload type", variant->payload}}};
+            if (variant->region)
+                result.links.emplace_back("region", *variant->region);
+            return result;
+        }
         if (auto scope = std::get_if<Scope>(&compent)) {
             CompentDescription result{"scope", type(scope->body.result), {{"result type", scope->body.result}}};
             if (scope->body.tail)

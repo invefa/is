@@ -65,7 +65,7 @@ double(n)
 
 `.isp` 只允许显式启用的语法糖。文件头用 `#sugar([规则名, ...])` 列出可用规则，或用 `#[sugar = [规则名, ...]]`。生成时列表写在 `#isprim` 之后。手写的 `.isp` 也可以直接以 `#sugar` 开头。没有列表时，启用集合为空。编译器在用到受限规则的位置报告规则名。位置确实无法展开时，例如匿名结构没有类型路径、泛式定义尚无可补全的结果指称，原语可保留相应的缺省形式。
 
-生成 isprim 时，`--sugar strict` 是默认规则，展开可展开的语法糖。`--sugar readable` 允许保留字段所属类型、region 类型和 `use` 指称这三项省略。也可以逐项指定，例如 `--sugar field_access,let_type_omission`。文件头只记录实际出现在产物里的规则名。预设之后调整，也不会改变已有文件的选项。
+生成 isprim 时，`--sugar strict` 是默认规则，展开可展开的语法糖。`--sugar readable` 允许保留字段所属类型、region 类型和 `use` 指称这三项省略。也可以逐项指定，例如 `--sugar field_access,let_type_omission`。文件头记录产物里保留的规则。泛式中的调用若在输出时还无法确定其前件，可以显式保留 `enum_variant_call`，供后续应用时选择语义。预设之后调整，也不会改变已有文件的选项。
 
 | 生成器可保留的规则 | 形式 |
 | --- | --- |
@@ -78,6 +78,7 @@ double(n)
 | `numeric_suffix_omission` | 保留数值字面量的缺省后缀 |
 | `numeric_separator` | 保留数字之间的下划线 |
 | `pattern_capture_omission` | 将 `_ as n` 和 `_: C as n` 写为 `as n` 和 `as n: C` |
+| `enum_variant_call` | 允许 `E::number(1)` 或调用变体别名 |
 | `fn_result_omission`、`form_result_omission` | 保留可推导的结果类型或结果指称 |
 | `constructor_type_omission` | 保留可推导类型的 `_{...}` |
 | `fn_block_body` | 将带普通块的函数体紧接在签名后 |
@@ -94,6 +95,7 @@ double(n)
 | `parameter_groups`、`argument_groups`、`form_type_omission` | 以分号分组的形参和实参，以及具名构造中的泛式形参默认指称 |
 | `array_groups`、`array_reversal`、`operator_reversal` | 数组分号组、`^[...]` 和一元运算符倒置 |
 | `wrapper_call`、`reversed_form_call`、`control_label_prefix` | `x->f()`、`x^F<>` 及在 `if` 或 `match` 后紧贴的块标记 |
+| `enum_variant_declaration` | 枚举变体列表的 `empty`、`number(i32)` 等短写 |
 | `bare_let` | 匿名 region 的 `let=expr` |
 
 ### 外部导出
@@ -950,7 +952,21 @@ assert(view[1] == 20);
 
 枚举和联合体可以直接具名声明，例如 `enum Reading { missing, ready(i32, bool) };` 和 `union Bits { word: u32 };`。`space Math { ... }` 与 `type Count = i32;` 也会构造并绑定对应的实体。
 
-枚举类型以有序的变体列表构造。`empty` 和 `empty()` 都表示无额外载荷。`number(i32)` 指定单一载荷类型，`pair(i32, bool)` 指定元组载荷。变体名称须唯一，`E::number` 可取得变体描述。变体名称、顺序和载荷类型参与枚举归并。
+枚举用有序的 region 声明载荷位置。`empty` 是 `use empty: let = let: ();` 的简写，unit 载荷无需独立存储。`number(i32)` 对应 `use number: let = let: i32;`，`pair(i32, bool)` 声明元组载荷。`E::number` 引用在枚举中拥有标签身份的 region 描述。`use alias = number;` 为已有标签增加入口，判别顺序照常按区域声明顺序分配。
+
+~~~is
+use Reading: enum = enum {
+    use empty: let = let: ();
+    use number: let = let: i32;
+    use count = number;
+};
+let a: Reading = Reading{ _.number = 42 };
+let b: Reading = Reading{ _.empty = () };
+assert(match a { number(as n) => n, empty => 0 } == 42);
+assert(match b { number(_) => false, empty => true });
+~~~
+
+`E{ _.number = 1 }` 是枚举构造原语。`number: 1`、`.number = 1` 和 `E::number(1)` 都展开为这项赋值。`E::empty()` 则展开为 `E{ _.empty = () }`。一次构造恰好初始化一个变体 region，该 region 决定标签和载荷。`_.name` 在枚举体里直接从已知枚举选择变体。
 
 联合体类型使用 region 描述备选成员，支持用 `use` 建立别名以及用 `U::member` 取得成员描述。成员声明使用无初值形式。
 
@@ -968,7 +984,7 @@ use U = union {
 assert(const U::alias == U::integer);
 ~~~
 
-枚举通过变体描述构造值，包括无载荷变体，例如 `E::empty()`。元组和结构体载荷可整体传入，也可以按位置传入各分量。`match` 求值一次，然后执行第一个匹配的分支。可以用 `E::pair(_ as payload)` 捕获整个载荷，或者在括号内写子模式匹配载荷内容。`pair(payload)` 是已有的枚举捕获简写，展开为 `pair(_ as payload)`。分支用逗号或分号分隔，各正常结束分支须有同一结果类型。被匹配的值及所选分支都可在编译期求值时，可以用 `const match` 计算结果。
+变体调用简写可用于有载荷或 unit 载荷的标签。元组和结构体载荷可整体传入，也可以按位置传入各分量。`match` 求值一次，然后执行第一个匹配的分支。可以用 `E::pair(_ as payload)` 捕获整个载荷，或者在括号内写子模式匹配载荷内容。`pair(payload)` 是已有的枚举捕获简写，展开为 `pair(_ as payload)`。分支用逗号或分号分隔，各正常结束分支须有同一结果类型。被匹配的值及所选分支都可在编译期求值时，可以用 `const match` 计算结果。
 
 ~~~is
 enum E { empty, number(i32), pair(i32, bool) };
@@ -1157,7 +1173,7 @@ assert_const<Bump<41> == 42>;
 
 | 关键词指称 | 检查的 compent | 等价的类别模式 |
 | --- | --- | --- |
-| `let` | region 或结构体字段位置 | `::Kinds::Region`、`pattern let: _` |
+| `let` | region、枚举变体 region 或结构体字段位置 | `::Kinds::Region`、`pattern let: _` |
 | `const` | literal，包括已算出的复合值与 unit | `::Kinds::Literal`、`pattern const _` |
 | `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `::Kinds::Type` |
 | `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `::Kinds::Struct`、`::Kinds::Enum`、`::Kinds::Union` |

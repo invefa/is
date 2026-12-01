@@ -23,6 +23,7 @@ class Isprim {
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
     std::set<ParsentRef> deferred_comptime_scopes;
+    std::vector<Span> form_ranges;
 
     struct DoneFrame {
         const Scope* scope;
@@ -55,6 +56,8 @@ class Isprim {
     std::string render_file() const;
     std::string binary(const Binary& binary, int minimum) const;
     std::string dot(const Dot& dot) const;
+    bool enum_selector(const Dot& syntax) const;
+    std::string enum_call(const Call& syntax, const EnumCall& selection, Span span) const;
     std::string subscript(ParsentRef ref) const;
     std::string expression_list(const std::vector<ParsentRef>& refs, std::string_view separator) const;
     std::string operand(ParsentRef ref) const;

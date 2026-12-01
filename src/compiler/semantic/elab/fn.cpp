@@ -194,6 +194,12 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     }
     if (std::holds_alternative<EnumVariant>(target))
         return construct_variant(callee->id, form, env, span);
+    if (trace && !form_definitions.empty()) {
+        // A dependent call site can denote a function in another application.
+        auto& site = trace->enum_calls[{span.begin, span.end}];
+        site.saw_function = true;
+        site.selection.reset();
+    }
     if (std::holds_alternative<Form>(target))
         return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
     auto fn = std::get_if<Fn>(&target);

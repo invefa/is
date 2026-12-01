@@ -308,13 +308,8 @@ struct Union {
     Scope body;
 };
 
-struct EnumVariant {
-    Name                      name;
-    std::optional<ParsentRef> payload;
-};
-
 struct Enum {
-    std::vector<EnumVariant> variants;
+    Scope body;
 };
 
 using AstNodeAs =

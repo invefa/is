@@ -11,7 +11,8 @@ constexpr std::uint64_t shape_bit(std::index_sequence<I...>) {
 }
 
 constexpr auto shape_count = std::variant_size_v<Compent>;
-static_assert(shape_count < 64);
+static_assert(shape_count + 1 < 64);
+constexpr auto variant_region = std::uint64_t{1} << (shape_count + 1);
 
 template <class T>
 constexpr std::uint64_t shape = shape_bit<T>(std::make_index_sequence<shape_count>{});
@@ -22,7 +23,7 @@ std::uint64_t scope_shape(bool comptime) {
 }
 
 std::uint64_t region_shape() {
-    return shape<Region> | shape<FieldPlace>;
+    return shape<Region> | shape<FieldPlace> | variant_region;
 }
 
 std::uint64_t literal_shape() {
@@ -34,7 +35,10 @@ std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {
         return shape<Unit> | literal_shape();
     if (ctx.is_literal(id))
         return literal_shape();
-    return std::uint64_t{1} << ctx[id].index();
+    const auto exact = std::uint64_t{1} << ctx[id].index();
+    if (const auto* variant = std::get_if<EnumVariant>(&ctx[id]); variant && variant->region)
+        return exact | variant_region;
+    return exact;
 }
 
 void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins) {

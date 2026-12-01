@@ -309,11 +309,14 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                             "compent shape pattern requires a compile-time subject"};
             if (!(compent_shape(subject.id, ctx) & pattern.shapes))
                 return unmatched;
-            if (pattern.writable && !ctx.writable(subject.id))
+            auto region = subject.id;
+            if (const auto* variant = std::get_if<EnumVariant>(&ctx[region]); variant && variant->region)
+                region = *variant->region;
+            if (pattern.writable && !ctx.writable(region))
                 return unmatched;
             if (pattern.parts.empty())
                 return PatternMatch{};
-            return match_pattern(pattern.parts.front(), {ctx.region_of(subject.id)->type, span});
+            return match_pattern(pattern.parts.front(), {ctx.region_of(region)->type, span});
         }
         case PatternOp::tuple: {
             if (subject.id == Compctx::unit ||
