@@ -77,6 +77,7 @@ double(n)
 | `slice_start_omission` | 保留 `a[..hi]` 的默认起点 |
 | `numeric_suffix_omission` | 保留数值字面量的缺省后缀 |
 | `numeric_separator` | 保留数字之间的下划线 |
+| `pattern_capture_omission` | 将 `_ as n` 和 `_: C as n` 写为 `as n` 和 `as n: C` |
 | `fn_result_omission`、`form_result_omission` | 保留可推导的结果类型或结果指称 |
 | `constructor_type_omission` | 保留可推导类型的 `_{...}` |
 | `fn_block_body` | 将带普通块的函数体紧接在签名后 |
@@ -112,6 +113,21 @@ assert(twice(21) == 42);
 导出记录归定义该控制项的文件。一个 fn 可有多个外部名称，单次编译的模块集合内每个外部符号名应唯一。普通的 `pub use` 和 `use` 仍按模块绑定规则工作。当前支持无运行时捕获的用户函数，参数及结果可用固定宽度数值类型或 `bool`，结果也可用 `()`。
 
 `isc --emit-vm examples/functions/exports.iss` 会在指令前列出导出符号和 fn 编号。只有导出、没有 `main` 的模块也可以查看这份输出。当前后端将导出信息保留到编译产物，原生目标文件和 C 调用入口留待原生后端实现。
+
+## 编译期实体
+
+编译期实体（comptime entity，简称 compent）是编译器构造、绑定和检查的语义对象。类型描述可用的类型值，region 描述存储，expr 描述计算，literal 直接携带内容已知的 typed value。space、fn、form、pattern 和 concept 也都是 compent。指称中的类别说明它是什么，值类型说明它能提供什么样的类型值。
+
+~~~is
+let mut counter: i32 = 20;
+use alias = counter;
+use offset = const 6 * 7;
+
+alias = offset;
+assert(counter == 42);
+~~~
+
+`use alias = counter` 保留原 region 的身份，赋值经由别名更新同一份存储。`const 6 * 7` 显式请求 constexpr 求值，交付含有 `42` 的 literal。编译期持有 region 的描述，运行时进入相应作用域时建立它的存储。
 
 ## 源码与基本值
 
@@ -550,7 +566,7 @@ assert_const<const ByExpression == ByBlock>;
 
 名称绑定和函数体同样有不同的边界。`use name = expr` 由后续的语法边界结束右侧表达式，`use expr as name` 用名字结束这次赋名。`fn` 和 `form` 的 `=> expr` 是开放的表达式体，`{ ... }` 给出由花括号封闭的定义体。选择开放形式时可以交付一个块实体，选择封闭形式时则直接书写该构造要执行的体。
 
-`const expr` 要求后面的完整表达式在编译期求值，直到遇到当前语法位置的边界，例如分号、实参间的逗号、右括号或泛式实参列表的右尖括号。运算符仍按自己的优先级分组。`const (20 + 1) * 2` 会把乘法一起求值。若只想让左侧在编译期完成，要围住整个 `const` 表达式。
+`const expr` 是 constexpr 的显式写法。它要求后面的完整表达式在编译期求值，直到遇到当前语法位置的边界，例如分号、实参间的逗号、右括号或泛式实参列表的右尖括号。运算符仍按自己的优先级分组。`const (20 + 1) * 2` 会把乘法一起求值。若只想让左侧在编译期完成，要围住整个 `const` 表达式。
 
 ~~~is
 use four = const 2 + 2;
@@ -565,7 +581,7 @@ assert(mixed == 42);
 
 编译期可以求整数运算、布尔和字符串比较以及受支持的控制表达式。它可以使用本次求值中建立的局部存储。仅凭运行时 region 写了常量初值，编译期也无法读取它。要引用一个编译期字面量，可以写 `use n = 21;`。
 
-`const name = expr;` 展开为 `use name: ::Kinds::Literal = const expr;`。形式为花括号时，右侧按 constscope 构造，交付的结果同样接受 `Literal` 检查。标量和已经求出的复合值都满足这个指称。要绑定一个类型、region 或待执行的表达式，可以用 `use name = const { ... };` 取得构造结果。可导出的位置也支持 `pub const name = expr;`。
+`const name = expr;` 展开为 `use name: ::Kinds::Literal = const expr;`。形式为花括号时，右侧按 constscope 构造，交付的结果同样接受 `Literal` 检查。结果必须是内容已在编译期确定的 typed value。标量和已经求出的复合值均由 literal 承载。要绑定一个类型、region 或待执行的表达式，可以用 `use name = const { ... };` 取得构造结果。可导出的位置也支持 `pub const name = expr;`。
 
 ~~~is
 const answer = 6 * 7;
@@ -977,7 +993,7 @@ assert(bits.word == 1065353217u32);
 
 联合体也可以在构造作用域中按顺序使用 `member: expr` 或 `.member = expr`。这两种写法都向同一段重叠存储写入。后续表达式可以通过 `_.member` 或短写读取已经初始化的字节。联合体复制会复制字节及其初始化状态。默认的 `isc file.iss` 模式可查看枚举变体和联合体成员的实体编号。
 
-### 匿名和类型
+### 匿名和类型（sum）
 
 元组是 islang 的有序积类型。用 `(i32, bool)` 组合同时存在的两个分量，用 `i32 | str` 表达两种备选中的一种。两个操作数都是类型时，`|` 构造和类型。整数和布尔值继续使用各自已有的 `|` 运算。
 
@@ -1114,7 +1130,9 @@ assert_const<!CanMake<Empty>!>;
 泛式形参也可以用分号分组。每一组构造下一层泛式，最终的结果指称约束最后一层的产物。前一层的形参可供后续层引用。`F<A; B>` 展开为 `F<A><B>`，每一层先完成构造，再把结果作为下一层的前件。倒置符也只在第一组插入前件，例如 `A^F<B; C>` 展开为 `F<A, B><C>`。
 
 ~~~is
-form Add<A: ::Kinds::Literal; B: ::Kinds::Literal>: ::Kinds::Literal => const A + B;
+use ::Kinds::Literal;
+
+form Add<A: Literal; B: Literal>: Literal => const A + B;
 use Add20 = Add<20>;
 assert_const<Add20<22> == 42>;
 assert_const<Add<20; 22> == Add<20><22>>;
@@ -1127,12 +1145,15 @@ assert_const<Add<20; 22> == Add<20><22>>;
 `form` 在编译期接收实体并执行构造，然后交付一个实体。下面的 `Vector` 接受一个类型和一个字面量，结果是类型。`Bump` 使用表达式体，显式要求算术在编译期求值，以便返回字面量。
 
 ~~~is
-form Vector<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type {
+use ::Kinds::Literal;
+use ::Kinds::Type;
+
+form Vector<T: Type, N: Literal>: Type {
     use length = const N + 1;
     done T[length];
 }
 
-use Bump = form<N: ::Kinds::Literal>: ::Kinds::Literal => const N + 1;
+use Bump = form<N: Literal>: Literal => const N + 1;
 assert(const Vector<i32, 2> == i32[3]);
 assert_const<Bump<41> == 42>;
 ~~~
@@ -1163,15 +1184,18 @@ assert_const<Bump<41> == 42>;
 `form` 使用定义时的词法环境，并为每次应用建立自己的参数绑定。每次应用都会执行构造。若交付一个已存在的实体，其身份保持不变。若构造了新 region 或新名义类型，各次应用交付各自的实体。各次应用构造出等价结构类型时，仍由结构类型的判等规则归并。
 
 ~~~is
+use ::Kinds::Literal;
+use ::Kinds::Type;
+
 use Offset = 1;
-use Count = form<N: ::Kinds::Literal>: ::Kinds::Literal => const N + Offset;
+use Count = form<N: Literal>: Literal => const N + Offset;
 
 {
     use Offset = 2;
     assert_const<Count<41> == 42>;
 };
 
-use NewType = form<T: ::Kinds::Type>: ::Kinds::Type => type T;
+use NewType = form<T: Type>: Type => type T;
 use A = NewType<i32>;
 use B = NewType<i32>;
 assert(const A != B);
@@ -1182,8 +1206,10 @@ assert(const A != B);
 `a^F<b,c>` 把前件实体 `a` 插入第一个泛式实参位置，等价于 `F<a,b,c>`。`a^F` 和 `a^F<>` 都等价于 `F<a>`。目标可以写成名称、路径或括号表达式。链式应用从左到右构造，上一项交付的实体进入下一项。应用由普通泛式规则检查参数类别及结果类别，左尖括号照常紧接目标。
 
 ~~~is
-use Add = form<A: ::Kinds::Literal, B: ::Kinds::Literal>: ::Kinds::Literal => const A + B;
-use Double = form<N: ::Kinds::Literal>: ::Kinds::Literal => const N * 2;
+use ::Kinds::Literal;
+
+use Add = form<A: Literal, B: Literal>: Literal => const A + B;
+use Double = form<N: Literal>: Literal => const N * 2;
 
 assert_const<20^Add<1>^Double == 42>;
 ~~~
@@ -1216,18 +1242,20 @@ a^!         // !a
 #### 泛化结构体
 
 ~~~is
+use ::Kinds::Type;
+
 struct Box<T> {
     value:T,
 };
 
-use MakeBox = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };
+use MakeBox = form<T: Type>: Type => struct { value:T };
 assert_const<const Box<i32> == MakeBox<i32>>;
 
 let mut box:Box<i32> = _{20};
 box.value = 42;
 assert(box.value == 42);
 
-use Make = form<T: ::Kinds::Type>: ::Kinds::Fn => fn(x:T):T => x;
+use Make = form<T: Type>: ::Kinds::Fn => fn(x:T):T => x;
 assert(Make<i64>(4294967296) == 4294967296i64);
 ~~~
 
