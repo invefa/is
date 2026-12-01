@@ -1,12 +1,15 @@
 use twice = fn(value: i64): i64 => value * 2i64;
 
 let base: i64 = 4_294_967_296;
+assert(base == 4294967296i64);
 assert(twice(base) == 8_589_934_592i64);
 assert_const<4_294_967_296i64 * 2i64 == 8_589_934_592i64>;
 
 let byte: u8 = 255;
 assert(byte - 1u8 == 254u8);
-assert_const<(18_446_744_073_709_551_615u64 > 9_223_372_036_854_775_807u64)>;
+use max_unsigned = 18_446_744_073_709_551_615u64;
+assert_const<(max_unsigned > 9_223_372_036_854_775_807u64)>;
+assert_const<max_unsigned == 18446744073709551615u64>;
 assert_const<-32_768i16 < 0i16>;
 
 let scale: f32 = 1.2_5;

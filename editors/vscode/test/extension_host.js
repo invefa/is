@@ -106,6 +106,15 @@ async function checkExamples() {
     assert.ok(sumTokens.some(([name, type]) => name === "value" && type === "variable"));
     assert.deepEqual(vscode.languages.getDiagnostics(sums.uri), []);
 
+    const scalars = await open("examples/basics/scalar_values.iss");
+    const scalarTokens = await tokensByName(scalars);
+    for (const spelling of [
+        "4_294_967_296", "18_446_744_073_709_551_615u64", "32_768i16", "1.2_5e+0_2",
+    ]) {
+        assert.ok(scalarTokens.some(([text, type]) => text === spelling && type === "number"),
+            "Missing numeric highlighting for " + spelling);
+    }
+
     const types = await open("lib/types.is");
     const formTokens = await tokensByName(types);
     for (const [name, type, count] of [

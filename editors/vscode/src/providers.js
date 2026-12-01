@@ -10,7 +10,7 @@ const { range, isName } = inspection;
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
     "variable", "parameter", "typeParameter", "macro", "keyword",
-    "islangBuiltinOperator", "islangConst",
+    "islangBuiltinOperator", "islangConst", "number",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -149,7 +149,23 @@ function collectTokens(document, state) {
             operators.push({ start, end, type: "islangBuiltinOperator", modifiers: [] });
         }
     }
-    return mergeTokens(result, operators);
+    const numbers = [];
+    for (const node of syntax?.nodes ?? []) {
+        if (node.kind !== "literal") {
+            continue;
+        }
+        const [start, end] = documentOffsets(state.offsets, node.range);
+        // Leave the sign to the operator scope. The syntax tree also includes bool literals.
+        const spelling = /^(?<sign>-\s*)?[0-9]/u.exec(source.slice(start, end));
+        if (spelling) {
+            numbers.push({
+                start: start + (spelling.groups.sign?.length ?? 0), end,
+                type: "number", modifiers: [],
+            });
+        }
+    }
+    numbers.sort((a, b) => a.start - b.start);
+    return mergeTokens(numbers, mergeTokens(result, operators));
 }
 
 function semanticTokens(document, tokens) {

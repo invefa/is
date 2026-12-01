@@ -6,6 +6,7 @@ fn read(ok: bool): Reading {
 }
 
 fn code(result: WithStatus): i32 {
+    // Select an alternative by type, then match its payload inside parentheses.
     match result {
         i32(as value) => value,
         str(_)       => -1,
@@ -16,7 +17,8 @@ fn code(result: WithStatus): i32 {
 assert_const<const (i32 | i32) == i32>;
 assert_const<const (str | i32) == Reading>;
 assert(code(read(true)) == 42);
-assert(code(read(false)) == -1);
+let widened: WithStatus = read(false);
+assert(code(widened) == -1);
 assert(code(false) == -2);
 
 use Pair = (i32, bool);
@@ -26,3 +28,10 @@ let result = match input {
     Pair(_) | str(_)   => 0,
 };
 assert(result == 42);
+
+// The numeric suffix selects the i64 alternative.
+let wide: i32 | i64 = 42i64;
+assert(match wide {
+    i64(as n) => n == 42i64,
+    i32(_)    => false,
+});
