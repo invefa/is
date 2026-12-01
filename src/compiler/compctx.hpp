@@ -7,23 +7,25 @@
 
 namespace islang {
 class Compctx {
-    std::vector<Compent>                                    compents{Basetype{ValueType::i32},
-                                  Unit{},
-                                  Basetype{ValueType::boolean},
-                                  Literal{false},
-                                  Literal{true},
-                                  Basetype{ValueType::i64},
-                                  Basetype{ValueType::never},
-                                  Basetype{ValueType::str}};
-    std::map<Scalar, CompentRef>                            literals;
+    std::vector<Compent> compents{
+        Basetype{ValueType::i32},
+        Unit{},
+        Basetype{ValueType::boolean},
+        Literal{false},
+        Literal{true},
+        Basetype{ValueType::i64},
+        Basetype{ValueType::never},
+        Basetype{ValueType::str},
+    };
+    std::map<Scalar, CompentRef>                                         literals;
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
     std::set<CompentRef> composite_literals;
     std::array<CompentRef, static_cast<std::size_t>(Kind::count)> kind_patterns{};
     std::map<std::pair<std::string, std::optional<CompentRef>>, CompentRef> retained_names;
-    std::map<ValueType, CompentRef>                         basetypes{
-        {ValueType::i32, CompentRef{0}}, {ValueType::i64, CompentRef{5}},
-        {ValueType::boolean, CompentRef{2}}, {ValueType::str, CompentRef{7}}
-    };
+    std::map<ValueType, CompentRef> basetypes{{ValueType::i32, CompentRef{0}},
+                                              {ValueType::i64, CompentRef{5}},
+                                              {ValueType::boolean, CompentRef{2}},
+                                              {ValueType::str, CompentRef{7}}};
     std::map<std::pair<CompentRef, CompentRef>, CompentRef> field_places;
     std::map<std::vector<CompentRef>, CompentRef> sum_types;
     bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
@@ -39,7 +41,10 @@ public:
     static constexpr CompentRef str_type{7};
 
     Compctx();
-    CompentRef basetype(ValueType type) const { return basetypes.at(type); }
+
+    CompentRef basetype(ValueType type) const {
+        return basetypes.at(type);
+    }
 
     static constexpr CompentRef boolean(bool value) {
         return value ? CompentRef{4} : CompentRef{3};
@@ -101,17 +106,17 @@ public:
         return std::get<ConstScope>(compents[static_cast<std::size_t>(id)]);
     }
 
-    CompentRef    intern_literal(Scalar value);
-    CompentRef    intern_constant(CompentRef type, std::vector<CompentRef> parts, Compent value);
-    bool          is_literal(CompentRef id) const;
-    CompentRef    intern_name(std::string spelling, std::optional<CompentRef> target);
-    bool          is_type(CompentRef id) const;
+    CompentRef intern_literal(Scalar value);
+    CompentRef intern_constant(CompentRef type, std::vector<CompentRef> parts, Compent value);
+    bool       is_literal(CompentRef id) const;
+    CompentRef intern_name(std::string spelling, std::optional<CompentRef> target);
+    bool       is_type(CompentRef id) const;
     std::optional<CompentRef> find_field_place(CompentRef base, CompentRef field) const;
-    std::size_t field_position(const FieldPlace& place) const;
-    CompentRef    field_place(CompentRef base, CompentRef field);
-    const Region* region_of(CompentRef id) const;
+    std::size_t               field_position(const FieldPlace& place) const;
+    CompentRef                field_place(CompentRef base, CompentRef field);
+    const Region*             region_of(CompentRef id) const;
     std::optional<CompentRef> storage_root(CompentRef id) const;
-    bool          writable(CompentRef id) const;
+    bool                      writable(CompentRef id) const;
 
     template <class T> CompentRef intern_type(T type) {
         for (std::size_t i = 0; i < compents.size(); ++i)
