@@ -423,6 +423,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             if (auto boolean = std::get_if<bool>(&item.value))
                 return *boolean ? "true" : "false";
             auto output = std::get<std::string>(item.value);
+            if (output.find('_') != std::string::npos && !retain(Sugar::numeric_separator))
+                std::erase(output, '_');
             if (item.suffix)
                 output += number_name(*item.suffix);
             else if (auto suffix = number_suffix(ref); !suffix.empty() &&

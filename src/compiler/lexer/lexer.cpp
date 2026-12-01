@@ -64,6 +64,46 @@ class Lexer {
         return Diag{DiagId::invalid_literal, {begin, offset}, "unterminated string literal"};
     }
 
+    void decimal_digits(std::optional<Span>& invalid_separator) {
+        const auto begin = offset;
+        while (current && (digit(current->value) || current->value == U'_')) {
+            if (current->value == U'_' && !invalid_separator &&
+                (offset == begin || !digit(source[offset - 1]) ||
+                 offset + 1 == source.size() || !digit(source[offset + 1]))) {
+                invalid_separator = Span{offset, offset + 1};
+            }
+            advance();
+        }
+    }
+
+    Result<TokenKind> number(bool after_dot) {
+        std::optional<Span> invalid_separator;
+        auto kind = TokenKind::digits;
+        decimal_digits(invalid_separator);
+        if (!after_dot && offset + 1 < source.size() &&
+            source[offset] == '.' && digit(source[offset + 1])) {
+            kind = TokenKind::real;
+            advance();
+            decimal_digits(invalid_separator);
+        }
+        if (current && (current->value == U'e' || current->value == U'E')) {
+            auto exponent = offset + 1;
+            if (exponent < source.size() &&
+                (source[exponent] == '+' || source[exponent] == '-'))
+                ++exponent;
+            if (exponent < source.size() && (digit(source[exponent]) || source[exponent] == '_')) {
+                kind = TokenKind::real;
+                while (offset < exponent)
+                    advance();
+                decimal_digits(invalid_separator);
+            }
+        }
+        if (invalid_separator)
+            return Diag{DiagId::invalid_literal, *invalid_separator,
+                        "numeric separator '_' must be between decimal digits"};
+        return kind;
+    }
+
 public:
     explicit Lexer(std::string_view input)
         : source(input), offset(bom_width(input)), current(decode_utf8(input.substr(offset))) {}
@@ -116,32 +156,14 @@ public:
                 }
                 kind = TokenKind::string;
             } else if (digit(current->value)) {
-                kind = TokenKind::digits;
-                do {
-                    advance();
-                } while (current && digit(current->value));
-                if (offset + 1 < source.size() && source[offset] == '.' &&
-                    digit(source[offset + 1]) && (tokens.empty() || tokens.back().text != "."))
-                {
-                    kind = TokenKind::real;
-                    do {
-                        advance();
-                    } while (current && digit(current->value));
+                auto numeric = number(!tokens.empty() && tokens.back().text == ".");
+                if (!numeric) {
+                    if (!diagnostics)
+                        return numeric.error();
+                    emit_invalid(numeric.error());
+                    continue;
                 }
-                if (current && (current->value == U'e' || current->value == U'E')) {
-                    auto exponent = offset + 1;
-                    if (exponent < source.size() &&
-                        (source[exponent] == '+' || source[exponent] == '-'))
-                        ++exponent;
-                    if (exponent < source.size() && digit(source[exponent])) {
-                        kind = TokenKind::real;
-                        while (offset < exponent)
-                            advance();
-                        do {
-                            advance();
-                        } while (current && digit(current->value));
-                    }
-                }
+                kind = *numeric;
             } else {
                 auto c = current->value;
                 advance();

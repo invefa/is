@@ -29,7 +29,8 @@ Result<CompentRef> Elaborator::elaborate_literal(const parser::Literal& literal,
     auto inferred = expected ? ctx.value_type_of(*expected) : ValueType::unavailable;
     auto type = literal.suffix.value_or(is_number(inferred) ? inferred :
                                         literal.real ? ValueType::f64 : ValueType::i32);
-    const auto& text = std::get<std::string>(literal.value);
+    auto text = std::get<std::string>(literal.value);
+    std::erase(text, '_');
     if (auto value = parse_number(text, type))
         return ctx.intern_literal(*value);
     return Diag{DiagId::invalid_literal, span, "invalid " + std::string(number_name(type)) + " literal"};

@@ -384,6 +384,20 @@ check(--run "255u8 + 1u8" 1 "u8 overflow")
 check(--run "0u32 - 1u32" 1 "u32 overflow")
 check(--run "18446744073709551616u64" 1 "invalid u64 literal")
 check(--run "1.0i8" 1 "invalid i8 literal")
+check(--run [=[
+let inferred:i32 = 1_000;
+let values = [0, 1_001];
+assert(values[0_1] == inferred + 1);
+assert((0, 42).0_1 == 42);
+assert_const<-2_147_483_648i32 < -1_000i32>;
+assert_const<1_000.2_50e-0_2f64 == 10.0025f64>;
+assert_const<concept { 1_000 <=> pattern 1000 }>;
+18_446_744_073_709_551_615u64
+]=] 0 "18446744073709551615")
+foreach(invalid IN ITEMS "1__000" "1_" "1_u64" "1_.0" "1.2_e3" "1e_2" "1e+_2" "1e2_")
+  check(--run "${invalid}" 1 "numeric separator '_' must be between decimal digits")
+endforeach()
+check(--run "18_446_744_073_709_551_616u64" 1 "invalid u64 literal")
 check(--run "3.5e38f32" 1 "invalid f32 literal")
 check(--run "1u8 + 1u16" 1 "arithmetic operand types differ")
 check(--run [=[

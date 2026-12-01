@@ -162,3 +162,12 @@ check(0 "#export[(]c[)] fn twice" --emit-prim --sugar export_shorthand,named_ent
   "${example}")
 file(WRITE "${case_dir}/preserved_export.isp" "${result}")
 check(0 "export c \"twice\" = fn" --emit-vm "${case_dir}/preserved_export.isp")
+
+file(WRITE "${case_dir}/grouped_number.iss" "1_000i32\n")
+check(0 "1000i32" --emit-prim "${case_dir}/grouped_number.iss")
+check(0 "#sugar\\(\\[numeric_separator\\]\\).*1_000i32" --emit-prim --sugar numeric_separator
+  "${case_dir}/grouped_number.iss")
+file(WRITE "${case_dir}/grouped_number.isp" "${result}")
+check(0 "^1000\n$" --run "${case_dir}/grouped_number.isp")
+file(WRITE "${case_dir}/grouped_number.isp" "#isprim(script)\n1_000i32\n")
+check(1 "numeric_separator requires #sugar" --run "${case_dir}/grouped_number.isp")

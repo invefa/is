@@ -424,3 +424,12 @@ test("indexes declarations in files with pattern captures and space selection al
     assert.deepEqual(diagnostics, []);
     assert.doesNotThrow(() => declaredKinds(syntax, new Map()));
 });
+
+test("reports an invalid digit separator without losing subsequent bindings", async () => {
+    const source = "let broken = 1__00;\nuse valid = 1_000;";
+    const { diagnostics, semantics } = await report(source);
+    const separator = diagnostics.find(item => /numeric separator/.test(item.message));
+    const offset = source.indexOf("_");
+    assert.deepEqual(separator?.range, [offset, offset + 1]);
+    assert.ok(semantics.bindings.some(binding => binding.name === "valid"));
+});

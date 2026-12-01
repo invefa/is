@@ -195,6 +195,10 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         const bool real = token.kind == TokenKind::real;
         if (!real && token.kind != TokenKind::digits)
             return expected("expected numeric literal");
+        if (auto separator = token.text.find('_'); separator != std::string_view::npos) {
+            auto start = token.span.begin + separator;
+            use_sugar(Sugar::numeric_separator, {start, start + 1});
+        }
         std::string spelling  = negative ? "-" : "";
         spelling             += token.text;
         advance();
