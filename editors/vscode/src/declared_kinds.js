@@ -83,7 +83,7 @@ function declaredKinds(syntax, resolved) {
             const entity = binding(node, env, fields);
             const target = { kind: "binding", ...entity, declaration: node.selection,
                 definition: node.range };
-            visit(children[0], env, deferred);
+            for (const child of children) visit(child, env, deferred);
             env.bindings.set(node.label, target);
             if (deferred) {
                 hint(node.selection, target, "binding");
@@ -116,7 +116,7 @@ function declaredKinds(syntax, resolved) {
             return;
         }
         if (node.kind === "kind") {
-            hint(node.selection, { kind: "kind" }, "reference");
+            hint(node.selection, { kind: "kind", category: node.label }, "reference");
             for (const child of children) visit(child, env, deferred);
             return;
         }

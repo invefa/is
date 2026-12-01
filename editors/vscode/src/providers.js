@@ -10,7 +10,7 @@ const { range, isName } = inspection;
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
     "variable", "parameter", "typeParameter", "macro", "keyword",
-    "islangBuiltinOperator", "islangConst", "islangConcept", "islangPattern", "number",
+    "islangBuiltinOperator", "islangConst", "islangConcept", "islangPattern", "number", "islangConstscope",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -19,7 +19,7 @@ const builtinSpellings = new Set([
     "+", "-", "*", "/", "%", "++", "--", "==", "!=",
     "&&", "||", "&", "|", "xor", "~", "!",
     "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "xor=",
-    ".", "::", "..", "@", "@:", "->", "^",
+    "@", "@:", "->", "^",
 ]);
 const angleOperators = new Set(["<", "<=", ">", ">=", "<<", ">>", "<<=", ">>="]);
 
@@ -57,8 +57,8 @@ function tokenType(entity, role) {
         case "pattern": return "islangPattern";
         case "form": return "macro";
         case "kind": return "keyword";
-        case "space":
-        case "constscope": return "namespace";
+        case "space": return "namespace";
+        case "constscope": return "islangConstscope";
         case "field position":
         case "guaranteed member": return "property";
         case "region": return /^(static|inherited) /.test(entity.detail) ? "property" : "variable";
@@ -78,6 +78,7 @@ function symbolKind(type) {
         case "function":
         case "macro": return vscode.SymbolKind.Function;
         case "namespace": return vscode.SymbolKind.Namespace;
+        case "islangConstscope": return vscode.SymbolKind.Object;
         case "property": return vscode.SymbolKind.Field;
         default: return vscode.SymbolKind.Variable;
     }
@@ -121,9 +122,13 @@ function collectTokens(document, state) {
         .map(probe => probe.range.join(":")));
     for (const [key, hint] of state.declared) {
         if (!names.has(key) && missing.has(key)) continue;
+        if (hint.entity.kind === "kind") {
+            names.set(key, [hint]);
+            continue;
+        }
         if (hint.entity.patternRole === "Field selector" && names.has(key)) {
             for (const item of names.get(key)) {
-                item.entity = { ...item.entity, kind: "field position" };
+                item.entity = { ...item.entity, kind: "field position", constexpr: false };
             }
         }
         if (!names.has(key) || hint.entity.parameter === "typeParameter") {

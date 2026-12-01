@@ -57,6 +57,11 @@
         "id": "islangPattern",
         "superType": "enumMember",
         "description": "Name of a pattern or pattern form."
+      },
+      {
+        "id": "islangConstscope",
+        "superType": "keyword",
+        "description": "Name of a retained compile-time scope."
       }
     ],
     "semanticTokenScopes": [
@@ -67,6 +72,7 @@
           "islangConst": ["constant.numeric.islang"],
           "islangConcept": ["entity.name.type.islang"],
           "islangPattern": ["variable.other.enummember.islang"],
+          "islangConstscope": ["storage.modifier.islang"],
           "number": ["constant.numeric.integer.islang"]
         }
       }

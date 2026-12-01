@@ -197,7 +197,7 @@ async function checkExamples() {
 
     const retained = await open("examples/comptime/constscope.iss");
     const retainedTokens = await tokensByName(retained);
-    assert.equal(retainedTokens.filter(([name, type]) => name === "Build" && type === "namespace").length, 2);
+    assert.equal(retainedTokens.filter(([name, type]) => name === "Build" && type === "islangConstscope").length, 2);
 
     const calls = await open("tests/language/calls.iss");
     const callTokens = await tokensByName(calls);
@@ -367,7 +367,7 @@ async function checkTokenHover() {
         const result = await hover(1, column);
         assert.equal(result.token, name);
         assert.match(result.content, /literal #\d+/);
-        assert.ok(result.content.includes("const " + expected + ": i32"));
+        assert.ok(result.content.includes("const " + expected) && result.content.includes(name + ": i32"));
     }
     const eqColumn = doc.lineAt(1).text.indexOf("==");
     const first = await hover(1, eqColumn);
@@ -376,10 +376,10 @@ async function checkTokenHover() {
     assert.match(first.content, /Equality comparison/);
     assert.match(first.content, /Expression #\d+/);
     assert.match(first.content, /\(\(x \+ 2\) == y\): bool/);
-    assert.match(first.content, /(?:const |Compile-time evaluation[\s\S]*)true: bool/);
-    assert.ok(!(await hover(2, doc.lineAt(2).text.indexOf("=="))).content.includes("const true: bool"));
+    assert.match(first.content, /Comptime evaluation[\s\S]*\btrue\b/);
+    assert.ok(!(await hover(2, doc.lineAt(2).text.indexOf("=="))).content.includes("Comptime evaluation"));
     assert.match((await hover(1, doc.lineAt(1).text.indexOf("+"))).content,
-        /Addition[\s\S]*\(x \+ 2\): i32[\s\S]*5: i32/);
+        /Addition[\s\S]*\(x \+ 2\): i32[\s\S]*Comptime evaluation[\s\S]*\b5\b/);
 
     for (const line of [4, 5]) {
         const result = await hover(line, doc.lineAt(line).text.indexOf("length") + 1);
@@ -394,6 +394,35 @@ async function checkTokenHover() {
         assert.match(result.content, /Form application/);
         assert.ok(result.content.includes("i32[" + size + "]"), result.content);
     }
+}
+
+async function checkCategoryAndVariantHover() {
+    const source = [
+        "enum E { empty, number(i32) }",
+        "use Alias: enum = E;",
+        "use N: const = const 6 * 7;",
+        "let item: Alias = Alias{ _.number = N };",
+    ].join("\n");
+    const document = await vscode.workspace.openTextDocument({ content: source, language: "islang" });
+    const tokens = await tokensByName(document);
+    assert.ok(tokens.some(([name, type, line]) => name === "number" && type === "enumMember" && line === 0));
+    assert.ok(tokens.some(([name, type, line]) => name === "number" && type === "enumMember" && line === 3));
+    assert.ok(tokens.some(([name, type, line]) => name === "const" && type === "keyword" && line === 2));
+    assert.ok(!tokens.some(([name, type]) => [".", "::", ":", "=>"].includes(name) &&
+        type === "islangBuiltinOperator"));
+
+    const hover = async (line, spelling) => {
+        const position = new vscode.Position(line, document.lineAt(line).text.indexOf(spelling));
+        const result = await vscode.commands.executeCommand("vscode.executeHoverProvider", document.uri, position);
+        return result.flatMap(item => item.contents).map(item => item.value ?? item)
+            .join("\n").replaceAll("&nbsp;", " ");
+    };
+    const category = await hover(2, "const");
+    assert.match(category, /Category constraint[\s\S]*literal/);
+    const member = await hover(3, "number");
+    assert.match(member, /enum variant[\s\S]*number: i32[\s\S]*Owner/);
+    assert.equal((member.match(/number: i32/g) ?? []).length, 1);
+    assert.match(await hover(2, "N"), /\*\*Value\*\*[\s\S]*const 42/);
 }
 
 async function checkCompletions() {
@@ -463,7 +492,7 @@ async function checkSignaturesAndLabels() {
     const hover = await vscode.commands.executeCommand("vscode.executeHoverProvider",
         document.uri, new vscode.Position(0, 8));
     const contents = hover.flatMap(item => item.contents).map(item => item.value ?? item).join("\n");
-    assert.ok(contents.includes("form Combine<A: ::Kinds::Literal>: ::Kinds::Form"), contents);
+    assert.ok(contents.includes("form Combine<A: const>: form"), contents);
     const reference = document.lineAt(2).text.lastIndexOf("@out") + 2;
     const labels = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
         document.uri, new vscode.Position(2, reference));
@@ -588,6 +617,7 @@ async function run() {
     await checkInspection();
     await checkExpressionPreview();
     await checkTokenHover();
+    await checkCategoryAndVariantHover();
     await checkCompletions();
     await checkImportCompletion();
     await checkSignaturesAndLabels();

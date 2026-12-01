@@ -8,8 +8,15 @@ function signatureParts(text, opening) {
     const parameters = [];
     let part = start + 1;
     let separator = "";
+    let quoted = false;
     for (let i = part; i < text.length; i++) {
         const character = text[i];
+        if (quoted && character === "\\") {
+            i++;
+            continue;
+        }
+        if (character === '"') quoted = !quoted;
+        if (quoted || character === '"') continue;
         if (!delimiters.length && (character === closing || character === "," || character === ";")) {
             const spelling = text.slice(part, i).trim();
             if (spelling) parameters.push({ spelling, separator });
@@ -29,7 +36,8 @@ function signatureParts(text, opening) {
 }
 
 function formatTerm(text) {
-    return text.trim().replace(/(?<!:):(?!:)\s*/g, ": ").replace(/([,;])\s*/g, "$1 ");
+    return text.trim().replace(/"(?:[^"\\]|\\.)*"|(?<!:):(?!:)\s*|[,;]\s*/g,
+        part => part.startsWith('"') ? part : part[0] + " ");
 }
 
 function signatureInfo(entity, definition) {

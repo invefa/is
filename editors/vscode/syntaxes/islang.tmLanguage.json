@@ -10,6 +10,9 @@
       "include": "#strings"
     },
     {
+      "include": "#signatures"
+    },
+    {
       "include": "#language"
     }
   ],
@@ -58,30 +61,14 @@
           "match": "\\b[\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*(?=\\s*=\\s*(?:fn|form)\\b)"
         },
         {
-          "match": "(?<=[(,])[ \\t]*([\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*)(?=\\s*:(?!:))",
+          "match": "\\b(struct|enum|union|concept|space|type)[ \\t]+([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*(?:[{<]|=))",
           "captures": {
-            "1": { "name": "variable.parameter.islang" }
-          }
-        },
-        {
-          "match": "\\b(fn|form)\\s+((?:[\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*::)*)([\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*)(?=\\s*[\u0028<])",
-          "captures": {
-            "1": { "name": "storage.type.islang" },
-            "2": { "name": "entity.name.namespace.islang" },
-            "3": { "name": "entity.name.function.islang" }
-          }
-        },
-        {
-          "match": "\\b(struct|enum|union|type)\\s+([\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*)(?=\\s*(?:[{<]|$))",
-          "captures": {
-            "1": { "name": "storage.type.islang" },
-            "2": { "name": "entity.name.type.islang" }
-          }
-        },
-        {
-          "match": "(?<![:@])(:)(?!:)\\s*(?!pattern\\b)([\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*)(?=\\s*(?:::|[\\[<,;=)}{>]|$))",
-          "captures": {
-            "2": { "name": "entity.name.type.islang" }
+            "1": {
+              "name": "storage.type.islang"
+            },
+            "2": {
+              "name": "entity.name.type.islang"
+            }
           }
         },
         {
@@ -117,7 +104,7 @@
         },
         {
           "name": "keyword.control.operator.islang",
-          "match": "::|->|==|!=|\\+\\+|--|[+*/%&|-]=|&&|\\|\\||\\bxor\\b=?|\\.\\.|[=+*/%^.&|~-]"
+          "match": "->|==|!=|\\+\\+|--|[+*/%&|-]=|&&|\\|\\||\\bxor\\b=?|[=+*/%^&|~-]"
         },
         {
           "name": "keyword.control.retain.islang",
@@ -133,11 +120,165 @@
         },
         {
           "name": "punctuation.separator.islang",
-          "match": "[,;]"
+          "match": "::|\\.{1,3}|[,;]"
         },
         {
           "name": "punctuation.definition.group.islang",
           "match": "[(){}\\[\\]]"
+        }
+      ]
+    },
+    "signatures": {
+      "patterns": [
+        {
+          "begin": "\\b(fn)\\b(?:[ \\t]+((?:[\\p{XID_Start}_][\\p{XID_Continue}_]*::)*)([\\p{XID_Start}_][\\p{XID_Continue}_]*))?[ \\t]*(\\()",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.islang"
+            },
+            "2": {
+              "name": "entity.name.namespace.islang"
+            },
+            "3": {
+              "name": "entity.name.function.islang"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#signature-groups"
+            },
+            {
+              "match": "(?<![\\p{XID_Continue}_:])([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*:(?!:))",
+              "captures": {
+                "1": {
+                  "name": "variable.parameter.islang"
+                }
+              }
+            },
+            {
+              "include": "#language"
+            }
+          ]
+        },
+        {
+          "begin": "\\b(form)\\b(?:[ \\t]+((?:[\\p{XID_Start}_][\\p{XID_Continue}_]*::)*)([\\p{XID_Start}_][\\p{XID_Continue}_]*))?[ \\t]*(<(?![=<]))",
+          "end": ">",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.islang"
+            },
+            "2": {
+              "name": "entity.name.namespace.islang"
+            },
+            "3": {
+              "name": "entity.name.function.islang"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#signature-groups"
+            },
+            {
+              "match": "(?<![\\p{XID_Continue}_:])([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*:(?!:))",
+              "captures": {
+                "1": {
+                  "name": "variable.parameter.islang"
+                }
+              }
+            },
+            {
+              "include": "#language"
+            }
+          ]
+        }
+      ]
+    },
+    "signature-groups": {
+      "patterns": [
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#signature-groups"
+            },
+            {
+              "include": "#language"
+            }
+          ]
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#signature-groups"
+            },
+            {
+              "include": "#language"
+            }
+          ]
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#signature-groups"
+            },
+            {
+              "include": "#language"
+            }
+          ]
+        },
+        {
+          "begin": "<(?=[\\p{XID_Start}_])",
+          "end": ">",
+          "patterns": [
+            {
+              "include": "#comments"
+            },
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#signature-groups"
+            },
+            {
+              "include": "#language"
+            }
+          ]
         }
       ]
     }
