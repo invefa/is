@@ -31,6 +31,7 @@ constexpr KindName kind_names[]{
     {"form", "Form", Kind::form},
     {"kind", "Kind", Kind::kind},
     {"pattern", "Pattern", Kind::pattern},
+    {"concept", "Concept", Kind::concept_},
 };
 } // namespace
 
@@ -65,7 +66,7 @@ std::optional<Kind> constraint_kind(CompentRef id, const Compctx& ctx) {
 
 std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
-        Kind::pattern, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
+        Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
         Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
         Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::basetype, Kind::type,
         Kind::expr,

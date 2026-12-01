@@ -1,20 +1,20 @@
 use Scope = pattern { _ };
 use S: Scope = { 42 };
 assert(S == 42);
-assert_const<concept { S <=> Scope, S => i32 }>;
-assert_const<!concept { i32 <=> Scope }>;
-assert_const<concept { S <=> ::Kinds::Scope }>;
+assert_const<concept { S <=> Scope, S => i32 }!>;
+assert_const<!concept { i32 <=> Scope }!>;
+assert_const<concept { S <=> ::Kinds::Scope }!>;
 
 use Delayed = @const { done 42; };
-assert_const<concept { @:Delayed <=> pattern const { _ } }>;
-assert_const<!concept { @:Delayed <=> Scope }>;
+assert_const<concept { @:Delayed <=> pattern const { _ } }!>;
+assert_const<!concept { @:Delayed <=> Scope }!>;
 
 use Literal = pattern const _;
 use pending = [20 + 22, 3];
 const folded = [20 + 22, 3];
-assert_const<concept { folded <=> Literal, pending <=> ::Kinds::Construct }>;
-assert_const<!concept { pending <=> Literal }>;
-assert_const<concept { folded <=> ::Kinds::Expr, i32 <=> ::Kinds::Type }>;
+assert_const<concept { folded <=> Literal, pending <=> ::Kinds::Construct }!>;
+assert_const<!concept { pending <=> Literal }!>;
+assert_const<concept { folded <=> ::Kinds::Expr, i32 <=> ::Kinds::Type }!>;
 
 form RegionOf<T: ::Kinds::Type>: ::Kinds::Pattern => pattern let: T;
 use I32Region = RegionOf<i32>;
@@ -22,24 +22,24 @@ let mut original: i32 = 20;
 use pattern I32Region as alias = original;
 alias += 22;
 assert(original == 42);
-assert_const<concept { original <=> I32Region, original => i32 }>;
-assert_const<!concept { original <=> i32 }>;
+assert_const<concept { original <=> I32Region, original => i32 }!>;
+assert_const<!concept { original <=> i32 }!>;
 
 use pattern I32Region as fresh = const { let mut x: i32 = 20; done x; };
 fresh += 22;
 assert(fresh == 42);
 
-form FitsI32<X: pattern _>: bool => concept { X => i32 };
+concept FitsI32<X: pattern _> { X => i32 };
 use tracked: FitsI32 = original;
-assert_const<concept { tracked => FitsI32 }>;
-assert_const<!concept { i32 => FitsI32 }>;
-assert_const<concept { 42 <=> i32, 42 => pattern (_: i32) }>;
+assert_const<concept { tracked => FitsI32 }!>;
+assert_const<!concept { i32 => FitsI32 }!>;
+assert_const<concept { 42 <=> i32, 42 => pattern (_: i32) }!>;
 
 use a_name = 42;
-assert_const<concept { @a_name <=> pattern @a_name }>;
+assert_const<concept { @a_name <=> pattern @a_name }!>;
 use pattern (as A, as B, ...) = (i32, bool, str);
-assert_const<concept { A <=> i32, B <=> bool }>;
-assert_const<!concept { (i32, bool, str) <=> pattern (as one, as two) }>;
+assert_const<concept { A <=> i32, B <=> bool }!>;
+assert_const<!concept { (i32, bool, str) <=> pattern (as one, as two) }!>;
 
 use Pair = pattern (as a: i32, _: i32 as b);
 let mut calls = 0;
@@ -82,28 +82,28 @@ assert(reading_value(Reading::missing()) == 0);
 use before = i32;
 use Fixed = pattern before;
 use before := bool;
-assert_const<concept { i32 <=> Fixed }>;
-assert_const<!concept { bool <=> Fixed }>;
+assert_const<concept { i32 <=> Fixed }!>;
+assert_const<!concept { bool <=> Fixed }!>;
 
 use space_of = space { pub use num = 42; };
-assert_const<!concept { space_of::absent => i32 }>;
+assert_const<!concept { space_of::absent => i32 }!>;
 
 use Built = const {
     use pattern (_ as Local: ::Kinds::Type, ...) = (i32, bool);
     done Local;
 };
-assert_const<concept { Built <=> i32 }>;
+assert_const<concept { Built <=> i32 }!>;
 assert((let pattern (as p, as q) = (20, 22) in p + q) == 42);
 
 use pair_array = [20, 22];
 use pattern [as first, _: i32 as second] = pair_array;
 assert_const<first + second == 42>;
-assert_const<!concept { pair_array <=> pattern [as only] }>;
-assert_const<!concept { i32[2] <=> pattern [...] }>;
+assert_const<!concept { pair_array <=> pattern [as only] }!>;
+assert_const<!concept { i32[2] <=> pattern [...] }!>;
 let empty: i32[0] = [];
 assert((match empty { [] => 42 }) == 42);
 assert(match const [20 + 22, 0] { [42, ...] => true, _ => false });
-assert_const<concept { (const [[20 + 22]]) <=> pattern [[42]] }>;
+assert_const<concept { (const [[20 + 22]]) <=> pattern [[42]] }!>;
 
 struct Point {
     x: i32,
@@ -112,17 +112,17 @@ struct Point {
 };
 use XField = pattern struct { horizontal: (let: i32) as field, ... };
 use pattern XField = Point;
-assert_const<concept { field <=> Point::x }>;
-assert_const<!concept { Point <=> pattern struct { x: let: i32 } }>;
-assert_const<!concept { Point <=> pattern struct { absent: _, ... } }>;
-assert_const<!concept { Point <=> pattern struct { x: _, horizontal: _ } }>;
+assert_const<concept { field <=> Point::x }!>;
+assert_const<!concept { Point <=> pattern struct { x: let: i32 } }!>;
+assert_const<!concept { Point <=> pattern struct { absent: _, ... } }!>;
+assert_const<!concept { Point <=> pattern struct { x: _, horizontal: _ } }!>;
 
 use raw = Point{20};
 use pattern Point { y: as default_y, horizontal: as raw_x } = raw;
 assert_const<default_y + raw_x == 42>;
 use folded_point = const Point { x: 20 };
-assert_const<concept { folded_point <=> pattern Point { x: 20, y: 22 } }>;
-assert_const<!concept { Point <=> pattern Point { x: _, ... } }>;
+assert_const<concept { folded_point <=> pattern Point { x: 20, y: 22 } }!>;
+assert_const<!concept { Point <=> pattern Point { x: _, ... } }!>;
 
 fn read_points() {
     calls += 1;
@@ -138,3 +138,33 @@ assert(match read_points() {
 } == 42);
 assert(calls == 4);
 assert_const<const (match (Point{20}) { Point { x: as n, y: 22 } => n + 22, _ => 0 } == 42)>;
+
+concept Always {};
+use Closed: ::Kinds::Concept = Always;
+assert_const<Closed!>;
+assert_const<concept { Closed <=> Always }!>;
+use DelayedCheck = concept { unavailable_name => i32 };
+use Empty = space {};
+concept CheckOrder { Empty::missing => invalid_requirement, unavailable_later => i32 }
+assert_const<!CheckOrder!>;
+assert_const<!concept { 1.missing => invalid_requirement }!>;
+use ScopedCheck = use T = i32 in concept { 20 => T };
+assert_const<ScopedCheck!>;
+use T = bool;
+assert_const<ScopedCheck!>;
+
+use Predicate = concept<X: pattern _> { X => i32 };
+assert_const<Predicate<42>!>;
+assert_const<!Predicate<false>!>;
+use RegionOfType = pattern<T> let: T;
+assert_const<concept { original <=> RegionOfType<i32> }!>;
+use ResultPattern = use T = i32 in pattern let: T;
+assert_const<concept { original <=> ResultPattern }!>;
+
+space Factory {
+    pub fn make(n: i32): i32 => n + 1;
+}
+concept CanMake<S: pattern _> { S::make => fn(i32): i32 }
+form SelectMaker<S: CanMake> => S::make;
+use selected_make = SelectMaker<Factory>;
+assert(selected_make(41) == 42);

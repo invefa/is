@@ -562,6 +562,8 @@ public:
             return {"kind", std::string(kind_spelling(*kind))};
         if (std::holds_alternative<Pattern>(compent))
             return {"pattern", {}};
+        if (std::holds_alternative<Concept>(compent))
+            return {"concept", {}};
         const auto& form = std::get<Form>(compent);
         auto constraint = [&](CompentRef ref) {
             if (auto kind = constraint_kind(ref, ctx))

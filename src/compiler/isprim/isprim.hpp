@@ -22,6 +22,7 @@ class Isprim {
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> resolved;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
+    std::set<ParsentRef> deferred_comptime_scopes;
 
     struct DoneFrame {
         const Scope* scope;
@@ -48,6 +49,7 @@ class Isprim {
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
     std::string block(const Scope& scope, bool arm = false) const;
+    std::string label_operand(parser::ParsentRef label) const;
     std::string exit_label() const;
     std::string next_exit_label() const;
     std::string render_file() const;

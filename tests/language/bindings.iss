@@ -98,3 +98,20 @@ assert({
     const local = 6 * 7 in done local;
     0
 } == 42);
+
+use let mut := 20 as cell;
+use cell as same_cell;
+same_cell += 22;
+assert(cell == 42);
+use struct { value: i32 } as PostposedType;
+let postposed_struct = PostposedType{42};
+assert(postposed_struct.value == 42);
+use ScopedTypeWithoutConst = use T = i32 in T;
+assert_const<const ScopedTypeWithoutConst == i32>;
+use scoped_literal = use n = 42 in n;
+assert_const<scoped_literal == 42>;
+use p = i32 in concept { 1 => p };
+use ExistingScope = { 42 };
+use ScopedAlias = use T = i32 in ExistingScope;
+assert_const<concept { ScopedAlias <=> ExistingScope }!>;
+assert(ScopedAlias == 42);

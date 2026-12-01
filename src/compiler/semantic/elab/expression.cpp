@@ -45,28 +45,39 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
                                   const semantic::Scope& env) {
     if (!label)
         return std::monostate{};
-    auto compent = use(*label, env);
+    auto compent = elaborate_compent(*label, env, Access::direct);
     if (!compent)
         return compent.error();
-    if (!std::holds_alternative<Name>(ctx[compent->id]))
-        return Diag{DiagId::invalid_operation, compent->span, "control label requires a name entity"};
-    target.label = compent->id;
+    if (!std::holds_alternative<Name>(ctx[*compent]))
+        return Diag{DiagId::invalid_operation, parsent[*label].span, "control label requires a name entity"};
+    const auto& spelling = std::get<Name>(ctx[*compent]).spelling;
+    for (auto scope = &env; scope; scope = scope->parent) {
+        const auto* enclosing = scope->exit_target;
+        if (enclosing && enclosing->kind == ExitKind::return_)
+            break;
+        if (enclosing && enclosing->comptime == target.comptime && enclosing->label &&
+            std::get<Name>(ctx[*enclosing->label]).spelling == spelling)
+            return Diag{DiagId::duplicate_binding, parsent[*label].span,
+                        "control label '" + spelling + "' is already active"};
+    }
+    target.label = *compent;
     const auto& syntax = parsent[*label];
     auto retained = std::get_if<parser::Retain>(&syntax.as);
-    target.label_span = retained ? parsent[retained->operand].span : compent->span;
-    record(*target.label_span, compent->id, OccurrenceRole::binding);
+    target.label_span = retained ? parsent[retained->operand].span : parsent[*label].span;
+    record(*target.label_span, *compent, OccurrenceRole::binding);
     return std::monostate{};
 }
 
 Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef label,
                                                          const semantic::Scope& env,
                                                          bool comptime) {
-    auto compent = use(label, env);
+    auto compent = elaborate_compent(label, env, Access::direct);
     if (!compent)
         return compent.error();
-    const auto* name = std::get_if<Name>(&ctx[compent->id]);
+    const auto* name = std::get_if<Name>(&ctx[*compent]);
     if (!name)
-        return Diag{DiagId::invalid_operation, compent->span, "control label requires a name entity"};
+        return Diag{DiagId::invalid_operation, parsent[label].span, "control label requires a name entity"};
+    bool different_stage = false;
     for (auto scope = &env; scope; scope = scope->parent) {
         auto target = scope->exit_target;
         if (target && target->kind == ExitKind::return_)
@@ -75,15 +86,20 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
             continue;
         if (std::get<Name>(ctx[*target->label]).spelling != name->spelling)
             continue;
-        if (target->comptime != comptime)
-            return Diag{DiagId::runtime_dependency, compent->span, "control label targets a different execution stage"};
+        if (target->comptime != comptime) {
+            different_stage = true;
+            continue;
+        }
         const auto& syntax = parsent[label];
         auto retained = std::get_if<parser::Retain>(&syntax.as);
-        auto reference = retained ? parsent[retained->operand].span : compent->span;
+        auto reference = retained ? parsent[retained->operand].span : parsent[label].span;
         record(reference, *target->label, OccurrenceRole::reference, target->label_span);
         return target;
     }
-    return Diag{DiagId::invalid_operation, compent->span, "unknown control label '" + name->spelling + "'"};
+    if (different_stage)
+        return Diag{DiagId::runtime_dependency, parsent[label].span,
+                    "control label targets a different execution stage"};
+    return Diag{DiagId::invalid_operation, parsent[label].span, "unknown control label '" + name->spelling + "'"};
 }
 
 Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const semantic::Scope& env,

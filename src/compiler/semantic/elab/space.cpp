@@ -170,7 +170,7 @@ Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const se
 Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<const parser::Name> names) {
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto& name = names[i];
-        auto        target = lookup_member(current, name.text);
+        auto target = lookup_member(current, name.text);
         if (!target)
             return Diag{DiagId::unknown_member, name.span, "unknown member '" + name.text + "'"};
         if (i + 1 == names.size()) {
@@ -206,18 +206,29 @@ Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access
 }
 
 const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view name) const {
-    const auto& compent = ctx[parent];
-    if (auto structure = std::get_if<Struct>(&compent))
-        return find_binding(structure->members, name);
-    if (auto union_type = std::get_if<Union>(&compent))
-        return find_binding(union_type->members, name);
-    if (auto enum_type = std::get_if<Enum>(&compent))
-        return find_binding(enum_type->variants, name);
-    if (auto tuple = std::get_if<Tuple>(&compent))
-        return find_binding(tuple->members, name);
-    if (auto space = std::get_if<Space>(&compent))
-        return find_binding(space->exports, name);
-    return nullptr;
+    if (confirmed_members) {
+        auto known = confirmed_members->find({parent, std::string(name)});
+        if (known != confirmed_members->end())
+            return &known->second;
+    }
+    auto resolve = [&]() -> const Binding* {
+        const auto& compent = ctx[parent];
+        if (auto structure = std::get_if<Struct>(&compent))
+            return find_binding(structure->members, name);
+        if (auto union_type = std::get_if<Union>(&compent))
+            return find_binding(union_type->members, name);
+        if (auto enum_type = std::get_if<Enum>(&compent))
+            return find_binding(enum_type->variants, name);
+        if (auto tuple = std::get_if<Tuple>(&compent))
+            return find_binding(tuple->members, name);
+        if (auto space = std::get_if<Space>(&compent))
+            return find_binding(space->exports, name);
+        return nullptr;
+    };
+    const auto* result = resolve();
+    if (result && probing_subject && probing_members)
+        probing_members->try_emplace({parent, std::string(name)}, *result);
+    return result;
 }
 
 Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {

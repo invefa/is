@@ -4,6 +4,7 @@ pub use Region = pattern let: _;
 pub use Literal = pattern const _;
 
 pub use Pattern = ::Primitive::Pattern;
+pub use Concept = ::Primitive::Concept;
 pub use Kind = Pattern;
 pub use Name = ::Primitive::Name;
 pub use Space = ::Primitive::Space;

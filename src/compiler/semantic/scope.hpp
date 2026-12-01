@@ -2,6 +2,7 @@
 #include "compent_ref.hpp"
 #include "base/control.hpp"
 #include "compiler/lexer/location.hpp"
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -20,6 +21,7 @@ struct Binding {
 };
 
 using Bindings = std::vector<Binding>;
+using ConceptMembers = std::map<std::pair<CompentRef, std::string>, Binding>;
 const Binding* find_binding(const Bindings& bindings, std::string_view key);
 std::optional<CompentRef> lookup(const Bindings& bindings, std::string_view key);
 

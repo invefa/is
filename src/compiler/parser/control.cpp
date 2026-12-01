@@ -4,6 +4,16 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::control_label() {
     const auto begin = token.span.begin;
+    if (take(":") || token.text == "(") {
+        if (!take("("))
+            return expected("expected '(' before computed control label");
+        auto label = expression();
+        if (!label)
+            return label.error();
+        if (!take(")"))
+            return expected("expected ')' after computed control label");
+        return node(begin, Group{*label});
+    }
     if (!take("@"))
         return expected("expected a name entity for the control label");
     const auto marker = previous();
@@ -15,7 +25,14 @@ Result<ParsentRef> Parser::control_label() {
     return node(begin, Retain{operand, false}, {marker});
 }
 
+bool Parser::starts_control_label() const {
+    return (token.text == ":" && tokens[index + 1].text == "(") ||
+           (token.text == "@" && is_name(tokens[index + 1]));
+}
+
 bool Parser::labeled_block() const {
+    if (token.text == ":" && tokens[index + 1].text == "(")
+        return true;
     return token.text == "@" && is_name(tokens[index + 1]) &&
            tokens[index + 2].text == "{";
 }
@@ -92,7 +109,7 @@ Result<ParsentRef> Parser::parse_const(std::size_t begin, bool allow_struct_init
 
 Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
     std::optional<ParsentRef> marker;
-    if (token.text == "@" && is_name(tokens[index + 1])) {
+    if (starts_control_label()) {
         use_sugar(Sugar::control_label_prefix, token.span);
         auto label = control_label();
         if (!label)
@@ -136,7 +153,7 @@ Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
 Result<ParsentRef> Parser::parse_control(std::size_t begin, bool is_while) {
     std::vector<Span> operators{previous()};
     std::optional<ParsentRef> label;
-    if (token.text == "@" && is_name(tokens[index + 1])) {
+    if (starts_control_label()) {
         if (!is_while)
             use_sugar(Sugar::control_label_prefix, token.span);
         auto marker = control_label();

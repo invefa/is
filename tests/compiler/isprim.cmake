@@ -38,6 +38,29 @@ if(NOT status EQUAL 0 OR NOT result STREQUAL "42\n")
   message(FATAL_ERROR "emitted module lost its entry semantics: ${result}${error}")
 endif()
 
+file(WRITE "${case_dir}/scoped_form.is" [=[
+pub form IsIt<T: ::Kinds::Type> => use Alias = T in concept { Alias <=> T };
+pub form Identity<T: ::Kinds::Type> => use Alias = T in Alias;
+]=])
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}"
+  -o "${case_dir}/scoped_form.isp" "${case_dir}/scoped_form.is"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "unapplied scoped forms could not be emitted: ${error}")
+endif()
+# Module imports resolve .is files. The emitted header still enables isprim checking.
+configure_file("${case_dir}/scoped_form.isp" "${case_dir}/scoped_form_primitive.is" COPYONLY)
+file(WRITE "${case_dir}/scoped_form_consumer.iss" [=[
+use M = mod scoped_form_primitive;
+assert_const<M::IsIt<i32>!>;
+assert_const<const M::Identity<i32> == i32>;
+]=])
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/scoped_form_consumer.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "emitted scoped forms lost their comptime result: ${error}")
+endif()
+
 if(NOT SUGAR STREQUAL "strict")
   return()
 endif()

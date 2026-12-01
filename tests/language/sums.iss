@@ -3,10 +3,10 @@ use Expanded = bool | Answer;
 assert_const<const (i32 | i32) == i32>;
 assert_const<const Answer == (str | i32)>;
 assert_const<const Expanded == ((str | bool) | i32 | i32)>;
-assert_const<concept { Answer <=> ::Kinds::Type }>;
+assert_const<concept { Answer <=> ::Kinds::Type }!>;
 use Marked = type i32 | str;
 assert_const<const Marked != Answer>;
-assert_const<!concept { Marked <=> ::Primitive::Sum }>;
+assert_const<!concept { Marked <=> ::Primitive::Sum }!>;
 assert((40 | 2) == 42);
 
 fn choose(flag: bool): i32 | str {
@@ -86,7 +86,7 @@ use Chosen = const ({
 });
 use pattern i32(as number) = Chosen;
 assert_const<number == 42>;
-assert_const<!concept { Chosen <=> pattern str(_) }>;
+assert_const<!concept { Chosen <=> pattern str(_) }!>;
 assert_const<const ({
     let value: Expanded = Chosen;
     match value { i32(as n) => n, str(_) | bool(_) => 0 }

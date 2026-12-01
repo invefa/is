@@ -209,8 +209,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return status.error();
         return *result;
     }
-    if (auto concept_ = std::get_if<parser::Concept>(&node.as))
-        return elaborate_concept(*concept_, env);
+    if (std::holds_alternative<parser::Concept>(node.as))
+        return ctx.add(Concept{ref, env.capture()});
     if (auto application = std::get_if<parser::FormApplication>(&node.as))
         return apply_form(*application, env, node.span, constructed_region);
     if (std::holds_alternative<parser::Form>(node.as))
@@ -268,6 +268,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return resolve_name(*target, node.span);
         if (std::holds_alternative<ConstScope>(ctx[*target]))
             return evaluate_constscope(*target, node.span);
+        if (std::holds_alternative<Concept>(ctx[*target]))
+            return evaluate_concept(*target, node.span);
         return eval_constant({*target, node.span});
     }
     semantic::Scope local{&env};
@@ -286,11 +288,23 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             if (result->done)
                 return Diag{DiagId::runtime_dependency, node.span,
                             "compile-time scoped binding cannot exit a runtime scope"};
+            if (trace && block->in_bindings)
+                trace->scoped_compents.emplace(node.span.begin, node.span.end);
             return result->compent;
         }
-        auto scope = body(*block, local);
+        const auto first_new = ctx.next_ref();
+        std::optional<CompentRef> scoped_compent;
+        auto scope = body(*block, local, nullptr, {}, block->in_bindings ? &scoped_compent : nullptr);
         if (!scope)
             return scope.error();
+        if (scoped_compent) {
+            if (trace)
+                trace->scoped_compents.emplace(node.span.begin, node.span.end);
+            if (constructed_region && *scoped_compent >= first_new &&
+                std::holds_alternative<Region>(ctx[*scoped_compent]))
+                *constructed_region = true;
+            return *scoped_compent;
+        }
         return ctx.add(Scope{std::move(scope).value()});
     }
     if (auto form = std::get_if<parser::Enum>(&node.as))
@@ -424,7 +438,8 @@ Result<CompentRef> Elaborator::assignment_value(const parser::Assignment& assign
 
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
                                  std::vector<Diag>* diagnostics,
-                                 std::optional<CompentRef> expected) {
+                                 std::optional<CompentRef> expected,
+                                 std::optional<CompentRef>* scoped_compent) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.expected = expected;
     if (auto status = bind_exit_label(target, block.label, enclosing); !status)
@@ -456,11 +471,15 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             SemTree discarded;
             return elaborate_assignment(*assign, env, falls_through ? scope : discarded, true);
         } else {
-            auto operand = runtime_value(std::get<parser::DoStmt>(item).value, env);
+            const auto ref = std::get<parser::DoStmt>(item).value;
+            const auto* scoped = std::get_if<parser::Scope>(&parsent[ref].as);
+            auto operand = scoped && scoped->in_bindings ? use(ref, env) : runtime_value(ref, env);
             if (!operand)
                 return operand.error();
+            if (scoped && scoped->in_bindings && !ctx.type_of_value(operand->id))
+                return std::monostate{};
             if (falls_through)
-                scope.statements.emplace_back(DoStmt{*operand});
+                scope.statements.emplace_back(DoStmt{as_value(*operand)});
             falls_through &= ctx.type_of_value(operand->id) != Compctx::never_type;
         }
         return std::monostate{};
@@ -470,9 +489,21 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         auto tail = hint ? runtime_value(*block.tail, env, hint) : use(*block.tail, env);
         if (!tail)
             return tail.error();
-        if (!ctx.type_of_value(tail->id))
+        const auto type = ctx.type_of_value(tail->id);
+        if (scoped_compent && falls_through && scope.statements.empty() &&
+            (!type || ctx.is_literal(tail->id) || std::holds_alternative<Fn>(ctx[tail->id]) ||
+             std::holds_alternative<Scope>(ctx[tail->id]) ||
+             std::holds_alternative<Region>(ctx[tail->id]))) {
+            *scoped_compent = tail->id;
+            return std::monostate{};
+        }
+        if (!type) {
+            if (scoped_compent)
+                return Diag{DiagId::invalid_operation, tail->span,
+                            "scoped comptime result cannot carry runtime statements"};
             return Diag{DiagId::invalid_operation, tail->span,
                         "ordinary scope must produce a runtime value; use const { ... } for an entity result"};
+        }
         if (falls_through)
             scope.tail = as_value(*tail);
         return std::monostate{};

@@ -56,6 +56,7 @@ class Parser {
     std::optional<Name> referenced_name(ParsentRef ref) const;
 
     Result<ParsentRef> control_label();
+    bool starts_control_label() const;
     bool labeled_block() const;
     Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
     Result<Scope> block(bool braced, bool members = false,
@@ -74,6 +75,8 @@ class Parser {
     bool starts_right_shift(std::size_t i, std::size_t depth) const;
     Result<ParsentRef> function_operand();
     Result<ParsentRef> type_operand();
+    static bool entity_constructor(std::string_view keyword);
+    Result<ParsentRef> parse_constructor(Token keyword, bool* block_body = nullptr);
     Result<ParsentRef> parse_fn(std::size_t begin, bool* block_body = nullptr);
     bool fn_has_names(const Fn& signature) const;
     Result<FormGroups> form_parameters(bool default_type = false);

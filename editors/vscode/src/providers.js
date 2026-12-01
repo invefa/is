@@ -53,6 +53,7 @@ function tokenType(entity, role) {
         case "enum": return "enum";
         case "enum variant": return "enumMember";
         case "fn": return "function";
+        case "concept":
         case "form": return "macro";
         case "kind": return "keyword";
         case "space":

@@ -1,9 +1,22 @@
 use Calculation: pattern { _ } = { 20 + 22 };
-assert_const<concept { Calculation <=> pattern { _ }, Calculation => i32 }>;
+concept ValidCalculation { Calculation <=> pattern { _ }, Calculation => i32 };
+assert_const<ValidCalculation!>;
 
-// The form supplies the subject to the concept.
-form FitsCount<X: pattern _>: bool => concept { X => i32 };
+concept FitsCount<X: pattern _> { X => i32 }
 use total: FitsCount = Calculation;
 assert(total == 42);
-assert_const<!concept { true => FitsCount }>;
-assert_const<!concept { 42 <=> pattern { _ } }>;
+assert_const<!FitsCount<true>!>;
+
+space Factory {
+    pub fn make(value: i32): i32 => value + 1;
+}
+concept CanMake<S: pattern _> { S::make => fn(i32): i32 }
+form Maker<S: CanMake> => S::make;
+
+use Check = CanMake<Factory>;
+assert_const<Check!>;
+use make = Maker<Factory>;
+assert(make(41) == 42);
+
+use Empty = space {};
+assert_const<!CanMake<Empty>!>;

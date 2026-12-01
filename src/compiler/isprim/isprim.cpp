@@ -32,6 +32,73 @@ std::string indent(std::string_view text) {
     }
     return output;
 }
+
+// These constructors return a compent without creating runtime storage.
+bool scoped_compent_constructor(const AstNodeAs& value) {
+    return std::holds_alternative<Concept>(value) ||
+           std::holds_alternative<PatternExpression>(value) ||
+           std::holds_alternative<Type>(value) || std::holds_alternative<Struct>(value) ||
+           std::holds_alternative<Enum>(value) || std::holds_alternative<Union>(value) ||
+           std::holds_alternative<Space>(value) || std::holds_alternative<Form>(value) ||
+           std::holds_alternative<Fn>(value) || std::holds_alternative<Literal>(value) ||
+           std::holds_alternative<StringLiteral>(value);
+}
+
+// Exported forms may never be applied during emission. Use syntactic evidence
+// when every local binding and the tail are known to produce pure compents.
+void find_comptime_form_scopes(const Parsent& parsent, const Form& form,
+                              std::set<ParsentRef>& scopes) {
+    const auto* body = std::get_if<ParsentRef>(&form.body);
+    if (!body)
+        return;
+    std::set<std::string> known;
+    for (const auto& parameter : form.parameters) {
+        if (auto kind = kind_reference(parsent, parameter.constraint)) {
+            switch (*kind) {
+                case Kind::type: case Kind::basetype: case Kind::structure: case Kind::tuple:
+                case Kind::array: case Kind::union_: case Kind::enumeration: case Kind::fntype:
+                case Kind::fnproto: case Kind::fn: case Kind::form: case Kind::space:
+                case Kind::literal: case Kind::pattern: case Kind::concept_: case Kind::kind:
+                    known.insert(parameter.name.text);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+    const auto ungroup = [&](ParsentRef ref) {
+        while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
+            if (!group->inner)
+                break;
+            ref = *group->inner;
+        }
+        return ref;
+    };
+    const auto pure = [&](ParsentRef ref) {
+        const auto& value = parsent[ungroup(ref)].as;
+        if (auto name = std::get_if<Name>(&value))
+            return !name->builtin && known.contains(name->text);
+        if (auto group = std::get_if<Group>(&value))
+            return !group->inner;
+        return scoped_compent_constructor(value);
+    };
+    std::vector<ParsentRef> chain;
+    auto ref = ungroup(*body);
+    while (const auto* local = std::get_if<Scope>(&parsent[ref].as)) {
+        if (!local->in_bindings || !local->tail)
+            return;
+        for (const auto& entry : local->statements) {
+            const auto* declaration = std::get_if<Declaration>(&entry);
+            if (!declaration || !declaration->label || !pure(declaration->target))
+                return;
+            known.insert(declaration->label->text);
+        }
+        chain.push_back(ref);
+        ref = ungroup(*local->tail);
+    }
+    if (!chain.empty() && pure(ref))
+        scopes.insert(chain.begin(), chain.end());
+}
 } // namespace
 
 Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace,
@@ -44,8 +111,10 @@ Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* 
         const Scope* scope = std::get_if<Scope>(&node.as);
         if (auto constant = std::get_if<ConstScope>(&node.as))
             scope = &constant->body;
-        else if (auto form = std::get_if<Form>(&node.as))
+        else if (auto form = std::get_if<Form>(&node.as)) {
             scope = std::get_if<Scope>(&form->body);
+            find_comptime_form_scopes(parsent, *form, deferred_comptime_scopes);
+        }
         if (scope)
             scope_positions.emplace(scope, key(node.span));
     }
@@ -190,7 +259,12 @@ std::string Isprim::statement(const Statement& statement) const {
         return std::string(destructure->region ? (destructure->mut ? "let mut " : "let ") : "use ") +
             "pattern " + expression(destructure->pattern) + " = " +
             expression(destructure->subject) + ";";
-    return expression(std::get<DoStmt>(statement).value) + ";";
+    const auto ref = std::get<DoStmt>(statement).value;
+    auto output = expression(ref);
+    if (trace && ctx && trace->scoped_compents.contains(key(parsent[ref].span)))
+        if (auto result = resolved_compent(ref); result && !ctx->type_of_value(*result))
+            output = "use pattern _ = " + output;
+    return output + ";";
 }
 
 std::string Isprim::next_exit_label() const {
@@ -199,6 +273,18 @@ std::string Isprim::next_exit_label() const {
         candidate = "__exit" + std::to_string(next_label++);
     } while (occupied_names.contains(candidate));
     return "@" + candidate;
+}
+
+std::string Isprim::label_operand(ParsentRef label) const {
+    const auto* group = std::get_if<Group>(&parsent[label].as);
+    if (group && group->inner) {
+        const auto inner = *group->inner;
+        const auto* retained = std::get_if<Retain>(&parsent[inner].as);
+        if (retained && !retained->resolve &&
+            std::holds_alternative<Name>(parsent[retained->operand].as))
+            return expression(inner);
+    }
+    return expression(label);
 }
 
 std::string Isprim::exit_label() const {
@@ -211,7 +297,7 @@ std::string Isprim::exit_label() const {
         if (!crosses_inserted_block)
             return {};
         if (frame->scope->label)
-            return expression(*frame->scope->label);
+            return label_operand(*frame->scope->label);
         auto [label, fresh] = exit_labels.try_emplace(frame->scope);
         if (fresh)
             label->second = next_exit_label();
@@ -236,8 +322,12 @@ std::string Isprim::block(const Scope& scope, bool arm) const {
     output += "}";
     if (inserted || owns_done)
         done_frames.pop_back();
-    if (scope.label)
-        return expression(*scope.label) + " " + output;
+    if (scope.label) {
+        auto label = label_operand(*scope.label);
+        if (label.starts_with("("))
+            label.insert(0, ":");
+        return label + " " + output;
+    }
     if (auto label = exit_labels.find(&scope); label != exit_labels.end())
         return label->second + " " + output;
     return output;
@@ -540,7 +630,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, ConstExpr>) {
             return "const (" + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, Scope>) {
-            const bool comptime = item.in_bindings && (item.comptime_bindings || const_arms);
+            const bool resolved_comptime = deferred_comptime_scopes.contains(ref) ||
+                (trace && trace->scoped_compents.contains(key(parsent[ref].span)));
+            const bool comptime = item.in_bindings && (item.comptime_bindings || const_arms || resolved_comptime);
             auto previous = std::exchange(const_arms, comptime);
             auto output = block(item);
             const_arms = previous;
@@ -647,7 +739,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     block(*scope) : expression(ref);
             };
             auto body = arm(item.body);
-            auto label = item.label ? expression(*item.label) : "";
+            auto label = item.label ? label_operand(*item.label) : "";
+            if (label.starts_with("("))
+                label.insert(0, ":");
             if (!item.condition)
                 return "loop" + label + " " + body;
             auto condition = expression(*item.condition);
@@ -665,7 +759,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case ExitKind::break_:    output = "break"; break;
                 case ExitKind::continue_: output = "continue"; break;
             }
-            auto label = item.label ? expression(*item.label) :
+            auto label = item.label ? label_operand(*item.label) :
                 item.kind == ExitKind::done ? exit_label() : std::string{};
             if (!label.empty())
                 output += ":" + label;

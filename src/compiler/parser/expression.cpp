@@ -31,14 +31,19 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     if (take("match"))
         return parse_match(begin, previous());
-    if (take("concept"))
-        return parse_concept(begin, previous());
-    if (take("pattern")) {
-        auto keyword = previous();
-        auto term = parse_pattern();
-        if (!term)
-            return term.error();
-        return node(begin, PatternExpression{*term}, {keyword});
+    if (entity_constructor(token.text) || token.text == "pattern") {
+        auto keyword = token;
+        advance();
+        if (token.text != "<")
+            return parse_constructor(keyword);
+        use_sugar(Sugar::anonymous_constructor_form, keyword.span);
+        auto parameters = form_parameters(true);
+        if (!parameters)
+            return parameters.error();
+        auto body = parse_constructor(keyword);
+        if (!body)
+            return body.error();
+        return nest_form(begin, std::move(*parameters), {}, *body);
     }
     if (take("true"))
         return node(begin, Literal{true});
@@ -51,7 +56,7 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     if (take("loop")) {
         auto keyword = previous();
         std::optional<ParsentRef> label;
-        if (token.text == "@") {
+        if (starts_control_label()) {
             auto marker = control_label();
             if (!marker)
                 return marker.error();
@@ -87,19 +92,8 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     if (take("mod"))
         return parse_mod(begin);
-    if (take("enum"))
-        return parse_enum(begin);
-    if (take("fn"))
-        return parse_fn(begin);
     if (take("form"))
         return parse_form(begin);
-    if (take("type")) {
-        auto keyword = previous();
-        auto underlying = type_operand();
-        if (!underlying)
-            return underlying.error();
-        return node(begin, Type{*underlying}, {keyword});
-    }
     if (labeled_block()) {
         auto marker = control_label();
         if (!marker)
@@ -177,12 +171,6 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
             return expected("expected ',' or ']' after array element");
         return node(begin, std::move(init), {open, previous()});
     }
-    if (take("space"))
-        return parse_container(begin, true);
-    if (take("struct"))
-        return parse_struct(begin);
-    if (take("union"))
-        return parse_container(begin, false);
     if (token.text == "{")
         return scope_block(begin);
     if (token.kind == TokenKind::string) {

@@ -52,6 +52,11 @@ struct ConstScope {
     bool                                   active{};
 };
 
+struct Concept {
+    parser::ParsentRef definition;
+    Bindings           captures;
+};
+
 struct Space {
     Bindings exports;
 };
@@ -184,5 +189,5 @@ struct Scope {
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form, Pattern, Sum>;
+                             Type, FnType, FnProto, Fn, Form, Pattern, Sum, Concept>;
 } // namespace islang

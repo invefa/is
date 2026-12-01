@@ -6,7 +6,7 @@ namespace islang::analysis {
 namespace {
 std::string_view constructor_kind(std::string_view kind) {
     for (auto name : {"struct", "enum", "union", "tuple", "array", "fn", "fntype", "fnproto",
-                      "region", "space", "constscope"})
+                      "region", "space", "constscope", "concept", "pattern"})
         if (kind == name)
             return kind;
     return {};
@@ -64,6 +64,8 @@ class Products {
                 return captured(*binding, depth - 1);
             return {};
         }
+        if (std::holds_alternative<parser::Concept>(node)) return Product{"concept", 0};
+        if (std::holds_alternative<parser::PatternExpression>(node)) return Product{"pattern", 0};
         if (std::holds_alternative<parser::Struct>(node))     return Product{"struct", 0};
         if (std::holds_alternative<parser::Enum>(node))       return Product{"enum", 0};
         if (std::holds_alternative<parser::Union>(node))      return Product{"union", 0};

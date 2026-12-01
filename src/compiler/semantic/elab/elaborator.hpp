@@ -98,9 +98,16 @@ class Elaborator {
 
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::Scope& env);
     Result<CompentRef> elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env);
-    Result<bool> matches_constraint(EntRef target, CompentRef constraint);
-    Result<bool> test_concept_form(CompentRef form, EntRef argument);
-    Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span);
+    Result<bool> matches_constraint(EntRef target, CompentRef constraint,
+                                    ConceptMembers* evidence = nullptr);
+    Result<bool> test_concept_form(CompentRef form, EntRef argument, ConceptMembers* evidence);
+    Result<CompentRef> evaluate_concept(CompentRef id, Span span, ConceptMembers* evidence = nullptr);
+    std::set<CompentRef> active_concepts;
+    ConceptMembers* probing_members{};
+    bool probing_subject{};
+    const ConceptMembers* confirmed_members{};
+    Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,
+                                     const ConceptMembers* evidence = nullptr);
 
     struct PatternCapture {
         parser::Name name;
@@ -233,7 +240,8 @@ public:
 
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
                          std::vector<Diag>* diagnostics = nullptr,
-                         std::optional<CompentRef> expected = {});
+                         std::optional<CompentRef> expected = {},
+                         std::optional<CompentRef>* scoped_compent = nullptr);
 
 private:
     Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,

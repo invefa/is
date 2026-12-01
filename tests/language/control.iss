@@ -82,3 +82,34 @@ let numbered = {
     0
 };
 assert(numbered == 42);
+
+form KeepName<N: ::Kinds::Name>: ::Kinds::Name => @:N;
+use outer_name = KeepName<@computed>;
+let computed_if = if:(KeepName<@computed>) (true) done:(outer_name) 42 else 0;
+assert(computed_if == 42);
+let computed_scope = :(outer_name) {
+    done:@computed 42;
+};
+assert(computed_scope == 42);
+let mut tries = 0;
+let computed_loop = loop:(outer_name) {
+    tries += 1;
+    if (tries == 1) continue:(outer_name);
+    break:(KeepName<outer_name>) 42;
+};
+assert(tries == 2 && computed_loop == 42);
+use DefinedElsewhere = const { use computed = 7; done @computed; };
+let same_spelling = :(outer_name) { done:(DefinedElsewhere) 42; };
+assert(same_spelling == 42);
+let computed_while = while:(outer_name) true { break:(outer_name) 42; } else { 0 };
+assert(computed_while == 42);
+let computed_match = match:(outer_name) Selected::present() {
+    missing => 0,
+    present => done:(outer_name) 42,
+};
+assert(computed_match == 42);
+use ComputedConst = const :(outer_name) { done:(outer_name) 42; };
+assert_const<ComputedConst == 42>;
+
+@reuse {};
+@reuse {};

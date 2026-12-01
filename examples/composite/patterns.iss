@@ -6,7 +6,7 @@ struct Sample {
 
 // A struct type pattern captures the region declaration through a field alias.
 use pattern struct { count: (let: i32) as count_field, ... } = Sample;
-assert_const<concept { count_field <=> Sample::value }>;
+assert_const<concept { count_field <=> Sample::value }!>;
 
 let samples = [Sample{20}, Sample{22, false}];
 let pattern [

@@ -73,7 +73,7 @@ async function tokensByName(document) {
         line += lines;
         column = lines ? columns : column + columns;
         const name = document.getText(new vscode.Range(line, column, line, column + length));
-        result.push([name, legend.tokenTypes[type]]);
+        result.push([name, legend.tokenTypes[type], line]);
     }
     return result;
 }
@@ -99,6 +99,21 @@ async function checkExamples() {
         item => (typeof item === "string" ? item : item.value).includes("first: i32"),
     )), JSON.stringify(captureHovers));
     assert.deepEqual(vscode.languages.getDiagnostics(patterns.uri), []);
+
+    const concepts = await open("examples/comptime/concepts.iss");
+    const conceptTokens = await tokensByName(concepts);
+    assert.ok(conceptTokens.some(([name, type]) => name === "ValidCalculation" && type === "macro"));
+    assert.ok(conceptTokens.some(([name, type]) => name === "CanMake" && type === "macro"));
+    assert.ok(!conceptTokens.some(([name]) => name === "<=>" || name === "=>"));
+    assert.deepEqual(vscode.languages.getDiagnostics(concepts.uri), []);
+
+    const shortCircuit = await vscode.workspace.openTextDocument({
+        language: "islang",
+        content: "let a = 1;\nuse p = i32 in (concept { a::make => p, a.x => p })!;",
+    });
+    const shortCircuitTokens = await tokensByName(shortCircuit);
+    assert.equal(shortCircuitTokens.filter(([name, type]) => name === "p" && type === "type").length, 3);
+    assert.ok(!shortCircuitTokens.some(([name]) => name === "make" || name === "x"));
 
     const sums = await open("examples/composite/sum_types.iss");
     const sumTokens = await tokensByName(sums);
@@ -137,9 +152,12 @@ async function checkExamples() {
 
     const calls = await open("tests/language/calls.iss");
     const callTokens = await tokensByName(calls);
+    const prototypeStart = calls.positionAt(calls.getText().indexOf("use Renamed =")).line;
+    const prototypeEnd = calls.positionAt(calls.getText().indexOf("assert(from_arrow")).line;
     for (const parameter of ["x", "y"]) {
-        assert.equal(callTokens.filter(([name, type]) =>
-            name === parameter && type === "parameter").length, 2);
+        assert.equal(callTokens.filter(([name, type, line]) =>
+            name === parameter && type === "parameter" &&
+            line >= prototypeStart && line < prototypeEnd).length, 2);
     }
 
     const alias = await vscode.workspace.openTextDocument({
@@ -363,7 +381,10 @@ async function checkImportCompletion() {
         const position = document.positionAt(document.getText().length);
         const choices = await vscode.commands.executeCommand(
             "vscode.executeCompletionItemProvider", document.uri, position);
-        const item = choices.items.find(candidate => candidate.label.label === "ceil_div");
+        const mathModule = path.relative(dir, path.join(repo, "lib", "math.is"))
+            .split(path.sep).join("/");
+        const item = choices.items.find(candidate => candidate.label.label === "ceil_div" &&
+            candidate.label.description === mathModule);
         assert.ok(item, JSON.stringify(choices.items.map(candidate => candidate.label)));
         assert.equal(item.insertText, "math::ceil_div");
         assert.match(item.additionalTextEdits[0].newText, /use math = mod .*lib\/math\.is/);

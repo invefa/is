@@ -46,7 +46,7 @@ void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins) {
         {"Sum", shape<Sum>},
         {"Enum", shape<Enum>}, {"Union", shape<Union>}, {"Nominal", shape<Type>},
         {"FnType", shape<FnType>}, {"FnProto", shape<FnProto>}, {"Fn", shape<Fn>},
-        {"Form", shape<Form>}, {"Pattern", shape<Pattern>}, {"Computation", shape<Expr>},
+        {"Form", shape<Form>}, {"Pattern", shape<Pattern>}, {"Concept", shape<Concept>}, {"Computation", shape<Expr>},
         {"FieldPlace", shape<FieldPlace>}, {"ArrayIndex", shape<ArrayIndex>},
         {"UnionMember", shape<UnionMember>}, {"Dereference", shape<Dereference>},
         {"StructInit", shape<StructInit>}, {"InstanceInit", shape<InstanceInit>},

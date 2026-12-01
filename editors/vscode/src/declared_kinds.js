@@ -5,7 +5,7 @@ const scopes = new Set(["file", "scope", "scoped binding", "constscope", "space"
 const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "fnproto", "fntype"]);
 const knownKinds = new Set([
     ...typeKinds, "struct", "enum", "union", "literal", "expr", "region", "name",
-    "scope", "constscope", "space", "fn", "form",
+    "scope", "constscope", "space", "fn", "form", "concept",
 ]);
 
 function hasDeclarationTarget(node) {
@@ -126,7 +126,7 @@ function declaredKinds(syntax, resolved) {
             }
         }
         for (const child of children) {
-            visit(child, local, deferred, node.kind === "struct" || node.kind === "union");
+            visit(child, local, deferred || node.kind === "concept", node.kind === "struct" || node.kind === "union");
         }
     }
 

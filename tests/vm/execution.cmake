@@ -391,7 +391,7 @@ assert(values[0_1] == inferred + 1);
 assert((0, 42).0_1 == 42);
 assert_const<-2_147_483_648i32 < -1_000i32>;
 assert_const<1_000.2_50e-0_2f64 == 10.0025f64>;
-assert_const<concept { 1_000 <=> pattern 1000 }>;
+assert_const<concept { 1_000 <=> pattern 1000 }!>;
 18_446_744_073_709_551_615u64
 ]=] 0 "18446744073709551615")
 foreach(invalid IN ITEMS "1__000" "1_" "1_u64" "1_.0" "1.2_e3" "1e_2" "1e+_2" "1e2_")
@@ -455,8 +455,8 @@ check(--run "use Invalid = pattern ((0, as x) | (1, as y));" 1 "pattern alternat
 check(--run "use pattern (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
 check(--run "let pattern (0, as x) = (42, 1);" 1 "let pattern must match every value of the type")
 check(--run "use S: pattern { _ } = 42;" 1 "binding does not match its pattern")
-check(--run "concept { unknown => i32 }" 1 "unknown name 'unknown'")
-check(--run "form Wrong<X: pattern _> => 42; concept { 0 => Wrong }" 1 "concept form must return bool")
+check(--run "concept { unknown => i32 }!" 1 "unknown name 'unknown'")
+check(--run "form Wrong<X: pattern _> => 42; concept { 0 => Wrong }!" 1 "constraint form must return a concept or comptime bool")
 check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "match arm result type mismatch")
 check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(x) => x, _ => 0 }" 0 "42")
 check(--run [=[

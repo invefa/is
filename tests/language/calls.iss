@@ -60,3 +60,11 @@ assert_const<Select<i32; 42> == 42>;
 
 fn add_three(a:i32, b:i32; c:i32; d:i32):i32 { a + b + c + d }
 assert(add_three(10, 12)(8; 12) == 42);
+
+use MakeIdentity = fn<T>(x: T): T => x;
+use anonymous_identity = MakeIdentity<i32>;
+assert(anonymous_identity(42) == 42);
+use MakeProto = fn<T>(x: T): T;
+use CopyI32 = MakeProto<i32>;
+use copy_i32 = CopyI32 => x;
+assert(copy_i32(42) == 42);

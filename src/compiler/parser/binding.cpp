@@ -52,7 +52,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return status.error();
         return true;
     }
-    if (token.text == "fn" && tokens[index + 1].kind == TokenKind::word) {
+    if (token.text == "fn" && is_name(tokens[index + 1])) {
         use_sugar(Sugar::named_entity, token.span);
         const auto begin = token.span.begin;
         advance();
@@ -112,9 +112,12 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         return true;
     }
     if (take("use")) {
-        const auto grouped = token.text == "{" && tokens[index + 1].kind == TokenKind::word &&
+        if (token.kind == TokenKind::word && !is_name(token) &&
+            token.text != "let" && tokens[index + 1].text == "=")
+            return expected("expected identifier");
+        const auto grouped = token.text == "{" && is_name(tokens[index + 1]) &&
             (tokens[index + 2].text == "=" || tokens[index + 2].text == ":");
-        if (!grouped && !(token.kind == TokenKind::word &&
+        if (!grouped && !(is_name(token) &&
                          (tokens[index + 1].text == "=" || tokens[index + 1].text == ":"))) {
             auto target = expression();
             if (!target)
@@ -144,7 +147,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return status.error();
         return true;
     }
-    if (token.text == "form" && tokens[index + 1].kind == TokenKind::word) {
+    if (token.text == "form" && is_name(tokens[index + 1])) {
         use_sugar(Sugar::named_entity, token.span);
         auto begin = token.span.begin;
         advance();
@@ -173,11 +176,12 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     const auto constructor = token.text;
     if (is_name(tokens[index + 1]) &&
         (constructor == "struct" || constructor == "enum" || constructor == "union" ||
-         constructor == "space" || (constructor == "type" &&
+         constructor == "space" || constructor == "concept" || (constructor == "type" &&
              (tokens[index + 2].text == "=" ||
               (tokens[index + 2].text == "<" && angle_closes[index + 2] &&
                tokens[*angle_closes[index + 2] + 1].text == "="))))) {
         use_sugar(Sugar::named_entity, token.span);
+        const auto keyword = token;
         auto begin = token.span.begin;
         advance();
         auto label = name();
@@ -190,21 +194,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
                 return parsed.error();
             parameters = std::move(parsed).value();
         }
-        auto value = [&]() -> Result<ParsentRef> {
-            if (constructor == "struct")
-                return parse_struct(begin);
-            if (constructor == "enum")
-                return parse_enum(begin);
-            if (constructor == "type") {
-                if (!take("="))
-                    return expected("expected '=' in named type declaration");
-                auto base = type_operand();
-                if (!base)
-                    return base.error();
-                return node(begin, Type{*base});
-            }
-            return parse_container(begin, constructor == "space");
-        }();
+        if (constructor == "type" && !take("="))
+            return expected("expected '=' in named type declaration");
+        auto value = parse_constructor(keyword);
         if (!value)
             return value.error();
         auto target = *value;

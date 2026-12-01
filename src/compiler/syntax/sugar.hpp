@@ -8,6 +8,7 @@ namespace islang::parser {
 enum class Sugar {
     field_owner_omission, let_type_omission, use_constraint_omission, field_access,
     named_entity,
+    anonymous_constructor_form,
     named_region,
     const_binding,
     binding_list,
@@ -47,6 +48,7 @@ inline constexpr std::pair<Sugar, std::string_view> sugar_names[]{
     {Sugar::use_constraint_omission, "use_constraint_omission"},
     {Sugar::field_access, "field_access"},
     {Sugar::named_entity, "named_entity"},
+    {Sugar::anonymous_constructor_form, "anonymous_constructor_form"},
     {Sugar::named_region, "named_region"},
     {Sugar::const_binding, "const_binding"},
     {Sugar::binding_list, "binding_list"},

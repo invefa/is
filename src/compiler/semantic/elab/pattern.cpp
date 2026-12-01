@@ -418,9 +418,38 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
     return unmatched;
 }
 
+Result<CompentRef> Elaborator::evaluate_concept(CompentRef id, Span span, ConceptMembers* evidence) {
+    constexpr std::size_t max_concept_depth = 64;
+    if (active_concepts.size() >= max_concept_depth)
+        return Diag{DiagId::invalid_operation, span, "concept evaluation depth limit exceeded"};
+    if (!active_concepts.insert(id).second)
+        return Diag{DiagId::invalid_operation, span, "cyclic concept evaluation"};
+    const auto definition = std::get<Concept>(ctx[id]);
+    const auto& syntax = std::get<parser::Concept>(parsent[definition.definition].as);
+    semantic::Scope captured{nullptr, definition.captures};
+    ConceptMembers members;
+    auto* previous = std::exchange(probing_members, evidence ? &members : nullptr);
+    const auto previous_subject = std::exchange(probing_subject, false);
+    auto result = elaborate_concept(syntax, captured);
+    probing_subject = previous_subject;
+    probing_members = previous;
+    active_concepts.erase(id);
+    if (evidence && result && *result == Compctx::boolean(true))
+        evidence->merge(members);
+    return result;
+}
+
 Result<CompentRef> Elaborator::elaborate_concept(const parser::Concept& concept_,
                                                  const semantic::Scope& env) {
     for (const auto& requirement : concept_.requirements) {
+        const auto previous_probe = std::exchange(probing_subject, true);
+        auto subject = use(requirement.subject, env);
+        probing_subject = previous_probe;
+        if (!subject) {
+            if (subject.error().code == DiagId::unknown_member)
+                return Compctx::boolean(false);
+            return subject.error();
+        }
         auto right = [&]() -> Result<CompentRef> {
             if (!requirement.exact)
                 return elaborate_constraint(requirement.constraint, env);
@@ -428,12 +457,6 @@ Result<CompentRef> Elaborator::elaborate_concept(const parser::Concept& concept_
         }();
         if (!right)
             return right.error();
-        auto subject = use(requirement.subject, env);
-        if (!subject) {
-            if (subject.error().code == DiagId::unknown_member)
-                return Compctx::boolean(false);
-            return subject.error();
-        }
         if (!requirement.exact || std::holds_alternative<Pattern>(ctx[*right])) {
             auto result = matches_constraint(*subject, *right);
             if (!result)

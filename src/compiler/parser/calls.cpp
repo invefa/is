@@ -211,6 +211,36 @@ ParsentRef Parser::nest_form(std::size_t begin, FormGroups groups, std::optional
                 std::move(operators), body_start);
 }
 
+bool Parser::entity_constructor(std::string_view keyword) {
+    return keyword == "struct" || keyword == "enum" || keyword == "union" ||
+           keyword == "space" || keyword == "type" || keyword == "fn" || keyword == "concept";
+}
+
+Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body) {
+    const auto begin = keyword.span.begin;
+    if (keyword.text == "struct")
+        return parse_struct(begin);
+    if (keyword.text == "enum")
+        return parse_enum(begin);
+    if (keyword.text == "fn")
+        return parse_fn(begin, block_body);
+    if (keyword.text == "concept")
+        return parse_concept(begin, keyword.span);
+    if (keyword.text == "type") {
+        auto underlying = type_operand();
+        if (!underlying)
+            return underlying.error();
+        return node(begin, Type{*underlying}, {keyword.span});
+    }
+    if (keyword.text == "pattern") {
+        auto term = parse_pattern();
+        if (!term)
+            return term.error();
+        return node(begin, PatternExpression{*term}, {keyword.span});
+    }
+    return parse_container(begin, keyword.text == "space");
+}
+
 Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
     auto parameters = form_parameters();
     if (!parameters)
