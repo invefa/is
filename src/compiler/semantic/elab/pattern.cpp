@@ -86,7 +86,7 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
                     return Diag{DiagId::duplicate_binding, field.span,
                                 "duplicate struct pattern field '" + field.text + "'"};
                 if (!pattern.operand) {
-                    pattern.fields.push_back({field.text});
+                    pattern.fields.push_back({field.text, 0, field.span});
                     continue;
                 }
                 const auto& fields = std::get<Struct>(ctx[*pattern.operand]).fields;
@@ -99,7 +99,7 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
                 if (!positions.insert(position).second)
                     return Diag{DiagId::duplicate_binding, field.span,
                                 "struct pattern names the same field twice"};
-                pattern.fields.push_back({field.text, position});
+                pattern.fields.push_back({field.text, position, field.span});
                 record(field.span, member->target, OccurrenceRole::reference, member->declaration);
             }
             break;
@@ -357,6 +357,18 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                 const auto* structure = std::get_if<Struct>(&ctx[subject.id]);
                 if (!structure)
                     return unmatched;
+                if (trace) {
+                    // Field lookup is independent of arity and of earlier subpattern failures.
+                    for (const auto& field : pattern.fields) {
+                        const auto* member = lookup_member(subject.id, field.name);
+                        if (member && std::ranges::find(structure->fields, member->target) !=
+                                          structure->fields.end())
+                            trace->pattern_fields.push_back({field.span, member->target,
+                                OccurrenceRole::reference, member->declaration});
+                        else
+                            trace->probes[{field.span.begin, field.span.end}] |= ProbeState::missing_field;
+                    }
+                }
                 std::set<CompentRef> seen;
                 return match_parts(structure->fields.size(), [&](std::size_t i) -> std::optional<EntRef> {
                     const auto& fields = std::get<Struct>(ctx[subject.id]).fields;
@@ -441,15 +453,32 @@ Result<CompentRef> Elaborator::evaluate_concept(CompentRef id, Span span, Concep
 
 Result<CompentRef> Elaborator::elaborate_concept(const parser::Concept& concept_,
                                                  const semantic::Scope& env) {
-    for (const auto& requirement : concept_.requirements) {
+    const auto observe = [&](Span span, ProbeState state) {
+        if (trace)
+            trace->probes[{span.begin, span.end}] |= state;
+    };
+    auto fail = [&](std::size_t next) {
+        for (; next < concept_.requirements.size(); ++next) {
+            observe(parsent[concept_.requirements[next].subject].span, ProbeState::skipped);
+            observe(parsent[concept_.requirements[next].constraint].span, ProbeState::skipped);
+        }
+        return Compctx::boolean(false);
+    };
+    for (std::size_t i = 0; i < concept_.requirements.size(); ++i) {
+        const auto& requirement = concept_.requirements[i];
+        observe(parsent[requirement.subject].span, ProbeState::checked);
         const auto previous_probe = std::exchange(probing_subject, true);
         auto subject = use(requirement.subject, env);
         probing_subject = previous_probe;
         if (!subject) {
-            if (subject.error().code == DiagId::unknown_member)
-                return Compctx::boolean(false);
+            if (subject.error().code == DiagId::unknown_member) {
+                observe(subject.error().span, ProbeState::missing_member);
+                observe(parsent[requirement.constraint].span, ProbeState::skipped);
+                return fail(i + 1);
+            }
             return subject.error();
         }
+        observe(parsent[requirement.constraint].span, ProbeState::checked);
         auto right = [&]() -> Result<CompentRef> {
             if (!requirement.exact)
                 return elaborate_constraint(requirement.constraint, env);
@@ -462,12 +491,12 @@ Result<CompentRef> Elaborator::elaborate_concept(const parser::Concept& concept_
             if (!result)
                 return result.error();
             if (!*result)
-                return Compctx::boolean(false);
+                return fail(i + 1);
         } else if (ctx.is_type(*right) && !ctx.is_type(subject->id)) {
             if (ctx.storage_root(subject->id) || ctx.type_of_value(subject->id) != *right)
-                return Compctx::boolean(false);
+                return fail(i + 1);
         } else if (subject->id != *right) {
-            return Compctx::boolean(false);
+            return fail(i + 1);
         }
     }
     return Compctx::boolean(true);

@@ -102,8 +102,8 @@ async function checkExamples() {
 
     const concepts = await open("examples/comptime/concepts.iss");
     const conceptTokens = await tokensByName(concepts);
-    assert.ok(conceptTokens.some(([name, type]) => name === "ValidCalculation" && type === "macro"));
-    assert.ok(conceptTokens.some(([name, type]) => name === "CanMake" && type === "macro"));
+    assert.ok(conceptTokens.some(([name, type]) => name === "ValidCalculation" && type === "islangConcept"));
+    assert.ok(conceptTokens.some(([name, type]) => name === "CanMake" && type === "islangConcept"));
     assert.ok(!conceptTokens.some(([name]) => name === "<=>" || name === "=>"));
     assert.deepEqual(vscode.languages.getDiagnostics(concepts.uri), []);
 
@@ -114,6 +114,55 @@ async function checkExamples() {
     const shortCircuitTokens = await tokensByName(shortCircuit);
     assert.equal(shortCircuitTokens.filter(([name, type]) => name === "p" && type === "type").length, 3);
     assert.ok(!shortCircuitTokens.some(([name]) => name === "make" || name === "x"));
+
+    const hoverAt = async (document, offset) => {
+        const hovers = await vscode.commands.executeCommand("vscode.executeHoverProvider",
+            document.uri, document.positionAt(offset));
+        return hovers.flatMap(hover => hover.contents).map(item => item.value ?? item)
+            .join("\n").replaceAll("&nbsp;", " ");
+    };
+    const missing = shortCircuit.getText().indexOf("make");
+    assert.match(await hoverAt(shortCircuit, missing), /Member unavailable/);
+    assert.match(await hoverAt(shortCircuit, shortCircuit.getText().indexOf("a.x") + 2), /not checked/);
+
+    const generic = await vscode.workspace.openTextDocument({
+        language: "islang",
+        content: [
+            "concept CanMake<S: pattern _> { S::make => fn(i32): i32 }",
+            "form Maker<T: CanMake> => T::make;",
+        ].join("\n"),
+    });
+    assert.ok((await tokensByName(generic)).some(([name, type, line]) =>
+        name === "make" && type === "function" && line === 1));
+    const maker = generic.positionAt(generic.getText().lastIndexOf("make"));
+    const makerHover = await hoverAt(generic, generic.offsetAt(maker));
+    assert.match(makerHover, /Guaranteed by concept/);
+    assert.match(makerHover, /T::make: fn\(i32\): i32/);
+    const target = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", generic.uri, maker);
+    assert.ok(target.some(link => (link.targetSelectionRange ?? link.range).start.line === 0));
+
+    const structural = await open("tests/language/patterns.iss");
+    const structuralTokens = await tokensByName(structural);
+    const field = structural.getText().indexOf("horizontal: (let: i32)");
+    const fieldLine = structural.positionAt(field).line;
+    assert.ok(structuralTokens.some(([name, type, line]) =>
+        name === "horizontal" && type === "property" && line === fieldLine));
+    const closedPatternLine = structural.positionAt(structural.getText()
+        .indexOf("pattern struct { x: let")).line;
+    assert.ok(structuralTokens.some(([name, type, line]) =>
+        name === "x" && type === "property" && line === closedPatternLine));
+    assert.ok(!structuralTokens.some(([name]) => name === "absent"));
+    assert.equal(structuralTokens.filter(([name, type]) => name === "XField" && type === "islangPattern").length, 2);
+    const fieldHover = await hoverAt(structural, field);
+    assert.match(fieldHover, /Field selector/);
+    assert.match(fieldHover, /let: i32/);
+    const capture = structural.getText().indexOf("as field", field) + 3;
+    assert.match(await hoverAt(structural, capture), /Capture · region/);
+    const fieldTargets = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
+        structural.uri, structural.positionAt(field));
+    assert.ok(fieldTargets.some(link => (link.targetSelectionRange ?? link.range).start.line < fieldLine));
+    const absent = structural.getText().indexOf("absent:");
+    assert.match(await hoverAt(structural, absent), /Field unavailable/);
 
     const sums = await open("examples/composite/sum_types.iss");
     const sumTokens = await tokensByName(sums);
@@ -152,6 +201,11 @@ async function checkExamples() {
 
     const calls = await open("tests/language/calls.iss");
     const callTokens = await tokensByName(calls);
+    const lineOf = source => calls.positionAt(calls.getText().indexOf(source)).line;
+    for (const line of [lineOf("form CombineValues"), lineOf("form MakeAdder")]) {
+        assert.equal(callTokens.filter(([name, type, at]) =>
+            /^(:{2})?Kinds$/.test(name) && type === "namespace" && at === line).length, 2);
+    }
     const prototypeStart = calls.positionAt(calls.getText().indexOf("use Renamed =")).line;
     const prototypeEnd = calls.positionAt(calls.getText().indexOf("assert(from_arrow")).line;
     for (const parameter of ["x", "y"]) {

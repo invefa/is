@@ -5,7 +5,7 @@ const scopes = new Set(["file", "scope", "scoped binding", "constscope", "space"
 const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "fnproto", "fntype"]);
 const knownKinds = new Set([
     ...typeKinds, "struct", "enum", "union", "literal", "expr", "region", "name",
-    "scope", "constscope", "space", "fn", "form", "concept",
+    "scope", "constscope", "space", "fn", "form", "concept", "pattern",
 ]);
 
 function hasDeclarationTarget(node) {
@@ -42,6 +42,10 @@ function declaredKinds(syntax, resolved) {
         }
         switch (node.kind) {
             case "name": return lookup(env, node.label);
+            case "path": {
+                const member = nodes[node.children.at(-1)];
+                return resolved.get(key(member.selection));
+            }
             case "const": return { kind: "constexpr" };
             case "string": return { kind: "literal" };
             case "mod": return { kind: "space" };
@@ -64,6 +68,13 @@ function declaredKinds(syntax, resolved) {
         if (value) {
             hints.set(key(span), { range: span, entity: value, role });
         }
+    }
+
+    function pathMember(node) {
+        const parts = node.children.map(id => nodes[id]);
+        const owner = parts.shift();
+        if (owner?.kind !== "name" || owner.builtin || !parts.length) return undefined;
+        return { owner, path: parts.map(part => part.label), leaf: parts.at(-1) };
     }
 
     function visit(node, env, deferred, fields = false) {
@@ -97,7 +108,8 @@ function declaredKinds(syntax, resolved) {
                     kind, declaration: child.selection, definition: child.range,
                     parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter",
                 };
-                visit(declaration, env, deferred);
+                visit(declaration, env, form || deferred);
+                target.guarantees = form ? entity(declaration, env)?.guarantees : undefined;
                 local.bindings.set(child.label, target);
                 hint(child.selection, target, "parameter");
             }
@@ -105,6 +117,45 @@ function declaredKinds(syntax, resolved) {
         }
         if (node.kind === "kind") {
             hint(node.selection, { kind: "kind" }, "reference");
+            for (const child of children) visit(child, env, deferred);
+            return;
+        }
+        if (node.kind === "prelude") {
+            hint(node.selection, { kind: "space" }, "reference");
+            return;
+        }
+        if (node.kind === "pattern field" || node.kind === "pattern capture") {
+            const selector = node.kind === "pattern field";
+            hint(node.selection, {
+                kind: selector ? "field position" : "variable",
+                patternRole: selector ? "Field selector" : "Capture",
+                subpattern: children[0].range,
+            }, selector ? "reference" : "binding");
+            visit(children[0], env, deferred);
+            return;
+        }
+        if (node.kind === "concept requirement") {
+            const subject = children[0];
+            const member = subject.kind === "path" ? pathMember(subject) : undefined;
+            const bound = member && lookup(env, member.owner.label);
+            if (bound?.parameter && node.label === "=>" && children[1].kind === "fn signature") {
+                hint(member.leaf.selection, {
+                    kind: "fn", requirement: true, signatureRange: children[1].range,
+                }, "reference");
+            }
+        }
+        if (node.kind === "path") {
+            const member = pathMember(node);
+            const guarantees = member && lookup(env, member.owner.label)?.guarantees;
+            if (guarantees) {
+                const matches = guarantees.filter(item => item.path.length === member.path.length &&
+                    item.path.every((part, i) => part === member.path[i]));
+                const guarantee = matches.find(item => item.kind === "fn") ?? matches[0];
+                if (guarantee) hint(member.leaf.selection, {
+                    kind: guarantee.kind, guarantee, path: [member.owner.label, ...member.path].join("::"),
+                }, "reference");
+            }
+            visit(children[0], env, deferred);
             return;
         }
         if (deferred && (node.kind === "variant" || node.kind === "component")) {

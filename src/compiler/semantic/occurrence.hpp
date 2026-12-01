@@ -34,5 +34,9 @@ struct SemanticTrace {
     // Result entities have fixed values, even if their source spans were evaluated repeatedly.
     std::set<CompentRef> materialized_values;
     std::set<std::pair<std::size_t, std::size_t>> scoped_compents;
+    Occurrences pattern_fields;
+    std::map<std::pair<std::size_t, std::size_t>, unsigned> probes;
 };
+
+enum ProbeState : unsigned { checked = 1, skipped = 2, missing_member = 4, missing_field = 8 };
 } // namespace islang

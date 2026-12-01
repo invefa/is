@@ -47,6 +47,16 @@
       {
         "id": "islangConst",
         "description": "Name of a compile-time value."
+      },
+      {
+        "id": "islangConcept",
+        "superType": "type",
+        "description": "Name of a concept or concept form."
+      },
+      {
+        "id": "islangPattern",
+        "superType": "enumMember",
+        "description": "Name of a pattern or pattern form."
       }
     ],
     "semanticTokenScopes": [
@@ -55,6 +65,8 @@
         "scopes": {
           "islangBuiltinOperator": ["keyword.control.operator.islang"],
           "islangConst": ["constant.numeric.islang"],
+          "islangConcept": ["entity.name.type.islang"],
+          "islangPattern": ["variable.other.enummember.islang"],
           "number": ["constant.numeric.integer.islang"]
         }
       }

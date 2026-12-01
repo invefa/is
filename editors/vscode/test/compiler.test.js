@@ -410,7 +410,8 @@ test("resolves named struct pattern fields and nested array captures", async () 
     assert.equal(source.slice(...field.declaration.range), "horizontal");
     const capture = semantics.bindings.find(item => item.name === "px");
     assert.equal(semantics.entities[capture.target].valueType, "i32");
-    assert.ok(syntax.nodes.some(node => node.kind === "member" && node.range[0] === offset));
+  assert.ok(syntax.nodes.some(node => node.kind === "pattern field" &&
+    node.selection[0] === offset && syntax.nodes[node.children[0]].kind === "pattern"));
 });
 
 test("indexes declarations in files with pattern captures and space selection aliases", async () => {

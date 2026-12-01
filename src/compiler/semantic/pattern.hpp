@@ -12,6 +12,7 @@ struct Pattern {
     struct Field {
         std::string name;
         std::size_t position{};
+        Span span{};
     };
 
     PatternOp op;

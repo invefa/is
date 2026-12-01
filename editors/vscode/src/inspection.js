@@ -3,6 +3,7 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 const { signatureInfo, signatureText } = require("./signature");
+const probeFlags = { checked: 1, skipped: 2, missingMember: 4, missingField: 8 };
 
 const binaryOperators = new Map([
     ["==", "Equality comparison"], ["!=", "Inequality comparison"],
@@ -188,7 +189,7 @@ function describe(entity, id, spelling, definition, context, definitionHere) {
             else result.appendText(" · " + entity.detail);
         }
         const shown = showDefinition && appendExpressionPreview(result, entity, document, state);
-        if (!shown && !definitionHere) appendDefinition(result, preview);
+        if (!shown && (!definitionHere || entity.kind === "pattern")) appendDefinition(result, preview);
     }
     if (detailed && entity.ownerType && config.get("showOwnerType", true)) {
         const owner = entity.ownerType;
@@ -223,6 +224,8 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
     const colon = node.kind === "assignment" ? "Field initialization" : "Type annotation";
     const operation = spelling === "->" ? "Wrapper call" : spelling === "^" ? reversed :
         spelling === ":" ? colon :
+        node.kind === "concept" && spelling === "=>" ? "Fit requirement" :
+        node.kind === "concept" && spelling === "<=>" ? "Exact requirement" :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
     result.appendText(operation ?? "Operator");
 
@@ -277,18 +280,109 @@ function hoverDeclared(document, state, hint, config, detailed) {
     return new vscode.Hover(markdown, location);
 }
 
+function hoverRequirement(document, state, hint) {
+    const location = range(document, state, hint.range);
+    const info = hint.entity;
+    const markdown = new vscode.MarkdownString();
+    if (info.guarantee) {
+        markdown.appendText("Guaranteed by concept");
+        const constraint = info.guarantee.constraint;
+        const signature = info.kind === "fn" && /^fn\s*\(/.test(constraint);
+        const relation = signature ? ":" : info.guarantee.exact ? " <=>" : " =>";
+        markdown.appendCodeblock(info.path + relation + " " + constraint, "islang");
+    } else {
+        markdown.appendText("Concept requirement");
+        markdown.appendCodeblock(document.getText(range(document, state, info.signatureRange)), "islang");
+    }
+    return new vscode.Hover(markdown, location);
+}
+
+function probeAt(document, position, state) {
+    const offset = document.offsetAt(position);
+    let result;
+    for (const probe of state.report.semantics?.probes ?? []) {
+        const [start, end] = documentOffsets(state.offsets, probe.range);
+        if (start > offset || offset >= end) continue;
+        if (probe.flags & (probeFlags.missingMember | probeFlags.missingField))
+            return probe;
+        if ((probe.flags & probeFlags.skipped) && !(probe.flags & probeFlags.checked))
+            result = probe;
+    }
+    return result;
+}
+
+function patternAt(document, position, state) {
+    const offset = document.offsetAt(position);
+    let closest;
+    for (const node of state.report.syntax?.nodes ?? []) {
+        if (node.kind !== "pattern") continue;
+        const [start, end] = documentOffsets(state.offsets, node.range);
+        const size = end - start;
+        if (start <= offset && offset < end && (!closest || size < closest.size))
+            closest = { node, size };
+    }
+    return closest?.node;
+}
+
+function hoverPattern(document, state, node, hint, occurrence, probe, context) {
+    const { entities = [], bindingSources = {} } = state.report.semantics ?? {};
+    const info = hint?.entity;
+    const selection = hint?.range ?? node.range;
+    const markdown = new vscode.MarkdownString();
+    const entity = occurrence && entities[occurrence.target];
+    if (info?.patternRole) {
+        markdown.appendText(info.patternRole);
+        if (entity) markdown.appendText(" · " + entity.kind + " #" + occurrence.target);
+        markdown.appendCodeblock(document.getText(range(document, state, info.subpattern)), "islang");
+    } else {
+        markdown.appendText(entity?.kind === "pattern" ? "pattern #" + occurrence.target :
+            node.label ?? "Pattern");
+        const text = document.getText(range(document, state, node.range));
+        markdown.appendCodeblock(text.length > 240 ? text.slice(0, 240) + "…" : text, "islang");
+    }
+    if (probe?.flags & probeFlags.missingField)
+        markdown.appendText("Field unavailable in a checked subject.");
+    const contents = [markdown];
+    if (entity && info?.patternRole) {
+        const spelling = document.getText(range(document, state, selection));
+        contents.push(describe(entity, occurrence.target, spelling,
+            bindingSources[occurrence.bindingSource], context, false));
+    }
+    return new vscode.Hover(contents, range(document, state, selection));
+}
+
 function hover(document, position, state) {
     const config = vscode.workspace.getConfiguration("islang.hover", document.uri);
     const detailed = config.get("detail", "detailed") === "detailed";
     const matching = occurrencesAt(document, position, state).filter(item => !item.instantiated);
     const operator = operatorAt(document, position, state);
-    if (operator) {
+    if (operator && operator.node.kind !== "pattern") {
         return hoverOperator(document, state, operator, matching, config, detailed);
     }
     const first = matching[0];
     const hint = declaredAt(document, position, state);
+    const context = { document, state, config, detailed };
+    if (hint?.entity.guarantee || hint?.entity.requirement) {
+        return hoverRequirement(document, state, hint);
+    }
+    const probe = (!first || !isName(first)) && probeAt(document, position, state);
+    if (hint?.entity.patternRole)
+        return hoverPattern(document, state, undefined, hint, first && isName(first) ? first : undefined,
+            probe, context);
+    if (probe) {
+        const markdown = new vscode.MarkdownString();
+        markdown.appendText(probe.flags & probeFlags.missingMember
+            ? "Member unavailable. This concept requirement evaluated to false."
+            : "This part of the concept was not checked because an earlier check failed.");
+        return new vscode.Hover(markdown, range(document, state, probe.range));
+    }
     if ((!first || !isName(first)) && hint?.entity.declaration) {
         return hoverDeclared(document, state, hint, config, detailed);
+    }
+    if (!first || !isName(first)) {
+        const pattern = patternAt(document, position, state);
+        if (pattern)
+            return hoverPattern(document, state, pattern, undefined, first, undefined, context);
     }
     if (!first) {
         return undefined;
@@ -300,7 +394,6 @@ function hover(document, position, state) {
     const ids = new Map(targets.map(item => [item.target, item.bindingSource]));
     const location = range(document, state, first.range);
     const spelling = isName(first) ? referenceSpelling(document, state, first) : "";
-    const context = { document, state, config, detailed };
     const contents = [...ids].slice(0, detailed ? 6 : 1)
         .map(([id, binding]) => describe(entities[id], id, spelling, bindingSources[binding],
             context, first.role === "binding" || first.role === "definition"));
@@ -346,6 +439,8 @@ function definitions(document, position, state) {
         });
     };
     const hint = declaredAt(document, position, state);
+    if (hint?.entity.guarantee)
+        add(hint.range, hint.entity.guarantee.declaration, false);
     if (hint?.role === "reference" && hint.entity.declaration) {
         add(hint.range, { range: hint.entity.declaration }, false);
         return [...found.values()];
@@ -369,4 +464,4 @@ function definitions(document, position, state) {
     return [...found.values()];
 }
 
-module.exports = { range, sourceLocation, hover, definitions, appendDefinition, isName, indexOperators };
+module.exports = { range, sourceLocation, hover, definitions, appendDefinition, isName, indexOperators, probeFlags };

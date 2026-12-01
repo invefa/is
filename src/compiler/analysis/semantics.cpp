@@ -560,8 +560,17 @@ public:
 
         if (auto kind = constraint_kind(id, ctx))
             return {"kind", std::string(kind_spelling(*kind))};
-        if (std::holds_alternative<Pattern>(compent))
-            return {"pattern", {}};
+        if (const auto* pattern = std::get_if<Pattern>(&compent)) {
+            CompentDescription result{"pattern", {}};
+            for (std::size_t i = 0; i < pattern->parts.size(); ++i) {
+                auto name = i < pattern->fields.size() ? pattern->fields[i].name :
+                    "part " + std::to_string(i);
+                result.links.emplace_back(std::move(name), pattern->parts[i]);
+            }
+            if (pattern->operand)
+                result.links.emplace_back("operand", *pattern->operand);
+            return result;
+        }
         if (std::holds_alternative<Concept>(compent))
             return {"concept", {}};
         const auto& form = std::get<Form>(compent);
@@ -587,6 +596,58 @@ public:
             signature += constraint(*form.result);
         }
         return {"form", std::move(signature)};
+    }
+
+    void write_guarantees(std::ostream& out, const Form& form) const {
+        const auto* body = std::get_if<FormBody>(&form.body);
+        if (!body || form.parameters.size() != 1)
+            return;
+        const auto& syntax = *body->source;
+        const auto& declaration = std::get<parser::Form>(syntax[body->definition].as);
+        const auto* expression = std::get_if<parser::ParsentRef>(&declaration.body);
+        if (!expression)
+            return;
+        auto ungroup = [&](parser::ParsentRef ref) -> const parser::AstNode& {
+            while (const auto* group = std::get_if<parser::Group>(&syntax[ref].as)) {
+                if (!group->inner)
+                    break;
+                ref = *group->inner;
+            }
+            return syntax[ref];
+        };
+        const auto* predicate = std::get_if<parser::Concept>(&ungroup(*expression).as);
+        if (!predicate)
+            return;
+        out << ",\"guarantees\":[";
+        bool first = true;
+        for (const auto& requirement : predicate->requirements) {
+            const auto* path = std::get_if<parser::Path>(&ungroup(requirement.subject).as);
+            if (!path || path->names.empty())
+                continue;
+            const auto* base = std::get_if<parser::Name>(&syntax[path->base].as);
+            if (!base || base->builtin || base->text != declaration.parameters.front().name.text)
+                continue;
+            if (!first)
+                out << ',';
+            first = false;
+            const auto& expected = ungroup(requirement.constraint);
+            const auto declared_kind = kind_reference(syntax, requirement.constraint);
+            const auto* signature = std::get_if<parser::Fn>(&expected.as);
+            const bool callable = (!requirement.exact && signature && !signature->body) ||
+                                  declared_kind == Kind::fn;
+            out << "{\"path\":";
+            write_array(out, path->names, [&](const auto& part) { write_string(out, part.text); });
+            out << ",\"constraint\":";
+            write_string(out, source_text(syntax[requirement.constraint].span));
+            out << ",\"exact\":" << (requirement.exact ? "true" : "false");
+            out << ",\"kind\":";
+            write_string(out, callable ? "fn" : "guaranteed member");
+            out << ",\"declaration\":{";
+            const auto member = path->names.back().span;
+            write_location(out, sources.containing(member), member);
+            out << "}}";
+        }
+        out << ']';
     }
 
     void write(std::ostream& out, const SemanticTrace& trace) const {
@@ -641,6 +702,7 @@ public:
                 write_string(out, type(*owner));
             }
             if (auto form = std::get_if<Form>(&compent)) {
+                write_guarantees(out, *form);
                 if (auto product = form_product(*form, ctx)) {
                     out << ",\"product\":{\"kind\":";
                     write_string(out, product->kind);
@@ -668,6 +730,7 @@ public:
 void write_semantics(std::ostream& out, const Module& module, SemanticTrace& trace,
                      const Sources& sources) {
     auto& occurrences = trace.occurrences;
+    occurrences.insert(occurrences.end(), trace.pattern_fields.begin(), trace.pattern_fields.end());
     auto key = [](const Occurrence& item) {
         return std::tuple(item.range.begin, item.range.end, item.role, item.compent,
                           item.declaration.has_value(),
@@ -720,6 +783,19 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
             }
         }
         out << '}';
+    }
+    out << ']';
+    out << ",\"probes\":[";
+    first = true;
+    for (const auto& [span, flags] : trace.probes) {
+        if (span.second > end)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        out << "{\"range\":";
+        write_span(out, Span{span.first, span.second});
+        out << ",\"flags\":" << flags << '}';
     }
     out << ']';
     out << ",\"bindingSources\":{";

@@ -17,6 +17,7 @@ struct Node {
     std::vector<ParsentRef>   children;
     std::optional<Product>   product{};
     std::vector<Span>        operators{};
+    bool                     builtin{};
 
     void child(std::optional<ParsentRef> ref) {
         if (ref)
@@ -56,7 +57,12 @@ class SyntaxTree {
             const auto& node = parsent[ref];
             const auto* path = std::get_if<Path>(&node.as);
             auto span = path ? path->names.back().span : node.span;
-            named_child(parent, "kind", Name{std::string(kind_spelling(*kind)), span});
+            Node constraint{node.span, "kind", std::string(kind_spelling(*kind)), span};
+            if (path) {
+                const auto& base = parsent[path->base];
+                constraint.child(add({base.span, "prelude", "Kinds", base.span}));
+            }
+            parent.child(add(std::move(constraint)));
             return;
         }
         parent.child(ref);
@@ -75,6 +81,8 @@ class SyntaxTree {
             out << ",\"selection\":";
             write_span(out, *node.selection);
         }
+        if (node.builtin)
+            out << ",\"builtin\":true";
         if (node.product) {
             out << ",\"product\":{\"kind\":";
             write_string(out, node.product->kind);
@@ -133,6 +141,7 @@ class SyntaxTree {
             if constexpr (std::is_same_v<T, Name>) {
                 node.kind = "name";
                 node.label = item.text;
+                node.builtin = item.builtin;
             } else if constexpr (std::is_same_v<T, Mod>) {
                 node.kind = "mod";
                 if (item.string_path)
@@ -184,17 +193,26 @@ class SyntaxTree {
                 node.child(item.term);
             } else if constexpr (std::is_same_v<T, PatternTerm>) {
                 node.kind = "pattern";
-                node.children = item.parts;
+                static constexpr std::string_view patterns[] = {
+                    "Wildcard", "Exact match", "Constraint", "Capture", "Alternative",
+                    "Tuple pattern", "Array pattern", "Struct pattern", "Variant or sum pattern",
+                    "Scope pattern", "Constscope pattern", "Region pattern", "Literal pattern",
+                };
+                node.label = patterns[static_cast<std::size_t>(item.kind)];
+                if (item.fields.empty() && !item.name)
+                    node.children = item.parts;
                 node.child(item.operand);
                 if (item.name)
-                    named_child(node, "binding", *item.name);
-                for (const auto& field : item.fields)
-                    named_child(node, "member", field);
+                    named_child(node, "pattern capture", *item.name, item.parts.front());
+                for (std::size_t i = 0; i < item.fields.size(); ++i)
+                    named_child(node, "pattern field", item.fields[i], item.parts[i]);
             } else if constexpr (std::is_same_v<T, Concept>) {
                 node.kind = "concept";
                 for (const auto& requirement : item.requirements) {
-                    node.child(requirement.subject);
-                    node.child(requirement.constraint);
+                    node.child(add({{parsent[requirement.subject].span.begin,
+                                     parsent[requirement.constraint].span.end},
+                                    "concept requirement", requirement.exact ? "<=>" : "=>", {},
+                                    {requirement.subject, requirement.constraint}}));
                 }
             } else if constexpr (std::is_same_v<T, Conditional>) {
                 node.kind = "if";

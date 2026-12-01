@@ -10,7 +10,7 @@ const { range, isName } = inspection;
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
     "variable", "parameter", "typeParameter", "macro", "keyword",
-    "islangBuiltinOperator", "islangConst", "number",
+    "islangBuiltinOperator", "islangConst", "islangConcept", "islangPattern", "number",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -53,12 +53,14 @@ function tokenType(entity, role) {
         case "enum": return "enum";
         case "enum variant": return "enumMember";
         case "fn": return "function";
-        case "concept":
+        case "concept": return "islangConcept";
+        case "pattern": return "islangPattern";
         case "form": return "macro";
         case "kind": return "keyword";
         case "space":
         case "constscope": return "namespace";
-        case "field position": return "property";
+        case "field position":
+        case "guaranteed member": return "property";
         case "region": return /^(static|inherited) /.test(entity.detail) ? "property" : "variable";
         default: return "variable";
     }
@@ -67,10 +69,12 @@ function tokenType(entity, role) {
 function symbolKind(type) {
     switch (type) {
         case "type":
+        case "islangConcept":
         case "typeParameter": return vscode.SymbolKind.TypeParameter;
         case "struct": return vscode.SymbolKind.Struct;
         case "enum": return vscode.SymbolKind.Enum;
         case "enumMember": return vscode.SymbolKind.EnumMember;
+        case "islangPattern": return vscode.SymbolKind.Constant;
         case "function":
         case "macro": return vscode.SymbolKind.Function;
         case "namespace": return vscode.SymbolKind.Namespace;
@@ -112,7 +116,16 @@ function collectTokens(document, state) {
         }
     }
     state.declared = declaredKinds(syntax, resolved);
+    const missing = new Set((semantics?.probes ?? []).filter(probe =>
+        probe.flags & (inspection.probeFlags.missingMember | inspection.probeFlags.missingField))
+        .map(probe => probe.range.join(":")));
     for (const [key, hint] of state.declared) {
+        if (!names.has(key) && missing.has(key)) continue;
+        if (hint.entity.patternRole === "Field selector" && names.has(key)) {
+            for (const item of names.get(key)) {
+                item.entity = { ...item.entity, kind: "field position" };
+            }
+        }
         if (!names.has(key) || hint.entity.parameter === "typeParameter") {
             names.set(key, [hint]);
         }
