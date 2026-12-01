@@ -22,6 +22,7 @@ ctest --preset gcc -R '^examples$'
 
 - [多维数组](composite/arrays.iss) 对照连续维度、分号维度和倒置写法，检查复制、索引和传参。
 - [复合值](composite/composite_values.iss) 演示结构体数组、切片、枚举匹配和联合体重叠存储。
+- [复合模式](composite/patterns.iss) 通过字段别名捕获 region 声明，再用嵌套模式解构和匹配结构体数组。
 - [构造作用域](composite/construction_scope.iss) 使用字段初始化简写、隐式实例，以及指针数组的倒置解引用。
 - [字段与别名](composite/struct_fields.iss) 检查默认值、字段身份和嵌套字段的可写性。
 - [内联具名类型](composite/inline_struct_name.iss) 在 region 类型位定义并命名结构体，再在后续声明中复用该类型。
@@ -37,11 +38,12 @@ ctest --preset gcc -R '^examples$'
 - [外部导出](functions/exports.iss) 使用显式导出、同名导出和由泛式生成的函数。切换到 `--emit-vm` 可以查看导出记录。
 - [constscope](comptime/constscope.iss) 保留并求取编译期实体，切换开放条件的分支阶段，并交付运行时赋值。
 - [泛式](comptime/form_entities.iss) 构造复合类型和 fn，验证词法环境、结构归并和多层应用。
+- [concept 指称](comptime/concepts.iss) 检查 scope 的定义形态和值类型，并用单参泛式复用谓词。
 
 ## 模块和原语
 
 - [批处理计划](library/batch_plan.iss) 调用三个模块的整数算法、文本操作和类型泛式。参见[源码库说明](../lib/README.md#运行示例)。
-- [手写 isprim](isprim/field_access.isp) 在文件头开启三项语法糖并展示受限匹配。用 `--emit-prim` 和 `--emit-prim --sugar readable` 可以对照展开结果。
+- [手写 isprim](isprim/field_access.isp) 在文件头显式允许字段所属类型、let 类型和 use 指称的省略。用 `--emit-prim` 和 `--emit-prim --sugar readable` 可以对照展开结果。
 
 ## 诊断示例
 

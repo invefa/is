@@ -29,8 +29,8 @@ enum Reading {
 };
 fn read(value: Reading): i32 {
     match value {
-        Reading::missing() => 0,
-        Reading::received(payload) => if payload.1 { payload.0 } else { 0 },
+        Reading::received((as count, true)) => count,
+        Reading::received(_) | Reading::missing() => 0,
     }
 }
 assert(read(Reading::received(42, true)) == 42);
