@@ -414,7 +414,7 @@ Result<BindingConstraint> Parser::binding_constraint() {
             use_sugar(Sugar::use_constraint_omission, token.span);
         return BindingConstraint{};
     }
-    auto term = type_operand();
+    auto term = constraint_operand();
     if (!term)
         return term.error();
     return BindingConstraint{*term};

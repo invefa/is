@@ -57,7 +57,7 @@ class Parser {
 
     Result<ParsentRef> control_label();
     bool starts_control_label() const;
-    bool labeled_block() const;
+    bool labeled_block(std::size_t offset = 0) const;
     Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
     Result<Scope> block(bool braced, bool members = false,
                         std::vector<Diag>* diagnostics = nullptr);
@@ -75,6 +75,8 @@ class Parser {
     bool starts_right_shift(std::size_t i, std::size_t depth) const;
     Result<ParsentRef> function_operand();
     Result<ParsentRef> type_operand();
+    std::optional<ParsentRef> category_constraint(bool before_form_body = false);
+    Result<ParsentRef> constraint_operand(bool before_form_body = false);
     static bool entity_constructor(std::string_view keyword);
     Result<ParsentRef> parse_constructor(Token keyword, bool* block_body = nullptr);
     Result<ParsentRef> parse_fn(std::size_t begin, bool* block_body = nullptr);

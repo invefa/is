@@ -1,5 +1,7 @@
 #include "state.hpp"
+#include "compiler/semantic/kind.hpp"
 #include "compiler/syntax/operators.hpp"
+#include <algorithm>
 #include <utility>
 
 namespace islang::parser {
@@ -203,6 +205,47 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     const bool builtin = take("::");
     return path(builtin);
+}
+
+std::optional<ParsentRef> Parser::category_constraint(bool before_form_body) {
+    if (token.kind != TokenKind::word)
+        return {};
+    const auto kind = keyword_kind(token.text);
+    if (!kind)
+        return {};
+    const auto& next = tokens[index + 1];
+    constexpr std::string_view delimiters[]{"=", "=>", "<=>", ",", ";", ")", "]", "}", ">", "as", "|"};
+    bool bare = next.kind == TokenKind::end || std::ranges::find(delimiters, next.text) != std::end(delimiters);
+    if (before_form_body && next.text == ":" && labeled_block(1))
+        bare = true;
+    if (before_form_body && (next.text == "{" || (next.text == "@" && labeled_block(1)))) {
+        // A braced expression followed by an arrow can be the result constraint.
+        // Otherwise the braces can start the form body.
+        unsigned depth = 1;
+        auto close = index + (next.text == "@" ? 4 : 2);
+        while (close < tokens.size() && depth) {
+            const auto text = tokens[close++].text;
+            if (text == "{")
+                ++depth;
+            else if (text == "}")
+                --depth;
+        }
+        const auto following = depth || close == tokens.size() ? std::string_view{} : tokens[close].text;
+        bare = following != "=>" && following != "|" && following != "::" &&
+               following != "[" && following != "." && following != "(" && following != "*" &&
+               following != "!" && following != "<" && following != "^" && following != "->";
+    }
+    if (!bare)
+        return {};
+    auto begin = token.span.begin;
+    advance();
+    return node(begin, KindKeyword{*kind});
+}
+
+Result<ParsentRef> Parser::constraint_operand(bool before_form_body) {
+    if (auto category = category_constraint(before_form_body))
+        return *category;
+    return type_operand();
 }
 
 Result<ParsentRef> Parser::type_operand() {

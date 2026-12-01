@@ -53,6 +53,10 @@ class SyntaxTree {
     }
 
     void constraint_child(Node& parent, ParsentRef ref) {
+        if (std::holds_alternative<KindKeyword>(parsent[ref].as)) {
+            parent.child(ref);
+            return;
+        }
         if (auto kind = kind_reference(parsent, ref)) {
             const auto& node = parsent[ref];
             const auto* path = std::get_if<Path>(&node.as);
@@ -142,6 +146,10 @@ class SyntaxTree {
                 node.kind = "name";
                 node.label = item.text;
                 node.builtin = item.builtin;
+            } else if constexpr (std::is_same_v<T, KindKeyword>) {
+                node.kind = "kind";
+                node.label = kind_spelling(item.kind);
+                node.selection = syntax.span;
             } else if constexpr (std::is_same_v<T, Mod>) {
                 node.kind = "mod";
                 if (item.string_path)

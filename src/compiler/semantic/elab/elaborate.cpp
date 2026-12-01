@@ -135,6 +135,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         }
         return ctx.intern_literal(std::move(text));
     }
+    if (auto keyword = std::get_if<parser::KindKeyword>(&node.as))
+        return builtin_kind(ctx, builtins, keyword->kind);
     if (auto name = std::get_if<parser::Name>(&node.as)) {
         auto target = (name->builtin ? builtins : env).resolve(name->text);
         if (!target)

@@ -575,8 +575,11 @@ public:
             return {"concept", {}};
         const auto& form = std::get<Form>(compent);
         auto constraint = [&](CompentRef ref) {
-            if (auto kind = constraint_kind(ref, ctx))
+            if (auto kind = constraint_kind(ref, ctx)) {
+                if (auto keyword = kind_keyword(*kind); !keyword.empty())
+                    return std::string(keyword);
                 return "::Kinds::" + std::string(kind_member(*kind));
+            }
             return type(ref);
         };
         const parser::Form* syntax = nullptr;

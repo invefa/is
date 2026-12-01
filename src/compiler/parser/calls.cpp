@@ -174,7 +174,7 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
             return label.error();
         std::optional<ParsentRef> constraint;
         if (take(":")) {
-            auto term = type_operand();
+            auto term = constraint_operand();
             if (!term)
                 return term.error();
             constraint = *term;
@@ -247,7 +247,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
         return parameters.error();
     std::optional<ParsentRef> result;
     if (take(":")) {
-        auto term = type_operand();
+        auto term = constraint_operand(true);
         if (!term)
             return term.error();
         result = *term;

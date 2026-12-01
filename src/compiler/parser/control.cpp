@@ -30,11 +30,12 @@ bool Parser::starts_control_label() const {
            (token.text == "@" && is_name(tokens[index + 1]));
 }
 
-bool Parser::labeled_block() const {
-    if (token.text == ":" && tokens[index + 1].text == "(")
+bool Parser::labeled_block(std::size_t offset) const {
+    const auto start = index + offset;
+    if (tokens[start].text == ":" && tokens[start + 1].text == "(")
         return true;
-    return token.text == "@" && is_name(tokens[index + 1]) &&
-           tokens[index + 2].text == "{";
+    return tokens[start].text == "@" && is_name(tokens[start + 1]) &&
+           tokens[start + 2].text == "{";
 }
 
 Result<ParsentRef> Parser::scope_block(std::size_t begin, std::optional<ParsentRef> label) {

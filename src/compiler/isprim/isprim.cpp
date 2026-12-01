@@ -204,19 +204,31 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
     return {};
 }
 
+static std::string kind_constraint_spelling(Kind kind) {
+    if (auto keyword = kind_keyword(kind); !keyword.empty())
+        return std::string(keyword);
+    return "::Kinds::" + std::string(kind_member(kind));
+}
+
+static std::string constraint_suffix(const std::string& term) {
+    return (term.starts_with("::") || keyword_kind(term) ? ": " : ":") + term;
+}
+
 std::string Isprim::inferred_constraint(const Declaration& declaration) const {
     auto binding = bindings.find(key(declaration.label->span));
     if (ctx && binding != bindings.end()) {
         if (auto kind = compent_kind(binding->second, *ctx))
-            return "::Kinds::" + std::string(kind_member(*kind));
+            return kind_constraint_spelling(*kind);
     }
     return "_";
 }
 
 std::string Isprim::constraint_spelling(ParsentRef ref) const {
+    if (auto kind = kind_reference(parsent, ref))
+        return kind_constraint_spelling(*kind);
     if (auto value = resolved_compent(ref); ctx && value)
         if (const auto kind = constraint_kind(*value, *ctx))
-            return "::Kinds::" + std::string(kind_member(*kind));
+            return kind_constraint_spelling(*kind);
     return expression(ref);
 }
 
@@ -227,7 +239,7 @@ std::string Isprim::binding(const Declaration& declaration) const {
         if (!constraint.term && retain(Sugar::use_constraint_omission))
             return output + " := " + expression(declaration.target);
         auto term = constraint.term ? constraint_spelling(*constraint.term) : inferred_constraint(declaration);
-        output += term.starts_with("::") ? ": " + term : ":" + term;
+        output += constraint_suffix(term);
     }
     return output + " = " + expression(declaration.target);
 }
@@ -394,7 +406,7 @@ std::string Isprim::form_result(ParsentRef ref) const {
     if (auto value = resolved_compent(ref); ctx && value)
         if (auto form = std::get_if<islang::Form>(&(*ctx)[*value]); form && form->result) {
             if (auto kind = constraint_kind(*form->result, *ctx))
-                return "::Kinds::" + std::string(kind_member(*kind));
+                return kind_constraint_spelling(*kind);
             return type_spelling(*form->result);
         }
     return {};
@@ -533,8 +545,10 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
     return std::visit([&]<class T>(const T& item) -> std::string {
         if constexpr (std::is_same_v<T, Name>) {
             if (auto kind = kind_reference(parsent, ref))
-                return "::Kinds::" + std::string(kind_member(*kind));
+                return kind_constraint_spelling(*kind);
             return item.builtin ? "::" + item.text : item.text;
+        } else if constexpr (std::is_same_v<T, KindKeyword>) {
+            return std::string(kind_keyword(item.kind));
         } else if constexpr (std::is_same_v<T, Literal>) {
             if (auto boolean = std::get_if<bool>(&item.value))
                 return *boolean ? "true" : "false";
@@ -698,7 +712,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Form>) {
             auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
                 auto term = constraint_spelling(parameter.constraint);
-                return parameter.name.text + (term.starts_with("::") ? ": " : ":") + term;
+                return parameter.name.text + constraint_suffix(term);
             });
             auto output = "form<" + parameters + ">";
             auto term = item.result ? constraint_spelling(*item.result) : std::string{};
@@ -708,7 +722,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     term.clear();
             }
             if (!term.empty())
-                output += term.starts_with("::") ? ": " + term : ":" + term;
+                output += constraint_suffix(term);
             if (auto value = std::get_if<ParsentRef>(&item.body))
                 return output + " => " + expression(*value);
             return output + " " + block(std::get<Scope>(item.body));

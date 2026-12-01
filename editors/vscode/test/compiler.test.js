@@ -237,6 +237,31 @@ test("keeps each form application observation separate from its source declarati
         assert.equal(entity.detail, "i32[" + size + "]");
     }
 });
+test("reports bare category keywords without changing constructor kinds", async () => {
+    const source = [
+        "use Sample: struct = struct { n: i32 };",
+        "form Keep<T: type>: type => T;",
+        "concept Valid { Sample <=> struct };",
+        "use N: const = const 6 * 7;",
+        "assert_const<Valid!>;",
+        "use T = Keep<Sample>;",
+    ].join("\n");
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const kinds = syntax.nodes.filter(node => node.kind === "kind" && node.range[0] < node.range[1]);
+    assert.deepEqual(kinds.map(node => [source.slice(...node.selection), node.label]), [
+        ["struct", "struct"],
+        ["type", "type"],
+        ["type", "type"],
+        ["struct", "struct"],
+        ["const", "literal"],
+    ]);
+    const entity = name => semantics.entities[semantics.bindings.find(item => item.name === name).target];
+    assert.equal(entity("Sample").kind, "struct");
+    assert.equal(entity("N").constant, "42");
+    assert.equal(entity("Keep").detail, "form<T: type>: type");
+});
+
 test("reports inline struct bindings, grouped calls and array initializers", async () => {
     const source = "let s:struct S { a:i32 } = S{42};\n" +
         "fn f(a:i32; b:i32):i32 { a+b }\n" +

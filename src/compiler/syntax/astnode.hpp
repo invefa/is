@@ -6,6 +6,10 @@
 #include <variant>
 #include <vector>
 
+namespace islang {
+enum class Kind;
+}
+
 namespace islang::parser {
 enum class ParsentRef : std::size_t {};
 
@@ -13,6 +17,10 @@ struct Name {
     std::string text;
     Span        span;
     bool        builtin{};
+};
+
+struct KindKeyword {
+    Kind kind;
 };
 
 struct Path {
@@ -310,7 +318,7 @@ struct Enum {
 };
 
 using AstNodeAs =
-    std::variant<Name, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
+    std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Assignment, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
                  Retain, ConstScope, Form, Mod, PatternTerm, PatternExpression, Concept>;

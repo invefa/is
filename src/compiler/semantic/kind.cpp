@@ -7,36 +7,39 @@ namespace {
 struct KindName {
     std::string_view name, member;
     Kind kind;
+    std::string_view keyword{};
 };
 
 constexpr KindName kind_names[]{
-    {"type", "Type", Kind::type},
+    {"type", "Type", Kind::type, "type"},
     {"basetype", "Basetype", Kind::basetype},
-    {"literal", "Literal", Kind::literal},
+    {"literal", "Literal", Kind::literal, "const"},
     {"construct", "Construct", Kind::construct},
     {"expr", "Expr", Kind::expr},
-    {"region", "Region", Kind::region},
+    {"region", "Region", Kind::region, "let"},
     {"name", "Name", Kind::name},
     {"scope", "Scope", Kind::scope},
     {"constscope", "Constscope", Kind::constscope},
-    {"space", "Space", Kind::space},
-    {"struct", "Struct", Kind::structure},
+    {"space", "Space", Kind::space, "space"},
+    {"struct", "Struct", Kind::structure, "struct"},
     {"tuple", "Tuple", Kind::tuple},
     {"array", "Array", Kind::array},
-    {"enum", "Enum", Kind::enumeration},
-    {"union", "Union", Kind::union_},
+    {"enum", "Enum", Kind::enumeration, "enum"},
+    {"union", "Union", Kind::union_, "union"},
     {"fntype", "FnType", Kind::fntype},
     {"fnproto", "FnProto", Kind::fnproto},
-    {"fn", "Fn", Kind::fn},
-    {"form", "Form", Kind::form},
+    {"fn", "Fn", Kind::fn, "fn"},
+    {"form", "Form", Kind::form, "form"},
     {"kind", "Kind", Kind::kind},
-    {"pattern", "Pattern", Kind::pattern},
-    {"concept", "Concept", Kind::concept_},
+    {"pattern", "Pattern", Kind::pattern, "pattern"},
+    {"concept", "Concept", Kind::concept_, "concept"},
 };
 } // namespace
 
 std::optional<Kind> kind_reference(const parser::Parsent& source, parser::ParsentRef ref) {
     const auto& syntax = source[ref];
+    if (const auto* keyword = std::get_if<parser::KindKeyword>(&syntax.as))
+        return keyword->kind;
     if (const auto* name = std::get_if<parser::Name>(&syntax.as);
         name && syntax.span.begin == syntax.span.end) {
         for (const auto& item : kind_names)
@@ -88,6 +91,21 @@ std::string_view kind_member(Kind kind) {
     for (const auto& item : kind_names)
         if (kind == item.kind)
             return item.member;
+    return {};
+}
+
+std::string_view kind_keyword(Kind kind) {
+    for (const auto& item : kind_names)
+        if (item.kind == kind)
+            return item.keyword;
+    return {};
+}
+
+std::optional<Kind> keyword_kind(std::string_view keyword) {
+    if (!keyword.empty())
+        for (const auto& item : kind_names)
+            if (item.keyword == keyword)
+                return item.kind;
     return {};
 }
 

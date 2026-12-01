@@ -32,7 +32,8 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm) {
     auto qualify = [&]() -> Status {
         if (take(":")) {
             auto colon = previous();
-            auto constraint = postfix(false);
+            auto category = category_constraint();
+            auto constraint = category ? Result<ParsentRef>{*category} : postfix(false);
             if (!constraint)
                 return constraint.error();
             part = node(begin, PatternTerm{PatternSyntax::constraint, {*part}, *constraint}, {colon});
@@ -186,7 +187,8 @@ Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
             return expected("expected '=>' or '<=>' in a concept requirement");
         auto relation = previous();
         operators.push_back(relation);
-        auto constraint = expression();
+        auto category = category_constraint();
+        auto constraint = category ? Result<ParsentRef>{*category} : expression();
         if (!constraint)
             return constraint.error();
         form.requirements.push_back({*subject, *constraint, relation, exact});
