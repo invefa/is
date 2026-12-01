@@ -515,6 +515,8 @@ Result<CompentRef> Elaborator::region(const parser::Let& form, const semantic::S
                 term = &parsent[*group->inner];
             }
             direct_construction = std::holds_alternative<parser::StructInit>(term->as);
+            if (type && std::holds_alternative<Sum>(ctx[*type]))
+                return runtime_value(*form.initial, env, type);
             if (auto init = std::get_if<parser::StructInit>(&syntax.as)) {
                 auto id = elaborate_struct_init(*init, env, type);
                 if (!id)

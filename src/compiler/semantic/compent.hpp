@@ -173,6 +173,10 @@ struct Enum {
     Bindings variants;
 };
 
+struct Sum {
+    std::vector<CompentRef> variants;
+};
+
 struct Scope {
     SemTree body;
 };
@@ -180,5 +184,5 @@ struct Scope {
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form, Pattern>;
+                             Type, FnType, FnProto, Fn, Form, Pattern, Sum>;
 } // namespace islang

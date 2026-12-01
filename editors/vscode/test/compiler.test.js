@@ -433,3 +433,20 @@ test("reports an invalid digit separator without losing subsequent bindings", as
     assert.deepEqual(separator?.range, [offset, offset + 1]);
     assert.ok(semantics.bindings.some(binding => binding.name === "valid"));
 });
+
+test("reports anonymous sum alternatives and the narrowed payload type", async () => {
+    const source = [
+        "use Choice = i32 | str;",
+        "let item: Choice = 42;",
+        "match item { i32(as n) => n, str(_) => 0 }",
+    ].join("\n");
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const binding = semantics.bindings.find(item => item.name === "Choice");
+    const sum = semantics.entities[binding.target];
+    assert.equal(sum.kind, "sum");
+    assert.deepEqual(sum.links.map(item => item.name).sort(), ["alternative i32", "alternative str"]);
+    const captured = semantics.occurrences.find(item =>
+        item.role === "reference" && source.slice(...item.range) === "n");
+    assert.equal(semantics.entities[captured.target].valueType, "i32");
+});

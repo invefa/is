@@ -95,7 +95,7 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         return parse_form(begin);
     if (take("type")) {
         auto keyword = previous();
-        auto underlying = postfix(false);
+        auto underlying = type_operand();
         if (!underlying)
             return underlying.error();
         return node(begin, Type{*underlying}, {keyword});
@@ -215,6 +215,19 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     const bool builtin = take("::");
     return path(builtin);
+}
+
+Result<ParsentRef> Parser::type_operand() {
+    const auto begin = token.span.begin;
+    auto type = postfix(false);
+    while (type && take("|")) {
+        auto separator = previous();
+        auto next = postfix(false);
+        if (!next)
+            return next.error();
+        type = node(begin, Binary{"|", separator, *type, *next}, {separator});
+    }
+    return type;
 }
 
 Result<ParsentRef> Parser::postfix(bool allow_struct_init) {

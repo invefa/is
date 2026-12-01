@@ -212,6 +212,15 @@ class CompentDescriptions {
             return entity_label("enum", id);
         if (std::holds_alternative<Union>(compent))
             return entity_label("union", id);
+        if (auto sum = std::get_if<Sum>(&compent)) {
+            std::string alternatives;
+            for (auto ref : sum->variants) {
+                if (!alternatives.empty())
+                    alternatives += " | ";
+                alternatives += type(std::get<EnumVariant>(ctx[ref]).payload, depth + 1);
+            }
+            return '(' + alternatives + ')';
+        }
         if (auto pointer = std::get_if<Pointer>(&compent))
             return type(pointer->target, depth + 1) + '*';
         if (auto slice = std::get_if<Slice>(&compent))
@@ -458,7 +467,8 @@ public:
         }
         if (auto init = std::get_if<EnumInit>(&compent)) {
             auto owner = std::get<EnumVariant>(ctx[init->variant]).owner;
-            CompentDescription result{"enum initializer", type(owner), {{"type", owner}, {"variant", init->variant}}};
+            auto kind = std::holds_alternative<Sum>(ctx[owner]) ? "sum initializer" : "enum initializer";
+            CompentDescription result{kind, type(owner), {{"type", owner}, {"variant", init->variant}}};
             if (init->payload)
                 result.links.emplace_back("payload", init->payload->id);
             return result;
@@ -489,6 +499,14 @@ public:
         if (auto enumeration = std::get_if<Enum>(&compent))
             return {"enum", std::to_string(enumeration->variants.size()) + " variants",
                     enumeration->variants};
+        if (auto sum = std::get_if<Sum>(&compent)) {
+            CompentDescription result{"sum", type(id, 0, false)};
+            for (auto ref : sum->variants) {
+                auto payload = std::get<EnumVariant>(ctx[ref]).payload;
+                result.links.emplace_back("alternative " + type(payload), payload);
+            }
+            return result;
+        }
         if (auto variant = std::get_if<EnumVariant>(&compent))
             return {"enum variant", type(variant->owner) + " · " + type(variant->payload),
                     {{"enum", variant->owner}, {"payload", variant->payload}}};

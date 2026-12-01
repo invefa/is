@@ -463,7 +463,7 @@ class Projection {
             } else if (auto init = std::get_if<EnumInit>(&compent)) {
                 const auto& variant = std::get<EnumVariant>(ctx[init->variant]);
                 lir::MakeProduct layout{{ValueType::usize}};
-                if (init->payload)
+                if (init->payload && variant.payload != Compctx::unit)
                     layout.parts.push_back(ctx.value_type_of(variant.payload));
                 pending.emplace_back(lir::Lir{std::move(layout), operand.span});
                 if (init->payload)

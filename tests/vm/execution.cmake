@@ -613,6 +613,12 @@ check(--run "let grid:i32[2;3] = [[1,2],[3,4],[5,6]];" 1
   "array initializer length mismatch")
 check(--run "let grid = [[20,22]]; grid^[0;1]" 1 "array index out of bounds")
 check(--run "let x = [1,2]; x^[..1]" 1 "cannot reverse slice bounds")
+check(--run "let x:(i32 | i64) = 42;" 1 "ambiguous numeric literal in sum")
+check(--run "let x:(i32 | str) = false;" 1 "value type is not an alternative of the sum")
+check(--run "let x:(i32 | str) = 42; match x { i32(as n) => n }" 1 "non-exhaustive match")
+check(--run "let x:(i32 | str) = 42; match x { bool(_) => 0, _ => 42 }" 1
+  "match pattern cannot match the subject type")
+check(--run "use X = i32 | 42;" 1 "requires two types to construct a sum")
 check(--run "let pattern [as x] = [20,22];" 1 "let pattern must match every value of the type")
 check(--run "let pattern [42] = [42];" 1 "let pattern must match every value of the type")
 check(--run "use pattern [_, ... , _] = [20,22];" 1 "expected ']' after pattern")

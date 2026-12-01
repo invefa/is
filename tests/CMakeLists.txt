@@ -12,7 +12,7 @@ add_test(NAME compiler_controls COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/controls.cmake)
 add_test(NAME modules COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/modules.cmake)
-foreach(case IN ITEMS bindings calls captures composite control modules operators patterns staging unicode)
+foreach(case IN ITEMS bindings calls captures composite control modules operators patterns staging sums unicode)
   add_test(NAME language_${case} COMMAND isc --run
     ${CMAKE_CURRENT_SOURCE_DIR}/language/${case}.iss)
 endforeach()

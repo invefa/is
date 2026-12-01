@@ -33,8 +33,16 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
             if (syntax.kind == Syntax::exact && std::holds_alternative<Pattern>(ctx[*value]))
                 return *value;
             auto variant = std::get_if<EnumVariant>(&ctx[*value]);
+            if (syntax.kind == Syntax::variant && ctx.is_type(*value)) {
+                if (*value == Compctx::unit && !syntax.parts.empty())
+                    return Diag{DiagId::invalid_operation, node.span, "unit alternative has no payload"};
+                pattern.op = PatternOp::sum_variant;
+                pattern.operand = *value;
+                break;
+            }
             if (syntax.kind == Syntax::variant && !variant)
-                return Diag{DiagId::invalid_operation, node.span, "expected an enum variant pattern"};
+                return Diag{DiagId::invalid_operation, node.span,
+                            "expected an enum variant or sum alternative type"};
             if (variant && enumeration && variant->owner != *enumeration)
                 return Diag{DiagId::invalid_operation, node.span, "pattern belongs to a different enum"};
             if (variant && variant->payload == Compctx::unit && !syntax.parts.empty())
@@ -377,28 +385,29 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                     return ctx.region_of(field)->initial;
                 });
         }
-        case PatternOp::variant: {
-            const auto variant = std::get<EnumVariant>(ctx[*pattern.operand]);
+        case PatternOp::variant:
+        case PatternOp::sum_variant: {
+            const auto type = ctx.type_of_value(subject.id);
+            auto selected = pattern.operand;
+            if (pattern.op == PatternOp::sum_variant)
+                selected = type ? ctx.sum_variant(*type, *pattern.operand) : std::nullopt;
+            if (!selected || (assumed_variant && assumed_variant != selected))
+                return unmatched;
+            const auto variant = std::get<EnumVariant>(ctx[*selected]);
             if (auto init = std::get_if<EnumInit>(&ctx[subject.id])) {
-                if (init->variant != *pattern.operand)
+                if (init->variant != *selected)
                     return unmatched;
                 if (pattern.parts.empty())
                     return PatternMatch{};
                 return match_pattern(pattern.parts.front(), *init->payload, runtime);
             }
-            if (!runtime || ctx.type_of_value(subject.id) != variant.owner ||
-                (assumed_variant && *assumed_variant != *pattern.operand))
+            if (!runtime || type != variant.owner)
                 return unmatched;
             PatternMatch result;
-            if (!assumed_variant) {
-                auto usize = ctx.basetype(ValueType::usize);
-                auto tag = ctx.add(Expr{usize, EnumComponent{subject, true}});
-                auto ordinal = ctx.intern_literal(Number{ValueType::usize, variant.index});
-                result.condition = compare({tag, span}, {ordinal, span});
-            }
+            if (!assumed_variant)
+                result.condition = variant_test(subject, variant);
             if (!pattern.parts.empty()) {
-                auto payload = ctx.add(Expr{variant.payload, EnumComponent{subject, false}});
-                auto next = match_pattern(pattern.parts.front(), {payload, span}, true);
+                auto next = match_pattern(pattern.parts.front(), variant_payload(subject, variant), true);
                 if (!next)
                     return next.error();
                 merge(result, std::move(next).value());

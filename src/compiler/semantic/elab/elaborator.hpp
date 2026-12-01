@@ -204,6 +204,11 @@ class Elaborator {
     Result<CompentRef> elaborate_match(const parser::Match& form, const semantic::Scope& env,
                                         Span span, std::optional<CompentRef> expected = {});
     Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env);
+    EntRef variant_test(EntRef subject, const EnumVariant& variant);
+    EntRef variant_payload(EntRef subject, const EnumVariant& variant);
+    Result<EntRef> inject_sum(EntRef value, CompentRef sum);
+    Result<EntRef> runtime_sum_value(parser::ParsentRef ref, const semantic::Scope& env,
+                                     CompentRef sum);
     Result<std::vector<CompentRef>> elaborate_regions(const parser::Scope& block,
                                                       semantic::Scope& local, Span span,
                                                       std::vector<CompentRef>* static_regions);

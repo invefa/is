@@ -40,6 +40,7 @@ add_library(islang_compiler STATIC
   compiler/semantic/elab/pattern.cpp
   compiler/semantic/elab/space.cpp
   compiler/semantic/elab/storage.cpp
+  compiler/semantic/elab/sum.cpp
   compiler/semantic/elab/type.cpp
 
   compiler/semantic/eval/eval.cpp

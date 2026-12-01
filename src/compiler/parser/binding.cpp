@@ -198,7 +198,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             if (constructor == "type") {
                 if (!take("="))
                     return expected("expected '=' in named type declaration");
-                auto base = postfix(false);
+                auto base = type_operand();
                 if (!base)
                     return base.error();
                 return node(begin, Type{*base});
@@ -343,7 +343,7 @@ Result<ParsentRef> Parser::region_after_name(std::size_t begin, bool mut, Scope*
                 Declaration{std::move(*label), *type, false, false, {}, constraint});
             let.type = ref;
         } else {
-            auto type = postfix(false);
+            auto type = type_operand();
             if (!type)
                 return type.error();
             let.type = *type;
@@ -422,7 +422,7 @@ Result<BindingConstraint> Parser::binding_constraint() {
             use_sugar(Sugar::use_constraint_omission, token.span);
         return BindingConstraint{};
     }
-    auto term = postfix(false);
+    auto term = type_operand();
     if (!term)
         return term.error();
     return BindingConstraint{*term};
@@ -508,7 +508,7 @@ Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_
         return label.error();
     Let region{mut, {}, *initial};
     if (take(":") && !take("_")) {
-        auto type = postfix(false);
+        auto type = type_operand();
         if (!type)
             return type.error();
         region.type = *type;

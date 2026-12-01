@@ -25,6 +25,7 @@ class Compctx {
         {ValueType::boolean, CompentRef{2}}, {ValueType::str, CompentRef{7}}
     };
     std::map<std::pair<CompentRef, CompentRef>, CompentRef> field_places;
+    std::map<std::vector<CompentRef>, CompentRef> sum_types;
     bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
                             const std::vector<CompentRef>& right_regions,
                             const Bindings&                right_names) const;
@@ -122,6 +123,8 @@ public:
     CompentRef                intern_struct(Struct value);
     CompentRef                intern_union(Union value);
     CompentRef                intern_enum(const Bindings& payloads);
+    CompentRef                intern_sum(CompentRef left, CompentRef right);
+    std::optional<CompentRef> sum_variant(CompentRef owner, CompentRef payload) const;
     std::optional<CompentRef> type_of_value(CompentRef id) const;
     ValueType                 value_type(CompentRef id) const;
 };

@@ -73,6 +73,7 @@ class Parser {
     void pair_angles();
     bool starts_right_shift(std::size_t i, std::size_t depth) const;
     Result<ParsentRef> function_operand();
+    Result<ParsentRef> type_operand();
     Result<ParsentRef> parse_fn(std::size_t begin, bool* block_body = nullptr);
     bool fn_has_names(const Fn& signature) const;
     Result<FormGroups> form_parameters(bool default_type = false);

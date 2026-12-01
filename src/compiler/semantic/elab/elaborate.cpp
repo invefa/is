@@ -518,6 +518,13 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
 Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic::Scope& env,
                                          std::optional<CompentRef> expected) {
     const auto& node = parsent[ref];
+    const bool sum = expected && std::holds_alternative<Sum>(ctx[*expected]);
+    const auto* group = std::get_if<parser::Group>(&node.as);
+    const auto* block = std::get_if<parser::Scope>(&node.as);
+    if (sum && !(group && group->inner) && !(block && !block->comptime_bindings) &&
+        !std::holds_alternative<parser::Conditional>(node.as) &&
+        !std::holds_alternative<parser::Match>(node.as))
+        return runtime_sum_value(ref, env, *expected);
     if (auto literal = std::get_if<parser::Literal>(&node.as)) {
         auto result = elaborate_literal(*literal, node.span, expected);
         if (!result)
@@ -561,9 +568,10 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
         if (ctx.value_type(id) == ValueType::unavailable)
             return Diag{DiagId::invalid_operation, node.span, "expected runtime value"};
         record(node.span, id, OccurrenceRole::expression);
-        return EntRef{id, node.span};
+        EntRef value{id, node.span};
+        return sum ? inject_sum(value, *expected) : Result<EntRef>{value};
     }
-    if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner) {
+    if (group && group->inner) {
         auto result = runtime_value(*group->inner, env, expected);
         if (result)
             record(node.span, result->id, OccurrenceRole::expression);

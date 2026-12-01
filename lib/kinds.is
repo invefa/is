@@ -19,7 +19,7 @@ pub use Fn = ::Primitive::Fn;
 pub use Form = ::Primitive::Form;
 
 pub use Type = pattern (Basetype | Tuple | Array | Struct | Enum | Union |
-    ::Primitive::Slice | ::Primitive::Pointer | ::Primitive::Nominal | FnType);
+    ::Primitive::Slice | ::Primitive::Pointer | ::Primitive::Nominal | ::Primitive::Sum | FnType);
 
 pub use Construct = pattern (::Primitive::StructInit | ::Primitive::InstanceInit |
     ::Primitive::ArrayInit | ::Primitive::TupleInit | ::Primitive::EnumInit | ::Primitive::UnionInit);

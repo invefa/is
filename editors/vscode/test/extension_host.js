@@ -100,6 +100,12 @@ async function checkExamples() {
     )), JSON.stringify(captureHovers));
     assert.deepEqual(vscode.languages.getDiagnostics(patterns.uri), []);
 
+    const sums = await open("examples/composite/sum_types.iss");
+    const sumTokens = await tokensByName(sums);
+    assert.ok(sumTokens.some(([name, type]) => name === "Reading" && type === "type"));
+    assert.ok(sumTokens.some(([name, type]) => name === "value" && type === "variable"));
+    assert.deepEqual(vscode.languages.getDiagnostics(sums.uri), []);
+
     const types = await open("lib/types.is");
     const formTokens = await tokensByName(types);
     for (const [name, type, count] of [

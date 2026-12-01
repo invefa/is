@@ -137,6 +137,8 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
         if (!scope)
             return scope.error();
         auto result = ctx.add(Scope{std::move(scope).value()});
+        if (expected && std::holds_alternative<Sum>(ctx[*expected]))
+            return inject_sum({result, description.location}, *expected);
         return EntRef{result, description.location};
     }();
     if (!body)

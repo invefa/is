@@ -1,0 +1,93 @@
+use Answer = i32 | str;
+use Expanded = bool | Answer;
+assert_const<const (i32 | i32) == i32>;
+assert_const<const Answer == (str | i32)>;
+assert_const<const Expanded == ((str | bool) | i32 | i32)>;
+assert_const<concept { Answer <=> ::Kinds::Type }>;
+use Marked = type i32 | str;
+assert_const<const Marked != Answer>;
+assert_const<!concept { Marked <=> ::Primitive::Sum }>;
+assert((40 | 2) == 42);
+
+fn choose(flag: bool): i32 | str {
+    if flag { 42 } else { "forty-two" }
+}
+
+fn inspect(value: Expanded): i32 {
+    match value {
+        i32(as n) => n,
+        str("forty-two") => 42,
+        str(_) | bool(_) => 0,
+    }
+}
+assert(inspect(choose(true)) == 42);
+assert(inspect(choose(false)) == 42);
+assert(inspect(false) == 0);
+
+let mut value: i32 | str = "other";
+value = 42;
+let wider: Expanded = value;
+assert(inspect(wider) == 42);
+
+let mut calls = 0;
+fn counted(): Answer {
+    calls += 1;
+    "forty-two"
+}
+assert(inspect(counted()) == 42);
+assert(calls == 1);
+
+use Pair = (i32, bool);
+use PairOrText = Pair | str;
+fn unpack(value: PairOrText): Answer {
+    match value {
+        Pair((as n, true)) => n,
+        Pair(_) | str(_) => "other",
+    }
+}
+assert(inspect(unpack((42, true))) == 42);
+assert(inspect(unpack((42, false))) == 0);
+
+use BigPair = (i64, bool);
+let tuple: BigPair | str = (42, true);
+assert(match tuple { BigPair((as n, _)) => n == 42i64, str(_) => false });
+use Zero = i64[0];
+let array: Zero | str = [];
+assert(match array { Zero([]) => true, str(_) => false });
+struct Entry { n: i64 };
+let record: Entry | str = _{42};
+assert(match record { Entry(Entry { n: 42i64 }) => true, Entry(_) | str(_) => false });
+let numeric: i32 | i64 = 42i64;
+assert(match numeric { i64(as n) => n == 42i64, i32(_) => false });
+
+use Empty = ();
+use Maybe = i32 | Empty;
+fn optional(flag: bool): Maybe {
+    if flag { return 42; };
+    return;
+}
+fn or_zero(value: Maybe): i32 {
+    match value {
+        i32(as n) => n,
+        Empty() => 0,
+    }
+}
+assert(or_zero(optional(true)) == 42);
+assert(or_zero(optional(false)) == 0);
+let skipped: Maybe = if false { 42 };
+assert(or_zero(skipped) == 0);
+let empty: Maybe = { calls += 1; };
+assert(or_zero(empty) == 0);
+assert(calls == 2);
+
+use Chosen = const ({
+    let value: Answer = 42;
+    value
+});
+use pattern i32(as number) = Chosen;
+assert_const<number == 42>;
+assert_const<!concept { Chosen <=> pattern str(_) }>;
+assert_const<const ({
+    let value: Expanded = Chosen;
+    match value { i32(as n) => n, str(_) | bool(_) => 0 }
+}) == 42>;

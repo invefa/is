@@ -5,7 +5,8 @@
 #include <cstdint>
 
 namespace islang {
-enum class PatternOp { any, exact, constraint, capture, either, tuple, array, structure, variant, shape };
+enum class PatternOp { any, exact, constraint, capture, either, tuple, array, structure,
+                       variant, sum_variant, shape };
 
 struct Pattern {
     struct Field {

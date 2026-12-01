@@ -29,6 +29,7 @@ ctest --preset gcc -R '^examples$'
 - [静态 region](composite/static_regions.iss) 检查归并类型的静态存储，以及静态字段指派对前件求值的规则。
 - [元组类型指派](composite/tuple_selection.iss) 对照 `T.count`、`T.(count)` 和 `T::count`。
 - [元组值](composite/tuple_instance.iss) 构造具名元组并读取分量。
+- [匿名和类型](composite/sum_types.iss) 组合备选类型，汇合不同类型的分支，并用模式取得选中的载荷。
 - [类型身份](composite/type_entities.iss) 比较结构和名义类型，以及不同数组维度、枚举顺序和成员绑定。
 
 ## 函数和编译期构造

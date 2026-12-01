@@ -85,7 +85,7 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
     std::optional<ParsentRef> result;
     if (take(":")) {
         operators.push_back(previous());
-        auto type = postfix(false);
+        auto type = type_operand();
         if (!type)
             return type.error();
         result = *type;
@@ -174,7 +174,7 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
             return label.error();
         std::optional<ParsentRef> constraint;
         if (take(":")) {
-            auto term = postfix(false);
+            auto term = type_operand();
             if (!term)
                 return term.error();
             constraint = *term;
@@ -217,7 +217,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
         return parameters.error();
     std::optional<ParsentRef> result;
     if (take(":")) {
-        auto term = postfix(false);
+        auto term = type_operand();
         if (!term)
             return term.error();
         result = *term;

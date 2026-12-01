@@ -58,6 +58,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const 
         return value.error();
     const auto type = *ctx.type_of_value(value->id);
     const bool enumeration = std::holds_alternative<Enum>(ctx[type]);
+    const bool tagged = enumeration || std::holds_alternative<Sum>(ctx[type]);
     if (enumeration && std::get<Enum>(ctx[type]).variants.empty())
         return Diag{DiagId::invalid_operation, value->span, "match requires a nonempty enum type"};
 
@@ -77,6 +78,8 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const 
     if (const auto* enumeration = std::get_if<Enum>(&ctx[type])) {
         for (const auto& variant : enumeration->variants)
             uncovered.push_back(variant.target);
+    } else if (const auto* sum = std::get_if<Sum>(&ctx[type])) {
+        uncovered.assign(sum->variants.begin(), sum->variants.end());
     } else if (type == Compctx::bool_type) {
         uncovered = {Compctx::boolean(false), Compctx::boolean(true)};
     } else {
@@ -105,7 +108,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const 
         for (auto candidate : uncovered) {
             auto test_subject = candidate && type == Compctx::bool_type
                 ? EntRef{*candidate, subject.span} : subject;
-            auto test = match_pattern(*pattern, test_subject, true, enumeration ? candidate :
+            auto test = match_pattern(*pattern, test_subject, true, tagged ? candidate :
                                       std::nullopt);
             if (!test)
                 return test.error();
@@ -115,7 +118,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const 
         }
         if (!reachable)
             return Diag{DiagId::invalid_operation, arm_span,
-                        enumeration ? "duplicate match variant" : "unreachable match arm"};
+                        tagged ? "duplicate match variant" : "unreachable match arm"};
         uncovered = std::move(remaining);
 
         semantic::Scope local{&env};

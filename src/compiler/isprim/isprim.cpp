@@ -91,6 +91,32 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
         return decorate(slice->element, "[]");
     if (auto array = std::get_if<Array>(&compent))
         return decorate(array->element, "[" + std::to_string(array->extent) + "i64]");
+    if (auto sum = std::get_if<islang::Sum>(&compent)) {
+        std::string alternatives;
+        for (auto ref : sum->variants) {
+            auto payload = std::get<islang::EnumVariant>((*ctx)[ref]).payload;
+            auto spelling = type_spelling(payload, depth + 1);
+            if (spelling.empty())
+                return {};
+            if (!alternatives.empty())
+                alternatives += " | ";
+            alternatives += std::holds_alternative<FnType>((*ctx)[payload])
+                ? "(" + spelling + ")" : spelling;
+        }
+        return "(" + alternatives + ")";
+    }
+    if (auto tuple = std::get_if<islang::Tuple>(&compent); tuple && tuple->members.empty()) {
+        std::string parts;
+        for (auto ref : tuple->parts) {
+            auto spelling = type_spelling(ref, depth + 1);
+            if (spelling.empty())
+                return {};
+            if (!parts.empty())
+                parts += ", ";
+            parts += spelling;
+        }
+        return "(" + parts + (tuple->parts.size() == 1 ? ",)" : ")");
+    }
     if (auto fn = std::get_if<FnType>(&compent)) {
         std::string parameters;
         for (auto item : fn->parameters) {

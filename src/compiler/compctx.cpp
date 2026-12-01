@@ -109,7 +109,8 @@ std::optional<CompentRef> Compctx::storage_root(CompentRef id) const {
 bool Compctx::is_type(CompentRef id) const {
     const auto& type = (*this)[id];
     return std::holds_alternative<Basetype>(type) || id == unit ||
-           std::holds_alternative<Enum>(type) || std::holds_alternative<Union>(type) ||
+           std::holds_alternative<Enum>(type) || std::holds_alternative<Sum>(type) ||
+           std::holds_alternative<Union>(type) ||
            std::holds_alternative<Struct>(type) || std::holds_alternative<Tuple>(type) ||
            std::holds_alternative<Array>(type) || std::holds_alternative<Type>(type) ||
            std::holds_alternative<Slice>(type) || std::holds_alternative<Pointer>(type) ||
@@ -148,13 +149,16 @@ ValueType Compctx::value_type_of(CompentRef id) const {
             }))
             return ValueType::union_;
     }
-    if (auto enumeration = std::get_if<Enum>(&(*this)[id])) {
-        if (std::ranges::all_of(enumeration->variants, [this](const auto& binding) {
-                auto payload = std::get<EnumVariant>((*this)[binding.target]).payload;
-                return payload == unit || is_stored_value(value_type_of(payload));
-            }))
-            return ValueType::product;
-    }
+    auto stored_variant = [this](CompentRef alternative) {
+        auto payload = std::get<EnumVariant>((*this)[alternative]).payload;
+        return payload == unit || is_stored_value(value_type_of(payload));
+    };
+    if (auto enumeration = std::get_if<Enum>(&(*this)[id]); enumeration &&
+        std::ranges::all_of(enumeration->variants, stored_variant, &Binding::target))
+        return ValueType::product;
+    if (auto sum = std::get_if<Sum>(&(*this)[id]); sum &&
+        std::ranges::all_of(sum->variants, stored_variant))
+        return ValueType::product;
     if (auto tuple = std::get_if<Tuple>(&(*this)[id])) {
         if (std::ranges::all_of(tuple->parts, [this](auto part) {
                 return part == unit || is_stored_value(value_type_of(part));
@@ -306,5 +310,44 @@ CompentRef Compctx::intern_enum(const Bindings& payloads) {
     }
     std::get<Enum>(compents[static_cast<std::size_t>(owner)]).variants = std::move(variants);
     return owner;
+}
+
+CompentRef Compctx::intern_sum(CompentRef left, CompentRef right) {
+    std::vector<CompentRef> alternatives;
+    auto append = [&](CompentRef type) {
+        if (auto sum = std::get_if<Sum>(&(*this)[type])) {
+            for (auto alternative : sum->variants)
+                alternatives.push_back(std::get<EnumVariant>((*this)[alternative]).payload);
+        } else {
+            alternatives.push_back(type);
+        }
+    };
+    append(left);
+    append(right);
+    std::ranges::sort(alternatives);
+    alternatives.erase(std::unique(alternatives.begin(), alternatives.end()), alternatives.end());
+    if (alternatives.size() == 1)
+        return alternatives.front();
+    auto [entry, fresh] = sum_types.try_emplace(alternatives);
+    if (fresh) {
+        auto owner = add(Sum{});
+        Sum sum;
+        for (auto payload : alternatives)
+            sum.variants.push_back(add(EnumVariant{owner, sum.variants.size(), payload}));
+        std::get<Sum>(compents[static_cast<std::size_t>(owner)]) = std::move(sum);
+        entry->second = owner;
+    }
+    return entry->second;
+}
+
+std::optional<CompentRef> Compctx::sum_variant(CompentRef owner, CompentRef payload) const {
+    if (const auto* sum = std::get_if<Sum>(&(*this)[owner])) {
+        auto found = std::ranges::find_if(sum->variants, [&](auto ref) {
+            return std::get<EnumVariant>((*this)[ref]).payload == payload;
+        });
+        if (found != sum->variants.end())
+            return *found;
+    }
+    return {};
 }
 } // namespace islang

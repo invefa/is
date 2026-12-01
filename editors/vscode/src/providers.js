@@ -43,6 +43,7 @@ function tokenType(entity, role) {
         case "array":
         case "tuple":
         case "union":
+        case "sum":
         case "slice":
         case "pointer":
         case "fntype":

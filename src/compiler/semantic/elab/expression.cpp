@@ -24,6 +24,12 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
             return value.error();
         alternative = *value;
     }
+    if (!form.alternative && expected && std::holds_alternative<Sum>(ctx[*expected])) {
+        auto value = inject_sum(alternative, *expected);
+        if (!value)
+            return value.error();
+        alternative = *value;
+    }
 
     auto then_type = *ctx.type_of_value(consequent->id);
     auto else_type = *ctx.type_of_value(alternative.id);
@@ -108,8 +114,15 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& form, const se
         return Diag{DiagId::invalid_operation, span, "control transfer has no enclosing target"};
 
     EntRef result{Compctx::unit, span};
+    auto expected = target->type ? target->type : target->expected;
     if (form.value) {
-        auto value = runtime_value(*form.value, env, target->type ? target->type : target->expected);
+        auto value = runtime_value(*form.value, env, expected);
+        if (!value)
+            return value.error();
+        result = *value;
+    } else if (form.kind != ExitKind::continue_ && expected &&
+               std::holds_alternative<Sum>(ctx[*expected])) {
+        auto value = inject_sum(result, *expected);
         if (!value)
             return value.error();
         result = *value;
@@ -195,12 +208,31 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
         return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
     }
 
-    auto lhs = runtime_value(form.lhs, env);
+    const bool may_construct_sum = form.op == "|";
+    auto lhs = may_construct_sum ? use(form.lhs, env) : runtime_value(form.lhs, env);
     if (!lhs)
         return lhs.error();
-    auto rhs = runtime_value(form.rhs, env);
+    auto rhs = may_construct_sum ? use(form.rhs, env) : runtime_value(form.rhs, env);
     if (!rhs)
         return rhs.error();
+    if (may_construct_sum) {
+        auto left = lhs->id;
+        auto right = rhs->id;
+        if (auto proto = std::get_if<FnProto>(&ctx[left]))
+            left = proto->signature;
+        if (auto proto = std::get_if<FnProto>(&ctx[right]))
+            right = proto->signature;
+        if (ctx.is_type(left) && ctx.is_type(right))
+            return ctx.intern_sum(left, right);
+        if (ctx.is_type(left) || ctx.is_type(right))
+            return Diag{DiagId::invalid_operation, form.location,
+                        "'|' requires two types to construct a sum"};
+        if (ctx.value_type(lhs->id) == ValueType::unavailable ||
+            ctx.value_type(rhs->id) == ValueType::unavailable)
+            return Diag{DiagId::invalid_operation, form.location, "expected runtime value"};
+        lhs = as_value(*lhs);
+        rhs = as_value(*rhs);
+    }
     auto kind = ctx.value_type(lhs->id);
     auto rhs_kind = ctx.value_type(rhs->id);
     bool logical = form.op == "&&" || form.op == "||";
