@@ -66,3 +66,6 @@ add_library(islang_compiler STATIC
 target_include_directories(islang_compiler PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(islang_compiler PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_features(islang_compiler PUBLIC cxx_std_20)
+if(MINGW AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  target_compile_options(islang_compiler PRIVATE -Wa,-mbig-obj)
+endif()

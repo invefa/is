@@ -59,6 +59,7 @@ struct Concept {
 
 struct Space {
     Bindings exports;
+    std::map<std::string, Span, std::less<>> private_members{};
 };
 
 struct Tuple {

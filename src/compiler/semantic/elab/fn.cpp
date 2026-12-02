@@ -146,8 +146,12 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
 
     auto tail_type = *ctx.type_of_value(body->id);
     auto result_type = target.type.value_or(tail_type);
-    if (tail_type != result_type && tail_type != Compctx::never_type)
-        return Diag{DiagId::invalid_operation, body->span, "fn result type mismatch"};
+    if (tail_type != result_type && tail_type != Compctx::never_type) {
+        auto span = body->span;
+        if (const auto* scope = std::get_if<Scope>(&ctx[body->id]); scope && scope->body.tail)
+            span = scope->body.tail->span;
+        return type_mismatch(span, "fn result type mismatch", result_type, tail_type);
+    }
 
     if (description.infer_result) {
         signature.result = result_type;
@@ -167,7 +171,9 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     const auto& target = ctx[callee->id];
     if (auto signature = std::get_if<FnType>(&target)) {
         if (signature->parameters.size() != form.arguments.size())
-            return Diag{DiagId::invalid_operation, span, "wrong number of fnproto parameter names"};
+            return Diag{DiagId::invalid_operation, span, "wrong number of fnproto parameter names: expected " +
+                        std::to_string(signature->parameters.size()) + ", found " +
+                        std::to_string(form.arguments.size())};
         std::vector<std::string> names;
         std::vector<std::optional<Span>> declarations;
         std::set<std::string_view> used;
@@ -206,20 +212,25 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     auto type = ctx.type_of_value(callee->id);
     auto callable = type ? std::get_if<FnType>(&ctx[*type]) : nullptr;
     if (!callable)
-        return Diag{DiagId::invalid_operation, span, "expected callable fn"};
+        return Diag{DiagId::invalid_operation, callee->span,
+                    "expected callable fn, found " + ctx.describe_compent(callee->id)};
     auto signature = *callable;
     auto builtin = fn ? fn->builtin : std::nullopt;
     const bool direct = fn != nullptr;
     if (signature.parameters.size() != form.arguments.size())
-        return Diag{DiagId::invalid_operation, span, "wrong argument count"};
+        return Diag{DiagId::invalid_operation, span, "wrong argument count: expected " + std::to_string(signature.parameters.size()) +
+                    ", found " + std::to_string(form.arguments.size())};
     FnCall invocation{as_value(*callee), {}};
     for (auto argument : form.arguments) {
         auto value =
             runtime_value(argument, env, signature.parameters[invocation.arguments.size()]);
         if (!value)
             return value.error();
-        if (ctx.type_of_value(value->id) != signature.parameters[invocation.arguments.size()])
-            return Diag{DiagId::invalid_operation, value->span, "argument type mismatch"};
+        const auto position = invocation.arguments.size();
+        if (const auto actual = *ctx.type_of_value(value->id); actual != signature.parameters[position])
+            return type_mismatch(value->span,
+                "argument type mismatch for argument " + std::to_string(position + 1),
+                signature.parameters[position], actual);
         invocation.arguments.push_back(*value);
     }
     if (builtin == BuiltinFn::assert_)

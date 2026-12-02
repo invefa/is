@@ -24,6 +24,8 @@ class Parser {
     void advance();
     bool take(std::string_view text);
     Diag expected(std::string text) const;
+    std::string found_token() const;
+    Status terminate_statement(std::string_view description);
     Span previous() const;
     ParsentRef node(std::size_t begin, AstNodeAs form, std::vector<Span> operators = {},
                     std::optional<std::size_t> body_start = {});
@@ -53,7 +55,7 @@ class Parser {
     Result<ParsentRef> qualify(ParsentRef base);
     Result<ParsentRef> path(bool builtin = false);
     Result<ParsentRef> parse_mod(std::size_t begin);
-    std::optional<Name> referenced_name(ParsentRef ref) const;
+    Result<std::optional<Name>> referenced_name(ParsentRef ref) const;
 
     Result<ParsentRef> control_label();
     bool starts_control_label() const;
@@ -65,8 +67,14 @@ class Parser {
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_pattern(bool match_arm = false);
-    Result<ParsentRef> pattern_item(bool match_arm);
-    Result<ParsentRef> pattern_atom(bool match_arm);
+    Result<ParsentRef> pattern_item(bool match_arm, bool array_suffix = true,
+                                    bool before_fn_body = false);
+    Result<ParsentRef> pattern_array_suffix(ParsentRef base, bool match_arm);
+    Result<ParsentRef> pattern_expr(int minimum = 1);
+    bool take_unordered_pattern();
+    Result<ParsentRef> pattern_atom(bool match_arm, bool before_fn_body = false);
+    Result<ParsentRef> pattern_signature(std::size_t begin, bool form);
+    Result<ParsentRef> pattern_concept(std::size_t begin);
     Result<ParsentRef> pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm);
     Result<ParsentRef> pattern_bindings(std::size_t begin, Kind kind, std::string_view close);
     Result<ParsentRef> parse_control(std::size_t begin, bool is_while);

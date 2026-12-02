@@ -17,8 +17,8 @@ assert(first + second == 42);
 
 fn first_ready(values: Sample[2]): i32 {
     match values {
-        [Sample { ready: true, value: as n }, ...] => n,
-        [_, Sample { ready: true, value: as n }] => n,
+        [Sample { value: as n, ready: true }, ...] => n,
+        [_, Sample { value: as n, ready: true }] => n,
         _ => 0,
     }
 }
@@ -30,7 +30,20 @@ assert(first_ready([Sample{20, false}, Sample{22, false}]) == 0);
 // A type's member bindings include aliases. Both names select the same region.
 use pattern struct {
     use value: let = (let: i32) as value_region;
+    ...;
     use count = _ as count_region;
     ...
 } = Sample;
 assert_const<concept { value_region <=> count_region }!>;
+
+// An unordered pattern chooses distinct items and keeps the first complete match.
+use pattern [as first_other, 1, ..?] = [1, 2, 3];
+assert_const<first_other == 2>;
+
+use SampleOrText = Sample | str;
+assert_const<concept { SampleOrText <=> pattern sum (str, Sample) }!>;
+
+// The call pattern captures the target and arguments before the call runs.
+use reading = first_ready(samples);
+use pattern expr ((as Inspect)(as Input, ...)) = reading;
+assert(Inspect(Input) == 20);

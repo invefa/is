@@ -10,7 +10,8 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
     if (!condition)
         return condition.error();
     if (ctx.value_type(condition->id) != ValueType::boolean)
-        return Diag{DiagId::invalid_operation, condition->span, "expected bool condition"};
+        return Diag{DiagId::invalid_operation, condition->span,
+                    "expected bool condition, found " + ctx.describe_type(*ctx.type_of_value(condition->id))};
 
     // Both arms must type-check, even when the condition is known at compile time.
     auto consequent = runtime_value(form.consequent, env, expected);
@@ -34,8 +35,15 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& form,
     auto then_type = *ctx.type_of_value(consequent->id);
     auto else_type = *ctx.type_of_value(alternative.id);
     if (then_type != else_type && then_type != Compctx::never_type &&
-        else_type != Compctx::never_type)
-        return Diag{DiagId::invalid_operation, span, "conditional branch type mismatch"};
+        else_type != Compctx::never_type) {
+        if (!form.alternative)
+            return type_mismatch(consequent->span, "if without else must produce ()",
+                                 Compctx::unit, then_type);
+        auto error = type_mismatch(alternative.span, "conditional branch type mismatch",
+                                   then_type, else_type);
+        error.notes.push_back({consequent->span, "the first branch produces " + ctx.describe_type(then_type)});
+        return error;
+    }
     auto type = then_type == Compctx::never_type ? else_type : then_type;
     return ctx.add(Expr{type, Conditional{*condition, *consequent, alternative}});
 }
@@ -257,11 +265,12 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
         if (kind != ValueType::boolean || rhs_kind != ValueType::boolean)
             return Diag{DiagId::invalid_operation, form.location, "logical operation requires bool"};
         if (form.op == "xor")
-            return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::unequal, *lhs, *rhs}});
+            return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::unequal, *lhs, *rhs, true}});
         bool conjunction = form.op == "&&" || form.op == "&";
         EntRef skipped{Compctx::boolean(!conjunction), form.location};
         return ctx.add(Expr{Compctx::bool_type, Conditional{
-            *lhs, conjunction ? *rhs : skipped, conjunction ? skipped : *rhs}});
+            *lhs, conjunction ? *rhs : skipped, conjunction ? skipped : *rhs,
+            logical_operator(form.op)}});
     }
 
     auto op = binary_op(form.op);

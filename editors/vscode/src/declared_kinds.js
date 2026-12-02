@@ -3,6 +3,15 @@
 const declarations = new Set(["binding", "export", "module"]);
 const scopes = new Set(["file", "scope", "scoped binding", "constscope", "space", "struct", "union"]);
 const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "fnproto", "fntype"]);
+const patternRoles = {
+    "pattern field": "Field selector",
+    "pattern member": "Member binding",
+    "pattern capture": "Capture",
+    "pattern tuple selector": "Tuple selector",
+    "pattern index capture": "Index capture",
+    "pattern parameter": "Parameter selector",
+};
+
 const knownKinds = new Set([
     ...typeKinds, "struct", "enum", "union", "literal", "expr", "region", "name",
     "scope", "constscope", "space", "fn", "form", "concept", "pattern",
@@ -124,12 +133,12 @@ function declaredKinds(syntax, resolved) {
             hint(node.selection, { kind: "space" }, "reference");
             return;
         }
-        if (["pattern field", "pattern member", "pattern capture"].includes(node.kind)) {
-            const capture = node.kind === "pattern capture";
-            const member = node.kind === "pattern member";
+        if (Object.hasOwn(patternRoles, node.kind)) {
+            const capture = node.kind === "pattern capture" || node.kind === "pattern index capture";
             hint(node.selection, {
                 kind: capture ? "variable" : "field position",
-                patternRole: capture ? "Capture" : member ? "Member binding" : "Field selector",
+                parameter: node.kind === "pattern parameter" ? "parameter" : undefined,
+                patternRole: patternRoles[node.kind],
                 subpattern: children[0].range,
                 constraint: children[1]?.range,
             }, capture ? "binding" : "reference");

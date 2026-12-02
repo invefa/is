@@ -377,7 +377,8 @@ function hoverPattern(document, state, node, hint, occurrence, probe) {
         const name = document.getText(range(document, state, selection));
         const subpattern = document.getText(range(document, state, info.subpattern)).trim();
         let text;
-        if (info.patternRole === "Capture") {
+        const capture = info.patternRole === "Capture" || info.patternRole === "Index capture";
+        if (capture) {
             text = (subpattern || "_") + " as " + name;
         } else if (info.patternRole === "Member binding") {
             const constraint = info.constraint && document.getText(range(document, state, info.constraint));
@@ -387,8 +388,9 @@ function hoverPattern(document, state, node, hint, occurrence, probe) {
         }
         sourceCode(markdown, text);
         if (entity?.valueType && !text.includes(": " + entity.valueType)) {
-            const typeLabel = info.patternRole === "Capture" ? "Captured value"
-                : info.patternRole === "Member binding" ? "Member type" : "Field type";
+            const typeLabel = info.patternRole === "Index capture" ? "Index type"
+                : capture ? "Captured value" : info.patternRole === "Member binding" ? "Member type"
+                    : info.patternRole === "Tuple selector" ? "Index type" : "Field type";
             section(markdown, typeLabel);
             sourceCode(markdown, annotated(name, entity.valueType));
         }

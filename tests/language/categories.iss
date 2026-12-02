@@ -89,9 +89,11 @@ assert(value == 42);
 
 
 let object: Record = Record{42};
-use Field: let = object.value;
+use Field: ::Kinds::Expr = object.value;
 assert_const<concept { Field <=> ::Primitive::FieldPlace }!>;
 assert_const<!concept { Field <=> ::Primitive::Region }!>;
+assert_const<!concept { Field <=> ::Kinds::Region }!>;
+assert_const<concept { Record::value <=> ::Kinds::Region }!>;
 assert(Field == 42);
 
 {

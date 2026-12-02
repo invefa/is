@@ -300,6 +300,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     const auto prior_end  = end;
     const auto node_count = parsent.nodes.size();
     const auto sugar_count = sugar_errors.size();
+    const auto diagnostic_count = analysis_errors ? analysis_errors->size() : 0;
     const auto outer_end  = angle_end;
     angle_end             = close;
     std::vector<ParsentRef> arguments;
@@ -342,6 +343,8 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     // An unmatched comparison must leave the ordinary infix parse intact.
     parsent.nodes.resize(node_count);
     sugar_errors.resize(sugar_count);
+    if (analysis_errors)
+        analysis_errors->resize(diagnostic_count);
     index = open;
     token = tokens[open];
     end   = prior_end;

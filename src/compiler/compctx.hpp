@@ -4,6 +4,7 @@
 #include <array>
 #include <map>
 #include <set>
+#include <span>
 
 namespace islang {
 class Compctx {
@@ -51,6 +52,9 @@ public:
     }
 
     ValueType                   value_type_of(CompentRef id) const;
+    std::string describe_type(CompentRef id, std::span<const std::string_view> aliases = {},
+                              unsigned depth = 0) const;
+    std::string describe_compent(CompentRef id) const;
     std::optional<std::int64_t> integer_value(CompentRef id) const;
 
     // CompentRef stays valid when the compent table grows. A borrowed Compent can be invalidated.

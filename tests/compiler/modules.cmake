@@ -59,7 +59,7 @@ endfunction()
 check(main.iss 0 "^3\n$")
 check(unicode.iss 0 "^42\n$")
 check(scoped.iss 0 "^42\n$")
-check(privacy.iss 1 "privacy\\.iss:1:.*unknown member 'add'")
+check(privacy.iss 1 "privacy\\.iss:1:.*member 'add' is private")
 check(runtime_error.iss 1 "core\\.is:5:.*assertion failed")
 check(a.is 1 "b\\.is:1:5: cyclic module dependency")
 check(missing.iss 1 "missing\\.iss:1:5: cannot open module 'absent\\.is'")
@@ -78,7 +78,7 @@ if(NOT status EQUAL 0 OR NOT out STREQUAL "()\n")
 endif()
 
 file(WRITE "${case_dir}/module_entry.is" [=[
-use mod lib::api;
+use mod "lib/api";
 use mod lib::api::core::{increment as advance};
 use mod "lib/api"::{Box};
 pub use API = api;
@@ -95,13 +95,39 @@ assert(Item::answer == 42);
 answer
 ]=])
 check(selection.iss 0 "^42\n$")
+
+file(WRITE "${case_dir}/name_import.iss" [=[
+use mod "lib/api.is";
+space Local {
+    space S { pub use answer = 42; use hidden = false; };
+    pub use S;
+};
+use Local in assert(answer == 42);
+use Local;
+fn value() { use answer; answer }
+assert(value() == 42);
+assert_const<answer == 42>;
+]=])
+check(name_import.iss 0 "^\\(\\)\n$")
+
+file(WRITE "${case_dir}/lib/bad-name.is" "pub use answer = 42;")
+file(WRITE "${case_dir}/module_filename.iss" [=[
+use mod "lib/bad-name";
+]=])
+check(module_filename.iss 1 "module filename cannot supply a binding name")
+file(WRITE "${case_dir}/explicit_module_name.iss" [=[
+use local = mod "lib/bad-name";
+use local;
+answer
+]=])
+check(explicit_module_name.iss 0 "^42\n$")
 file(WRITE "${case_dir}/not_a_script.is" "42")
 check(not_a_script.is 1 "space has no tail result")
 
 file(WRITE "${case_dir}/selected_private.iss" [=[
 use mod lib::core::{add};
 ]=])
-check(selected_private.iss 1 "unknown member 'add'")
+check(selected_private.iss 1 "member 'add' is private")
 
 file(WRITE "${case_dir}/conflicting_selection.iss" [=[
 use mod lib::core::{increment as item, state as item};

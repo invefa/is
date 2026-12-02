@@ -114,10 +114,9 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
             return interpret(*member, rhs.span, Access::normal);
         }
         auto resolved = elaborate_compent(dot.rhs, env);
-        if (probing_subject && !resolved && resolved.error().code == DiagId::unknown_name) {
+        if (!resolved && resolved.error().code == DiagId::unknown_name) {
             if (auto name = std::get_if<parser::Name>(&rhs.as); name && !env.resolve(name->text))
-                return Diag{DiagId::unknown_member, rhs.span,
-                            "unknown member '" + name->text + "'"};
+                return missing_member(*type, *name);
         }
         return resolved;
     }();

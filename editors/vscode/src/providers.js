@@ -126,9 +126,11 @@ function collectTokens(document, state) {
             names.set(key, [hint]);
             continue;
         }
-        if (hint.entity.patternRole === "Field selector" && names.has(key)) {
+        if (["Field selector", "Tuple selector", "Parameter selector"].includes(hint.entity.patternRole) &&
+            names.has(key)) {
             for (const item of names.get(key)) {
-                item.entity = { ...item.entity, kind: "field position", constexpr: false };
+                item.entity = { ...item.entity, kind: "field position", constexpr: false,
+                    parameter: hint.entity.parameter };
             }
         }
         if (!names.has(key) || hint.entity.parameter === "typeParameter") {
@@ -161,11 +163,14 @@ function collectTokens(document, state) {
     const operators = [];
     for (const { start, end, node } of state.syntaxOperators) {
         const spelling = source.slice(start, end);
+        const expressionPattern = node.kind === "pattern" &&
+            node.label?.startsWith("Expression pattern");
         const angleOperator = angleOperators.has(spelling) &&
-            (node.kind === "binary" || node.kind === "assignment");
-        if ((builtinSpellings.has(spelling) || angleOperator) &&
+            (node.kind === "binary" || node.kind === "assignment" || expressionPattern);
+        const type = expressionPattern && spelling === "expr" ? "keyword" : "islangBuiltinOperator";
+        if ((type === "keyword" || builtinSpellings.has(spelling) || angleOperator) &&
             start >= (operators.at(-1)?.end ?? 0)) {
-            operators.push({ start, end, type: "islangBuiltinOperator", modifiers: [] });
+            operators.push({ start, end, type, modifiers: [] });
         }
     }
     const numbers = [];

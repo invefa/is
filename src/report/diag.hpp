@@ -4,6 +4,7 @@
 #include <iosfwd>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace islang {
 enum class DiagId {
@@ -26,11 +27,17 @@ enum class DiagId {
 
 enum class Severity { error, warning };
 
+struct DiagNote {
+    Span        span;
+    std::string message;
+};
+
 struct Diag {
     DiagId      code;
     Span        span;
     std::string message;
     Severity    severity{Severity::error};
+    std::vector<DiagNote> notes{};
 };
 
 void render_diag(const Diag& diagnostic, std::string_view path, std::string_view source,

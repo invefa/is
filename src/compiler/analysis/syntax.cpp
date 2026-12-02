@@ -209,23 +209,52 @@ class SyntaxTree {
                     "Wildcard", "Exact match", "Constraint", "Capture", "Alternative",
                     "Tuple pattern", "Array pattern", "Struct pattern", "Variant or sum pattern",
                     "Scope pattern", "Constscope pattern", "Region pattern", "Literal pattern",
-                    "Binding pattern",
+                    "Binding pattern", "Array type pattern", "Slice type pattern",
+                    "Expression pattern", "Expression operation pattern", "Name binding pattern",
+                    "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (item.binding_kind)
                     node.label = std::string(kind_spelling(*item.binding_kind)) + " binding pattern";
-                if (item.fields.empty() && !item.name)
+                if (item.signature_kind)
+                    node.label = std::string(kind_spelling(*item.signature_kind)) + " signature pattern";
+                if (!item.operation.empty())
+                    node.label = "Expression pattern " + item.operation;
+                if (item.fields.empty() && item.tuple_selectors.empty() && !item.name)
                     node.children = item.parts;
                 node.child(item.operand);
                 if (item.name)
                     named_child(node, "pattern capture", *item.name, item.parts.front());
+                for (std::size_t i = 0; i < item.tuple_selectors.size(); ++i) {
+                    const auto& selector = item.tuple_selectors[i];
+                    if (selector.name) {
+                        named_child(node, "pattern tuple selector", *selector.name, item.parts[i]);
+                    } else {
+                        if (selector.pattern) {
+                            const auto* group = std::get_if<Group>(&parsent[*selector.pattern].as);
+                            const auto* term = group && group->inner
+                                ? std::get_if<PatternTerm>(&parsent[*group->inner].as) : nullptr;
+                            if (term && term->name)
+                                named_child(node, "pattern index capture", *term->name, term->parts.front());
+                            else
+                                node.child(selector.pattern);
+                        }
+                        node.child(item.parts[i]);
+                    }
+                }
                 for (std::size_t i = 0; i < item.fields.size(); ++i) {
-                    if (item.binding_kind)
+                    if (item.fields[i].text.empty())
+                        node.child(item.parts[i]);
+                    else if (item.binding_kind)
                         named_child(node, "pattern member", item.fields[i], item.parts[i],
                                     {}, item.binding_constraints[i]);
+                    else if (item.signature_kind)
+                        named_child(node, "pattern parameter", item.fields[i], item.parts[i]);
                     else
                         named_child(node, "pattern field", item.fields[i], item.parts[i]);
                 }
+                if (item.signature_kind && !item.fields.empty() && item.parts.size() > item.fields.size())
+                    node.child(item.parts.back());
             } else if constexpr (std::is_same_v<T, Concept>) {
                 node.kind = "concept";
                 for (const auto& requirement : item.requirements) {

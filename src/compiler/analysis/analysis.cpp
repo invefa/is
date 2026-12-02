@@ -6,6 +6,8 @@
 #include "compiler/project/project.hpp"
 #include "compiler/isprim/isprim.hpp"
 #include "compiler/source/sources.hpp"
+#include <set>
+#include <tuple>
 
 namespace islang {
 namespace {
@@ -20,6 +22,21 @@ void write_diagnostic(std::ostream& out, const Sources& sources, std::string_vie
     analysis::write_string(out, diagnostic.message);
     if (diagnostic.severity == Severity::warning)
         out << ",\"severity\":\"warning\"";
+    if (!diagnostic.notes.empty()) {
+        out << ",\"notes\":[";
+        bool first = true;
+        for (const auto& note : diagnostic.notes) {
+            if (!first)
+                out << ',';
+            first = false;
+            out << '{';
+            analysis::write_location(out, sources.containing(note.span), note.span);
+            out << ",\"message\":";
+            analysis::write_string(out, note.message);
+            out << '}';
+        }
+        out << ']';
+    }
     out << '}';
 }
 } // namespace
@@ -58,7 +75,12 @@ void analyze(const Sources& sources, std::ostream& out) {
     }
     out << ",\"diagnostics\":[";
     bool first = true;
+    std::set<std::tuple<std::string_view, DiagId, Severity, std::size_t, std::size_t, std::string>> emitted;
     auto emit = [&](std::string_view stage, const Diag& diagnostic) {
+        if (!emitted.emplace(stage, diagnostic.code, diagnostic.severity, diagnostic.span.begin,
+                             diagnostic.span.end,
+                             diagnostic.message).second)
+            return;
         if (!first)
             out << ',';
         first = false;

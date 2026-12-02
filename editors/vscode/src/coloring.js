@@ -2,7 +2,26 @@
 
 // Offsets in the cache are UTF-16 offsets in the current document version.
 // VS Code describes all edits in an event in the previous document's coordinates.
-function translateTokens(tokens, changes) {
+function translateTokens(tokens, changes, before, after) {
+    const affected = [];
+    if (before !== undefined) {
+        let shift = 0;
+        for (const { rangeOffset, rangeLength, text } of [...changes]
+            .sort((a, b) => a.rangeOffset - b.rangeOffset)) {
+            const start = rangeOffset + shift;
+            const begin = start === 0 ? 0 : after.lastIndexOf("\n", start - 1) + 1;
+            const lineEnd = after.indexOf("\n", start + text.length);
+            const end = lineEnd < 0 ? after.length : lineEnd;
+            const oldStart = rangeOffset === 0 ? 0 : before.lastIndexOf("\n", rangeOffset - 1) + 1;
+            const oldLineEnd = before.indexOf("\n", rangeOffset + rangeLength);
+            const oldLines = before.slice(oldStart, oldLineEnd < 0 ? before.length : oldLineEnd);
+            const newLines = after.slice(begin, end);
+            const blockDelimiter = /\/\*|\*\//;
+            const changesComment = blockDelimiter.test(oldLines) || blockDelimiter.test(newLines);
+            affected.push([begin, changesComment ? after.length : end]);
+            shift += text.length - rangeLength;
+        }
+    }
     let result = tokens;
     for (const { rangeOffset, rangeLength, text } of [...changes]
         .sort((a, b) => b.rangeOffset - a.rangeOffset)) {
@@ -19,7 +38,8 @@ function translateTokens(tokens, changes) {
             return [];
         });
     }
-    return result;
+    return result.filter(token => !affected.some(([begin, end]) =>
+        token.start < end && token.end > begin));
 }
 
 function mergeTokens(current, previous) {

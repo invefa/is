@@ -61,7 +61,7 @@
           "match": "\\b[\\p{L}\\p{Nl}_][\\p{L}\\p{Nl}\\p{M}\\p{N}_]*(?=\\s*=\\s*(?:fn|form)\\b)"
         },
         {
-          "match": "\\b(struct|enum|union|concept|space|type)[ \\t]+([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*(?:[{<]|=))",
+          "match": "\\b(struct|enum|union|concept|space|type)[ \\t]+([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*(?:[{<]|=|$))",
           "captures": {
             "1": {
               "name": "storage.type.islang"
@@ -70,6 +70,17 @@
               "name": "entity.name.type.islang"
             }
           }
+        },
+        {
+          "match": "\\b(pattern)[ \\t]+(expr|sum)(?=[ \\t]+(?:_|\\())",
+          "captures": {
+            "1": { "name": "storage.type.islang" },
+            "2": { "name": "storage.type.islang" }
+          }
+        },
+        {
+          "name": "keyword.control.operator.pattern.islang",
+          "match": "\\.\\.[?]|\\.\\.\\."
         },
         {
           "name": "keyword.control.islang",

@@ -115,9 +115,26 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& form,
         auto& part = parts[i];
         if (values) {
             auto component = ctx.type_of_value(part.id);
-            if (!component || (*component != Compctx::unit && !is_stored_value(ctx.value_type(part.id))) ||
-                (shape && shape->parts[i] != *component))
-                return Diag{DiagId::invalid_initializer, part.span, "invalid tuple component value"};
+            if (!component) {
+                auto error = Diag{DiagId::invalid_initializer, part.span,
+                    "tuple value requires a value here, found " + ctx.describe_compent(part.id)};
+                if (!shape && (ctx.is_type(part.id) || std::holds_alternative<FnProto>(ctx[part.id]))) {
+                    for (const auto& other : parts) {
+                        if (!ctx.is_type(other.id) && !std::holds_alternative<FnProto>(ctx[other.id])) {
+                            error.notes.push_back({other.span,
+                                "this component makes the tuple a value; use types for all components to describe a tuple type"});
+                            break;
+                        }
+                    }
+                }
+                return error;
+            }
+            if (shape && shape->parts[i] != *component)
+                return type_mismatch(part.span, "tuple component type mismatch", shape->parts[i],
+                                     *component, DiagId::invalid_initializer);
+            if (*component != Compctx::unit && !is_stored_value(ctx.value_type(part.id)))
+                return Diag{DiagId::invalid_initializer, part.span,
+                            "tuple component has no runtime storage: " + ctx.describe_type(*component)};
             type.parts.push_back(*component);
             part = as_value(part);
         } else {

@@ -6,12 +6,12 @@
 
 namespace islang {
 enum class PatternOp { any, exact, constraint, capture, either, tuple, array, structure,
-                       variant, sum_variant, shape, bindings };
+                       variant, sum_variant, shape, bindings, array_type, slice_type, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure };
 
 struct Pattern {
     struct Field {
         std::string name;
-        std::size_t position{};
+        std::optional<std::size_t> position{};
         Span span{};
     };
 
@@ -20,12 +20,20 @@ struct Pattern {
     std::optional<CompentRef> operand{};
     std::optional<parser::Name> capture{};
     std::uint64_t shapes{};
-    bool rest{};
     bool writable{};
     std::optional<Kind> category{};
     // Each field selects the subject for the corresponding entry in parts.
     std::vector<Field> fields{};
     std::optional<Kind> binding_kind{};
+    std::vector<std::size_t> gaps{};
+    bool unordered{};
+    std::vector<std::optional<CompentRef>> tuple_indices{};
+    std::string operation{};
+    std::optional<parser::Name> reference{};
+    std::optional<Span> reference_binding{};
+    bool depends_on_capture{};
+    std::optional<Kind> signature_kind{};
+    std::vector<bool> relations{};
 };
 
 class Compctx;
@@ -33,5 +41,10 @@ std::uint64_t compent_shape(CompentRef id, const Compctx& ctx);
 std::uint64_t scope_shape(bool comptime);
 std::uint64_t region_shape();
 std::uint64_t literal_shape();
+std::uint64_t expr_shape();
+std::uint64_t slice_shape();
+std::uint64_t nominal_shape();
+std::uint64_t sum_shape();
+std::uint64_t aggregate_shape(Kind kind);
 void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins);
 } // namespace islang

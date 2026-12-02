@@ -261,8 +261,21 @@ std::string Isprim::statement(const Statement& statement) const {
         }
         return std::string(declaration->exported ? "pub use " : "use ") + binding(*declaration) + ";";
     }
-    if (auto import = std::get_if<Import>(&statement))
-        return std::string(import->exported ? "pub use " : "use ") + expression(import->space) + ";";
+    if (auto import = std::get_if<Import>(&statement)) {
+        const std::string prefix = import->exported ? "pub use " : "use ";
+        if (const auto& name = import->fallback_name) {
+            auto target = resolved_compent(import->space);
+            if (!target) {
+                // A deferred form can import a space or bind a non-space argument.
+                emitted_sugars.insert(Sugar::inferred_binding_name);
+            } else if (ctx && !std::holds_alternative<islang::Space>((*ctx)[*target]) &&
+                       !retain(Sugar::inferred_binding_name)) {
+                return prefix + binding(Declaration{*name, import->space, import->exported,
+                    false, {}, BindingConstraint{}}) + ";";
+            }
+        }
+        return prefix + expression(import->space) + ";";
+    }
     if (auto assign = std::get_if<Assignment>(&statement))
         return expression(assign->lhs) + " " + assign->compound + "= " + expression(assign->rhs) + ";";
     if (auto control = std::get_if<Export>(&statement))
@@ -887,52 +900,132 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::either: return expression_list(item.parts, " | ");
                 case Syntax::variant: return expression(*item.operand) + "(" +
                                              expression_list(item.parts, ", ") + ")";
+                case Syntax::name_binding:
+                    return "use " + expression(item.parts[0]) + " = " + expression(item.parts[1]);
+                case Syntax::nominal:
+                    return "type " + expression(item.parts.front());
+                case Syntax::sum:
+                    return "sum (" + expression_list(item.parts, ", ") +
+                        (item.unordered ? (item.parts.empty() ? "..?" : ", ..?") : "") + ")";
+                case Syntax::signature: {
+                    const auto kind = *item.signature_kind;
+                    const auto form = kind == Kind::form;
+                    std::string out = form ? "form<" : "fn(";
+                    for (std::size_t i = 0; i < item.fields.size(); ++i) {
+                        if (i)
+                            out += ", ";
+                        if (!item.fields[i].text.empty())
+                            out += item.fields[i].text + ": ";
+                        out += expression(item.parts[i]);
+                    }
+                    out += form ? ">" : ")";
+                    if (item.parts.size() > item.fields.size())
+                        out += ": " + expression(item.parts.back());
+                    if (kind == Kind::fn)
+                        out += " { ... }";
+                    return out;
+                }
+                case Syntax::concept_structure: {
+                    std::vector<std::string> requirements;
+                    for (std::size_t i = 0; i < item.relations.size(); ++i)
+                        requirements.push_back(expression(item.parts[2 * i]) +
+                            (item.relations[i] ? " <=> " : " => ") + expression(item.parts[2 * i + 1]));
+                    if (!item.gaps.empty())
+                        requirements.emplace_back("...");
+                    auto text = join(requirements, ", ", [](const auto& part) { return part; });
+                    return text.empty() ? "concept {}" : "concept { " + text + " }";
+                }
                 case Syntax::scope: return "{ ... }";
                 case Syntax::constscope: return "const { ... }";
                 case Syntax::literal: return "const _";
                 case Syntax::region: return std::string(item.writable ? "let mut: " : "let: ") +
                     (item.parts.empty() ? "_" : expression(item.parts.front()));
-                case Syntax::structure: {
-                    std::string entries;
-                    for (std::size_t i = 0; i < item.fields.size(); ++i) {
-                        if (i)
-                            entries += ", ";
-                        entries += item.fields[i].text + ": " + expression(item.parts[i]);
-                    }
-                    if (item.rest)
-                        entries += entries.empty() ? "..." : ", ...";
-                    auto head = item.operand ? expression(*item.operand) : "struct";
-                    return head + (entries.empty() ? " {}" : " { " + entries + " }");
-                }
-                case Syntax::bindings: {
-                    const auto kind = *item.binding_kind;
-                    std::string output;
-                    if (kind == Kind::tuple)
-                        output = "(";
-                    else
-                        output = std::string(kind_keyword(kind)) + " {";
-                    for (std::size_t i = 0; i < item.fields.size(); ++i) {
-                        output += " use " + item.fields[i].text;
-                        if (item.binding_constraints[i])
-                            output += ": " + expression(*item.binding_constraints[i]);
-                        output += " = " + expression(item.parts[i]) + ";";
-                    }
-                    if (item.rest)
-                        output += " ...";
-                    const bool empty = item.fields.empty() && !item.rest;
-                    if (kind == Kind::tuple)
-                        return output + (empty ? ")" : " )");
-                    return output + (empty ? "}" : " }");
-                }
+                case Syntax::structure:
+                case Syntax::bindings:
                 case Syntax::tuple:
                 case Syntax::array: {
+                    const bool bindings = item.kind == Syntax::bindings;
                     const bool tuple = item.kind == Syntax::tuple;
-                    auto entries = expression_list(item.parts, ", ");
-                    if (item.rest)
-                        entries += entries.empty() ? "..." : ", ...";
-                    else if (tuple && item.parts.size() == 1)
-                        entries += ",";
-                    return tuple ? "(" + entries + ")" : "[" + entries + "]";
+                    const bool array = item.kind == Syntax::array;
+                    const auto separator = bindings ? "; " : ", ";
+                    std::vector<std::string> entries;
+                    for (std::size_t i = 0; i <= item.parts.size(); ++i) {
+                        if (std::ranges::binary_search(item.gaps, i))
+                            entries.emplace_back("...");
+                        if (i == item.parts.size())
+                            break;
+                        auto part = expression(item.parts[i]);
+                        if (!item.fields.empty() && !item.fields[i].text.empty()) {
+                            const auto& field = item.fields[i].text;
+                            if (bindings) {
+                                auto constraint = item.binding_constraints[i];
+                                part = "use " + field + (constraint ? ": " + expression(*constraint) : "") +
+                                       " = " + part;
+                            } else {
+                                part = field + ": " + part;
+                            }
+                        }
+                        if (!item.tuple_selectors.empty()) {
+                            const auto& selector = item.tuple_selectors[i];
+                            if (selector.name)
+                                part = selector.name->text + ": " + part;
+                            else if (selector.pattern)
+                                part = expression(*selector.pattern) + ": " + part;
+                        }
+                        entries.push_back(std::move(part));
+                    }
+                    if (item.unordered)
+                        entries.emplace_back("..?");
+                    auto text = join(entries, separator, [](const auto& part) { return part; });
+                    if (bindings && !entries.empty() && entries.back() != "..." && entries.back() != "..?")
+                        text += ";";
+                    if (tuple && item.parts.size() == 1 && entries.size() == 1)
+                        text += ",";
+                    if (tuple)
+                        return "(" + text + ")";
+                    if (array)
+                        return "[" + text + "]";
+                    auto head = bindings ? std::string(kind_keyword(*item.binding_kind)) :
+                                item.operand ? expression(*item.operand) : "struct";
+                    return head + (text.empty() ? " {}" : " { " + text + " }");
+                }
+                case Syntax::array_type:
+                case Syntax::slice_type: {
+                    const auto part = item.parts.front();
+                    auto base = expression(part);
+                    const auto* term = std::get_if<PatternTerm>(&parsent[part].as);
+                    if (term && term->kind != Syntax::any && term->kind != Syntax::exact)
+                        base = "(" + base + ")";
+                    return base + "[" + (item.kind == Syntax::array_type ? expression(item.parts[1]) : "") + "]";
+                }
+                case Syntax::expr:
+                    return item.parts.empty() ? "expr _" :
+                        "expr (" + expression(item.parts.front()) + ")";
+                case Syntax::expr_operation: {
+                    auto grouped = [&](ParsentRef part) {
+                        auto text = expression(part);
+                        return std::holds_alternative<Group>(parsent[part].as) ? text : "(" + text + ")";
+                    };
+                    if (item.operation == "arguments") {
+                        std::vector<std::string> arguments;
+                        for (std::size_t i = 0; i <= item.parts.size(); ++i) {
+                            if (std::ranges::binary_search(item.gaps, i))
+                                arguments.emplace_back("...");
+                            if (i < item.parts.size())
+                                arguments.push_back(expression(item.parts[i]));
+                        }
+                        if (item.unordered)
+                            arguments.emplace_back("..?");
+                        return "(" + join(arguments, ", ", [](const auto& part) { return part; }) + ")";
+                    }
+                    auto left = grouped(item.parts[0]);
+                    if (item.operation == "(")
+                        return left + expression(item.parts[1]);
+                    if (item.operation == "[")
+                        return left + "[" + expression(item.parts[1]) + "]";
+                    if (item.operation == ".")
+                        return left + "." + grouped(item.parts[1]);
+                    return left + " " + item.operation + " " + grouped(item.parts[1]);
                 }
             }
             return {};

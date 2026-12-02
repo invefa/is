@@ -28,9 +28,11 @@ class Elaborator {
         bool                   active{};
         bool                   file_scope{};
         std::optional<parser::BindingConstraint> constraint;
+        const parser::Name* unbinding{};
     };
 
     std::map<CompentRef, Pending> pending;
+    std::map<CompentRef, Diag> failed_bindings;
 
     using FnDefinition = std::variant<parser::ParsentRef, parser::Scope>;
 
@@ -55,7 +57,8 @@ class Elaborator {
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
 
     Result<CompentRef> elaborate_path(const parser::Path& path, const semantic::Scope& env,
-                                      std::optional<CompentRef> inferred_type = {});
+                                      std::optional<CompentRef> inferred_type = {},
+                                      bool direct = false);
 
     Result<CompentRef> elaborate_dot(const parser::Dot& dot, const semantic::Scope& env);
     Status elaborate_assignment(const parser::Assignment& assign, const semantic::Scope& env,
@@ -80,6 +83,8 @@ class Elaborator {
                                          std::optional<CompentRef> expected = {});
 
     EntRef as_value(EntRef use);
+    Diag type_mismatch(Span span, std::string message, CompentRef expected, CompentRef actual,
+                       DiagId code = DiagId::invalid_operation) const;
 
     enum class Access { normal, raw, direct };
     enum class Admission { unowned, constructed_here };
@@ -94,6 +99,7 @@ class Elaborator {
                                  std::optional<Span> declaration = {});
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
+    const parser::Name* unbinding(const parser::Declaration& decl) const;
 
     Result<CompentRef> evaluate_constscope(CompentRef id, Span span);
 
@@ -119,11 +125,15 @@ class Elaborator {
         std::optional<EntRef> condition;
         std::vector<PatternCapture> captures;
     };
+    using PatternNames = std::map<std::string, Span, std::less<>>;
     Result<CompentRef> elaborate_pattern(parser::ParsentRef ref, const semantic::Scope& env,
                                           std::optional<CompentRef> enumeration = {});
+    Result<CompentRef> elaborate_pattern(parser::ParsentRef ref, const semantic::Scope& env,
+                                          std::optional<CompentRef> enumeration, PatternNames& names);
     Status validate_pattern(CompentRef pattern, Span span) const;
     Result<PatternMatch> match_pattern(CompentRef pattern, EntRef subject, bool runtime = false,
-                                       std::optional<CompentRef> variant = {});
+                                       std::optional<CompentRef> variant = {},
+                                       std::span<const PatternCapture> captures = {});
     Result<CompentRef> elaborate_concept(const parser::Concept& concept_, const semantic::Scope& env);
     Status destructure(const parser::Destructure& form, semantic::Scope& env, SemTree* program);
     Status bind_captures(const std::vector<PatternCapture>& captures, semantic::Scope& env,
@@ -204,8 +214,11 @@ class Elaborator {
                                               Construction mode, ConstructUse use);
 
     Result<CompentRef> select_space(const parser::SpaceSelection& selection, const semantic::Scope& env);
-    Result<CompentRef> select_members(CompentRef base, std::span<const parser::Name> names);
-    Status import(const parser::Import& item, semantic::Scope& local, Space* exports = nullptr);
+    Result<CompentRef> select_members(CompentRef base, std::span<const parser::Name> names,
+                                      bool direct = true);
+    Status import(const parser::Import& item, semantic::Scope& local, Space* exports = nullptr,
+                  std::optional<EntRef>* effect = nullptr);
+    std::optional<EntRef> adopt_region(EntRef binding);
 
     Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
                                           const semantic::Scope& env, Span span);
@@ -226,10 +239,12 @@ class Elaborator {
                                                       std::vector<CompentRef>* static_regions);
 
     const Binding* lookup_member(CompentRef parent, std::string_view name) const;
+    Diag missing_member(CompentRef owner, const parser::Name& name) const;
 
     Status check_constraint(const std::optional<parser::BindingConstraint>& constraint,
                             CompentRef target, const semantic::Scope& env);
-    Status establish_binding(const parser::Declaration& decl, CompentRef target, semantic::Scope& env);
+    Status establish_binding(const parser::Declaration& decl, CompentRef target,
+                             semantic::Scope& env, bool unbind = false);
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::Scope& env,
                                               Admission admission = Admission::unowned);
 

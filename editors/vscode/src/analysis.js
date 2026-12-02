@@ -9,7 +9,8 @@ const { mergeTokens, translateTokens } = require("./coloring");
 const { collectTokens } = require("./providers");
 
 const maxSourceSize = 1024 * 1024;
-const debounceMs = 250;
+const debounceMs = 100;
+const retryMs = 500;
 const islang = "islang";
 
 async function compilerPath(context, document) {
@@ -73,13 +74,14 @@ class Analysis {
         return job?.version === document.version ? job.state : undefined;
     }
 
-    request(document, delay = 0) {
+    request(document, delay = 0, retry = false) {
         if (document.languageId !== islang) {
             return Promise.resolve(null);
         }
         const key = document.uri.toString();
         const previous = this.jobs.get(key);
-        if (previous?.version === document.version) {
+        if (previous?.version === document.version &&
+            !(previous.state.status === "error" && (retry || Date.now() >= previous.retryAfter))) {
             if (!delay && previous.timer !== undefined) {
                 clearTimeout(previous.timer);
                 previous.start();
@@ -119,7 +121,7 @@ class Analysis {
                 const partial = report.diagnostics.some(item =>
                     item.stage !== "project" && item.severity !== "warning");
                 this.coloring.set(key, {
-                    version: job.version,
+                    version: job.version, source,
                     tokens: partial ? mergeTokens(tokens, this.tokens(document)) : tokens,
                 });
             } catch (error) {
@@ -127,6 +129,14 @@ class Analysis {
                     return;
                 }
                 job.state = { status: "error", version: job.version, message: error.message };
+                job.retryAfter = Date.now() + retryMs;
+                if (!retry && vscode.workspace.isTrusted && !error.message.includes("limited to")) {
+                    job.retryTimer = setTimeout(() => {
+                        if (this.jobs.get(key) === job && document.version === job.version) {
+                            void this.request(document, 0, true);
+                        }
+                    }, retryMs);
+                }
             }
             job.resolve(job.state);
             this.changed.fire(document);
@@ -159,8 +169,8 @@ class Analysis {
         }
     }
 
-    schedule(document) {
-        void this.request(document, debounceMs);
+    schedule(document, delay = debounceMs) {
+        void this.request(document, delay);
     }
 
     tokens(document) {
@@ -172,9 +182,10 @@ class Analysis {
         const key = document.uri.toString();
         const cache = this.coloring.get(key);
         if (cache?.version === document.version - 1) {
+            const source = document.getText();
             this.coloring.set(key, {
-                version: document.version,
-                tokens: translateTokens(cache.tokens, contentChanges),
+                version: document.version, source,
+                tokens: translateTokens(cache.tokens, contentChanges, cache.source, source),
             });
         }
         this.schedule(document);
@@ -193,6 +204,7 @@ class Analysis {
         }
         this.jobs.delete(key);
         clearTimeout(job.timer);
+        clearTimeout(job.retryTimer);
         job.controller.abort();
         job.resolve(null);
     }
@@ -200,6 +212,7 @@ class Analysis {
     dispose() {
         for (const job of this.jobs.values()) {
             clearTimeout(job.timer);
+            clearTimeout(job.retryTimer);
             job.controller.abort();
             job.resolve(null);
         }

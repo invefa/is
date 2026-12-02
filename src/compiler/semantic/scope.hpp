@@ -15,6 +15,8 @@ struct Binding {
     CompentRef          target;
     std::optional<Span> declaration{};
 
+    std::optional<CompentRef> retained_name{};
+
     bool operator==(const Binding& other) const {
         return name == other.name && target == other.target;
     }

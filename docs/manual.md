@@ -90,7 +90,7 @@ double(n)
 | --- | --- |
 | `named_entity`、`anonymous_constructor_form`、`named_region`、`const_binding` | 具名构造、匿名构造泛式、具名 `let`、`const name = expr;` |
 | `binding_list`、`scoped_binding`、`postposed_binding` | 多项绑定、`in` 绑定、`use` 或 `let` 的后置 `as` 赋名 |
-| `inferred_binding_name` | 从 `use mod a;` 或 `use S::item;` 取得绑定名 |
+| `inferred_binding_name` | 从 `use mod a;`、`use mod "lib/a.is";` 或 `use S::item;` 取得绑定名 |
 | `implicit_subject`、`field_initializer`、`field_declaration`、`inline_type_binding` | 构造体内的 `.field`、`field: expr` 初值、字段声明简写及 region 类型位的具名结构声明 |
 | `parameter_groups`、`argument_groups`、`form_type_omission` | 以分号分组的形参和实参，以及具名构造中的泛式形参默认指称 |
 | `array_groups`、`array_reversal`、`operator_reversal` | 数组分号组、`^[...]` 和一元运算符倒置 |
@@ -492,7 +492,7 @@ assert((21->double()) == 42);
 
 ### space 和导入
 
-`space { ... }` 构造一个命名空间。在其中使用 `pub use` 导出绑定，普通 `use` 可以为实现提供内部名称。`S::name` 从 S 的导出绑定取实体。写 `use S::name;` 在当前作用域引入名称 `name`，目标仍是原实体。`S::{a, b as c}` 构造一个 space，其中 `a` 和 `c` 分别引用原来的 `a` 和 `b`。`*` 选择全部导出成员，`S::*` 是 `S::{*}` 的简写。`use S::*;` 将这个无名 space 的内容引入当前作用域。批量导入时，同名且目标不同会报冲突，目标相同则复用绑定。
+`space { ... }` 构造一个命名空间。在其中使用 `pub use` 导出绑定，普通 `use` 可以为实现提供内部名称。若单独的名称 `S` 指向 space，`use S;` 将其公开绑定引入当前作用域。`S::name` 从 S 的导出绑定取实体。`use S::name;` 等价于 `use name = S::name;`，路径末段即使指向 space 也按这一规则赋名。`S::{a, b as c}` 构造一个 space，其中 `a` 和 `c` 分别引用原来的 `a` 和 `b`。`*` 选择全部导出成员，`S::*` 是 `S::{*}` 的简写。`use S::*;` 将这个无名 space 的内容引入当前作用域。批量导入时，同名且目标不同会报冲突，目标相同则复用绑定。
 
 space 的成员可以引用同一 space 中稍后定义的成员。函数可以通过该机制直接递归、互递归，或通过同一函数的成员别名递归。相互依赖且无法完成的普通绑定会报循环。
 
@@ -503,7 +503,7 @@ use Math = space {
 };
 
 assert(Math::sum(6) == 21);
-use Math::*;
+use Math;
 assert(sum(0) == 0);
 ~~~
 
@@ -511,7 +511,7 @@ assert(sum(0) == 0);
 
 每个 `.is` 文件的具名声明和导入直接组成模块的 `space`，成员支持前向引用。模块通过无参的 `fn main` 提供入口。需要直接在文件顶层写运行语句和尾表达式时，使用 `.iss` 脚本。
 
-`mod` 引用模块，本身可以出现在表达式中。写 `use mod calc;` 会从相邻的 `calc.is` 加载模块，并把得到的 space 绑定为 `calc`。写 `use arithmetic = mod "../lib/calc.is";` 可以指定相对文件路径和绑定名。路径字符串相对于写出 `mod` 的源码文件解析，可以省略 `.is`。写 `mod lib::calc::Tools` 时，编译器从路径最长的文件开始查找，找到模块后沿剩余路径查找公开成员。
+`mod` 引用模块，本身可以出现在表达式中。写 `use mod calc;` 会从相邻的 `calc.is` 加载模块，并把得到的 space 绑定为 `calc`。写 `use mod "../lib/calc.is";` 时，编译器从文件名去掉 `.is`，等价于 `use calc = mod "../lib/calc.is";`。文件名无法直接用作标识符时，可用 `use arithmetic = mod "../lib/calc-impl.is";` 指定绑定名。使用 `use calc;` 可以把模块的公开绑定引入当前作用域。路径字符串相对于写出 `mod` 的源码文件解析，可以省略 `.is`。写 `mod lib::calc::Tools` 时，编译器从路径最长的文件开始查找，找到模块后沿剩余路径查找公开成员。
 
 将模块保存为 `calc.is`。
 
@@ -693,7 +693,7 @@ assert(count == 2);
 | `@name` | 取得名称实体，保留当时的绑定关系。名称还可以处于未绑定状态 |
 | `@:name` | 取名称或路径末段直接绑定的实体。结果可以仍是名称，也可以是 constscope 等实体 |
 | `@const { ... }` | 保留 constscope，延迟索取结果 |
-| `operand!` | 根据操作数的类别解语义。名称实体解析至目标，constscope 取得构造结果，普通表达式尝试编译期求值 |
+| `operand!` | 按操作数类别解语义。名称实体沿直接目标解析，constscope 取得构造结果，普通表达式尝试编译期求值 |
 | `!condition` | 前置布尔取反 |
 
 `@` 和 `@:` 先取完整路径，再应用后置 `!`。`@Build!` 解析名称链，得到 Build 指向的 constscope。`@Build!!` 再对该 constscope 解语义，取得构造结果。若它交付一个 space，可以用 `use BuildRef!;` 导入导出名称，导入依旧由 `use` 完成。
@@ -724,9 +724,21 @@ assert_const<(@:S::reference!!)::answer == 42>;
 use Pending: ::Kinds::Name = @unbound;
 ~~~
 
-取得未绑定的名称实体是合法操作。通过 `!` 解析名称链时，若到达未绑定的名称，就会报告 `unbound name`。
+`use n = @n;` 对当前作用域里的 `n` 解绑。解绑利用自指向表达，之前保留的名称仍指向先前的目标。名称解析遇到自指向时直接交付该名称。通过 `@missing` 取得的未绑定名称也有同样的行为。
 
-名称实体按拼写和直接绑定目标判等。`const` 可以要求在编译期取得比较结果。
+在 `space` 中，`@` 可以保留尚未解析的成员名称。解析名称链时，若再次遇到已经经过的名称，就交付那个名称。下例的 `Links::a` 解完一圈仍表达 `a`，`@:Links::a` 可取得它直接绑定的 `b`。成员的名称环仍保存各自的绑定。
+
+~~~is
+space Links {
+    pub use a = @b;
+    pub use b = @c;
+    pub use c = @a;
+};
+use pattern use (as Entry) = (as Target) = Links::a;
+assert_const<concept { (@:Entry) <=> Links::a, (@:Target) <=> Links::b }!>;
+~~~
+
+保留名称后，可以用 `const` 比较取得的名称实体及其绑定身份。
 
 ~~~is
 use a = 42;
@@ -1059,11 +1071,19 @@ assert(const A == Alias);
 | `(A, B)`、`(A, ...)` | 匹配元组。结尾的 `...` 接受零个或多个剩余分量 |
 | `[A, B]`、`[A, ...]` | 按位置匹配定长数组值。结尾的 `...` 接受零个或多个剩余元素 |
 | `Point { x: P, ... }` | 先检查值的结构体类型，再用 `P` 匹配字段 `x` 的值 |
-| `struct { x: P, ... }` | 用 `P` 匹配结构体类型中字段 `x` 的 region 声明 |
+| `struct { x: P, ... }` | 用 `P` 匹配第一个实例字段 `x` 的 region 声明 |
+| `T[N]`、`T[]` | 匹配定长数组类型或切片类型 |
+| `use N = E` | 用 `N` 检查名称本身，用 `E` 检查直接目标 |
+| `space { use member = P; ... }` | 匹配 space 的有序导出绑定 |
+| `fn(P): R`、`fn(x: P): R`、`fn(x: P): R { ... }` | 分别匹配 fntype、fnproto、fn 的签名 |
+| `form<X: P>: R` | 匹配泛式的形参指称和结果指称 |
+| `type P`、`sum (P, Q)` | 分别检查名义类型的底层类型和匿名和类型的备选 |
+| `concept { P => Q, ... }` | 匹配 concept 的要求关系及其两侧 |
+| `expr _`、`expr (P)` | 检查表达式 compent，或解构它的语义操作数 |
 | `E::variant(P)` | 匹配指定变体，再用 `P` 匹配其载荷 |
 | `A \| B` | 按顺序采用第一个成功项 |
 
-`P as name` 为匹配到的分量提供捕获名。`as name` 是 `_ as name` 的简写。`as name: C` 和 `_ as name: C` 都展开为 `_: C as name`。如果 `C` 本身是模式，也可以直接写 `C as name`。任意一条成功路径上的捕获名必须唯一。择一模式的各项须提供同一组名字，运行时还要求相应捕获类型一致。捕获在整个模式通过后才交给使用位置。
+`P as name` 为匹配到的分量提供捕获名。`as name` 是 `_ as name` 的简写。`as name: C` 和 `_ as name: C` 都展开为 `_: C as name`。如果 `C` 本身是模式，也可以直接写 `C as name`。任意一条成功路径上的捕获名必须唯一。择一模式的各项须提供同一组名字，运行时还要求相应捕获类型一致。捕获在整个模式通过后才交给使用位置。后面的子模式可以引用前面已经捕获的实体。例如 `[as N, N, ..?]` 选取两个不同位置上的相等项。每组候选使用自己的捕获，失败候选的捕获随之丢弃。`@:N` 可以在模式中取得完整的捕获实体，`_: N` 则把捕获项当作指称。
 
 ~~~is
 use Scope = pattern { ... };
@@ -1092,7 +1112,7 @@ assert_const<left + right == 42>;
 
 `use pattern` 在 scope 或编译期构造块中匹配 compent。捕获到的 region 保持原来的身份，匹配失败时报错。`let pattern` 在值 scope 中求值一次，用捕获到的分量初始化新 region。它要求模式对前件类型保证成功。`let mut pattern` 建立可写 region。可能失败的值模式可放在 `match` 分支，捕获名只在选中的分支内可见。运行时 `match` 可以检查标量字面量、元组分量、定长数组元素、结构体字段值和枚举变体。编译器能逐一检查布尔值和枚举变体的覆盖情况，其他情况可以用覆盖剩余值的分支结束。
 
-数组模式 `[]` 匹配长度为零的定长数组，`[P]` 要求恰好一个元素。结构体模式按名字选择实例字段，书写次序可以与字段声明不同。字段原名和别名指向同一处，每个字段只能选择一次。省略 `...` 时必须列全实例字段。有类型名的模式可以直接匹配位置构造的 compent，省略的构造实参取字段默认值。用构造作用域生成的值可以先经 `const` 求值，再按字段匹配。
+数组模式 `[]` 匹配长度为零的定长数组，`[P]` 要求恰好一个元素。数组、元组和结构体字段默认按各自的位置顺序匹配。`_` 占一个位置，`...` 在开头、中间或末尾跳过零个或多个连续位置。末尾的 `..?` 允许按任意顺序选取，并接受余项。每个显式项须选中不同的位置，原名和别名指向同一个字段位置。同一层有多组完整匹配时，按模式项书写顺序取所选位置序列最靠前的一组。有类型名的模式可以直接匹配位置构造的 compent，省略的构造实参取字段默认值。用构造作用域生成的值可以先经 `const` 求值，再按字段匹配。
 
 ~~~is
 let pair = (42, 0);
@@ -1152,16 +1172,58 @@ struct Point {
 
 use pattern struct {
     use x: let = (let: i32) as field;
+    ...;
     use horizontal = _ as alias;
     ...
 } = Point;
 assert_const<concept { alias <=> field }!>;
 ```
 
-`use name: C = P;` 查找类型已有的成员绑定，可用 `: C` 检查目标 compent，再交给子模式 `P`。可省略指称。只有 `as` 建立捕获。名字的书写顺序无关。末尾的 `...` 允许其他绑定，省略时要求列出全部成员名称。别名也各占一个名称，可以选择同一实体的多个别名。
+`use name: C = P;` 查找类型已有的成员绑定，可用 `: C` 检查目标 compent，再交给子模式 `P`。可省略指称。只有 `as` 建立捕获。成员绑定按构造完成后保留的顺序匹配，别名各占一个位置。上例用 `...;` 跳过 `y`。写 `..?` 可以按名称匹配任意位置的绑定。
 
-同一写法适用于 `enum { use number = let: i32; ... }` 和 `union { use word = let: u32; ... }`，分别检查变体与联合体成员的 region 声明。`(use first = 0; ...)` 匹配元组类型的具名索引，普通 `(P, Q)` 匹配分量。`struct { x: P }` 检查结构体的实例字段集合，`Point { x: P }` 检查实例的字段内容。
+同一写法适用于 `enum { use number = let: i32; ... }` 和 `union { use word = let: u32; ... }`，分别检查变体与联合体成员的 region 声明。元组用 `(left: P, ...)` 检查第一个分量的名字与内容，`(0: P,)` 检查指定索引，`((as i): P, ...)` 捕获当前位置的 `i32` 索引。`(as x: C, ...)` 捕获分量本身。需要限定前件为元组类型时写 `pattern ((...): type)`。`struct { x: P }` 检查结构体的实例字段集合，`Point { x: P }` 检查实例的字段内容。
 
+
+### 数组类型和表达式解构
+
+`pattern (as T)[as n]` 捕获定长数组的元素类型和 `usize` 长度，`pattern _[]` 匹配切片类型。连续维度从外到内，`pattern i32[as rows][as cols]` 捕获外层和内层长度。分号与倒置写法在 isprim 中展开为逐层模式。`[P, ...]` 按位置匹配数组值的元素。
+
+`pattern expr _` 检查表达式 compent，包括 literal、值构造、闭包和位置表达式。`Point::x` 取得 region 描述，`point.Point::x` 构造位置表达式。值位读取这个位置，赋值左侧使用这个位置。保留位置表达式用于匹配时，操作数不会因此求值。
+
+```islang
+use Add = pattern expr ((as lhs) + (as rhs));
+let x = 20;
+use Calculation = x + 22;
+use pattern Add = Calculation;
+assert_const<rhs == 22>;
+```
+
+二元运算、赋值、字段指派、索引和函数调用都可以按语义操作数解构。`pattern expr ((as Callee)(as First, ...))` 匹配调用并分别捕获目标和首个实参。匹配阶段读取已解析的调用结构，执行发生在该表达式进入值位时。显式求值折叠后的结果按 literal 匹配。表达式模式里的 `expr` 后面留出空白，普通名称和变体形式 `expr(P)` 仍用原来的规则。
+
+### 名称、签名和 concept 的结构模式
+
+~~~is
+use UnboundName = pattern use (as N) = @:N;
+use n = 42;
+use Previous = @n;
+use n = @n;
+use pattern UnboundName = @n;
+assert_const<Previous! == 42>;
+
+use Signature = fn(i32): bool;
+use pattern fn((as Input)): (as Output) = Signature;
+assert_const<concept { Input <=> i32, Output <=> bool }!>;
+~~~
+
+`pattern use _ = _` 检查任意名称实体。两侧可分别捕获。未绑定时，直接目标就是名称自身，因此 `pattern use (as N) = @:N` 能检查解绑。对于名称环，可以继续沿着模式捕获直接目标。
+
+`space` 复用成员绑定模式，按导出的书写顺序检查可见成员，包括重新导入并导出的成员。名称检查可以用 `...` 跳过连续成员，或用末尾的 `..?` 放宽顺序。
+
+函数和泛式的签名模式逐层匹配，每层要求固定的参数数量。函数参数可以匹配类型，fnproto 和 fn 还可以检查形参名。用 `{ ... }` 检查带定义体的函数类别。泛式可以检查形参名和指称。省略结果模式时无需检查结果，指定结果模式时要求定义已有可供匹配的结果指称。需要实参才能确定的结果可在应用后匹配。
+
+`pattern type (as Base)` 取得名义类型的底层类型。和类型按归并后的备选集合匹配，`sum (P, Q)` 要求恰好匹配两个不同位置的备选，`sum (P, ..?)` 允许余项。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。
+
+`concept { P => Q, ... }` 按声明顺序检查要求。左侧和右侧可分别捕获，`=>` 与 `<=>` 必须和原要求一致。整个匹配不执行 concept 判定。通配的一侧可以直接跳过解析，末尾的 `...` 跳过剩余要求。
 
 ## 泛式
 
@@ -1195,7 +1257,7 @@ assert_const<Bump<41> == 42>;
 
 | 关键词指称 | 检查的 compent | 等价的类别模式 |
 | --- | --- | --- |
-| `let` | region、枚举变体 region 或结构体字段位置 | `::Kinds::Region`、`pattern let: _` |
+| `let` | region 声明或枚举变体 region | `::Kinds::Region`、`pattern let: _` |
 | `const` | literal，包括已算出的复合值与 unit | `::Kinds::Literal`、`pattern const _` |
 | `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `::Kinds::Type` |
 | `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `::Kinds::Struct`、`::Kinds::Enum`、`::Kinds::Union` |
@@ -1208,11 +1270,11 @@ assert_const<Bump<41> == 42>;
 | 其他类别 | 可直接使用的模式 |
 | --- | --- |
 | 普通 scope、constscope | `pattern { ... }`、`pattern const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
-| name、basetype | `::Kinds::Name`、`::Kinds::Basetype` |
-| tuple、array | `::Kinds::Tuple`、`::Kinds::Array`。只检查元组自身的形态可写 `::Primitive::Tuple` |
+| name、basetype | `pattern use _ = _` 或 `::Kinds::Name`、`::Kinds::Basetype` |
+| tuple、array | `pattern ((...): type)`、`pattern _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `::Kinds::FnType`、`::Kinds::FnProto` |
-| expr、construct、Kind | `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
-| slice、pointer、sum、名义类型、unit | `::Primitive::Slice`、`::Primitive::Pointer`、`::Primitive::Sum`、`::Primitive::Nominal`、`::Primitive::Unit` |
+| expr、construct、Kind | `pattern expr _` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
+| slice、pointer、sum、名义类型、unit | `pattern _[]`、`::Primitive::Pointer`、`pattern sum (..?)`、`pattern type _`、`::Primitive::Unit` |
 | 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
 | 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
 | 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |
@@ -1323,6 +1385,10 @@ assert_const<const Key<i32> != Key<i32>>;
 | 诊断 | 意义 |
 | --- | --- |
 | `unknown name`、`unknown member` | 词法作用域或实体绑定集里缺少相应名称 |
+| `member 'name' is private` | 成员存在，但所属 space 没有导出它。附注指向成员声明 |
+| `expected ';' after use binding` | 具名绑定缺少结束分号，位置在绑定末尾 |
+| `argument type mismatch`、`wrong argument count` | 函数调用的参数类型或数量不符。消息列出预期和实际情况 |
+| `conditional branch type mismatch` | 两个分支交付的类型不同。诊断标在后一个分支，附注指向前一个分支 |
 | `duplicate binding` | 同一作用域内已经有这个名称 |
 | `read of uninitialized region` | 有可达路径在读取前未初始化该存储 |
 | `cannot modify immutable region` | 位置可能已经初始化，改写权限不足 |

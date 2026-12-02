@@ -59,8 +59,33 @@ bool Parser::take(std::string_view text) {
     return true;
 }
 
+std::string Parser::found_token() const {
+    if (token.kind == TokenKind::end)
+        return "end of file";
+    if (token.kind == TokenKind::string)
+        return "a string literal";
+    if (token.text.size() > 32)
+        return "a long token";
+    return "'" + std::string(token.text) + "'";
+}
+
 Diag Parser::expected(std::string text) const {
+    if (text.starts_with("expected "))
+        text += ", found " + found_token();
     return {DiagId::expected_token, token.span, std::move(text)};
+}
+
+Status Parser::terminate_statement(std::string_view description) {
+    if (take(";"))
+        return std::monostate{};
+    auto diagnostic = Diag{DiagId::expected_token, {end, end},
+                           "expected ';' after " + std::string(description)};
+    if (!analysis_errors)
+        return diagnostic;
+    // The statement before the separator is complete. Keep its syntax so references
+    // in the following statements can still be checked against that declaration.
+    analysis_errors->push_back(std::move(diagnostic));
+    return std::monostate{};
 }
 
 Span Parser::previous() const {
@@ -82,7 +107,7 @@ void Parser::use_sugar(Sugar sugar, Span span) {
 
 Result<Name> Parser::name() {
     if (!is_name(token))
-        return Diag{DiagId::expected_name, token.span, "expected identifier"};
+        return Diag{DiagId::expected_name, token.span, "expected identifier, found " + found_token()};
     return take_name();
 }
 

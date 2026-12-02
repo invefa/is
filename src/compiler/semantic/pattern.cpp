@@ -23,11 +23,35 @@ std::uint64_t scope_shape(bool comptime) {
 }
 
 std::uint64_t region_shape() {
-    return shape<Region> | shape<FieldPlace> | variant_region;
+    return shape<Region> | variant_region;
 }
 
 std::uint64_t literal_shape() {
     return std::uint64_t{1} << shape_count;
+}
+
+std::uint64_t expr_shape() {
+    return literal_shape() | shape<Scope> | shape<Expr> | shape<Fn> | shape<FieldPlace> |
+        shape<ArrayIndex> | shape<UnionMember> | shape<Dereference> | shape<StructInit> |
+        shape<InstanceInit> | shape<ArrayInit> | shape<TupleInit> | shape<EnumInit> | shape<UnionInit>;
+}
+
+std::uint64_t slice_shape() { return shape<Slice>; }
+std::uint64_t nominal_shape() { return shape<Type>; }
+std::uint64_t sum_shape() { return shape<Sum>; }
+
+std::uint64_t aggregate_shape(Kind kind) {
+    switch (kind) {
+        case Kind::space: return shape<Space>;
+        case Kind::name: return shape<Name>;
+        case Kind::concept_: return shape<Concept>;
+        case Kind::structure: return shape<Struct>;
+        case Kind::enumeration: return shape<Enum>;
+        case Kind::union_: return shape<Union>;
+        case Kind::tuple: return shape<Tuple> | shape<Unit>;
+        case Kind::array: return shape<Array>;
+        default: return 0;
+    }
 }
 
 std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {

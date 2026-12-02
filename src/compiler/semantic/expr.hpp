@@ -26,10 +26,22 @@ struct Read {
 struct Comparison {
     Relation relation;
     EntRef   lhs, rhs;
+    bool     boolean_xor{};
 };
+
+enum class LogicalOperator { none, short_and, short_or, bit_and, bit_or };
+
+constexpr LogicalOperator logical_operator(std::string_view op) {
+    if (op == "&&") return LogicalOperator::short_and;
+    if (op == "||") return LogicalOperator::short_or;
+    if (op == "&") return LogicalOperator::bit_and;
+    if (op == "|") return LogicalOperator::bit_or;
+    return LogicalOperator::none;
+}
 
 struct Conditional {
     EntRef condition, consequent, alternative;
+    LogicalOperator operation{};
 };
 
 struct Match {

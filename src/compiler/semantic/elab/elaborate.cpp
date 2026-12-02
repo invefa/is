@@ -43,6 +43,12 @@ EntRef Elaborator::as_value(EntRef use) {
     return use;
 }
 
+Diag Elaborator::type_mismatch(Span span, std::string message, CompentRef expected,
+                               CompentRef actual, DiagId code) const {
+    message += ": expected " + ctx.describe_type(expected) + ", found " + ctx.describe_type(actual);
+    return {code, span, std::move(message)};
+}
+
 Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const semantic::Scope& env) {
     auto id = elaborate_compent(ref, env);
     if (!id)
@@ -50,7 +56,8 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
     if (auto proto = std::get_if<FnProto>(&ctx[*id]))
         return proto->signature;
     if (!ctx.is_type(*id))
-        return Diag{DiagId::expected_type, parsent[ref].span, "expected type"};
+        return Diag{DiagId::expected_type, parsent[ref].span,
+                    "expected type, found " + ctx.describe_compent(*id)};
     return id;
 }
 
@@ -141,11 +148,13 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         auto target = (name->builtin ? builtins : env).resolve(name->text);
         if (!target)
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
-        return interpret(target->target, node.span, access, OccurrenceRole::reference,
+        return interpret(access == Access::direct ? target->target
+                                                    : target->retained_name.value_or(target->target),
+                         node.span, access, OccurrenceRole::reference,
                          target->declaration);
     }
     if (auto form = std::get_if<parser::Path>(&node.as)) {
-        auto target = elaborate_path(*form, env);
+        auto target = elaborate_path(*form, env, {}, access == Access::direct);
         if (!target)
             return target.error();
         return interpret(*target, node.span, access);
@@ -170,6 +179,13 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             std::optional<CompentRef> target;
             if (binding) {
                 target = binding->target;
+                if (auto failed = failed_bindings.find(*target); failed != failed_bindings.end())
+                    return failed->second;
+                if (auto retained = binding->retained_name;
+                    retained && std::get<Name>(ctx[*retained]).spelling == spelling) {
+                    record(name->span, *retained, OccurrenceRole::reference, binding->declaration);
+                    return *retained;
+                }
                 const auto* slot = std::get_if<Name>(&ctx[*target]);
                 if (!slot || slot->target)
                     record(name->span, slot ? *slot->target : *target, OccurrenceRole::reference,
@@ -407,7 +423,7 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
             program.statements.emplace_back(DoStmt{{*change, span}});
     } else {
         if (expected_type != ctx.type_of_value(rhs->id))
-            return Diag{DiagId::invalid_operation, rhs->span, "assignment type mismatch"};
+            return type_mismatch(rhs->span, "assignment type mismatch", *expected_type, *ctx.type_of_value(rhs->id));
         Assign write{*lhs, *rhs, initializing};
         if (yields_value)
             program.tail = EntRef{ctx.add(Expr{*expected_type, write}), span};
@@ -459,8 +475,11 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             if (*effect && falls_through)
                 declare_region(scope, **effect, ctx.region_of((**effect).id)->initial);
         } else if (auto include = std::get_if<parser::Import>(&item)) {
-            if (auto status = import(*include, env); !status)
+            std::optional<EntRef> effect;
+            if (auto status = import(*include, env, nullptr, &effect); !status)
                 return status.error();
+            if (effect && falls_through)
+                declare_region(scope, *effect, ctx.region_of(effect->id)->initial);
         } else if (auto control = std::get_if<parser::Export>(&item)) {
             auto exported = elaborate_export(*control, env);
             if (!exported)
@@ -518,6 +537,18 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             if (!diagnostics)
                 return status.error();
             target = before;
+            if (const auto* decl = std::get_if<parser::Declaration>(&item);
+                decl && decl->label && decl->label->text != "_") {
+                const auto& label = *decl->label;
+                auto failed = ctx.add(Name{label.text, {}});
+                failed_bindings.emplace(failed, status.error());
+                auto local = std::ranges::find(env.bindings, label.text, &Binding::name);
+                Binding binding{label.text, failed, label.span};
+                if (local == env.bindings.end())
+                    env.bindings.push_back(std::move(binding));
+                else
+                    *local = std::move(binding);
+            }
             diagnostics->push_back(status.error());
         }
     }
@@ -544,6 +575,10 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
     scope.result = target.type.value_or(result);
     if (target.used)
         scope.done_target = target.id;
+    if (diagnostics)
+        std::erase_if(env.bindings, [&](const Binding& binding) {
+            return failed_bindings.contains(binding.target);
+        });
     enclosing.bindings = std::move(env.bindings);
     return scope;
 }
@@ -599,7 +634,8 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
             return compound->error();
         auto id = **compound;
         if (ctx.value_type(id) == ValueType::unavailable)
-            return Diag{DiagId::invalid_operation, node.span, "expected runtime value"};
+            return Diag{DiagId::invalid_operation, node.span,
+                        "expected runtime value, found " + ctx.describe_compent(id)};
         record(node.span, id, OccurrenceRole::expression);
         EntRef value{id, node.span};
         return sum ? inject_sum(value, *expected) : Result<EntRef>{value};
@@ -615,7 +651,8 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     if (!value)
         return value.error();
     if (ctx.value_type((*value).id) == ValueType::unavailable)
-        return Diag{DiagId::invalid_operation, parsent[ref].span, "expected runtime value"};
+        return Diag{DiagId::invalid_operation, parsent[ref].span,
+                    "expected runtime value, found " + ctx.describe_compent(value->id)};
     return as_value(*value);
 }
 

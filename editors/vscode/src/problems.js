@@ -11,9 +11,6 @@ class Problems {
     }
 
     update(document, state) {
-        if (state?.status === "pending") {
-            return;
-        }
         const reports = (state?.report?.diagnostics ?? []).map(item => {
             const { uri, range } = sourceLocation(document, state, item);
             const severity = item.severity === "warning" ? vscode.DiagnosticSeverity.Warning :
@@ -21,6 +18,14 @@ class Problems {
             const diagnostic = new vscode.Diagnostic(range, item.message, severity);
             diagnostic.source = "isc";
             diagnostic.code = item.stage;
+            if (item.notes?.length) {
+                diagnostic.relatedInformation = item.notes.map(note => {
+                    const { uri, range } = sourceLocation(document, state, note);
+                    return new vscode.DiagnosticRelatedInformation(
+                        new vscode.Location(uri, range), note.message,
+                    );
+                });
+            }
             return { uri, diagnostic };
         });
         const key = document.uri.toString();

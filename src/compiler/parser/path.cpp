@@ -90,14 +90,30 @@ Result<ParsentRef> Parser::parse_mod(std::size_t begin) {
     return node(begin, std::move(module));
 }
 
-std::optional<Name> Parser::referenced_name(ParsentRef ref) const {
+Result<std::optional<Name>> Parser::referenced_name(ParsentRef ref) const {
     const auto& syntax = parsent[ref].as;
     if (auto name = std::get_if<Name>(&syntax))
-        return *name;
+        return std::optional{*name};
     if (auto path = std::get_if<Path>(&syntax))
-        return path->names.back();
-    if (auto module = std::get_if<Mod>(&syntax); module && !module->path.empty())
-        return module->path.back();
-    return {};
+        return std::optional{path->names.back()};
+    if (auto module = std::get_if<Mod>(&syntax)) {
+        if (!module->path.empty())
+            return std::optional{module->path.back()};
+        const auto path = std::string_view(*module->string_path);
+        const auto separator = path.find_last_of("/\\");
+        const auto offset = separator == std::string_view::npos ? 0 : separator + 1;
+        auto stem = path.substr(offset);
+        if (stem.ends_with(".is"))
+            stem.remove_suffix(3);
+        const auto begin = module->string_span->begin + 1 + offset;
+        const auto span = Span{begin, begin + stem.size()};
+        auto input = lex(stem);
+        if (!input || input->size() != 2 || !is_name(input->front()) ||
+            input->front().span.begin != 0 || input->front().span.end != stem.size() || stem == "_")
+            return Diag{DiagId::invalid_module, span.begin == span.end ? *module->string_span : span,
+                        "module filename cannot supply a binding name; write 'use name = mod ...'"};
+        return std::optional{Name{std::string(stem), span}};
+    }
+    return std::optional<Name>{};
 }
 } // namespace islang::parser

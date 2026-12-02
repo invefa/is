@@ -3,6 +3,96 @@
 #include <algorithm>
 
 namespace islang {
+namespace {
+std::string_view value_name(ValueType type) {
+    switch (type) {
+        case ValueType::i32:         return "i32";
+        case ValueType::i64:         return "i64";
+        case ValueType::boolean:     return "bool";
+        case ValueType::str:         return "str";
+        case ValueType::array:       return "";
+        case ValueType::unit:        return "()";
+        case ValueType::never:       return "never";
+        case ValueType::unavailable: return "";
+        default:                     return number_name(type);
+    }
+    return "";
+}
+
+} // namespace
+
+std::string Compctx::describe_type(CompentRef id, std::span<const std::string_view> aliases,
+                                  unsigned depth) const {
+    auto describe = [&](CompentRef part) { return describe_type(part, aliases, depth + 1); };
+    auto list = [&](const auto& parts) {
+        std::string result;
+        for (auto part : parts) {
+            if (!result.empty())
+                result += ", ";
+            result += describe(part);
+        }
+        return result;
+    };
+    auto label = [](std::string_view kind, CompentRef ref) {
+        return std::string(kind) + " #" + std::to_string(static_cast<std::size_t>(ref));
+    };
+    auto alias = [&](CompentRef ref) {
+        const auto i = static_cast<std::size_t>(ref);
+        return i < aliases.size() ? aliases[i] : std::string_view{};
+    };
+    const auto& compent = (*this)[id];
+    if (auto name = value_name(value_type_of(id)); !name.empty())
+        return std::string(name);
+    if (auto name = alias(id); !name.empty() && !std::holds_alternative<FnType>(compent))
+        return std::string(name);
+    if (depth >= 6)
+        return label("type", id);
+    if (std::holds_alternative<Struct>(compent))
+        return label("struct", id);
+    if (std::holds_alternative<Enum>(compent))
+        return label("enum", id);
+    if (std::holds_alternative<Union>(compent))
+        return label("union", id);
+    if (auto sum = std::get_if<Sum>(&compent)) {
+        std::string alternatives;
+        for (auto variant : sum->variants) {
+            if (!alternatives.empty())
+                alternatives += " | ";
+            alternatives += describe(std::get<EnumVariant>((*this)[variant]).payload);
+        }
+        return '(' + alternatives + ')';
+    }
+    if (auto pointer = std::get_if<Pointer>(&compent))
+        return describe(pointer->target) + '*';
+    if (auto slice = std::get_if<Slice>(&compent))
+        return describe(slice->element) + "[]";
+    if (auto array = std::get_if<Array>(&compent)) {
+        std::string dimensions;
+        auto element = id;
+        do {
+            dimensions += '[' + std::to_string(array->extent) + ']';
+            element = array->element;
+            array = std::get_if<Array>(&(*this)[element]);
+        } while (array && alias(element).empty());
+        return describe(element) + dimensions;
+    }
+    if (auto tuple = std::get_if<Tuple>(&compent))
+        return '(' + list(tuple->parts) + (tuple->parts.size() == 1 ? ",)" : ")");
+    if (auto fn = std::get_if<FnType>(&compent))
+        return "fn(" + list(fn->parameters) + "):" + describe(fn->result);
+    return label("type", id);
+}
+
+std::string Compctx::describe_compent(CompentRef id) const {
+    if (is_type(id))
+        return "type " + describe_type(id);
+    if (const auto* name = std::get_if<Name>(&(*this)[id]))
+        return "name '@" + name->spelling + "'";
+    if (auto kind = compent_kind(id, *this))
+        return std::string(kind_spelling(*kind));
+    return "compent";
+}
+
 Compctx::Compctx() {
     for (auto type : numeric_types)
         if (!basetypes.contains(type))

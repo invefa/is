@@ -2,7 +2,7 @@
   "name": "islang",
   "displayName": "islang",
   "description": "Syntax highlighting and compiler analysis for islang.",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "publisher": "invefa",
   "icon": "assets/icon.png",
   "engines": {
@@ -21,7 +21,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://git.dandancloud.top/invefa/vislang.git"
+    "url": "https://git.dandancloud.top/invefa/islang.git"
   },
   "capabilities": {
     "untrustedWorkspaces": {

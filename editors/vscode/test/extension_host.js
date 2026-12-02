@@ -177,6 +177,16 @@ async function checkExamples() {
     const missingBinding = structural.getText().indexOf("absent = _");
     assert.match(await hoverAt(structural, missingBinding), /Binding unavailable/);
 
+    const indexCapture = structural.getText().indexOf("reading_index): i32");
+    assert.match(await hoverAt(structural, indexCapture), /Index capture/);
+    const tupleSelector = structural.getText().indexOf("enrolled: bool) = Meter");
+    assert.match(await hoverAt(structural, tupleSelector), /Tuple selector/);
+    const exprWord = structural.getText().indexOf("expr ((as left_expr)");
+    const exprLine = structural.positionAt(exprWord).line;
+    assert.ok(structuralTokens.some(([name, type, line]) =>
+        name === "expr" && type === "keyword" && line === exprLine));
+    assert.match(await hoverAt(structural, exprWord), /Expression pattern/);
+
     const sums = await open("examples/composite/sum_types.iss");
     const sumTokens = await tokensByName(sums);
     assert.ok(sumTokens.some(([name, type]) => name === "Reading" && type === "type"));
@@ -561,6 +571,20 @@ async function checkExpressionPreview() {
 }
 
 async function run() {
+    const startupPath = process.env.ISLANG_TEST_STARTUP_FILE;
+    if (startupPath) {
+        const uri = vscode.Uri.file(startupPath);
+        for (let opened = 0; opened < 2; opened++) {
+            const document = await vscode.workspace.openTextDocument(uri);
+            await vscode.window.showTextDocument(document);
+            await waitFor(() => vscode.languages.getDiagnostics(document.uri)
+                .some(item => item.message.includes("unknown name 'missing_startup_value'")));
+            assert.ok((await tokensByName(document)).some(([name, kind]) =>
+                name === "startup_color" && kind === "variable"));
+            await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+        }
+    }
+
     const extension = vscode.extensions.getExtension("invefa.islang");
     assert.ok(extension);
     await extension.activate();
@@ -591,15 +615,14 @@ async function run() {
     assert.ok(tokens?.data.length >= 5);
     await vscode.commands.executeCommand("islang.showAnalysis");
 
-    // Lexer recovery can only keep the prefix of an unterminated block comment.
-    // Cached tokens keep the unedited declarations visible while typing.
+    // A block comment invalidates tokens on the following lines immediately.
     assert.ok(await editor.edit(edit => edit.insert(new vscode.Position(1, 0), "/*\r\n")));
     await waitFor(() => vscode.languages.getDiagnostics(document.uri)
         .some(item => item.message.includes("unterminated block comment")));
     const duringError = await vscode.commands.executeCommand(
         "vscode.provideDocumentSemanticTokens", document.uri,
     );
-    assert.equal(duringError.data.length, tokens.data.length);
+    assert.ok(duringError.data.length < tokens.data.length);
     assert.ok(await editor.edit(edit => edit.delete(new vscode.Range(1, 0, 2, 0))));
     await waitFor(() => !vscode.languages.getDiagnostics(document.uri).length);
 
@@ -615,6 +638,11 @@ async function run() {
     assert.equal(problems[0].code, "project");
     assert.equal(document.getText(problems[0].range), "n");
 
+    assert.ok(await editor.edit(edit => edit.insert(new vscode.Position(0, 0), "// ")));
+    assert.ok(!(await tokensByName(document)).some(([name]) => name === "text"));
+    await waitFor(() => vscode.languages.getDiagnostics(document.uri)
+        .some(item => item.code === "project"));
+
     assert.ok(await editor.edit(edit => edit.replace(
         new vscode.Range(1, 0, 1, document.lineAt(1).text.length), "42",
     )));
@@ -624,6 +652,18 @@ async function run() {
     assert.ok((await vscode.commands.executeCommand(
         "vscode.provideDocumentSemanticTokens", document.uri,
     )).data.length >= 5);
+    const privateSource = "use S = space { use hidden = 42; }; S::hidden";
+    const privateDoc = await vscode.workspace.openTextDocument({
+        language: "islang", content: privateSource,
+    });
+    const privateError = await waitFor(() => vscode.languages.getDiagnostics(privateDoc.uri)
+        .find(item => item.message === "member 'hidden' is private"));
+    assert.equal(privateDoc.getText(privateError.range), "hidden");
+    const [declaration] = privateError.relatedInformation;
+    assert.equal(declaration.location.uri.toString(), privateDoc.uri.toString());
+    assert.equal(privateDoc.offsetAt(declaration.location.range.start), privateSource.indexOf("hidden"));
+    assert.match(declaration.message, /'pub'/);
+
     await checkModules();
     await checkExamples();
     await checkLanguageColors();

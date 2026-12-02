@@ -58,7 +58,7 @@ function activate(context) {
                 repaint.fire(undefined);
             }
         }),
-        vscode.workspace.onDidOpenTextDocument(document => analysis.schedule(document)),
+        vscode.workspace.onDidOpenTextDocument(document => analysis.schedule(document, 0)),
         vscode.workspace.onDidChangeTextDocument(event => {
             if (event.document.languageId === islang && event.contentChanges.length) {
                 analysis.edit(event);
@@ -79,7 +79,7 @@ function activate(context) {
         vscode.window.onDidChangeActiveTextEditor(editor => {
             tree.refresh();
             if (editor) {
-                analysis.schedule(editor.document);
+                analysis.schedule(editor.document, 0);
             }
         }),
         vscode.languages.registerHoverProvider(selector, {
@@ -158,8 +158,9 @@ function activate(context) {
         }),
     );
 
+    const visible = new Set(vscode.window.visibleTextEditors.map(editor => editor.document));
     for (const document of vscode.workspace.textDocuments) {
-        analysis.schedule(document);
+        analysis.schedule(document, visible.has(document) ? 0 : undefined);
     }
 }
 

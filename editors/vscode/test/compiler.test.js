@@ -95,6 +95,42 @@ test("keeps bindings on either side of a failed statement", async () => {
     }
 });
 
+test("locates a missing separator and avoids cascading unknown names", async () => {
+    const first = "use SomeSpace = space { use a = 1; }";
+    const source = [first, "use p = SomeSpace::a;", "assert(p == 1);", "use q = missing;"].join("\n");
+    const { diagnostics, semantics } = await report(source);
+    const afterBinding = first.length;
+    const member = source.indexOf("::a") + 2;
+    const declaration = source.indexOf("a = 1");
+    assert.deepEqual(diagnostics.map(diagnostic => diagnostic.message), [
+        "expected ';' after use binding",
+        "member 'a' is private",
+        "unknown name 'missing'",
+    ]);
+    assert.deepEqual(diagnostics[0].range, [afterBinding, afterBinding]);
+    assert.deepEqual(diagnostics[1].range, [member, member + 1]);
+    assert.deepEqual(diagnostics[1].notes, [{
+        range: [declaration, declaration + 1], message: "mark this binding with 'pub' to export it",
+    }]);
+    assert.ok(semantics.bindings.some(binding => binding.name === "SomeSpace"));
+    assert.deepEqual((await report(first.replace("use a", "pub use a") + "; use p = SomeSpace::a;")).diagnostics, []);
+});
+
+test("explains type mismatches at the operand or branch that produced the type", async () => {
+    const source = "fn f(n: i32): i32 { n } f(true);";
+    const call = (await report(source)).diagnostics[0];
+    const arg = source.indexOf("true");
+    assert.deepEqual(call.range, [arg, arg + 4]);
+    assert.match(call.message, /argument 1: expected i32, found bool/);
+    const branch = (await report("if(true) 42 else false")).diagnostics[0];
+    assert.deepEqual(branch.range, [17, 22]);
+    assert.match(branch.message, /expected i32, found bool/);
+    assert.deepEqual(branch.notes, [{ range: [9, 11], message: "the first branch produces i32" }]);
+    const tuple = (await report("use T = i32; use Mix = (T, 42);")).diagnostics[0];
+    assert.match(tuple.message, /tuple value requires a value here, found type i32/);
+    assert.equal(tuple.notes.length, 1);
+});
+
 test("keeps and shifts cached tokens outside affected UTF-16 ranges", () => {
     const before = [{ start: 0, end: 3 }, { start: 7, end: 11 }, { start: 13, end: 20 }];
     const translated = translateTokens(before, [
@@ -104,6 +140,20 @@ test("keeps and shifts cached tokens outside affected UTF-16 ranges", () => {
     assert.deepEqual(translated, [{ start: 0, end: 3 }, { start: 14, end: 21 }]);
     assert.deepEqual(mergeTokens([{ start: 13, end: 20 }], translated),
         [{ start: 0, end: 3 }, { start: 13, end: 20 }]);
+});
+
+test("clears stale semantic tokens from newly commented lines", () => {
+    const source = "let first = 1;\r\nlet later = 2;";
+    const both = ["first", "later"].map(name => ({
+        start: source.indexOf(name), end: source.indexOf(name) + name.length,
+    }));
+    const prefix = text => [{ rangeOffset: 0, rangeLength: 0, text }];
+    const line = "// ";
+    const block = "/*";
+    assert.deepEqual(translateTokens(both, prefix(line), source, line + source), [
+        { start: both[1].start + line.length, end: both[1].end + line.length },
+    ]);
+    assert.deepEqual(translateTokens(both, prefix(block), source, block + source), []);
 });
 
 test("resolves a library from a buffer and places errors in the dependency file", async () => {
@@ -464,7 +514,7 @@ test("resolves named struct pattern fields and nested array captures", async () 
 test("reports pattern member targets, constraints and missing bindings", async () => {
     const source = [
         "struct Point { x: i32; use horizontal = x; };",
-        "use pattern struct { use horizontal: let = (let: i32) as field; ... } = Point;",
+        "use pattern struct { use horizontal: let = (let: i32) as field; ..? } = Point;",
         "assert_const<!concept { Point <=> pattern struct { use missing = _; ... } }!>;",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
@@ -478,6 +528,25 @@ test("reports pattern member targets, constraints and missing bindings", async (
     assert.equal(source.slice(...resolved.declaration.range), "horizontal");
     assert.ok(semantics.probes.some(probe => probe.flags & 4 &&
         source.slice(...probe.range) === "missing"));
+});
+
+test("reports tuple index selectors and expression-pattern operators", async () => {
+    const source = [
+        "use Pair = (left: i32, right: i32);",
+        "use pattern ((as position): i32, right: i32) = Pair;",
+        "use Add = pattern expr ((as lhs) + (as rhs));",
+        "use pattern Add = (20 + 22);",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const position = syntax.nodes.find(node => node.kind === "pattern index capture");
+    assert.equal(source.slice(...position.selection), "position");
+    assert.ok(syntax.nodes.some(node => node.kind === "pattern tuple selector" &&
+        source.slice(...node.selection) === "right"));
+    assert.ok(syntax.nodes.some(node => node.label === "Expression pattern +" &&
+        node.operators.some(range => source.slice(...range) === "+")));
+    const captured = semantics.bindings.find(item => item.name === "position");
+    assert.equal(semantics.entities[captured.target].valueType, "i32");
 });
 
 test("indexes declarations in files with pattern captures and space selection aliases", async () => {

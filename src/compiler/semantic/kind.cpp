@@ -120,6 +120,7 @@ Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition
             return Diag{DiagId::invalid_operation, {}, "prelude kind requires a shape pattern"};
         member->target = ctx.register_kind(item.kind, *pattern);
         member->declaration.reset();
+        member->retained_name.reset();
     }
     builtins.bindings.emplace_back("Kinds", ctx.add(std::move(kinds)));
     return std::monostate{};

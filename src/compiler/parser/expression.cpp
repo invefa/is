@@ -204,6 +204,8 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         return node(begin, Literal{std::move(spelling), suffix, real});
     }
     const bool builtin = take("::");
+    if (!builtin && !is_name(token))
+        return expected("expected expression");
     return path(builtin);
 }
 

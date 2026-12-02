@@ -153,7 +153,7 @@ struct Group {
 
 enum class PatternSyntax {
     any, exact, constraint, capture, either, tuple, array, structure, variant, scope, constscope,
-    region, literal, bindings
+    region, literal, bindings, array_type, slice_type, expr, expr_operation, name_binding, signature, nominal, sum, concept_structure
 };
 
 struct PatternTerm {
@@ -161,13 +161,22 @@ struct PatternTerm {
     std::vector<ParsentRef> parts{};
     std::optional<ParsentRef> operand{};
     std::optional<Name> name{};
-    bool rest{};
+    std::vector<std::size_t> gaps{};
+    bool unordered{};
     bool writable{};
     bool legacy_capture{};
     // Named selectors correspond to entries in parts.
     std::vector<Name> fields{};
     std::optional<Kind> binding_kind{};
     std::vector<std::optional<ParsentRef>> binding_constraints{};
+    struct TupleSelector {
+        std::optional<Name> name;
+        std::optional<ParsentRef> pattern;
+    };
+    std::vector<TupleSelector> tuple_selectors{};
+    std::string operation{};
+    std::optional<Kind> signature_kind{};
+    std::vector<bool> relations{};
 };
 
 struct PatternExpression {
@@ -241,6 +250,7 @@ struct Declaration {
 struct Import {
     ParsentRef space;
     bool       exported{};
+    std::optional<Name> fallback_name{};
 };
 
 struct Destructure {

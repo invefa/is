@@ -106,8 +106,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             auto status = single_statement_scope(body, first, start, exported, operand);
             if (!status)
                 return status.error();
-        } else if (!operand && !take(";")) {
-            return expected("expected ';' after const binding");
+        } else if (!operand) {
+            if (auto status = terminate_statement("const binding"); !status)
+                return status.error();
         }
         return true;
     }
@@ -123,7 +124,20 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             if (!target)
                 return target.error();
             const bool postposed = take("as");
-            auto label = postposed ? std::optional<Name>{} : referenced_name(*target);
+            std::optional<Name> label;
+            const auto* bare = std::get_if<Name>(&parsent[*target].as);
+            if (!postposed && bare && !bare->builtin) {
+                body.statements.emplace_back(Import{*target, exported, *bare});
+                if (auto status = finish_binding(body, first, start, exported, operand); !status)
+                    return status.error();
+                return true;
+            }
+            if (!postposed) {
+                auto inferred = referenced_name(*target);
+                if (!inferred)
+                    return inferred.error();
+                label = std::move(inferred).value();
+            }
             if (postposed) {
                 use_sugar(Sugar::postposed_binding, previous());
                 auto alias = name();
@@ -470,10 +484,12 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
                                       exported, operand);
     if (operand)
         return std::monostate{};
-    if (grouped)
+    if (grouped) {
         take(";");
-    else if (!(implicit_fields && token.text == "}") && !take(";"))
-        return expected("expected ';'");
+    } else if (!(implicit_fields && token.text == "}")) {
+        return terminate_statement(implicit_fields ? "field declaration" :
+                                   regions ? "region declaration" : "use binding");
+    }
     return std::monostate{};
 }
 
@@ -481,8 +497,8 @@ Status Parser::finish_binding(Scope& body, std::size_t first, std::size_t start,
                       bool operand) {
     if (take("in"))
         return single_statement_scope(body, first, start, exported, operand);
-    if (!operand && !take(";"))
-        return expected("expected ';' after binding");
+    if (!operand)
+        return terminate_statement("binding");
     return std::monostate{};
 }
 

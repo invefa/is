@@ -141,5 +141,11 @@ void Sources::render(const Diag& diagnostic, std::ostream& out) const {
     auto local = diagnostic;
     local.span = {diagnostic.span.begin - file.origin, diagnostic.span.end - file.origin};
     render_diag(local, file.path.empty() ? "-" : path_text(file.path), file.text, out);
+    for (const auto& note : diagnostic.notes) {
+        const auto& origin = containing(note.span);
+        const auto position = Span{note.span.begin - origin.origin, note.span.end - origin.origin};
+        render_diag({diagnostic.code, position, "note: " + note.message},
+                    origin.path.empty() ? "-" : path_text(origin.path), origin.text, out);
+    }
 }
 } // namespace islang

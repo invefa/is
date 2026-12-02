@@ -12,21 +12,6 @@
 
 namespace islang::analysis {
 namespace {
-std::string_view value_name(ValueType type) {
-    switch (type) {
-        case ValueType::i32:         return "i32";
-        case ValueType::i64:         return "i64";
-        case ValueType::boolean:     return "bool";
-        case ValueType::str:         return "str";
-        case ValueType::array:       return "";
-        case ValueType::unit:        return "()";
-        case ValueType::never:       return "never";
-        case ValueType::unavailable: return "";
-        default:                     return number_name(type);
-    }
-    return "";
-}
-
 std::string_view role_name(OccurrenceRole role) {
     switch (role) {
         case OccurrenceRole::binding:    return "binding";
@@ -199,62 +184,8 @@ class CompentDescriptions {
     }
 
     std::string type(CompentRef id, unsigned depth = 0, bool alias = true) const {
-        const auto& compent = ctx[id];
-        if (auto name = value_name(ctx.value_type_of(id)); !name.empty())
-            return std::string(name);
-        if (alias && !type_names[number(id)].empty() && !std::holds_alternative<FnType>(compent))
-            return std::string(type_names[number(id)]);
-        if (depth >= 6)
-            return entity_label("type", id);
-        if (std::holds_alternative<Struct>(compent))
-            return entity_label("struct", id);
-        if (std::holds_alternative<Enum>(compent))
-            return entity_label("enum", id);
-        if (std::holds_alternative<Union>(compent))
-            return entity_label("union", id);
-        if (auto sum = std::get_if<Sum>(&compent)) {
-            std::string alternatives;
-            for (auto ref : sum->variants) {
-                if (!alternatives.empty())
-                    alternatives += " | ";
-                alternatives += type(std::get<EnumVariant>(ctx[ref]).payload, depth + 1);
-            }
-            return '(' + alternatives + ')';
-        }
-        if (auto pointer = std::get_if<Pointer>(&compent))
-            return type(pointer->target, depth + 1) + '*';
-        if (auto slice = std::get_if<Slice>(&compent))
-            return type(slice->element, depth + 1) + "[]";
-        if (auto array = std::get_if<Array>(&compent)) {
-            std::string dimensions;
-            auto element = id;
-            do {
-                dimensions += '[' + std::to_string(array->extent) + ']';
-                element = array->element;
-                array = std::get_if<Array>(&ctx[element]);
-            } while (array && (!alias || type_names[number(element)].empty()));
-            return type(element, depth + 1) + dimensions;
-        }
-        if (auto tuple = std::get_if<Tuple>(&compent)) {
-            auto result = list_types(tuple->parts, depth + 1);
-            if (tuple->parts.size() == 1)
-                result += ',';
-            return '(' + result + ')';
-        }
-        if (auto fn = std::get_if<FnType>(&compent))
-            return "fn(" + list_types(fn->parameters, depth + 1) + "):" +
-                   type(fn->result, depth + 1);
-        return entity_label("type", id);
-    }
-
-    std::string list_types(const std::vector<CompentRef>& refs, unsigned depth) const {
-        std::string result;
-        for (auto ref : refs) {
-            if (!result.empty())
-                result += ", ";
-            result += type(ref, depth);
-        }
-        return result;
+        return ctx.describe_type(id, alias ? std::span<const std::string_view>{type_names} :
+                                            std::span<const std::string_view>{}, depth);
     }
 
     std::string callable_type(CompentRef ref, const std::vector<std::string>& names) const {
