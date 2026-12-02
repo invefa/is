@@ -209,15 +209,23 @@ class SyntaxTree {
                     "Wildcard", "Exact match", "Constraint", "Capture", "Alternative",
                     "Tuple pattern", "Array pattern", "Struct pattern", "Variant or sum pattern",
                     "Scope pattern", "Constscope pattern", "Region pattern", "Literal pattern",
+                    "Binding pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
+                if (item.binding_kind)
+                    node.label = std::string(kind_spelling(*item.binding_kind)) + " binding pattern";
                 if (item.fields.empty() && !item.name)
                     node.children = item.parts;
                 node.child(item.operand);
                 if (item.name)
                     named_child(node, "pattern capture", *item.name, item.parts.front());
-                for (std::size_t i = 0; i < item.fields.size(); ++i)
-                    named_child(node, "pattern field", item.fields[i], item.parts[i]);
+                for (std::size_t i = 0; i < item.fields.size(); ++i) {
+                    if (item.binding_kind)
+                        named_child(node, "pattern member", item.fields[i], item.parts[i],
+                                    {}, item.binding_constraints[i]);
+                    else
+                        named_child(node, "pattern field", item.fields[i], item.parts[i]);
+                }
             } else if constexpr (std::is_same_v<T, Concept>) {
                 node.kind = "concept";
                 for (const auto& requirement : item.requirements) {

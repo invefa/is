@@ -164,6 +164,19 @@ async function checkExamples() {
     const absent = structural.getText().indexOf("absent:");
     assert.match(await hoverAt(structural, absent), /Field unavailable/);
 
+    const member = structural.getText().indexOf("horizontal = _ as alias_x");
+    const memberLine = structural.positionAt(member).line;
+    assert.ok(structuralTokens.some(([name, type, line]) =>
+        name === "horizontal" && type === "property" && line === memberLine));
+    const memberHover = await hoverAt(structural, member);
+    assert.match(memberHover, /Member binding · region/);
+    assert.match(memberHover, /alias_x/);
+    const memberTargets = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
+        structural.uri, structural.positionAt(member));
+    assert.ok(memberTargets.some(link => (link.targetSelectionRange ?? link.range).start.line < memberLine));
+    const missingBinding = structural.getText().indexOf("absent = _");
+    assert.match(await hoverAt(structural, missingBinding), /Binding unavailable/);
+
     const sums = await open("examples/composite/sum_types.iss");
     const sumTokens = await tokensByName(sums);
     assert.ok(sumTokens.some(([name, type]) => name === "Reading" && type === "type"));

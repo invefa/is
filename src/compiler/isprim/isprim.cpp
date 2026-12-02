@@ -854,7 +854,14 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             using Syntax = PatternSyntax;
             switch (item.kind) {
                 case Syntax::any: return "_";
-                case Syntax::exact: return expression(*item.operand);
+                case Syntax::exact: {
+                    const auto& form = parsent[*item.operand].as;
+                    auto operand = expression(*item.operand);
+                    // Lowered enum and union bodies can start with a use binding.
+                    if (std::holds_alternative<Enum>(form) || std::holds_alternative<Union>(form))
+                        return "@" + operand;
+                    return operand;
+                }
                 case Syntax::constraint: {
                     const auto part = item.parts.front();
                     auto subject = expression(part);
@@ -880,8 +887,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::either: return expression_list(item.parts, " | ");
                 case Syntax::variant: return expression(*item.operand) + "(" +
                                              expression_list(item.parts, ", ") + ")";
-                case Syntax::scope: return "{ _ }";
-                case Syntax::constscope: return "const { _ }";
+                case Syntax::scope: return "{ ... }";
+                case Syntax::constscope: return "const { ... }";
                 case Syntax::literal: return "const _";
                 case Syntax::region: return std::string(item.writable ? "let mut: " : "let: ") +
                     (item.parts.empty() ? "_" : expression(item.parts.front()));
@@ -896,6 +903,26 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         entries += entries.empty() ? "..." : ", ...";
                     auto head = item.operand ? expression(*item.operand) : "struct";
                     return head + (entries.empty() ? " {}" : " { " + entries + " }");
+                }
+                case Syntax::bindings: {
+                    const auto kind = *item.binding_kind;
+                    std::string output;
+                    if (kind == Kind::tuple)
+                        output = "(";
+                    else
+                        output = std::string(kind_keyword(kind)) + " {";
+                    for (std::size_t i = 0; i < item.fields.size(); ++i) {
+                        output += " use " + item.fields[i].text;
+                        if (item.binding_constraints[i])
+                            output += ": " + expression(*item.binding_constraints[i]);
+                        output += " = " + expression(item.parts[i]) + ";";
+                    }
+                    if (item.rest)
+                        output += " ...";
+                    const bool empty = item.fields.empty() && !item.rest;
+                    if (kind == Kind::tuple)
+                        return output + (empty ? ")" : " )");
+                    return output + (empty ? "}" : " }");
                 }
                 case Syntax::tuple:
                 case Syntax::array: {

@@ -461,6 +461,25 @@ test("resolves named struct pattern fields and nested array captures", async () 
     node.selection[0] === offset && syntax.nodes[node.children[0]].kind === "pattern"));
 });
 
+test("reports pattern member targets, constraints and missing bindings", async () => {
+    const source = [
+        "struct Point { x: i32; use horizontal = x; };",
+        "use pattern struct { use horizontal: let = (let: i32) as field; ... } = Point;",
+        "assert_const<!concept { Point <=> pattern struct { use missing = _; ... } }!>;",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const offset = source.indexOf("horizontal:");
+    const selector = syntax.nodes.find(node => node.kind === "pattern member" && node.selection[0] === offset);
+    assert.ok(selector);
+    assert.equal(syntax.nodes[selector.children[1]].kind, "kind");
+    const resolved = semantics.occurrences.find(item => item.role === "reference" && item.range[0] === offset);
+    assert.equal(semantics.entities[resolved.target].valueType, "i32");
+    assert.equal(source.slice(...resolved.declaration.range), "horizontal");
+    assert.ok(semantics.probes.some(probe => probe.flags & 4 &&
+        source.slice(...probe.range) === "missing"));
+});
+
 test("indexes declarations in files with pattern captures and space selection aliases", async () => {
     const source = [
         "use S = space { pub use item = 42; };",

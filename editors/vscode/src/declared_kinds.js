@@ -124,14 +124,16 @@ function declaredKinds(syntax, resolved) {
             hint(node.selection, { kind: "space" }, "reference");
             return;
         }
-        if (node.kind === "pattern field" || node.kind === "pattern capture") {
-            const selector = node.kind === "pattern field";
+        if (["pattern field", "pattern member", "pattern capture"].includes(node.kind)) {
+            const capture = node.kind === "pattern capture";
+            const member = node.kind === "pattern member";
             hint(node.selection, {
-                kind: selector ? "field position" : "variable",
-                patternRole: selector ? "Field selector" : "Capture",
+                kind: capture ? "variable" : "field position",
+                patternRole: capture ? "Capture" : member ? "Member binding" : "Field selector",
                 subpattern: children[0].range,
-            }, selector ? "reference" : "binding");
-            visit(children[0], env, deferred);
+                constraint: children[1]?.range,
+            }, capture ? "binding" : "reference");
+            for (const child of children) visit(child, env, deferred);
             return;
         }
         if (node.kind === "concept requirement") {

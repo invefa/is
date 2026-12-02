@@ -108,6 +108,18 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
             }
             break;
         }
+        case Syntax::bindings: {
+            pattern.op = PatternOp::bindings;
+            pattern.binding_kind = syntax.binding_kind;
+            std::set<std::string_view> names;
+            for (const auto& member : syntax.fields) {
+                if (!names.insert(member.text).second)
+                    return Diag{DiagId::duplicate_binding, member.span,
+                                "duplicate pattern binding '" + member.text + "'"};
+                pattern.fields.push_back({member.text, 0, member.span});
+            }
+            break;
+        }
         case Syntax::scope:
         case Syntax::constscope:
             pattern.op = PatternOp::shape;
@@ -123,12 +135,18 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
             break;
     }
 
-    for (auto part : syntax.parts) {
-        auto child = elaborate_pattern(part, env, syntax.kind == Syntax::either ||
+    for (std::size_t i = 0; i < syntax.parts.size(); ++i) {
+        auto child = elaborate_pattern(syntax.parts[i], env, syntax.kind == Syntax::either ||
             syntax.kind == Syntax::capture || syntax.kind == Syntax::constraint ? enumeration :
             std::nullopt);
         if (!child)
             return child.error();
+        if (syntax.kind == Syntax::bindings && syntax.binding_constraints[i]) {
+            auto constraint = elaborate_constraint(*syntax.binding_constraints[i], env);
+            if (!constraint)
+                return constraint.error();
+            child = ctx.add(Pattern{PatternOp::constraint, {*child}, *constraint});
+        }
         pattern.parts.push_back(*child);
     }
 
@@ -403,6 +421,46 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                         return args[position];
                     return ctx.region_of(field)->initial;
                 });
+        }
+        case PatternOp::bindings: {
+            if (runtime)
+                return Diag{DiagId::invalid_operation, span,
+                            "binding pattern requires a compile-time type"};
+            auto extent = [&]() -> std::optional<std::size_t> {
+                const auto& type = ctx[subject.id];
+                switch (*pattern.binding_kind) {
+                    case Kind::structure:
+                        if (const auto* item = std::get_if<Struct>(&type)) return item->members.size();
+                        break;
+                    case Kind::enumeration:
+                        if (const auto* item = std::get_if<Enum>(&type)) return item->members.size();
+                        break;
+                    case Kind::union_:
+                        if (const auto* item = std::get_if<Union>(&type)) return item->members.size();
+                        break;
+                    case Kind::tuple:
+                        if (const auto* item = std::get_if<Tuple>(&type)) return item->members.size();
+                        break;
+                    default: break;
+                }
+                return std::nullopt;
+            }();
+            if (!extent)
+                return unmatched;
+            if (trace) {
+                for (const auto& field : pattern.fields) {
+                    if (const auto* member = lookup_member(subject.id, field.name))
+                        trace->pattern_fields.push_back({field.span, member->target,
+                            OccurrenceRole::reference, member->declaration});
+                    else
+                        trace->probes[{field.span.begin, field.span.end}] |= ProbeState::missing_member;
+                }
+            }
+            return match_parts(*extent, [&](std::size_t i) -> std::optional<EntRef> {
+                if (const auto* member = lookup_member(subject.id, pattern.fields[i].name))
+                    return EntRef{member->target, span};
+                return std::nullopt;
+            });
         }
         case PatternOp::variant:
         case PatternOp::sum_variant: {

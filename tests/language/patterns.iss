@@ -1,12 +1,14 @@
-use Scope = pattern { _ };
+use Scope = pattern { ... };
 use S: Scope = { 42 };
 assert(S == 42);
 assert_const<concept { S <=> Scope, S => i32 }!>;
 assert_const<!concept { i32 <=> Scope }!>;
 assert_const<concept { S <=> ::Kinds::Scope }!>;
+use pattern { ... } as captured_scope = S;
+assert_const<concept { captured_scope <=> S }!>;
 
 use Delayed = @const { done 42; };
-assert_const<concept { @:Delayed <=> pattern const { _ } }!>;
+assert_const<concept { @:Delayed <=> pattern const { ... } }!>;
 assert_const<!concept { @:Delayed <=> Scope }!>;
 
 use Literal = pattern const _;
@@ -188,3 +190,60 @@ fn explicit_capture(value: CaptureChoice): i32 => match value {
 assert(matches_expected(CaptureChoice{ _.checked = 42 }));
 assert(!matches_expected(CaptureChoice{ _.checked = 41 }));
 assert(explicit_capture(CaptureChoice{ _.checked = 41 }) == 41);
+
+
+use PointBindings = pattern struct {
+    use x: let = (let: i32) as declared_x;
+    use horizontal = _ as alias_x;
+    ...
+};
+use pattern PointBindings = Point;
+assert_const<concept { declared_x <=> Point::x, alias_x <=> declared_x }!>;
+assert_const<!concept { Point <=> pattern struct { use x = _; } }!>;
+assert_const<!concept { Point <=> pattern struct { use x: type = _; ... } }!>;
+assert_const<!concept { Point <=> pattern struct { use absent = _; ... } }!>;
+assert_const<concept { Point <=> pattern struct { use y = let: i32; use horizontal = _; use x = _; } }!>;
+
+use OtherPoint = struct {
+    use x: let = let: i32;
+    use y: let = let: i32 = 22;
+    use horizontal = x;
+};
+assert_const<concept { OtherPoint <=> PointBindings }!>;
+use CheckedPoint: PointBindings = OtherPoint;
+form CheckPoint<S: PointBindings> => S;
+assert_const<concept { CheckPoint<OtherPoint> <=> CheckedPoint }!>;
+struct DifferentPoint { x: i32; use vertical = x; }
+assert_const<!concept { DifferentPoint => PointBindings }!>;
+
+enum BoundReading {
+    empty,
+    number(i32),
+    use amount = number;
+}
+use pattern enum {
+    use empty: let = let: ();
+    use number = (let: i32) as number_decl;
+    use amount = _ as alias_decl;
+} = BoundReading;
+assert_const<concept { number_decl <=> BoundReading::number, alias_decl <=> number_decl }!>;
+assert_const<!concept { BoundReading <=> pattern union { use number = _; ... } }!>;
+assert_const<!concept { BoundReading <=> pattern enum { use number = let: bool; ... } }!>;
+assert_const<concept { BoundReading <=> pattern enum { ... } }!>;
+assert_const<concept { BoundReading <=> pattern enum {
+    empty, number(i32), use amount = number;
+} }!>;
+
+union BoundBits {
+    word: u32;
+    byte: u8;
+}
+use pattern union { use byte: let = (let: u8) as byte_decl; ... } = BoundBits;
+assert_const<concept { byte_decl <=> BoundBits::byte }!>;
+
+use Meter = (reading: i32, enrolled: bool);
+use pattern (use reading: const = _ as reading_index; use enrolled = 1;) = Meter;
+assert_const<reading_index == 0>;
+assert_const<concept { Meter <=> pattern (i32, bool) }!>;
+assert_const<!concept { Meter <=> pattern (use reading = 1; ...) }!>;
+assert_const<!concept { Meter <=> pattern (use reading = 0;) }!>;

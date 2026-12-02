@@ -43,8 +43,8 @@ assert_const<!concept { Record <=> i32 }!>;
 use Delayed = @const { done 42; };
 use Ordinary = { 42 };
 assert_const<concept {
-    @:Delayed <=> pattern const { _ },
-    Ordinary <=> pattern { _ },
+    @:Delayed <=> pattern const { ... },
+    Ordinary <=> pattern { ... },
 }!>;
 assert_const<!concept { @:Delayed <=> const }!>;
 assert_const<concept { Delayed <=> const }!>;

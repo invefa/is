@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include "compiler/semantic/kind.hpp"
 #include <utility>
 
 namespace islang::parser {
@@ -88,23 +89,71 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
     return node(begin, std::move(term));
 }
 
+Result<ParsentRef> Parser::pattern_bindings(std::size_t begin, Kind kind, std::string_view close) {
+    PatternTerm term{PatternSyntax::bindings};
+    term.binding_kind = kind;
+    while (token.text != close) {
+        if (take("...")) {
+            term.rest = true;
+            break;
+        }
+        if (!take("use"))
+            return expected("expected 'use' in a binding pattern");
+        auto member = name();
+        if (!member)
+            return member.error();
+        std::optional<ParsentRef> constraint;
+        if (take(":")) {
+            auto parsed = constraint_operand();
+            if (!parsed)
+                return parsed.error();
+            constraint = *parsed;
+        }
+        if (!take("="))
+            return expected("expected '=' after pattern binding name");
+        auto part = parse_pattern();
+        if (!part)
+            return part.error();
+        if (!take(";"))
+            return expected("expected ';' after pattern binding");
+        term.fields.push_back(std::move(*member));
+        term.binding_constraints.push_back(constraint);
+        term.parts.push_back(*part);
+    }
+    if (!take(close))
+        return expected("expected closing delimiter after binding pattern");
+    return node(begin, std::move(term));
+}
+
 Result<ParsentRef> Parser::pattern_atom(bool match_arm) {
     const auto begin = token.span.begin;
     if (take("_"))
         return node(begin, PatternTerm{PatternSyntax::any});
-    if (take("("))
+    if (take("(")) {
+        if (token.text == "use")
+            return pattern_bindings(begin, Kind::tuple, ")");
         return pattern_sequence(begin, PatternTerm{PatternSyntax::tuple}, match_arm);
+    }
     if (take("["))
         return pattern_sequence(begin, PatternTerm{PatternSyntax::array}, match_arm);
     if (take("struct")) {
         if (!take("{"))
             return expected("expected '{' after 'struct' in pattern");
+        if (token.text == "use")
+            return pattern_bindings(begin, Kind::structure, "}");
         return pattern_sequence(begin, PatternTerm{PatternSyntax::structure}, match_arm);
+    }
+    if ((token.text == "enum" || token.text == "union") && tokens[index + 1].text == "{" &&
+        (tokens[index + 2].text == "use" || tokens[index + 2].text == "...")) {
+        const auto kind = token.text == "enum" ? Kind::enumeration : Kind::union_;
+        advance();
+        advance();
+        return pattern_bindings(begin, kind, "}");
     }
     const bool constant = take("const");
     if (take("{")) {
-        if (!take("_") || !take("}"))
-            return expected("expected '{ _ }' scope pattern");
+        if (!take("...") || !take("}"))
+            return expected("expected '{ ... }' scope pattern");
         return node(begin, PatternTerm{constant ? PatternSyntax::constscope : PatternSyntax::scope});
     }
     if (constant) {

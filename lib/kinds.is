@@ -1,5 +1,5 @@
-pub use Scope = pattern { _ };
-pub use Constscope = pattern const { _ };
+pub use Scope = pattern { ... };
+pub use Constscope = pattern const { ... };
 pub use Region = pattern let: _;
 pub use Literal = pattern const _;
 

@@ -1053,7 +1053,7 @@ assert(const A == Alias);
 | `_` | 接受当前位置的对象 |
 | `i32`、`42`、`@name` | 匹配指定的类型、字面量或名称实体 |
 | `_: i32` | 用类型指称检查当前对象 |
-| `{ _ }`、`const { _ }` | 匹配普通 scope 或保留的 constscope |
+| `{ ... }`、`const { ... }` | 匹配普通 scope 或保留的 constscope，跳过块体 |
 | `let: i32`、`let mut: i32` | 检查 region 声明类型。显式的 `mut` 还要求它可写 |
 | `const _` | 匹配内容已经在编译期确定的类型值 |
 | `(A, B)`、`(A, ...)` | 匹配元组。结尾的 `...` 接受零个或多个剩余分量 |
@@ -1066,7 +1066,7 @@ assert(const A == Alias);
 `P as name` 为匹配到的分量提供捕获名。`as name` 是 `_ as name` 的简写。`as name: C` 和 `_ as name: C` 都展开为 `_: C as name`。如果 `C` 本身是模式，也可以直接写 `C as name`。任意一条成功路径上的捕获名必须唯一。择一模式的各项须提供同一组名字，运行时还要求相应捕获类型一致。捕获在整个模式通过后才交给使用位置。
 
 ~~~is
-use Scope = pattern { _ };
+use Scope = pattern { ... };
 use S: Scope = { 42 };
 form RegionOf<T: type>: pattern => pattern let: T;
 use I32Region = RegionOf<i32>;
@@ -1141,6 +1141,28 @@ assert_const<!CanMake<Empty>!>;
 
 `::Kinds` 是预导入的 space，编译器构建时嵌入 [类别库](../lib/kinds.is)。成员是可直接用于指称的模式。例如 `::Kinds::Region` 在库中定义为 `pattern let: _`，可在指称位直接写 `let`。isprim 对可直接表达的类别输出关键词，其余类别继续引用模式。isprim 的 `pattern_capture_omission` 控制捕获短写，严格输出采用 `P: C as name` 和 `_ as name`。`P: C as name: D` 会保留两次检查，写成 `(P: C): D as name`。
 
+### 复合类型的成员绑定模式
+
+```islang
+struct Point {
+    x: i32,
+    y: i32,
+    use horizontal = x;
+}
+
+use pattern struct {
+    use x: let = (let: i32) as field;
+    use horizontal = _ as alias;
+    ...
+} = Point;
+assert_const<concept { alias <=> field }!>;
+```
+
+`use name: C = P;` 查找类型已有的成员绑定，可用 `: C` 检查目标 compent，再交给子模式 `P`。可省略指称。只有 `as` 建立捕获。名字的书写顺序无关。末尾的 `...` 允许其他绑定，省略时要求列出全部成员名称。别名也各占一个名称，可以选择同一实体的多个别名。
+
+同一写法适用于 `enum { use number = let: i32; ... }` 和 `union { use word = let: u32; ... }`，分别检查变体与联合体成员的 region 声明。`(use first = 0; ...)` 匹配元组类型的具名索引，普通 `(P, Q)` 匹配分量。`struct { x: P }` 检查结构体的实例字段集合，`Point { x: P }` 检查实例的字段内容。
+
+
 ## 泛式
 
 泛式形参也可以用分号分组。每一组构造下一层泛式，最终的结果指称约束最后一层的产物。前一层的形参可供后续层引用。`F<A; B>` 展开为 `F<A><B>`，每一层先完成构造，再把结果作为下一层的前件。倒置符也只在第一组插入前件，例如 `A^F<B; C>` 展开为 `F<A, B><C>`。
@@ -1185,7 +1207,7 @@ assert_const<Bump<41> == 42>;
 
 | 其他类别 | 可直接使用的模式 |
 | --- | --- |
-| 普通 scope、constscope | `pattern { _ }`、`pattern const { _ }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
+| 普通 scope、constscope | `pattern { ... }`、`pattern const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
 | name、basetype | `::Kinds::Name`、`::Kinds::Basetype` |
 | tuple、array | `::Kinds::Tuple`、`::Kinds::Array`。只检查元组自身的形态可写 `::Primitive::Tuple` |
 | fntype、fnproto | `::Kinds::FnType`、`::Kinds::FnProto` |

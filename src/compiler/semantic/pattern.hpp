@@ -6,7 +6,7 @@
 
 namespace islang {
 enum class PatternOp { any, exact, constraint, capture, either, tuple, array, structure,
-                       variant, sum_variant, shape };
+                       variant, sum_variant, shape, bindings };
 
 struct Pattern {
     struct Field {
@@ -25,6 +25,7 @@ struct Pattern {
     std::optional<Kind> category{};
     // Each field selects the subject for the corresponding entry in parts.
     std::vector<Field> fields{};
+    std::optional<Kind> binding_kind{};
 };
 
 class Compctx;

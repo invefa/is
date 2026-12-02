@@ -376,21 +376,31 @@ function hoverPattern(document, state, node, hint, occurrence, probe) {
         section(markdown, info.patternRole + (entity ? " · " + entity.kind : ""));
         const name = document.getText(range(document, state, selection));
         const subpattern = document.getText(range(document, state, info.subpattern)).trim();
-        const text = info.patternRole === "Capture"
-            ? (subpattern || "_") + " as " + name : name + ": " + subpattern;
+        let text;
+        if (info.patternRole === "Capture") {
+            text = (subpattern || "_") + " as " + name;
+        } else if (info.patternRole === "Member binding") {
+            const constraint = info.constraint && document.getText(range(document, state, info.constraint));
+            text = "use " + name + (constraint ? ": " + constraint : "") + " = " + subpattern + ";";
+        } else {
+            text = name + ": " + subpattern;
+        }
         sourceCode(markdown, text);
         if (entity?.valueType && !text.includes(": " + entity.valueType)) {
-            section(markdown, info.patternRole === "Capture" ? "Captured value" : "Field type");
+            const typeLabel = info.patternRole === "Capture" ? "Captured value"
+                : info.patternRole === "Member binding" ? "Member type" : "Field type";
+            section(markdown, typeLabel);
             sourceCode(markdown, annotated(name, entity.valueType));
         }
     } else {
         section(markdown, node.label ?? "Pattern");
         sourceCode(markdown, document.getText(range(document, state, node.range)));
     }
-    if (probe?.flags & probeFlags.missingField) {
+    if (probe?.flags & (probeFlags.missingField | probeFlags.missingMember)) {
         section(markdown, "Check result");
         markdown.appendMarkdown("\n\n");
-        markdown.appendText("Field unavailable in a checked subject.");
+        markdown.appendText(probe.flags & probeFlags.missingMember
+            ? "Binding unavailable in a checked subject." : "Field unavailable in a checked subject.");
     }
     return new vscode.Hover(markdown, range(document, state, selection));
 }

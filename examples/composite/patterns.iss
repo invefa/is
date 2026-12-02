@@ -25,3 +25,12 @@ fn first_ready(values: Sample[2]): i32 {
 assert(first_ready(samples) == 20);
 assert(first_ready([Sample{20, false}, Sample{22}]) == 22);
 assert(first_ready([Sample{20, false}, Sample{22, false}]) == 0);
+
+
+// A type's member bindings include aliases. Both names select the same region.
+use pattern struct {
+    use value: let = (let: i32) as value_region;
+    use count = _ as count_region;
+    ...
+} = Sample;
+assert_const<concept { value_region <=> count_region }!>;

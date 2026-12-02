@@ -1,5 +1,5 @@
-use Calculation: pattern { _ } = { 20 + 22 };
-concept ValidCalculation { Calculation <=> pattern { _ }, Calculation => i32 };
+use Calculation: pattern { ... } = { 20 + 22 };
+concept ValidCalculation { Calculation <=> pattern { ... }, Calculation => i32 };
 assert_const<ValidCalculation!>;
 
 concept FitsCount<X: pattern _> { X => i32 }

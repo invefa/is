@@ -153,7 +153,7 @@ struct Group {
 
 enum class PatternSyntax {
     any, exact, constraint, capture, either, tuple, array, structure, variant, scope, constscope,
-    region, literal
+    region, literal, bindings
 };
 
 struct PatternTerm {
@@ -164,8 +164,10 @@ struct PatternTerm {
     bool rest{};
     bool writable{};
     bool legacy_capture{};
-    // Structure patterns pair each field name with the corresponding entry in parts.
+    // Named selectors correspond to entries in parts.
     std::vector<Name> fields{};
+    std::optional<Kind> binding_kind{};
+    std::vector<std::optional<ParsentRef>> binding_constraints{};
 };
 
 struct PatternExpression {
