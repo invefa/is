@@ -139,12 +139,13 @@ class Elaborator {
         bool satisfied;
         ConceptMembers members;
     };
-    using ConceptSubject = std::variant<EntRef, semantic::UnavailableMember>;
+    using ConceptOperand = std::variant<EntRef, semantic::UnavailableReference>;
     Result<ConceptCheck> check_concept(CompentRef id, Span span, bool collect_members);
     Result<bool> check_requirements(const parser::Concept& syntax, const semantic::Scope& env,
                                     ConceptMembers* members);
-    Result<ConceptSubject> probe_concept_subject(parser::ParsentRef ref, const semantic::Scope& env,
-                                                ConceptMembers* members);
+    enum class ConceptProbeMode { requirement, structure };
+    Result<ConceptOperand> probe_concept_operand(parser::ParsentRef ref, const semantic::Scope& env,
+                                                ConceptProbeMode mode, ConceptMembers* members = nullptr);
     Result<CompentRef> evaluate_concept(CompentRef id, Span span);
     std::set<CompentRef> active_concepts;
     Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,

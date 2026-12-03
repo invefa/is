@@ -75,8 +75,11 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return builtin_kind(ctx, builtins, keyword->kind);
     if (auto name = std::get_if<parser::Name>(&node.as)) {
         auto target = (name->builtin ? builtins : env).resolve(name->text);
-        if (!target)
+        if (!target) {
+            if (auto* probe = env.reference_probe(); probe && probe->allow_missing_name)
+                probe->unavailable = semantic::UnavailableReference{name->span};
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
+        }
         return interpret(access == Access::direct ? target->target
                                                     : target->retained_name.value_or(target->target),
                          node.span, access, OccurrenceRole::reference,

@@ -27,19 +27,31 @@ Result<Elaborator::ConceptCheck> Elaborator::check_concept(CompentRef id, Span s
     return ConceptCheck{*result, std::move(members)};
 }
 
-Result<Elaborator::ConceptSubject> Elaborator::probe_concept_subject(parser::ParsentRef ref,
+Result<Elaborator::ConceptOperand> Elaborator::probe_concept_operand(parser::ParsentRef ref,
                                                                      const semantic::Scope& env,
+                                                                     ConceptProbeMode mode,
                                                                      ConceptMembers* members) {
-    semantic::MemberProbe probe{members};
+    semantic::ReferenceProbe probe{members};
+    probe.allow_missing_name = mode == ConceptProbeMode::structure;
     semantic::Scope local{&env};
     local.probe = &probe;
-    auto subject = resolve_compent(ref, local);
-    if (subject)
-        return ConceptSubject{*subject};
-    if (probe.unavailable && probe.unavailable->span.begin == subject.error().span.begin &&
-        probe.unavailable->span.end == subject.error().span.end)
-        return ConceptSubject{*probe.unavailable};
-    return subject.error();
+
+    auto operand = [&]() -> Result<EntRef> {
+        if (mode == ConceptProbeMode::requirement)
+            return resolve_compent(ref, local);
+        // Structural matching needs the operand itself, including unforced constscopes.
+        auto result = elaborate_compent(ref, local, Access::raw);
+        if (!result)
+            return result.error();
+        return EntRef{*result, parsent[ref].span};
+    }();
+    if (operand)
+        return ConceptOperand{*operand};
+    const auto& error = operand.error();
+    if (probe.unavailable && probe.unavailable->span.begin == error.span.begin &&
+        probe.unavailable->span.end == error.span.end)
+        return ConceptOperand{*probe.unavailable};
+    return error;
 }
 
 Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const semantic::Scope& env,
@@ -58,10 +70,10 @@ Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const
     for (std::size_t i = 0; i < syntax.requirements.size(); ++i) {
         const auto& requirement = syntax.requirements[i];
         observe(parsent[requirement.subject].span, ProbeState::checked);
-        auto probe = probe_concept_subject(requirement.subject, env, members);
+        auto probe = probe_concept_operand(requirement.subject, env, ConceptProbeMode::requirement, members);
         if (!probe)
             return probe.error();
-        if (const auto* unavailable = std::get_if<semantic::UnavailableMember>(&*probe)) {
+        if (const auto* unavailable = std::get_if<semantic::UnavailableReference>(&*probe)) {
             observe(unavailable->span, ProbeState::missing_member);
             observe(parsent[requirement.constraint].span, ProbeState::skipped);
             return fail(i + 1);

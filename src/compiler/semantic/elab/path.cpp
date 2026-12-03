@@ -38,16 +38,16 @@ Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<cons
 }
 
 Diag Elaborator::unavailable_member(Diag diagnostic, const semantic::Scope& env) {
-    if (auto* probe = env.member_probe())
-        probe->unavailable = semantic::UnavailableMember{diagnostic.span};
+    if (auto* probe = env.reference_probe())
+        probe->unavailable = semantic::UnavailableReference{diagnostic.span};
     return diagnostic;
 }
 
 Diag Elaborator::missing_member(CompentRef owner, const parser::Name& name,
                                 const semantic::Scope* env) const {
     if (env)
-        if (auto* probe = env->member_probe())
-            probe->unavailable = semantic::UnavailableMember{name.span};
+        if (auto* probe = env->reference_probe())
+            probe->unavailable = semantic::UnavailableReference{name.span};
     if (const auto* space = std::get_if<Space>(&ctx[owner])) {
         if (auto member = space->private_members.find(name.text); member != space->private_members.end())
             return {DiagId::unknown_member, name.span, "member '" + name.text + "' is private",
@@ -80,7 +80,7 @@ const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view nam
     };
     const auto* result = resolve();
     if (result && env)
-        if (auto* probe = env->member_probe(); probe && probe->members)
+        if (auto* probe = env->reference_probe(); probe && probe->members)
             probe->members->try_emplace({parent, std::string(name)}, *result);
     return result;
 }

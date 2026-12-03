@@ -1037,15 +1037,14 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     auto part = pattern.parts[part_index++];
                     if (std::get<Patt>(ctx[part]).op == PattOp::any)
                         continue;
-                    auto value = elaborate_compent(ref, env, Access::raw);
-                    if (!value) {
-                        if (value.error().code == DiagId::unknown_name ||
-                            value.error().code == DiagId::unknown_member)
-                            return unmatched;
-                        return value.error();
-                    }
+                    auto operand = probe_concept_operand(ref, env, ConceptProbeMode::structure);
+                    if (!operand)
+                        return operand.error();
+                    const auto* value = std::get_if<EntRef>(&*operand);
+                    if (!value)
+                        return unmatched;
                     auto available = extend(captures, matched);
-                    auto next = match_patt(part, {*value, parsent[ref].span}, false, {}, available);
+                    auto next = match_patt(part, *value, false, {}, available);
                     if (!next || !next->possible)
                         return next;
                     merge(matched, std::move(next).value());

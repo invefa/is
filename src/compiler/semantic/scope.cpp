@@ -23,7 +23,7 @@ std::optional<CompentRef> semantic::Scope::construction_subject() const {
     return {};
 }
 
-semantic::MemberProbe* semantic::Scope::member_probe() const {
+semantic::ReferenceProbe* semantic::Scope::reference_probe() const {
     for (auto env = this; env && !env->independent_definition; env = env->parent)
         if (env->probe)
             return env->probe;
