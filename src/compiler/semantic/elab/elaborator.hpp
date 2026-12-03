@@ -1,6 +1,7 @@
 #pragma once
 #include <functional>
 #include "elaborate.hpp"
+#include "compiler/semantic/eval/eval.hpp"
 #include <set>
 #include <span>
 
@@ -104,6 +105,7 @@ class Elaborator {
                 std::optional<Span> declaration = {}) const;
     void record_type_path(Span range, CompentRef type, const semantic::Scope& env) const;
     Result<CompentRef> eval_constant(EntRef value);
+    EvaluationResult<CompentRef> evaluate_value(EntRef value);
 
     Result<CompentRef> interpret(CompentRef id, Span span, Access access,
                                  std::optional<OccurrenceRole> role = {},
@@ -211,18 +213,34 @@ class Elaborator {
                                     bool defer_body = false);
 
     enum class Construction { form, constscope };
-    enum class ConstructUse { binding, compent, statement, condition };
+    enum class ConstructUse { binding, result, effect, condition };
 
+    struct ConstructionExit {
+        std::optional<ExitId> destination{};
+    };
     struct Constructed {
         CompentRef compent;
-        bool                  done{};
-        std::optional<ExitId> destination{};
+        std::optional<ConstructionExit> exit{};
+    };
+
+    struct ConstructionFrame {
+        semantic::Scope& scope;
+        Construction mode;
+        std::vector<EntRef> regions;
     };
 
     Result<Constructed> construct(const parser::Scope& block, semantic::Scope& local, Span span,
-                                   Construction mode, ConstructUse tail_use = ConstructUse::compent);
+                                   Construction mode, ConstructUse tail_use = ConstructUse::result);
     Result<Constructed> construct_expression(parser::ParsentRef ref, const semantic::Scope& env,
                                               Construction mode, ConstructUse use);
+    Result<Constructed> construct_conditional(const parser::Conditional& condition,
+                                               const semantic::Scope& env, Span span, ConstructUse use);
+    Result<Constructed> complete_construction_value(EntRef value, ConstructUse use,
+                                                     bool may_defer);
+    Result<Constructed> execute_construction_block(const parser::Scope& block, ConstructionFrame& frame,
+                                                   Span span, ConstructUse tail_use);
+    Result<CompentRef> construct_assignment(const parser::Assignment& assignment, const semantic::Scope& env,
+                                            Span span, ConstructUse use);
 
     Result<CompentRef> select_space(const parser::SpaceSelection& selection, const semantic::Scope& env);
     Result<CompentRef> select_members(CompentRef base, std::span<const parser::Name> names,

@@ -25,6 +25,20 @@ Result<CompentRef> Elaborator::evaluate_constscope(CompentRef id, Span span) {
     return result->compent;
 }
 
+Result<CompentRef> Elaborator::construct_assignment(const parser::Assignment& assignment,
+    const semantic::Scope& env, Span span, ConstructUse position) {
+    const bool deliver = position == ConstructUse::result;
+    auto value = assignment_value(assignment, env, deliver);
+    if (!value)
+        return value.error();
+    if (!deliver) {
+        auto result = eval_constant({*value, span});
+        if (!result)
+            return result.error();
+    }
+    return *value;
+}
+
 Result<Elaborator::Constructed> Elaborator::construct_expression(
     parser::ParsentRef ref, const semantic::Scope& env, Construction mode, ConstructUse position) {
     const auto& node = parsent[ref];
@@ -37,11 +51,11 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
             destination = (*target)->id;
         }
         if (!exit->value)
-            return Constructed{Compctx::unit, true, destination};
-        auto result = construct_expression(*exit->value, env, mode, ConstructUse::compent);
-        if (!result || result->done)
+            return Constructed{Compctx::unit, ConstructionExit{destination}};
+        auto result = construct_expression(*exit->value, env, mode, ConstructUse::result);
+        if (!result || result->exit)
             return result;
-        return Constructed{result->compent, true, destination};
+        return Constructed{result->compent, ConstructionExit{destination}};
     }
 
     if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done) {
@@ -74,24 +88,23 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     }
 
     if (auto assign = std::get_if<parser::Assignment>(&node.as)) {
-        const bool defer = position == ConstructUse::compent;
-        auto value = assignment_value(*assign, env, defer);
+        auto value = construct_assignment(*assign, env, node.span, position);
         if (!value)
             return value.error();
-        if (!defer) {
-            auto result = eval_constant({*value, node.span});
-            if (!result)
-                return result.error();
-        }
         record(node.span, *value, OccurrenceRole::expression);
         return Constructed{*value};
     }
 
+    if (const auto* branch = std::get_if<parser::Conditional>(&node.as);
+        branch && mode == Construction::constscope)
+        return construct_conditional(*branch, env, node.span, position);
+
     if (mode == Construction::form) {
+        // A form can deliver a runtime conditional. Explicit const selects a construction branch.
         auto compent = use(ref, env);
         if (!compent)
             return compent.error();
-        if (position == ConstructUse::statement) {
+        if (position == ConstructUse::effect) {
             auto result = eval_constant(*compent);
             if (!result)
                 return result.error();
@@ -99,37 +112,12 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return Constructed{compent->id};
     }
 
-    if (auto branch = std::get_if<parser::Conditional>(&node.as)) {
-        auto condition = construct_expression(branch->condition, env, mode, ConstructUse::condition);
-        if (!condition || condition->done)
-            return condition;
-        if (condition->compent != Compctx::boolean(true) &&
-            condition->compent != Compctx::boolean(false))
-            return Diag{DiagId::invalid_operation, parsent[branch->condition].span,
-                        "expected bool condition"};
-
-        auto selected = condition->compent == Compctx::boolean(true)
-            ? std::optional{branch->consequent} : branch->alternative;
-        if (!selected)
-            return Constructed{Compctx::unit};
-
-        const auto& body = parsent[*selected];
-        const auto& block = std::get<parser::Scope>(body.as);
-        semantic::Scope local{&env};
-        auto result = construct(block, local, body.span, mode, position);
-        if (result && (!result->done || (block.introduces_done && !result->destination))) {
-            record(node.span, result->compent, OccurrenceRole::expression);
-            return Constructed{result->compent};
-        }
-        return result;
-    }
-
     std::optional<CompentRef> nested_result;
     if (auto nested = std::get_if<parser::ConstScope>(&node.as)) {
         // A directly evaluated constscope shares lexical access to compile-time labels.
         semantic::Scope local{&env};
         auto result = construct(nested->body, local, node.span, Construction::constscope);
-        if (!result || result->destination)
+        if (!result || (result->exit && result->exit->destination))
             return result;
         nested_result = result->compent;
     }
@@ -149,41 +137,114 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     }();
     if (!resolved)
         return resolved.error();
-
     const auto* retained = std::get_if<parser::Retain>(&node.as);
     if (position == ConstructUse::binding ||
-        (position == ConstructUse::compent && retained && retained->resolve))
+        (position == ConstructUse::result && retained && retained->resolve))
         return Constructed{*resolved};
+    const bool may_defer = position == ConstructUse::result &&
+                           !std::holds_alternative<parser::While>(node.as);
+    return complete_construction_value({*resolved, node.span}, position, may_defer);
+}
 
-    const auto& compent = ctx[*resolved];
+Result<Elaborator::Constructed> Elaborator::construct_conditional(const parser::Conditional& branch,
+    const semantic::Scope& env, Span span, ConstructUse position) {
+    auto condition = construct_expression(branch.condition, env, Construction::constscope, ConstructUse::condition);
+    if (!condition || condition->exit)
+        return condition;
+    if (condition->compent != Compctx::boolean(true) && condition->compent != Compctx::boolean(false))
+        return Diag{DiagId::invalid_operation, parsent[branch.condition].span, "expected bool condition"};
+
+    const auto selected = condition->compent == Compctx::boolean(true)
+        ? std::optional{branch.consequent} : branch.alternative;
+    if (!selected)
+        return Constructed{Compctx::unit};
+
+    const auto& body = parsent[*selected];
+    const auto& block = std::get<parser::Scope>(body.as);
+    semantic::Scope local{&env};
+    auto result = construct(block, local, body.span, Construction::constscope, position);
+    if (result && (!result->exit || (block.introduces_done && !result->exit->destination))) {
+        record(span, result->compent, OccurrenceRole::expression);
+        return Constructed{result->compent};
+    }
+    return result;
+}
+
+Result<Elaborator::Constructed> Elaborator::complete_construction_value(
+    EntRef value, ConstructUse position, bool may_defer) {
+    const auto& compent = ctx[value.id];
     if (std::holds_alternative<Scope>(compent)) {
         if (position == ConstructUse::condition)
-            return Diag{DiagId::runtime_dependency, node.span,
+            return Diag{DiagId::runtime_dependency, value.span,
                         "ordinary scope requires explicit const in a compile-time condition"};
-        return Constructed{*resolved};
+        return Constructed{value.id};
     }
     const bool expression = std::holds_alternative<Expr>(compent) ||
-                            fits_kind(*resolved, Kind::construct, ctx) ||
+                            fits_kind(value.id, Kind::construct, ctx) ||
                             ((std::holds_alternative<UnionMember>(compent) ||
-                              std::holds_alternative<ArrayIndex>(compent)) && !ctx.place_of(*resolved));
-    if (position == ConstructUse::compent && (ctx.is_literal(*resolved) || !expression))
-        return Constructed{*resolved};
+                              std::holds_alternative<ArrayIndex>(compent)) && !ctx.place_of(value.id));
+    if (position == ConstructUse::result && (ctx.is_literal(value.id) || !expression))
+        return Constructed{value.id};
 
-    auto constant = eval_constant(as_value({*resolved, node.span}));
+    auto constant = evaluate_value(as_value(value));
     if (constant)
         return Constructed{*constant};
 
-    const bool can_defer = position == ConstructUse::compent &&
-                           !std::holds_alternative<parser::While>(node.as);
-    if (!can_defer || constant.error().code != DiagId::runtime_dependency)
-        return constant.error();
-    if (warnings && deferred_expressions.insert(*resolved).second) {
-        auto warning = constant.error();
+    const auto* dependency = std::get_if<RuntimeDependency>(&constant.error());
+    if (!may_defer || !dependency)
+        return evaluation_diagnostic(constant.error());
+    if (warnings && deferred_expressions.insert(value.id).second) {
+        auto warning = dependency->diagnostic();
         warning.severity = Severity::warning;
         warning.message += "; expression will execute at runtime when used";
         warnings->push_back(std::move(warning));
     }
-    return Constructed{*resolved};
+    return Constructed{value.id};
+}
+
+Result<Elaborator::Constructed> Elaborator::execute_construction_block(const parser::Scope& block,
+    ConstructionFrame& frame, Span span, ConstructUse tail_use) {
+    auto& local = frame.scope;
+    for (const auto& item : block.statements) {
+        if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
+            if (auto status = destructure(*destructuring, local, nullptr); !status)
+                return status.error();
+            continue;
+        }
+        if (auto include = std::get_if<parser::Import>(&item)) {
+            if (auto status = import(*include, local); !status)
+                return status.error();
+            continue;
+        }
+        if (auto expr = std::get_if<parser::DoStmt>(&item)) {
+            auto value = construct_expression(expr->value, local, frame.mode, ConstructUse::effect);
+            if (!value || value->exit)
+                return value;
+            continue;
+        }
+        if (auto assign = std::get_if<parser::Assignment>(&item)) {
+            auto value = construct_assignment(*assign, local, assign->location, ConstructUse::effect);
+            if (!value)
+                return value.error();
+            continue;
+        }
+        auto decl = std::get_if<parser::Declaration>(&item);
+        if (!decl)
+            return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
+        std::optional<Compctx::RegionCreations> created;
+        if (frame.mode == Construction::constscope || block.demand_regions)
+            created.emplace(ctx);
+        auto binding = construct_expression(decl->target, local, frame.mode, ConstructUse::binding);
+        if (!binding || binding->exit)
+            return binding;
+        if (auto status = establish_binding(*decl, binding->compent, local); !status)
+            return status.error();
+        if (created && created->contains(binding->compent))
+            frame.regions.push_back({binding->compent, parsent[decl->target].span});
+    }
+    if (block.tail)
+        return construct_expression(*block.tail, local, frame.mode, tail_use);
+    return Constructed{Compctx::unit};
 }
 
 Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,
@@ -195,62 +256,20 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     auto previous = local.exit_target;
     if (block.label)
         local.exit_target = &target;
-    std::vector<EntRef> regions;
-    auto construct_body = [&]() -> Result<Constructed> {
-        for (const auto& item : block.statements) {
-            if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
-                if (auto status = destructure(*destructuring, local, nullptr); !status)
-                    return status.error();
-                continue;
-            }
-            if (auto include = std::get_if<parser::Import>(&item)) {
-                if (auto status = import(*include, local); !status)
-                    return status.error();
-                continue;
-            }
-            if (auto expr = std::get_if<parser::DoStmt>(&item)) {
-                auto value = construct_expression(expr->value, local, mode, ConstructUse::statement);
-                if (!value || value->done)
-                    return value;
-                continue;
-            }
-            if (auto assign = std::get_if<parser::Assignment>(&item)) {
-                auto value = assignment_value(*assign, local, false);
-                if (!value)
-                    return value.error();
-                auto result = eval_constant({*value, assign->location});
-                if (!result)
-                    return result.error();
-                continue;
-            }
-            auto decl = std::get_if<parser::Declaration>(&item);
-            if (!decl)
-                return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
-            const auto first_new = ctx.next_ref();
-            auto binding = construct_expression(decl->target, local, mode, ConstructUse::binding);
-            if (!binding || binding->done)
-                return binding;
-            if (auto status = establish_binding(*decl, binding->compent, local); !status)
-                return status.error();
-            if ((mode == Construction::constscope || block.demand_regions) &&
-                binding->compent >= first_new &&
-                std::holds_alternative<Region>(ctx[binding->compent]))
-                regions.push_back({binding->compent, parsent[decl->target].span});
-        }
-        if (block.tail)
-            return construct_expression(*block.tail, local, mode, tail_use);
-        return Constructed{Compctx::unit};
-    };
-    auto result = construct_body();
+    ConstructionFrame frame{local, mode, {}};
+    auto result = execute_construction_block(block, frame, span, tail_use);
     local.exit_target = previous;
     if (!result)
         return result;
-    if (!regions.empty() && !std::holds_alternative<Region>(ctx[result->compent])) {
+    auto exit = result->exit;
+    if (exit && exit->destination == target.id)
+        exit.reset();
+    if (!frame.regions.empty() && !std::holds_alternative<Region>(ctx[result->compent])) {
         if (auto type = ctx.type_of_value(result->compent)) {
             SemTree program{{}, as_value({result->compent, span}), {}, *type};
             auto needed = referenced_regions(program, ctx);
             std::vector<EntRef> live;
-            for (auto region = regions.rbegin(); region != regions.rend(); ++region) {
+            for (auto region = frame.regions.rbegin(); region != frame.regions.rend(); ++region) {
                 if (!needed.contains(region->id) || !adopt_region(*region))
                     continue;
                 live.push_back(*region);
@@ -262,14 +281,10 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
             for (auto region = live.rbegin(); region != live.rend(); ++region)
                 declare_region(program, *region, ctx.region_of(region->id)->initial);
             if (!live.empty())
-                return Constructed{ctx.add(Scope{std::move(program)}),
-                    result->done && result->destination != target.id,
-                    result->destination == target.id ? std::nullopt : result->destination};
+                return Constructed{ctx.add(Scope{std::move(program)}), exit};
         }
     }
-    if (result->destination == target.id)
-        return Constructed{result->compent};
-    return result;
+    return Constructed{result->compent, exit};
 }
 
 Status Elaborator::check_constraint(const std::optional<parser::BindingConstraint>& constraint,

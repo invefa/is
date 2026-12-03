@@ -49,6 +49,8 @@ class Compctx {
                                               {ValueType::str, CompentRef{7}}};
     std::map<std::pair<CompentRef, CompentRef>, CompentRef> field_places;
     std::map<std::vector<CompentRef>, CompentRef> sum_types;
+    std::vector<CompentRef> created_regions;
+    std::size_t region_observers{};
     bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
                             const std::vector<CompentRef>& right_regions,
                             const Bindings&                right_names) const;
@@ -90,9 +92,18 @@ public:
 
     CompentRef register_kind(Kind kind, Pattern pattern);
 
-    CompentRef next_ref() const {
-        return CompentRef{compents.size()};
-    }
+    class RegionCreations {
+        Compctx& ctx;
+        std::size_t begin;
+
+    public:
+        explicit RegionCreations(Compctx& ctx);
+        ~RegionCreations();
+        RegionCreations(const RegionCreations&) = delete;
+        RegionCreations& operator=(const RegionCreations&) = delete;
+
+        bool contains(CompentRef region) const;
+    };
 
     std::size_t size() const {
         return compents.size();

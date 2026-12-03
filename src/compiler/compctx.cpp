@@ -107,8 +107,25 @@ Compctx::Compctx() {
 
 CompentRef Compctx::add(Compent value) {
     auto id = CompentRef{compents.size()};
+    if (region_observers && std::holds_alternative<Region>(value))
+        created_regions.push_back(id);
     compents.push_back(std::move(value));
     return id;
+}
+
+Compctx::RegionCreations::RegionCreations(Compctx& ctx)
+    : ctx(ctx), begin(ctx.created_regions.size()) {
+    ++ctx.region_observers;
+}
+
+Compctx::RegionCreations::~RegionCreations() {
+    // An outer construction can adopt a region delivered by a nested one.
+    if (--ctx.region_observers == 0)
+        ctx.created_regions.clear();
+}
+
+bool Compctx::RegionCreations::contains(CompentRef region) const {
+    return std::ranges::binary_search(std::span{ctx.created_regions}.subspan(begin), region);
 }
 
 CompentRef Compctx::register_kind(Kind kind, Pattern pattern) {

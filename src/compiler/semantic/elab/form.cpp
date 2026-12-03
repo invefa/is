@@ -10,7 +10,7 @@ Result<CompentRef> comptime_assert(EntRef condition, Span call, Compctx& ctx,
         return Diag{DiagId::invalid_operation, condition.span, "assert_const requires bool"};
     auto result = evaluate(condition, ctx, trace);
     if (!result)
-        return result.error();
+        return evaluation_diagnostic(result.error());
     if (*result == Compctx::boolean(false))
         return Diag{DiagId::invalid_operation, call, "assertion failed"};
     return Compctx::unit;
@@ -194,7 +194,9 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,
                                          const semantic::Scope& env, Span span,
                                          bool* constructed_region) {
-    auto first_new = ctx.next_ref();
+    std::optional<Compctx::RegionCreations> created;
+    if (constructed_region)
+        created.emplace(ctx);
     auto callee    = use(application.callee, env);
     if (!callee)
         return callee.error();
@@ -274,7 +276,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     if (!result)
         return result.error();
     // A declaration can adopt a fresh region returned by an application.
-    if (constructed_region && *result >= first_new && std::holds_alternative<Region>(ctx[*result]))
+    if (created && created->contains(*result))
         *constructed_region = true;
     return result;
 }

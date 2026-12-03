@@ -29,7 +29,7 @@ std::optional<std::size_t> checked_index(const Constant& value, std::size_t size
     return static_cast<std::size_t>(*index);
 }
 
-Result<Constant> replace_element(const Constant& value, std::span<const EntRef> indices,
+EvaluationResult<Constant> replace_element(const Constant& value, std::span<const EntRef> indices,
                                  std::span<const Constant> offsets, const Constant& replacement) {
     if (indices.empty())
         return replacement;
@@ -90,7 +90,7 @@ class Evaluator {
         return {DiagId::invalid_operation, span, std::move(message)};
     }
 
-    Result<Outcome> read(EntRef region, Frame& frame) {
+    EvaluationResult<Outcome> read(EntRef region, Frame& frame) {
         if (frame.split(region.id)) {
             auto type = ctx.region_of(region.id)->type;
             ConstantElements result{type, {}};
@@ -114,14 +114,14 @@ class Evaluator {
                     return error(region.span, "expected a struct value");
                 return Outcome{(*product)->elements[ctx.field_position(*field)]};
             }
-            return Diag{DiagId::runtime_dependency, region.span, "expected a compile-time constant"};
+            return RuntimeDependency{region.span, "expected a compile-time constant"};
         }
         if (!*slot)
             return error(region.span, "read of uninitialized region");
         return Outcome{**slot};
     }
 
-    Status store_region(EntRef region, const Constant& value, Frame& frame,
+    EvaluationResult<std::monostate> store_region(EntRef region, const Constant& value, Frame& frame,
                         bool initializing = false) {
         if (frame.split(region.id)) {
             const auto& structure = std::get<Struct>(ctx[ctx.region_of(region.id)->type]);
@@ -135,7 +135,7 @@ class Evaluator {
         }
         auto slot = frame.slot(region.id);
         if (!slot)
-            return Diag{DiagId::runtime_dependency, region.span, "cannot write runtime region at compile time"};
+            return RuntimeDependency{region.span, "cannot write runtime region at compile time"};
         if (*slot) {
             if (initializing)
                 return error(region.span, "field already initialized in this construction");
@@ -159,7 +159,7 @@ class Evaluator {
         std::vector<Constant> offsets;
     };
 
-    Result<std::variant<Place, Outcome>> resolve_place(EntRef target, Frame& frame) {
+    EvaluationResult<std::variant<Place, Outcome>> resolve_place(EntRef target, Frame& frame) {
         Place place{target};
         auto& root = place.root;
         place.member = std::get_if<UnionMember>(&ctx[root.id]);
@@ -189,7 +189,7 @@ class Evaluator {
         return std::variant<Place, Outcome>{std::move(place)};
     }
 
-    Result<Constant> select(const Place& place, const Constant& root) const {
+    EvaluationResult<Constant> select(const Place& place, const Constant& root) const {
         auto value = &root;
         for (std::size_t i = 0; i < place.offsets.size(); ++i) {
             auto elements = std::get_if<std::shared_ptr<const ConstantElements>>(value);
@@ -202,7 +202,7 @@ class Evaluator {
         return *value;
     }
 
-    Result<Constant> member_value(const UnionMember& member, const Constant& value,
+    EvaluationResult<Constant> member_value(const UnionMember& member, const Constant& value,
                                   Span span) const {
         auto storage = std::get<ConstantUnion>(value).storage;
         auto type = ctx.value_type(member.member);
@@ -216,7 +216,7 @@ class Evaluator {
         return Constant{Number{type, *bits}};
     }
 
-    Result<Outcome> write_place(const Place& place, EntRef target, const Constant& source,
+    EvaluationResult<Outcome> write_place(const Place& place, EntRef target, const Constant& source,
                                 Frame& frame, bool initializing) {
         if (place.indices.empty() && !place.member) {
             if (auto status = store_region(place.root, source, frame, initializing); !status)
@@ -247,7 +247,7 @@ class Evaluator {
         return Outcome{};
     }
 
-    Result<Outcome> store(const Assign& assignment, Frame& frame) {
+    EvaluationResult<Outcome> store(const Assign& assignment, Frame& frame) {
         auto source = eval(assignment.source, frame);
         if (!source || source->target)
             return source;
@@ -263,7 +263,7 @@ class Evaluator {
         return source;
     }
 
-    Result<Outcome> update(const Update& op, Span span, Frame& frame) {
+    EvaluationResult<Outcome> update(const Update& op, Span span, Frame& frame) {
         auto location = resolve_place(op.target, frame);
         if (!location)
             return location.error();
@@ -294,7 +294,7 @@ class Evaluator {
         return Outcome{op.old_value ? *prior : next};
     }
 
-    Result<Outcome> execute_block(const SemTree& scope, Frame& outer) {
+    EvaluationResult<Outcome> execute_block(const SemTree& scope, Frame& outer) {
         Frame local{{}, &outer};
         for (const auto& stmt : scope.statements) {
             if (auto decl = std::get_if<Declare>(&stmt)) {
@@ -332,14 +332,14 @@ class Evaluator {
         return Outcome{};
     }
 
-    Result<Outcome> block(const SemTree& scope, Frame& outer) {
+    EvaluationResult<Outcome> block(const SemTree& scope, Frame& outer) {
         auto outcome = execute_block(scope, outer);
         if (scope.done_target && outcome && outcome->target == scope.done_target)
             return Outcome{outcome->value};
         return outcome;
     }
 
-    Result<Outcome> eval_expr(const Expr& expression, Span span, Frame& frame) {
+    EvaluationResult<Outcome> eval_expr(const Expr& expression, Span span, Frame& frame) {
         const auto& as = expression.as;
         if (auto assignment = std::get_if<Assign>(&as))
             return store(*assignment, frame);
@@ -389,7 +389,7 @@ class Evaluator {
             return Outcome{std::make_shared<const ConstantElements>(std::move(result))};
         }
         if (std::holds_alternative<Address>(as))
-            return Diag{DiagId::runtime_dependency, span, "pointer requires runtime storage"};
+            return RuntimeDependency{span, "pointer requires runtime storage"};
         if (auto branch = std::get_if<Conditional>(&as)) {
             auto condition = eval(branch->condition, frame);
             if (!condition || condition->target)
@@ -398,7 +398,7 @@ class Evaluator {
                         frame);
         }
         if (std::holds_alternative<FnCall>(as) || std::holds_alternative<Assert>(as))
-            return Diag{DiagId::runtime_dependency, span, "fn calls are only allowed at runtime"};
+            return RuntimeDependency{span, "fn calls are only allowed at runtime"};
         if (auto exit = std::get_if<Exit>(&as)) {
             auto outcome = eval(exit->value, frame);
             if (!outcome || outcome->target)
@@ -464,7 +464,7 @@ class Evaluator {
 public:
     Evaluator(const Compctx& store, Evaluations* trace) : ctx(store), trace(trace) {}
 
-    Result<Outcome> eval(EntRef use, Frame& frame) {
+    EvaluationResult<Outcome> eval(EntRef use, Frame& frame) {
         if (remaining_steps == 0)
             return error(use.span, "compile-time evaluation step limit exceeded");
         --remaining_steps;
@@ -474,8 +474,8 @@ public:
             return std::visit([](auto value) { return Outcome{Constant{value}}; }, literal->value);
         if (std::holds_alternative<Unit>(compent))
             return Outcome{};
-        auto outcome = [&]() -> Result<Outcome> {
-            auto collect = [&](ConstantElements result, std::span<const EntRef> parts) -> Result<Outcome> {
+        auto outcome = [&]() -> EvaluationResult<Outcome> {
+            auto collect = [&](ConstantElements result, std::span<const EntRef> parts) -> EvaluationResult<Outcome> {
                 result.elements.reserve(parts.size());
                 for (auto part : parts) {
                     auto item = eval(part, frame);
@@ -536,7 +536,7 @@ public:
                 return Outcome{*value};
             }
             if (std::holds_alternative<Dereference>(compent))
-                return Diag{DiagId::runtime_dependency, use.span, "pointer requires runtime storage"};
+                return RuntimeDependency{use.span, "pointer requires runtime storage"};
             if (auto index = std::get_if<ArrayIndex>(&compent)) {
                 auto base = eval(index->base, frame);
                 if (!base || base->target)
@@ -621,7 +621,13 @@ CompentRef materialize(const Constant& value, Span span, Compctx& ctx) {
 }
 } // namespace
 
-Result<CompentRef> evaluate(EntRef use, Compctx& ctx, Evaluations* trace) {
+Diag evaluation_diagnostic(const EvaluationFailure& failure) {
+    if (auto dependency = std::get_if<RuntimeDependency>(&failure))
+        return dependency->diagnostic();
+    return std::get<Diag>(failure);
+}
+
+EvaluationResult<CompentRef> evaluate(EntRef use, Compctx& ctx, Evaluations* trace) {
     Frame frame;
     Evaluations evaluations;
     auto value = Evaluator(ctx, trace ? &evaluations : nullptr).eval(use, frame);

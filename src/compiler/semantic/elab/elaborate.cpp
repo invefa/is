@@ -72,6 +72,13 @@ void Elaborator::record(Span range, CompentRef compent, OccurrenceRole role,
 }
 
 Result<CompentRef> Elaborator::eval_constant(EntRef value) {
+    auto result = evaluate_value(value);
+    if (!result)
+        return evaluation_diagnostic(result.error());
+    return *result;
+}
+
+EvaluationResult<CompentRef> Elaborator::evaluate_value(EntRef value) {
     auto result = evaluate(value, ctx, trace ? &trace->evaluations : nullptr);
     if (trace && result && *result != Compctx::unit)
         trace->materialized_values.insert(*result);
@@ -315,14 +322,16 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             auto result = construct(*block, local, node.span, Construction::constscope);
             if (!result)
                 return result.error();
-            if (result->done)
+            if (result->exit)
                 return Diag{DiagId::runtime_dependency, node.span,
                             "compile-time scoped binding cannot exit a runtime scope"};
             if (trace && block->in_bindings)
                 trace->scoped_compents.emplace(node.span.begin, node.span.end);
             return result->compent;
         }
-        const auto first_new = ctx.next_ref();
+        std::optional<Compctx::RegionCreations> created;
+        if (constructed_region && block->in_bindings)
+            created.emplace(ctx);
         std::optional<CompentRef> scoped_compent;
         auto scope = body(*block, local, nullptr, {}, block->in_bindings ? &scoped_compent : nullptr);
         if (!scope)
@@ -330,8 +339,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         if (scoped_compent) {
             if (trace)
                 trace->scoped_compents.emplace(node.span.begin, node.span.end);
-            if (constructed_region && *scoped_compent >= first_new &&
-                std::holds_alternative<Region>(ctx[*scoped_compent]))
+            if (created && created->contains(*scoped_compent))
                 *constructed_region = true;
             return *scoped_compent;
         }

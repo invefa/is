@@ -383,7 +383,7 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
         return result;
     }
     if (std::holds_alternative<parser::Conditional>(node.as)) {
-        auto result = construct_expression(ref, env, Construction::constscope, ConstructUse::compent);
+        auto result = construct_expression(ref, env, Construction::constscope, ConstructUse::result);
         if (!result)
             return result.error();
         return result->compent;

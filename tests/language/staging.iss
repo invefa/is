@@ -11,6 +11,25 @@ use Closed = const if true { done i32; } else { missing; };
 assert_const<const word == Open>;
 assert_const<const Open == Closed>;
 
+use Once = @const { type i32 };
+use OnceA = Once!;
+use OnceB = Once!;
+form Fresh<> { done type i32; }
+use FreshA = Fresh<>;
+use FreshB = Fresh<>;
+assert_const<const OnceA == OnceB>;
+assert_const<const FreshA != FreshB>;
+
+form ChooseType<B: const> { const if B { i32 } else { missing_member_for_construction } }
+use SelectedType = ChooseType<true>;
+assert_const<concept { SelectedType <=> i32 }!>;
+let mut choose_runtime = false;
+form RuntimeChoice<B: let> => if B { 42 } else { 0 };
+use Choice = RuntimeChoice<choose_runtime>;
+assert(Choice == 0);
+choose_runtime = true;
+assert(Choice == 42);
+
 const Folded = {
     const a = 20;
     const b = 22;
@@ -74,6 +93,17 @@ assert(FirstWrite == 42);
 use Storage = const { let mut x = 20; done x; };
 Storage = 42;
 assert(Storage == 42);
+
+form MakeRegion<N: const> => let mut: i32 = N;
+form RelayRegion<R: let> => R;
+let mut existing = 20;
+struct RegionOwner {
+    use prior = RelayRegion<existing>;
+    use fresh = RelayRegion<MakeRegion<22>>;
+};
+let owner = RegionOwner{};
+assert_const<concept { RegionOwner::prior <=> existing }!>;
+assert(RegionOwner::prior + owner.fresh == 42);
 
 use { first = 20, second = first + 22, };
 use left = 20, right = left + 22;
