@@ -1,5 +1,6 @@
-use Reading = i32 | str;
+use Reading = |i32, str|;
 use WithStatus = Reading | bool;
+use HasText = patt |str, ..?|;
 
 fn read(ok: bool): Reading {
     if ok { 42 } else { "unavailable" }
@@ -16,6 +17,8 @@ fn code(result: WithStatus): i32 {
 
 assert_const<const (i32 | i32) == i32>;
 assert_const<const (str | i32) == Reading>;
+assert_const<concept { Reading <=> patt |str, i32| }!>;
+assert_const<concept { WithStatus <=> HasText }!>;
 assert(code(read(true)) == 42);
 let widened: WithStatus = read(false);
 assert(code(widened) == -1);

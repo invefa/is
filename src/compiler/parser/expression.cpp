@@ -7,6 +7,8 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
+    if (take("|"))
+        return sum_type(previous());
     if (take(".")) {
         auto op = previous();
         use_sugar(Sugar::implicit_subject, op);
@@ -232,13 +234,32 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     return path(builtin);
 }
 
-std::optional<ParsentRef> Parser::category_constraint(bool before_form_body) {
+Result<ParsentRef> Parser::sum_type(Span open) {
+    SumType sum;
+    do {
+        const auto outer = std::exchange(sum_boundary, boundary());
+        const auto requirement = std::exchange(requirement_boundary, std::nullopt);
+        auto item = expression(1, true, false);
+        requirement_boundary = requirement;
+        sum_boundary = outer;
+        if (!item)
+            return item.error();
+        sum.alternatives.push_back(*item);
+    } while (take(","));
+    if (!take("|"))
+        return expected("expected ',' or '|' after sum alternative");
+    return node(open.begin, std::move(sum), {open, previous()});
+}
+
+std::optional<ParsentRef> Parser::category_constraint(bool before_form_body, bool inside_pattern) {
     if (token.kind != TokenKind::word)
         return {};
     const auto kind = is_pattern_keyword(token.text) ? std::optional{Kind::pattern} : keyword_kind(token.text);
     if (!kind)
         return {};
     const auto& next = tokens[index + 1];
+    if (*kind == Kind::pattern && next.text == "|" && !inside_pattern)
+        return {};
     constexpr std::string_view delimiters[]{"=", "=>", "<=>", ",", ";", ")", "]", "}", ">", "as", "|", "..."};
     bool bare = next.kind == TokenKind::end || std::ranges::find(delimiters, next.text) != std::end(delimiters);
     if (before_form_body && next.text == ":" && labeled_block(1))
@@ -276,7 +297,7 @@ Result<ParsentRef> Parser::constraint_operand(bool before_form_body) {
 Result<ParsentRef> Parser::type_operand() {
     const auto begin = token.span.begin;
     auto type = postfix(false);
-    while (type && take("|")) {
+    while (type && !closes_sum() && take("|")) {
         auto separator = previous();
         auto next = postfix(false);
         if (!next)
@@ -357,7 +378,7 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
     auto lhs   = postfix(allow_struct_init);
     if (!lhs)
         return lhs.error();
-    while (index != angle_end) {
+    while (index != angle_end && !closes_sum()) {
         auto op = statement_operator();
         bool greater_equal = op.text == ">" && tokens[index + 1].text == "=" &&
                              op.span.end == tokens[index + 1].span.begin;
@@ -383,7 +404,7 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
         auto span = assign->location;
         return node(begin, std::move(assign).value(), {span});
     }
-    if (minimum == 1 && index != angle_end && index != requirement_arrow && take("=>")) {
+    if (minimum == 1 && index != angle_end && requirement_boundary != boundary() && take("=>")) {
         const auto arrow = previous();
         use_sugar(Sugar::fn_expression_body, arrow);
         auto body = function_operand();

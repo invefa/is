@@ -9,6 +9,28 @@ assert_const<const Marked != Answer>;
 assert_const<!concept { Marked <=> ::Primitive::Sum }!>;
 assert((40 | 2) == 42);
 
+use Listed = |i32, str|;
+use Grouped = (|i32, str|);
+use Nested = |i32, |bool, str| |;
+use Combined = |i32, str| | bool;
+use GroupedItem = |(i32 | str), bool|;
+assert_const<const Listed == Answer>;
+assert_const<const Grouped == Answer>;
+assert_const<const |i32| == i32>;
+assert_const<const |i32, i32| == i32>;
+assert_const<const Nested == Expanded>;
+assert_const<const Combined == Expanded>;
+assert_const<const GroupedItem == Expanded>;
+assert_const<concept { |i32, bool| => ::Kinds::Type }!>;
+assert_const<concept { |i32, str| <=> Answer }!>;
+use SelectType = form<T: type> => T;
+assert_const<const SelectType<|bool, str|> == (bool | str)>;
+assert_const<const |SelectType<bool | str>, i32| == Expanded>;
+use Scoped = |use Local = form<X: i32 | str> => X in bool, i32|;
+assert_const<const Scoped == |i32, bool|>;
+use FromNominal = |type i32, str|;
+use patt |type i32, str| = FromNominal;
+
 fn choose(flag: bool): i32 | str {
     if flag { 42 } else { "forty-two" }
 }

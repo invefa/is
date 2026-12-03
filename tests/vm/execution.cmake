@@ -630,6 +630,9 @@ check(--run "let x:(i32 | str) = 42; match x { i32(as n) => n }" 1 "non-exhausti
 check(--run "let x:(i32 | str) = 42; match x { bool(_) => 0, _ => 42 }" 1
   "match pattern cannot match the subject type")
 check(--run "use X = i32 | 42;" 1 "requires two types to construct a sum")
+check(--run "use X = |i32, 42|;" 1 "expected type")
+check(--run "use X = |i32, str;" 1 "expected ',' or '|' after sum alternative")
+check(--run "use P = patt |i32, ...|;" 1 "for extra sum alternatives")
 check(--run "let patt [as x] = [20,22];" 1 "let pattern must match every value of the type")
 check(--run "let patt [42] = [42];" 1 "let pattern must match every value of the type")
 check(--run "use patt [_, ... , as last] = [20,22]; last" 0 "22")

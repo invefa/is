@@ -132,7 +132,7 @@ public:
     CompentRef                intern_struct(Struct value);
     CompentRef                intern_union(Union value);
     CompentRef                intern_enum(const std::vector<CompentRef>& regions, const Bindings& members);
-    CompentRef                intern_sum(CompentRef left, CompentRef right);
+    CompentRef                intern_sum(std::span<const CompentRef> types);
     std::optional<CompentRef> sum_variant(CompentRef owner, CompentRef payload) const;
     std::optional<CompentRef> type_of_value(CompentRef id) const;
     ValueType                 value_type(CompentRef id) const;

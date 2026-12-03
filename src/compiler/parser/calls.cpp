@@ -8,6 +8,7 @@ void Parser::pair_angles() {
     std::vector<std::size_t> opens;
     std::vector<std::size_t> floors{0};
     for (std::size_t i = 0; i < tokens.size(); ++i) {
+        group_depths[i] = floors.size();
         auto text = tokens[i].text;
         if (text == "(" || text == "[" || text == "{") {
             floors.push_back(opens.size());
@@ -22,7 +23,7 @@ void Parser::pair_angles() {
                 prior == "=" || prior == "=>" || prior == "<=>" || prior == "," ||
                 prior == "(" || prior == "[" || prior == "<" || prior == ":" ||
                 prior == "patt" || prior == "pattern" || prior == "done" || prior == "return" ||
-                prior == "in" || prior == "{" || prior == ";")
+                prior == "in" || prior == "{" || prior == ";" || prior == "|")
                 opens.push_back(i);
         } else if (text == ">" && opens.size() > floors.back()) {
             if (starts_right_shift(i, opens.size() - floors.back())) {
@@ -194,7 +195,11 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
                 return label.error();
             std::optional<ParsentRef> constraint;
             if (take(":")) {
+                // The parameter list has its own delimiters, so a bar in a
+                // constraint cannot close an enclosing sum type.
+                const auto outer_sum = std::exchange(sum_boundary, std::nullopt);
                 auto term = constraint_operand();
+                sum_boundary = outer_sum;
                 if (!term)
                     return term.error();
                 constraint = *term;

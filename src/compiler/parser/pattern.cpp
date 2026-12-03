@@ -41,7 +41,7 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
     auto qualify = [&]() -> Status {
         if (take(":")) {
             auto colon = previous();
-            auto category = category_constraint();
+            auto category = category_constraint(false, true);
             auto constraint = category ? Result<ParsentRef>{*category} : postfix(false);
             if (!constraint)
                 return constraint.error();
@@ -81,20 +81,23 @@ bool Parser::take_unordered_pattern() {
     return true;
 }
 
-Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm) {
+Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm,
+                                           std::optional<Span> sum_open) {
     const bool tuple = term.kind == PatternSyntax::tuple;
     const bool structure = term.kind == PatternSyntax::structure;
     const bool pack = term.kind == PatternSyntax::pack;
-    const auto close = pack ? ">" : tuple || term.kind == PatternSyntax::sum ||
+    const auto close = sum_open ? "|" : pack ? ">" : tuple || term.kind == PatternSyntax::sum ||
         term.kind == PatternSyntax::expr_operation ? ")" : structure ? "}" : "]";
     bool components = !tuple;
     if (tuple) {
         unsigned depth = 0;
+        unsigned sums = 0;
+        bool expects_item = true;
         for (auto i = index; i < tokens.size() && tokens[i].kind != TokenKind::end; ++i) {
             const auto text = tokens[i].text;
             if (depth == 0 && text == ")")
                 break;
-            if (depth == 0 && (text == "," || text == "..." || text == "..")) {
+            if (depth == 0 && sums == 0 && (text == "," || text == "..." || text == "..")) {
                 components = true;
                 break;
             }
@@ -104,9 +107,20 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
                 --depth;
             else if (text == "<" && angle_closes[i])
                 i = *angle_closes[i];
+            else if (depth == 0 && text == "|") {
+                if (expects_item)
+                    ++sums;
+                else if (sums != 0)
+                    --sums;
+                else
+                    expects_item = true;
+                continue;
+            }
+            if (depth == 0)
+                expects_item = text == "," || text == ":" || text == "=" || text == "type";
         }
     }
-    while (token.text != close) {
+    while (sum_open || token.text != close) {
         if (take_unordered_pattern()) {
             if (!term.gaps.empty())
                 return expected("unordered pattern cannot contain ordered gaps");
@@ -114,6 +128,9 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
             break;
         }
         if (take("...")) {
+            if (term.kind == PatternSyntax::sum)
+                return Diag{DiagId::expected_token, previous(),
+                            "write '..?' for extra sum alternatives"};
             if (term.gaps.empty() || term.gaps.back() != term.parts.size())
                 term.gaps.push_back(term.parts.size());
             if (take(","))
@@ -166,7 +183,7 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
             }
             term.tuple_selectors.push_back(std::move(selector));
         }
-        auto item = parse_pattern(match_arm);
+        auto item = sum_open ? pattern_item(match_arm) : parse_pattern(match_arm);
         if (!item)
             return item.error();
         if (!components && tuple && take(")"))
@@ -182,6 +199,8 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
     }
     if (!take(close))
         return expected(std::string("expected '") + close + "' after pattern");
+    if (sum_open)
+        return node(begin, std::move(term), {*sum_open, previous()});
     return node(begin, std::move(term));
 }
 
@@ -397,7 +416,7 @@ Result<ParsentRef> Parser::pattern_signature(std::size_t begin, bool form) {
         }
         term.fields.push_back(std::move(label));
         term.tuple_selectors.push_back(std::move(selector));
-        auto category = form ? category_constraint() : std::nullopt;
+        auto category = form ? category_constraint(false, true) : std::nullopt;
         auto part = category ? node(parsent[*category].span.begin,
                                     PatternTerm{PatternSyntax::exact, {}, *category})
                              : parse_pattern();
@@ -414,7 +433,7 @@ Result<ParsentRef> Parser::pattern_signature(std::size_t begin, bool form) {
     if (!take(close))
         return expected("expected closing delimiter after signature pattern");
     if (take(":")) {
-        auto category = form ? category_constraint() : std::nullopt;
+        auto category = form ? category_constraint(false, true) : std::nullopt;
         auto result = category ? node(parsent[*category].span.begin,
                                       PatternTerm{PatternSyntax::exact, {}, *category})
                                : pattern_item(false, true, !form);
@@ -452,7 +471,7 @@ Result<ParsentRef> Parser::pattern_concept(std::size_t begin) {
         if (!exact && !take("=>"))
             return expected("expected '=>' or '<=>' in a concept pattern");
         operators.push_back(previous());
-        auto category = category_constraint();
+        auto category = category_constraint(false, true);
         auto constraint = category ? node(parsent[*category].span.begin,
                                           PatternTerm{PatternSyntax::exact, {}, *category})
                                    : parse_pattern();
@@ -473,6 +492,8 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
     const auto begin = token.span.begin;
     if (take("_"))
         return node(begin, PatternTerm{PatternSyntax::any});
+    if (take("|"))
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::sum}, match_arm, previous());
     if (take("use")) {
         auto name = pattern_item(match_arm);
         if (!name)
@@ -514,10 +535,7 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         token.span.end != tokens[index + 1].span.begin) {
         advance();
         advance();
-        auto alternatives = pattern_sequence(begin, PatternTerm{PatternSyntax::sum}, match_arm);
-        if (alternatives && !std::get<PatternTerm>(parsent[*alternatives].as).gaps.empty())
-            return expected("write '..?' for extra sum alternatives");
-        return alternatives;
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::sum}, match_arm);
     }
     if (token.text == "expr" && tokens[index + 1].text == "_") {
         const auto keyword = token.span;
@@ -635,26 +653,11 @@ Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
     Concept form;
     std::vector<Span> operators{keyword};
     while (token.text != "}") {
-        // The first top-level arrow belongs to the requirement. Grouped function
-        // construction retains the ordinary expression grammar.
-        std::optional<std::size_t> arrow;
-        unsigned depth = 0;
-        for (auto i = index; i < tokens.size() && tokens[i].kind != TokenKind::end; ++i) {
-            auto op = tokens[i].text;
-            if (depth == 0 && (op == "=>" || op == "<=>" || op == "," || op == ";" || op == "}")) {
-                arrow = i;
-                break;
-            }
-            if (op == "(" || op == "{" || op == "[")
-                ++depth;
-            else if (depth && (op == ")" || op == "}" || op == "]"))
-                --depth;
-            else if (op == "<" && angle_closes[i])
-                i = *angle_closes[i];
-        }
-        auto saved = std::exchange(requirement_arrow, arrow);
+        // A top-level arrow belongs to the requirement. Subexpressions
+        // inside delimiters retain their ordinary expression grammar.
+        auto saved = std::exchange(requirement_boundary, boundary());
         auto subject = expression();
-        requirement_arrow = saved;
+        requirement_boundary = saved;
         if (!subject)
             return subject.error();
         const bool exact = take("<=>");

@@ -21,7 +21,7 @@ pub use Fn = ::Primitive::Fn;
 pub use Form = ::Primitive::Form;
 
 pub use Type = patt (Basetype | Tuple | Array | Struct | Enum | Union |
-    _[] | _* | type _ | sum (..?) | FnType);
+    _[] | _* | type _ | |..?| | FnType);
 
 pub use Construct = patt (::Primitive::StructInit | ::Primitive::InstanceInit |
     ::Primitive::ArrayInit | ::Primitive::TupleInit | ::Primitive::EnumInit | ::Primitive::UnionInit);

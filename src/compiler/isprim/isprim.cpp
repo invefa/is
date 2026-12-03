@@ -33,11 +33,20 @@ std::string indent(std::string_view text) {
     return output;
 }
 
+std::string sum_list(std::string items) {
+    if (items.starts_with('|'))
+        items.insert(items.begin(), ' ');
+    if (items.ends_with('|'))
+        items += ' ';
+    return "|" + items + "|";
+}
+
 // These constructors return a compent without creating runtime storage.
 bool scoped_compent_constructor(const AstNodeAs& value) {
     return std::holds_alternative<Concept>(value) ||
            std::holds_alternative<PatternExpression>(value) ||
-           std::holds_alternative<Type>(value) || std::holds_alternative<Struct>(value) ||
+           std::holds_alternative<Type>(value) || std::holds_alternative<SumType>(value) ||
+           std::holds_alternative<Struct>(value) ||
            std::holds_alternative<Enum>(value) || std::holds_alternative<Union>(value) ||
            std::holds_alternative<Space>(value) || std::holds_alternative<Form>(value) ||
            std::holds_alternative<Fn>(value) || std::holds_alternative<Literal>(value) ||
@@ -959,6 +968,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return item.inner ? "(" + expression(*item.inner, receiver) + ")" : "()";
         } else if constexpr (std::is_same_v<T, Binary>) {
             return binary(item, 1);
+        } else if constexpr (std::is_same_v<T, SumType>) {
+            return sum_list(expression_list(item.alternatives, ", "));
         } else if constexpr (std::is_same_v<T, Assignment>) {
             return expression(item.lhs) + " " + item.compound + "= " + expression(item.rhs);
         } else if constexpr (std::is_same_v<T, Dot>) {
@@ -1246,9 +1257,16 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return "use " + expression(item.parts[0]) + " = " + expression(item.parts[1]);
                 case Syntax::nominal:
                     return "type " + expression(item.parts.front());
-                case Syntax::sum:
-                    return "sum (" + expression_list(item.parts, ", ") +
-                        (item.unordered ? (item.parts.empty() ? "..?" : ", ..?") : "") + ")";
+                case Syntax::sum: {
+                    auto items = join(item.parts, ", ", [&](auto part) {
+                        auto text = expression(part);
+                        const auto* pattern = std::get_if<PatternTerm>(&parsent[part].as);
+                        return pattern && pattern->kind == Syntax::either ? "(" + text + ")" : text;
+                    });
+                    if (item.unordered)
+                        items += items.empty() ? "..?" : ", ..?";
+                    return items.empty() ? "sum ()" : sum_list(std::move(items));
+                }
                 case Syntax::signature: {
                     const auto kind = *item.signature_kind;
                     const auto form = kind == Kind::form;

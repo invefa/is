@@ -184,6 +184,10 @@ class SyntaxTree {
                 if constexpr (std::is_same_v<T, Binary>)
                     node.label = item.op;
                 node.children = {item.lhs, item.rhs};
+            } else if constexpr (std::is_same_v<T, SumType>) {
+                node.kind = "sum";
+                node.label = "Sum type";
+                node.children = item.alternatives;
             } else if constexpr (std::is_same_v<T, Literal>) {
                 node.kind = "literal";
             } else if constexpr (std::is_same_v<T, StringLiteral>) {

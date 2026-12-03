@@ -1070,9 +1070,11 @@ assert(bits.word == 1065353217u32);
 
 ### 匿名和类型（sum）
 
-元组是 islang 的有序积类型。用 `(i32, bool)` 组合同时存在的两个分量，用 `i32 | str` 表达两种备选中的一种。两个操作数都是类型时，`|` 构造和类型。整数和布尔值继续使用各自已有的 `|` 运算。
+元组是 islang 的有序积类型。用 `(i32, bool)` 组合同时存在的两个分量，用 `|i32, str|` 表达两种备选中的一种。成对的竖线围住以逗号分隔的类型，至少要有一项。`(|i32, str|)` 中的圆括号只负责分组。`i32 | str` 是两项和类型的中缀写法。整数和布尔值仍可使用自己的中缀 `|` 运算。
 
 和类型按备选类型的身份归并，嵌套和类型会展开。因此 `A | B` 与 `B | A` 等价，`A | A` 归并为 `A`。需要让相同载荷类型承担不同的分支含义时，可以用枚举变体分别赋名。名义构造 `type i32 | str` 对整个和类型引入新身份。需要让名义构造只作用于一个备选时，可以用括号限定其范围。
+
+列表中读完一项后，同层的竖线结束列表。用 `|(A | B), C|` 在单项里写中缀和类型，或用 `|A, |B, C| |` 直接嵌套列表。相邻的结束竖线要留空格，连续两个竖线 `||` 是逻辑或。
 
 当 region 初值、赋值、实参或函数结果明确要求和类型时，备选类型的值会自动注入。一个和类型的备选全部包含于目标类型时，也可以转入目标类型。两种转换都只求值一次。无后缀数字由唯一适用的数值备选提供类型。多个备选都适用时，请写出后缀，例如在 `i32 | i64` 中使用 `42i64`。元组、数组和 `_{...}` 初始化在只有一个候选形态时，可以从该备选取得类型信息。
 
@@ -1124,7 +1126,7 @@ assert(const A == Alias);
 | `space { use member = P; ... }` | 匹配 space 的有序导出绑定 |
 | `fn(P): R`、`fn(x: P): R`、`fn(x: P): R { ... }` | 分别匹配 fntype、fnproto、fn 的签名 |
 | `form<X: P>: R` | 匹配泛式的形参指称和结果指称 |
-| `type P`、`sum (P, Q)` | 分别检查名义类型的底层类型和匿名和类型的备选 |
+| `type P`、成对竖线模式 | 分别检查名义类型的底层类型和匿名和类型的备选 |
 | `concept { P => Q, ... }` | 匹配 concept 的要求关系及其两侧 |
 | `expr _`、`expr (P)` | 检查表达式 compent，或解构它的语义操作数 |
 | `E::variant(P)` | 匹配指定变体，再用 `P` 匹配其载荷 |
@@ -1282,7 +1284,15 @@ assert_const<Select<i32, 42> == 42>;
 
 `fn(_: _ ...): _` 检查原型，名称通配也接受省略的形参名称。可用 `(_ as: ::Kinds::Name): _` 要求这一槽确实有名称，完整形态为 `(_ as _: ::Kinds::Name): _`。泛式签名检查保留对前置形参的直接引用，应用时由实参确定其指称。函数与泛式声明中的 `T ...` 对余项逐项检查，裸 `...` 接受无逐项限制的余项。运行时同类型的函数余项在函数体内表现为切片，泛式余项在泛式体内表现为泛元组。无约束变长函数的调用约定尚未定义。
 
-`patt type (as Base)` 取得名义类型的底层类型。和类型按归并后的备选集合匹配，`sum (P, Q)` 要求恰好匹配两个不同位置的备选，`sum (P, ..?)` 允许余项。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。
+`patt type (as Base)` 取得名义类型的底层类型。和类型模式检查归并后的备选集合。
+
+```islang
+patt |i32, str|
+patt |str, ..?|
+patt (i32 | str)
+```
+
+第一种要求恰好有两个备选，顺序不限。第二种要求存在 `str`，允许余项。第三种是择一模式，按顺序对整个对象尝试两项。若单个备选的模式需要择一，可在竖线内对它分组，例如 `patt |(i32 | bool), str|`。`patt |..?|` 匹配任意匿名和类型。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。已有的 `patt sum (P, Q)` 仍可读取。
 
 `concept { P => Q, ... }` 按声明顺序检查要求。左侧和右侧可分别捕获，`=>` 与 `<=>` 必须和原要求一致。整个匹配不执行 concept 判定。通配的一侧可以直接跳过解析，末尾的 `...` 跳过剩余要求。
 
@@ -1335,7 +1345,7 @@ assert_const<Bump<41> == 42>;
 | tuple、array | `patt ((...): type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `::Kinds::FnType`、`::Kinds::FnProto` |
 | expr、construct、Kind | `patt expr _` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
-| slice、pointer、sum、名义类型、unit | `patt _[]`、`patt _*`、`patt sum (..?)`、`patt type _`、`::Primitive::Unit` |
+| slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
 | 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
 | 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
 | 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |

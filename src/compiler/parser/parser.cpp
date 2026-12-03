@@ -5,7 +5,8 @@
 
 namespace islang::parser {
 Parser::Parser(const std::vector<Token>& input, Parsent& storage)
-    : tokens(input), token(input.front()), parsent(storage), angle_closes(input.size()) {
+    : tokens(input), token(input.front()), parsent(storage), angle_closes(input.size()),
+      group_depths(input.size()) {
     pair_angles();
 }
 

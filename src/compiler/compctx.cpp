@@ -424,18 +424,16 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
     return owner;
 }
 
-CompentRef Compctx::intern_sum(CompentRef left, CompentRef right) {
+CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
     std::vector<CompentRef> alternatives;
-    auto append = [&](CompentRef type) {
+    for (auto type : types) {
         if (auto sum = std::get_if<Sum>(&(*this)[type])) {
             for (auto alternative : sum->variants)
                 alternatives.push_back(std::get<EnumVariant>((*this)[alternative]).payload);
         } else {
             alternatives.push_back(type);
         }
-    };
-    append(left);
-    append(right);
+    }
     std::ranges::sort(alternatives);
     alternatives.erase(std::unique(alternatives.begin(), alternatives.end()), alternatives.end());
     if (alternatives.size() == 1)

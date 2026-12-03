@@ -2,7 +2,7 @@
 
 const declarations = new Set(["binding", "export", "module"]);
 const scopes = new Set(["file", "scope", "scoped binding", "constscope", "space", "struct", "union"]);
-const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "fnproto", "fntype"]);
+const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "sum", "fnproto", "fntype"]);
 const patternRoles = {
     "pattern field": "Field selector",
     "pattern member": "Member binding",

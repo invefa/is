@@ -553,6 +553,16 @@ test("reports tuple index selectors and expression-pattern operators", async () 
     assert.equal(semantics.entities[captured.target].valueType, "i32");
 });
 
+test("indexes both delimiters of sum constructions and sum patterns", async () => {
+    const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?|;";
+    const { diagnostics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const sum = syntax.nodes.find(node => node.kind === "sum");
+    const pattern = syntax.nodes.find(node => node.label === "Sum type pattern");
+    assert.deepEqual(sum.operators.map(range => source.slice(...range)), ["|", "|"]);
+    assert.deepEqual(pattern.operators.map(range => source.slice(...range)), ["|", "|"]);
+});
+
 test("indexes declarations in files with pattern captures and space selection aliases", async () => {
     const source = [
         "use S = space { pub use item = 42; };",

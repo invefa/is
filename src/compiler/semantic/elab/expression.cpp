@@ -246,8 +246,10 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  form,
             left = proto->signature;
         if (auto proto = std::get_if<FnProto>(&ctx[right]))
             right = proto->signature;
-        if (ctx.is_type(left) && ctx.is_type(right))
-            return ctx.intern_sum(left, right);
+        if (ctx.is_type(left) && ctx.is_type(right)) {
+            const CompentRef alternatives[]{left, right};
+            return ctx.intern_sum(alternatives);
+        }
         if (ctx.is_type(left) || ctx.is_type(right))
             return Diag{DiagId::invalid_operation, form.location,
                         "'|' requires two types to construct a sum"};

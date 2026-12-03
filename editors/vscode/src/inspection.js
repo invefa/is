@@ -28,7 +28,7 @@ const operatorKinds = new Map([
     ["initializer", "Instance construction"],
     ["const", "Compile-time evaluation"], ["constscope", "Compile-time scope"],
     ["group", "Expression grouping"], ["unit", "Unit"], ["tuple", "Tuple construction"], ["pack", "Pack construction"],
-    ["type", "Nominal type construction"], ["assignment", "Assignment"],
+    ["type", "Nominal type construction"], ["sum", "Sum type construction"], ["assignment", "Assignment"],
     ["unary", "Unary operation"], ["update", "Region update"],
     ["scoped binding", "Single-statement scope"],
     ["if", "Conditional expression"], ["match", "Pattern match"], ["while", "Conditional loop"], ["loop", "Loop"],
@@ -264,6 +264,7 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         spelling === ":" ? colon :
         node.kind === "concept" && spelling === "=>" ? "Fit requirement" :
         node.kind === "concept" && spelling === "<=>" ? "Exact requirement" :
+        node.kind === "pattern" && node.label === "Sum type pattern" ? node.label :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
     section(result, operation ?? "Operator");
     const source = document.getText(range(document, state, node.range));
@@ -285,7 +286,7 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
             appendExpressionPreview(result, entity, document, state, type);
         if (!shown)
             sourceCode(result, annotated(source, type, true));
-    } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "fn", "fnproto", "fntype", "form"]
+    } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "sum", "fn", "fnproto", "fntype", "form"]
         .includes(entity.kind)) {
         sourceCode(result, entity.detail);
     }

@@ -236,6 +236,17 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_form(ref, env);
     if (auto tuple = std::get_if<parser::Tuple>(&node.as))
         return elaborate_tuple(*tuple, env);
+    if (auto sum = std::get_if<parser::SumType>(&node.as)) {
+        std::vector<CompentRef> types;
+        types.reserve(sum->alternatives.size());
+        for (auto alternative : sum->alternatives) {
+            auto type = elaborate_type(alternative, env);
+            if (!type)
+                return type.error();
+            types.push_back(*type);
+        }
+        return ctx.intern_sum(types);
+    }
     if (auto nominal = std::get_if<parser::Type>(&node.as)) {
         auto id = elaborate_type(nominal->type, env);
         if (!id)

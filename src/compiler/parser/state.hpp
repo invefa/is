@@ -4,16 +4,24 @@
 
 namespace islang::parser {
 class Parser {
+    struct Boundary {
+        std::size_t depth;
+        std::optional<std::size_t> angle_end;
+        bool operator==(const Boundary&) const = default;
+    };
+
     const std::vector<Token>& tokens;
     std::size_t               index{};
     Token                     token;
     std::size_t               end{};
     Parsent&                  parsent;
     std::vector<std::optional<std::size_t>> angle_closes;
+    std::vector<std::size_t>               group_depths;
     std::optional<std::size_t>            angle_end;
+    std::optional<Boundary>               sum_boundary;
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
-    std::optional<std::size_t>           requirement_arrow;
+    std::optional<Boundary>              requirement_boundary;
     std::vector<Diag>*                    analysis_errors{};
     FileControls                          controls;
     std::optional<ParsentRef>             root_label;
@@ -37,6 +45,9 @@ class Parser {
     void recover_statement(std::size_t start);
 
     Result<ParsentRef> primary(bool allow_struct_init = true);
+    Result<ParsentRef> sum_type(Span open);
+    Boundary boundary() const { return {group_depths[index], angle_end}; }
+    bool closes_sum() const { return token.text == "|" && sum_boundary == boundary(); }
     Result<ParsentRef> postfix(bool allow_struct_init = true);
     Result<ParsentRef> expression(int minimum = 1, bool allow_struct_init = true,
                                   bool allow_assignment = true);
@@ -76,7 +87,8 @@ class Parser {
     Result<ParsentRef> pattern_atom(bool match_arm, bool before_fn_body = false);
     Result<ParsentRef> pattern_signature(std::size_t begin, bool form);
     Result<ParsentRef> pattern_concept(std::size_t begin);
-    Result<ParsentRef> pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm);
+    Result<ParsentRef> pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm,
+                                       std::optional<Span> sum_open = {});
     Result<ParsentRef> pattern_bindings(std::size_t begin, Kind kind, std::string_view close);
     Result<ParsentRef> parse_control(std::size_t begin, bool is_while);
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind);
@@ -85,7 +97,8 @@ class Parser {
     bool starts_right_shift(std::size_t i, std::size_t depth) const;
     Result<ParsentRef> function_operand();
     Result<ParsentRef> type_operand();
-    std::optional<ParsentRef> category_constraint(bool before_form_body = false);
+    std::optional<ParsentRef> category_constraint(bool before_form_body = false,
+                                                  bool inside_pattern = false);
     Result<ParsentRef> constraint_operand(bool before_form_body = false);
     static bool entity_constructor(std::string_view keyword);
     Result<ParsentRef> parse_constructor(Token keyword, bool* block_body = nullptr);
