@@ -7,6 +7,7 @@ add_library(islang_compiler STATIC
   base/number.cpp
 
   compiler/compiler.cpp
+  compiler/check.cpp
   compiler/compctx.cpp
 
   compiler/source/sources.cpp

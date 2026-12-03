@@ -119,6 +119,8 @@ public:
     std::size_t               field_position(const FieldPlace& place) const;
     CompentRef                field_place(CompentRef base, CompentRef field);
     const Region*             region_of(CompentRef id) const;
+    std::optional<EntRef>     field_initializer(CompentRef field, std::span<const EntRef> arguments,
+                                                std::size_t position, bool use_defaults = true) const;
     std::optional<CompentRef> storage_root(CompentRef id) const;
     bool                      writable(CompentRef id) const;
 

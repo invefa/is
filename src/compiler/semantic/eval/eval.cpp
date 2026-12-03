@@ -497,9 +497,10 @@ public:
                 return block(init->program, frame);
             if (auto init = std::get_if<StructInit>(&compent)) {
                 const auto& fields = std::get<Struct>(ctx[init->type]).fields;
-                auto arguments = init->arguments;
-                for (std::size_t i = arguments.size(); i < fields.size(); ++i) {
-                    auto initial = ctx.region_of(fields[i])->initial;
+                std::vector<EntRef> arguments;
+                arguments.reserve(fields.size());
+                for (std::size_t i = 0; i < fields.size(); ++i) {
+                    auto initial = ctx.field_initializer(fields[i], init->arguments, i);
                     if (!initial)
                         return error(use.span, "struct value requires every field to be initialized");
                     arguments.push_back(*initial);

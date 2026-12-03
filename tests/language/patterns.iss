@@ -482,6 +482,13 @@ assert_const<!concept { EffectThenWrite <=> ExactInput }!>;
 assert_const<concept { EffectThenWrite <=> patt InitializerPoint { ...; _.x = 20; } }!>;
 assert(initializer_calls == 2);
 
+use MixedInit = InitializerPoint{point_input(), initializer_calls += 3; _.y = initializer_calls;};
+assert_const<concept { MixedInit <=> patt InitializerPoint { _.x = _; ...; _.y = _; } }!>;
+assert_const<!concept { MixedInit <=> patt InitializerPoint { _.x = _; _.y = _; } }!>;
+assert(initializer_calls == 2);
+let mixed_point = MixedInit;
+assert(mixed_point.x == 20 && mixed_point.y == 6 && initializer_calls == 6);
+
 use invocation = positive(20);
 use patt expr ((as Callee)(as Argument, ...)) = invocation;
 assert_const<Argument == 20>;

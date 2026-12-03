@@ -346,10 +346,28 @@ std::optional<EntRef> Elaborator::adopt_region(EntRef binding) {
 }
 
 namespace {
+void record_initializers(const Compctx& ctx, const SemTree& body, CompentRef instance,
+                         ExplicitInitializers& initializers) {
+    auto record = [&](const Assign* assign) {
+        const auto position = initializers.extent++;
+        if (!assign || !assign->initializing)
+            return;
+        const auto* target = std::get_if<FieldPlace>(&ctx[assign->target.id]);
+        if (target && target->base == instance)
+            initializers.writes.push_back({target->field, assign->source, position});
+    };
+    for (const auto& statement : body.statements)
+        record(std::get_if<Assign>(&statement));
+    if (body.tail) {
+        const auto* expression = std::get_if<Expr>(&ctx[body.tail->id]);
+        record(expression ? std::get_if<Assign>(&expression->as) : nullptr);
+    }
+}
+
 bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit* initial) {
+    const auto arguments = initial ? std::span<const EntRef>{initial->arguments} : std::span<const EntRef>{};
     for (std::size_t i = 0; i < type.fields.size(); ++i) {
-        auto value = initial && i < initial->arguments.size()
-            ? std::optional{initial->arguments[i]} : ctx.region_of(type.fields[i])->initial;
+        auto value = ctx.field_initializer(type.fields[i], arguments, i);
         if (!value)
             return false;
         if (auto nested = std::get_if<StructInit>(&ctx[value->id]);
@@ -388,8 +406,7 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
             arguments = std::get<StructInit>(ctx[initial->id]).arguments;
         for (std::size_t i = 0; i < fields.size(); ++i) {
             auto field = fields[i];
-            auto value = i < arguments.size() ? std::optional{arguments[i]}
-                                              : use_defaults ? ctx.region_of(field)->initial : std::nullopt;
+            auto value = ctx.field_initializer(field, arguments, i, use_defaults);
             declare_region(scope, {ctx.field_place(place.id, field), place.span}, value, use_defaults);
         }
         return;
@@ -412,7 +429,7 @@ void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<Ent
         }
         for (std::size_t i = 0; i < fields.size(); ++i) {
             auto field = fields[i];
-            auto value = i < parts.size() ? std::optional{parts[i]} : ctx.region_of(field)->initial;
+            auto value = ctx.field_initializer(field, parts, i);
             finish_fields(program, {ctx.field_place(place.id, field), place.span}, value);
         }
     } else if (initial) {
@@ -423,19 +440,20 @@ void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<Ent
 Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form,
                                                    const semantic::Scope& env, CompentRef type) {
     auto span = parsent[form.type].span;
-    auto structure = std::get_if<Struct>(&ctx[type]);
-    if (!structure && ctx.value_type_of(type) != ValueType::union_)
+    const auto is_struct = std::holds_alternative<Struct>(ctx[type]);
+    if (!is_struct && ctx.value_type_of(type) != ValueType::union_)
         return Diag{DiagId::expected_type, span, "expected a struct or storable union type"};
-    auto fields = structure ? structure->fields : std::vector<CompentRef>{};
+    auto fields = is_struct ? std::get<Struct>(ctx[type]).fields : std::vector<CompentRef>{};
     if (form.arguments.size() > fields.size())
         return Diag{DiagId::invalid_initializer, parsent[form.arguments[fields.size()]].span,
                     "too many positional initializers"};
 
-    auto access = structure ? RegionAccess::immutable : RegionAccess::writable;
+    auto access = is_struct ? RegionAccess::immutable : RegionAccess::writable;
     EntRef instance{ctx.add(Region{type, access, {}}), span};
     semantic::Scope local{&env, {}, nullptr, instance.id};
     SemTree program{{}, {}, {}, type};
-    declare_region(program, instance, {}, !structure);
+    declare_region(program, instance, {}, !is_struct);
+    ExplicitInitializers initializers;
     for (std::size_t i = 0; i < form.arguments.size(); ++i) {
         auto field = fields[i];
         auto field_type = ctx.region_of(field)->type;
@@ -446,6 +464,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
             return Diag{DiagId::invalid_initializer, value->span, "field initializer type mismatch"};
         auto place = ctx.field_place(instance.id, field);
         program.statements.emplace_back(Assign{{place, value->span}, *value, true});
+        initializers.writes.push_back({field, *value, initializers.extent++});
     }
 
     std::set<CompentRef> explicit_fields(fields.begin(), fields.begin() + form.arguments.size());
@@ -467,12 +486,12 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
                 explicit_fields.insert(field->field);
         }
 
-    const auto members = structure ? std::get<Struct>(ctx[type]).members : Bindings{};
+    const auto members = is_struct ? std::get<Struct>(ctx[type]).members : Bindings{};
     bool already_expanded = false;
     auto expand = [&](parser::ParsentRef ref, const semantic::Scope& scope, SemTree& steps) -> Status {
         const auto expansion_span = parsent[ref].span;
         ref = std::get<parser::Solve>(parsent[ref].as).operand;
-        if (!structure)
+        if (!is_struct)
             return Diag{DiagId::invalid_initializer, parsent[ref].span, "field expansion requires a struct constructor"};
         auto source = runtime_value(ref, scope, type);
         if (!source)
@@ -517,8 +536,9 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
     auto steps = body(*form.body, local, nullptr, {}, nullptr, expand);
     if (!steps)
         return steps.error();
+    if (is_struct)
+        record_initializers(ctx, *steps, instance.id, initializers);
     bool completes = steps->result != Compctx::never_type;
-    const auto body_step = program.statements.size();
     program.statements.emplace_back(DoStmt{{ctx.add(Scope{std::move(steps).value()}), span}});
     if (completes) {
         if (access == RegionAccess::immutable) {
@@ -529,7 +549,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
     } else {
         program.result = Compctx::never_type;
     }
-    return ctx.add(InstanceInit{program.result, instance, std::move(program), body_step});
+    return ctx.add(InstanceInit{program.result, instance, std::move(program), std::move(initializers)});
 }
 
 Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& form,

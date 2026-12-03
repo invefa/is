@@ -90,9 +90,8 @@ class Collect {
             visit(init->program);
         } else if (const auto* init = std::get_if<StructInit>(&compent)) {
             const auto& fields = std::get<Struct>(ctx[init->type]).fields;
-            add(init->arguments);
-            for (auto i = init->arguments.size(); i < fields.size(); ++i)
-                add(ctx.region_of(fields[i])->initial);
+            for (std::size_t i = 0; i < fields.size(); ++i)
+                add(ctx.field_initializer(fields[i], init->arguments, i));
         } else if (const auto* init = std::get_if<TupleInit>(&compent)) {
             add(init->parts);
         } else if (const auto* init = std::get_if<ArrayInit>(&compent)) {

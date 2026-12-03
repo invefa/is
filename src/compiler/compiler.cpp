@@ -1,40 +1,33 @@
 #include "compiler.hpp"
+#include "check.hpp"
 #include "compiler/source/sources.hpp"
 #include "compiler/isprim/isprim.hpp"
-#include "compiler/semantic/elab/elaborate.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/codegen/codegen.hpp"
 #include <iomanip>
+#include <iterator>
 #include <ostream>
 
 namespace islang {
 namespace {
-Result<Module> elaborate_source(const Sources& sources, std::vector<Diag>* warnings,
-                                SemanticTrace* trace = nullptr) {
-    if (sources.entry().error)
-        return *sources.entry().error;
-    if (!sources.diagnostics().empty())
-        return sources.diagnostics().front();
-    std::optional<SemanticTrace> local_trace;
-    const bool check_sugars = sources.has_primitive_syntax();
-    if (check_sugars && !trace)
-        trace = &local_trace.emplace();
-    auto module = elaborate(sources.parsent(), trace, &sources, nullptr, warnings);
-    if (module && check_sugars) {
-        auto errors = parser::Isprim(sources.parsent(), &module->ctx, trace).check_sugars(sources);
-        if (!errors.empty())
-            return std::move(errors.front());
-    }
-    return module;
+Result<CheckedModule> require_checked(const Sources& sources, std::vector<Diag>* warnings,
+                                     bool trace = false) {
+    auto checked = check_module(sources, {.trace = trace, .warnings = warnings != nullptr});
+    if (warnings)
+        warnings->insert(warnings->end(), std::make_move_iterator(checked.warnings.begin()),
+                         std::make_move_iterator(checked.warnings.end()));
+    if (const auto* error = checked.first_error())
+        return *error;
+    return checked;
 }
 } // namespace
 
 Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings,
                          CompileMode mode) {
-    auto result = elaborate_source(sources, warnings);
+    auto result = require_checked(sources, warnings);
     if (!result)
         return result.error();
-    const auto& module = *result;
+    const auto& module = *result->module;
     if (module.entry_error && (mode == CompileMode::run || module.native_exports.empty()))
         return *module.entry_error;
     auto        end    = sources.entry().text.size();
@@ -46,21 +39,20 @@ Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings,
 
 std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,
                               std::vector<Diag>* warnings, const parser::Sugars& sugars) {
-    SemanticTrace trace;
-    auto module = elaborate_source(sources, warnings, &trace);
-    if (!module)
-        return module.error();
-    parser::Isprim writer(sources.parsent(), &module->ctx, &trace, sugars);
+    auto checked = require_checked(sources, warnings, true);
+    if (!checked)
+        return checked.error();
+    parser::Isprim writer(sources.parsent(), &checked->module->ctx, &*checked->trace, sugars);
     output << writer.file(sources.entry().is_module());
     return {};
 }
 
 std::optional<Diag> inspect(const Sources& sources, std::ostream& output,
                             std::vector<Diag>* warnings) {
-    auto result = elaborate_source(sources, warnings);
+    auto result = require_checked(sources, warnings);
     if (!result)
         return result.error();
-    const auto& module = *result;
+    const auto& module = *result->module;
     for (const auto& binding : module.bindings) {
         const auto& name = binding.name;
         const auto  id   = binding.target;

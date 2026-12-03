@@ -172,6 +172,13 @@ const Region* Compctx::region_of(CompentRef id) const {
     return std::get_if<Region>(&(*this)[id]);
 }
 
+std::optional<EntRef> Compctx::field_initializer(CompentRef field, std::span<const EntRef> arguments,
+                                                std::size_t position, bool use_defaults) const {
+    if (position < arguments.size())
+        return arguments[position];
+    return use_defaults ? region_of(field)->initial : std::nullopt;
+}
+
 bool Compctx::writable(CompentRef id) const {
     if (auto index = std::get_if<ArrayIndex>(&(*this)[id])) {
         auto type = type_of_value(index->base.id);

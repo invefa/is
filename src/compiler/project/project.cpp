@@ -484,9 +484,7 @@ class Projection {
                 pending.emplace_back(lir::Lir{layout(structure), operand.span});
                 for (auto i = structure.fields.size(); i > 0; --i) {
                     auto position = i - 1;
-                    auto initial = position < init->arguments.size()
-                        ? std::optional{init->arguments[position]}
-                        : ctx.region_of(structure.fields[position])->initial;
+                    auto initial = ctx.field_initializer(structure.fields[position], init->arguments, position);
                     if (!initial)
                         return invalid(operand.span, "struct value requires every field to be initialized");
                     pending.emplace_back(*initial);

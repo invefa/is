@@ -1,7 +1,8 @@
+#include "compiler/check.hpp"
 #include "compiler/codegen/codegen.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/parser/parser.hpp"
-#include "compiler/semantic/elab/elaborate.hpp"
+#include "compiler/source/sources.hpp"
 #include <iostream>
 
 using namespace islang;
@@ -12,6 +13,20 @@ bool semantic_error(std::string_view source, DiagId expected) {
         return false;
     auto result = elaborate(*parsent);
     return !result && result.error().code == expected;
+}
+
+bool module_check() {
+    const Sources sources("use unfinished = ; use unresolved = absent; use healthy = 42;", {}, true);
+    const auto strict = check_module(sources);
+    if (strict.module || strict.trace || strict.parse_errors.empty() || !strict.semantic_errors.empty() ||
+        strict.first_error() != &strict.parse_errors.front())
+        return false;
+
+    const auto recovered = check_module(sources, {.mode = CheckMode::recovery, .trace = true});
+    return recovered.module && recovered.trace && !recovered.parse_errors.empty() &&
+           recovered.first_error() == &recovered.parse_errors.front() &&
+           recovered.semantic_errors.size() == 1 && recovered.semantic_errors.front().code == DiagId::unknown_name &&
+           recovered.module->bindings.size() == 1 && recovered.module->bindings.front().name == "healthy";
 }
 
 bool block_shape() {
@@ -97,6 +112,10 @@ bool project_and_codegen() {
 }
 
 int main() {
+    if (!module_check()) {
+        std::cerr << "Unexpected strict or recovered module check\n";
+        return 1;
+    }
     if (!compent_shape()) {
         std::cerr << "Unexpected literal or expr compent\n";
         return 1;

@@ -14,7 +14,7 @@ struct ScopedInitializers {
     std::vector<std::optional<InitializerInput>> inputs;
 };
 
-std::optional<ScopedInitializers> select_initializers(const Compctx& ctx, const InstanceInit& initial,
+std::optional<ScopedInitializers> select_initializers(const ExplicitInitializers& initial,
                                                       const Struct& type, const Pattern& pattern) {
     struct Target {
         CompentRef field;
@@ -25,39 +25,15 @@ std::optional<ScopedInitializers> select_initializers(const Compctx& ctx, const 
     for (std::size_t i = 0; i < pattern.fields.size(); ++i)
         targets.push_back({type.fields[*pattern.fields[i].position], i});
     std::ranges::sort(targets, {}, &Target::field);
-    ScopedInitializers sequence;
-    sequence.inputs.resize(targets.size());
-    auto observe = [&](const Assign* assign) {
-        const auto position = sequence.extent++;
-        if (!assign || !assign->initializing)
-            return true;
-        const auto* field = std::get_if<FieldPlace>(&ctx[assign->target.id]);
-        if (!field || field->base != initial.instance.id)
-            return true;
-        auto target = std::ranges::lower_bound(targets, field->field, {}, &Target::field);
-        if (target == targets.end() || target->field != field->field)
-            return true;
+    ScopedInitializers sequence{initial.extent, std::vector<std::optional<InitializerInput>>(targets.size())};
+    for (const auto& write : initial.writes) {
+        auto target = std::ranges::lower_bound(targets, write.field, {}, &Target::field);
+        if (target == targets.end() || target->field != write.field)
+            continue;
         auto& input = sequence.inputs[target->input];
         if (input)
-            return false;
-        input = InitializerInput{position, assign->source};
-        return true;
-    };
-
-    // Storage setup and default completion lie outside the explicit
-    // initialization sequence. Opaque steps still occupy a position.
-    for (const auto& step : std::span{initial.program.statements}.first(initial.body_step))
-        if (!std::holds_alternative<Declare>(step) && !observe(std::get_if<Assign>(&step)))
             return {};
-    const auto& body_step = std::get<DoStmt>(initial.program.statements[initial.body_step]);
-    const auto& body = std::get<Scope>(ctx[body_step.value.id]).body;
-    for (const auto& step : body.statements)
-        if (!observe(std::get_if<Assign>(&step)))
-            return {};
-    if (body.tail) {
-        const auto* expr = std::get_if<Expr>(&ctx[body.tail->id]);
-        if (!observe(expr ? std::get_if<Assign>(&expr->as) : nullptr))
-            return {};
+        input = InitializerInput{write.position, write.source};
     }
     if (std::ranges::any_of(sequence.inputs, [](const auto& input) { return !input; }))
         return {};
@@ -1220,7 +1196,7 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                 if (!construct)
                     return project(ctx.region_of(field)->type, position);
                 const auto& args = std::get<StructInit>(ctx[subject.id]).arguments;
-                return position < args.size() ? std::optional{args[position]} : ctx.region_of(field)->initial;
+                return ctx.field_initializer(field, args, position);
             }, pins);
         }
         case PatternOp::construction: {
@@ -1280,7 +1256,7 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                 return unmatched;
             if (count == 0 && !pattern.gaps.empty())
                 return PatternMatch{};
-            auto sequence = select_initializers(ctx, *initial, std::get<Struct>(ctx[type]), pattern);
+            auto sequence = select_initializers(initial->explicit_initializers, std::get<Struct>(ctx[type]), pattern);
             if (!sequence)
                 return unmatched;
             return match_inputs(sequence->extent, [&](std::size_t i) { return *sequence->inputs[i]; });

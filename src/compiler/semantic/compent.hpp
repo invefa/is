@@ -150,11 +150,23 @@ struct StructInit {
     std::vector<EntRef> arguments;
 };
 
+struct FieldInitialization {
+    CompentRef  field;
+    EntRef      source;
+    std::size_t position;
+};
+
+struct ExplicitInitializers {
+    std::vector<FieldInitialization> writes;
+    // Includes opaque steps between writes, but excludes setup and defaults.
+    std::size_t extent{};
+};
+
 struct InstanceInit {
     CompentRef type;
     EntRef     instance;
     SemTree    program;
-    std::size_t body_step;
+    ExplicitInitializers explicit_initializers;
 };
 
 struct Union {
