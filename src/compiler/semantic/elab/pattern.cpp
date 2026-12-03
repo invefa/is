@@ -4,58 +4,63 @@
 
 namespace islang {
 namespace {
-struct StructInitializers {
-    std::vector<std::optional<EntRef>> inputs;
-    std::map<CompentRef, std::optional<std::size_t>> positions;
-
-    void append(CompentRef field, EntRef input) {
-        auto [entry, fresh] = positions.try_emplace(field, inputs.size());
-        if (!fresh)
-            entry->second.reset();
-        inputs.push_back(input);
-    }
+struct InitializerInput {
+    std::size_t position;
+    EntRef      source;
 };
 
-std::optional<StructInitializers> struct_initializers(const Compctx& ctx, CompentRef subject,
-                                                      CompentRef type) {
-    if (ctx.is_literal(subject))
-        return {};
-    StructInitializers sequence;
-    if (const auto* initial = std::get_if<StructInit>(&ctx[subject])) {
-        if (initial->type != type)
-            return {};
-        const auto& fields = std::get<Struct>(ctx[type]).fields;
-        for (std::size_t i = 0; i < initial->arguments.size(); ++i)
-            sequence.append(fields[i], initial->arguments[i]);
-        return sequence;
-    }
-    const auto* initial = std::get_if<InstanceInit>(&ctx[subject]);
-    if (!initial || ctx.region_of(initial->instance.id)->type != type)
-        return {};
-    auto append = [&](const Assign* assign) {
-        if (assign && assign->initializing)
-            if (const auto* field = std::get_if<FieldPlace>(&ctx[assign->target.id]);
-                field && field->base == initial->instance.id) {
-                sequence.append(field->field, assign->source);
-                return;
-            }
-        sequence.inputs.push_back(std::nullopt);
+struct ScopedInitializers {
+    std::size_t extent{};
+    std::vector<std::optional<InitializerInput>> inputs;
+};
+
+std::optional<ScopedInitializers> select_initializers(const Compctx& ctx, const InstanceInit& initial,
+                                                      const Struct& type, const Pattern& pattern) {
+    struct Target {
+        CompentRef field;
+        std::size_t input;
+    };
+    std::vector<Target> targets;
+    targets.reserve(pattern.fields.size());
+    for (std::size_t i = 0; i < pattern.fields.size(); ++i)
+        targets.push_back({type.fields[*pattern.fields[i].position], i});
+    std::ranges::sort(targets, {}, &Target::field);
+    ScopedInitializers sequence;
+    sequence.inputs.resize(targets.size());
+    auto observe = [&](const Assign* assign) {
+        const auto position = sequence.extent++;
+        if (!assign || !assign->initializing)
+            return true;
+        const auto* field = std::get_if<FieldPlace>(&ctx[assign->target.id]);
+        if (!field || field->base != initial.instance.id)
+            return true;
+        auto target = std::ranges::lower_bound(targets, field->field, {}, &Target::field);
+        if (target == targets.end() || target->field != field->field)
+            return true;
+        auto& input = sequence.inputs[target->input];
+        if (input)
+            return false;
+        input = InitializerInput{position, assign->source};
+        return true;
     };
 
-    // The outer program contains storage setup, positional writes, the
-    // constructor body, and completion. Only the positional writes and
-    // the body take part in the explicit initialization sequence.
-    for (const auto& step : std::span{initial->program.statements}.first(initial->body_step))
-        if (!std::holds_alternative<Declare>(step))
-            append(std::get_if<Assign>(&step));
-    const auto& body_step = std::get<DoStmt>(initial->program.statements[initial->body_step]);
+    // Storage setup and default completion lie outside the explicit
+    // initialization sequence. Opaque steps still occupy a position.
+    for (const auto& step : std::span{initial.program.statements}.first(initial.body_step))
+        if (!std::holds_alternative<Declare>(step) && !observe(std::get_if<Assign>(&step)))
+            return {};
+    const auto& body_step = std::get<DoStmt>(initial.program.statements[initial.body_step]);
     const auto& body = std::get<Scope>(ctx[body_step.value.id]).body;
     for (const auto& step : body.statements)
-        append(std::get_if<Assign>(&step));
+        if (!observe(std::get_if<Assign>(&step)))
+            return {};
     if (body.tail) {
         const auto* expr = std::get_if<Expr>(&ctx[body.tail->id]);
-        append(expr ? std::get_if<Assign>(&expr->as) : nullptr);
+        if (!observe(expr ? std::get_if<Assign>(&expr->as) : nullptr))
+            return {};
     }
+    if (std::ranges::any_of(sequence.inputs, [](const auto& input) { return !input; }))
+        return {};
     return sequence;
 }
 } // namespace
@@ -1222,20 +1227,63 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
             if (runtime)
                 return Diag{DiagId::invalid_operation, span,
                             "constructor pattern requires a compile-time subject"};
+            if (ctx.is_literal(subject.id))
+                return unmatched;
             const auto type = *pattern.operand;
-            auto sequence = struct_initializers(ctx, subject.id, type);
+            const auto count = pattern.parts.size();
+            auto match_inputs = [&](std::size_t extent, auto input_at) -> Result<PatternMatch> {
+                if (extent < count || (pattern.gaps.empty() && extent != count))
+                    return unmatched;
+
+                std::size_t next = 0;
+                auto gap = pattern.gaps.begin();
+                PatternMatch matched;
+                std::vector<PatternCapture> available;
+                if (pattern.depends_on_capture)
+                    available.assign(captures.begin(), captures.end());
+                // Each field already has a unique position. A gap changes
+                // which position may follow the previous item.
+                for (std::size_t i = 0; i < count; ++i) {
+                    const bool skip = gap != pattern.gaps.end() && *gap == i;
+                    if (skip)
+                        ++gap;
+                    const auto input = input_at(i);
+                    if (input.position < next || (!skip && input.position != next) ||
+                        input.position > extent - (count - i))
+                        return unmatched;
+                    auto result = match_pattern(pattern.parts[i], input.source, false, {}, available);
+                    if (!result)
+                        return result.error();
+                    if (!result->possible)
+                        return unmatched;
+                    if (pattern.depends_on_capture)
+                        available.insert(available.end(), result->captures.begin(), result->captures.end());
+                    merge(matched, std::move(*result));
+                    next = input.position + 1;
+                }
+                return next == extent || gap != pattern.gaps.end() ? std::move(matched) : unmatched;
+            };
+            if (const auto* initial = std::get_if<StructInit>(&ctx[subject.id])) {
+                if (initial->type != type ||
+                    std::ranges::any_of(pattern.fields, [&](const auto& field) {
+                        return *field.position >= initial->arguments.size();
+                    }))
+                    return unmatched;
+                return match_inputs(initial->arguments.size(), [&](std::size_t i) {
+                    const auto position = *pattern.fields[i].position;
+                    const auto& arguments = std::get<StructInit>(ctx[subject.id]).arguments;
+                    return InitializerInput{position, arguments[position]};
+                });
+            }
+            const auto* initial = std::get_if<InstanceInit>(&ctx[subject.id]);
+            if (!initial || ctx.region_of(initial->instance.id)->type != type)
+                return unmatched;
+            if (count == 0 && !pattern.gaps.empty())
+                return PatternMatch{};
+            auto sequence = select_initializers(ctx, *initial, std::get<Struct>(ctx[type]), pattern);
             if (!sequence)
                 return unmatched;
-            const auto& fields = std::get<Struct>(ctx[type]).fields;
-            std::vector<Position> pins;
-            for (const auto& field : pattern.fields) {
-                auto position = sequence->positions.find(fields[*field.position]);
-                if (position == sequence->positions.end() || !position->second)
-                    return unmatched;
-                pins.push_back(position->second);
-            }
-            return match_parts(sequence->inputs.size(),
-                [&](std::size_t i) { return sequence->inputs[i]; }, pins);
+            return match_inputs(sequence->extent, [&](std::size_t i) { return *sequence->inputs[i]; });
         }
         case PatternOp::bindings: {
             if (runtime)

@@ -435,6 +435,14 @@ assert_const<concept {
 }!>;
 assert_const<!concept { PositionalInit <=> ExplicitY }!>;
 assert_const<!concept { ReorderedInit <=> FirstInput }!>;
+use SameInputs = patt InitializerPoint { _.x = as Value; _.y = Value; };
+assert_const<concept {
+    InitializerPoint{20, 20} <=> SameInputs,
+    InitializerPoint{x: 20, y: 20} <=> SameInputs,
+}!>;
+assert_const<!concept { BothInit <=> SameInputs }!>;
+use RepeatedWrite = InitializerPoint{_.x = 20; _.x = 21; _.y = 22;};
+assert_const<!concept { RepeatedWrite <=> FirstInput }!>;
 assert_const<!concept { FoldedInit <=> Constructor }!>;
 assert_const<!concept { FoldedInit <=> ExactInput }!>;
 assert_const<!concept { InitializerPoint <=> Constructor }!>;
