@@ -57,11 +57,11 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     if (take("match"))
         return parse_match(begin, previous());
-    if (entity_constructor(token.text) || is_pattern_keyword(token.text)) {
+    if (entity_constructor(token.text) || is_patt_keyword(token.text)) {
         auto keyword = token;
         advance();
         if (token.text != "<" ||
-            (is_pattern_keyword(keyword.text) && keyword.span.end != token.span.begin))
+            (is_patt_keyword(keyword.text) && keyword.span.end != token.span.begin))
             return parse_constructor(keyword);
         use_sugar(Sugar::anonymous_constructor_form, keyword.span);
         auto parameters = form_parameters(true);
@@ -254,7 +254,7 @@ Result<ParsentRef> Parser::sum_type(Span open) {
 std::optional<ParsentRef> Parser::category_constraint(bool before_form_body, bool inside_pattern) {
     if (token.kind != TokenKind::word)
         return {};
-    const auto kind = is_pattern_keyword(token.text) ? std::optional{Kind::pattern} : keyword_kind(token.text);
+    const auto kind = is_patt_keyword(token.text) ? std::optional{Kind::pattern} : keyword_kind(token.text);
     if (!kind)
         return {};
     const auto& next = tokens[index + 1];
@@ -356,7 +356,7 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
             if (!lhs)
                 return lhs.error();
         } else if (allow_struct_init && take("{")) {
-            lhs = parse_initializer(*lhs, begin, previous());
+            lhs = parse_braced_init(*lhs, begin, previous());
             if (!lhs)
                 return lhs.error();
         } else if (token.text == "*" && token.span.begin == end && pointer_suffix()) {

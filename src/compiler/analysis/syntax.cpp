@@ -209,10 +209,10 @@ class SyntaxTree {
                     node.child(arm.pattern);
                     node.child(arm.value);
                 }
-            } else if constexpr (std::is_same_v<T, PatternExpression>) {
+            } else if constexpr (std::is_same_v<T, PattExpression>) {
                 node.kind = "pattern";
                 node.child(item.term);
-            } else if constexpr (std::is_same_v<T, PatternTerm>) {
+            } else if constexpr (std::is_same_v<T, PattTerm>) {
                 node.kind = "pattern";
                 static constexpr std::string_view patterns[] = {
                     "Wildcard", "Exact match", "Constraint", "Capture", "Alternative",
@@ -230,7 +230,7 @@ class SyntaxTree {
                     node.label = std::string(kind_spelling(*item.signature_kind)) + " signature pattern";
                 if (!item.operation.empty())
                     node.label = "Expression pattern " + item.operation;
-                if (item.kind == PatternSyntax::construction) {
+                if (item.kind == PattSyntax::construction) {
                     node.child(item.operand);
                     for (std::size_t i = 0; i < item.initialization_targets.size(); ++i) {
                         node.child(item.initialization_targets[i]);
@@ -253,7 +253,7 @@ class SyntaxTree {
                         if (selector.pattern) {
                             const auto* group = std::get_if<Group>(&parsent[*selector.pattern].as);
                             const auto* term = group && group->inner
-                                ? std::get_if<PatternTerm>(&parsent[*group->inner].as) : nullptr;
+                                ? std::get_if<PattTerm>(&parsent[*group->inner].as) : nullptr;
                             if (term && term->name && !item.signature_kind)
                                 named_child(node, "pattern index capture", *term->name, term->parts.front());
                             else
@@ -356,7 +356,7 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, ArrayInit>) {
                 node.kind = "array initializer";
                 node.append(item.elements);
-            } else if constexpr (std::is_same_v<T, StructInit>) {
+            } else if constexpr (std::is_same_v<T, BracedInit>) {
                 node.kind = "initializer";
                 node.child(item.type);
                 node.append(item.arguments);

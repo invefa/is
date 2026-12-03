@@ -23,6 +23,24 @@ std::optional<CompentRef> semantic::Scope::construction_subject() const {
     return {};
 }
 
+semantic::MemberProbe* semantic::Scope::member_probe() const {
+    for (auto env = this; env && !env->independent_definition; env = env->parent)
+        if (env->probe)
+            return env->probe;
+    return nullptr;
+}
+
+const Binding* semantic::Scope::guaranteed_member(CompentRef owner, std::string_view name) const {
+    for (auto env = this; env; env = env->parent) {
+        if (const auto* members = env->guaranteed_members; members && !members->empty()) {
+            const auto binding = members->find({owner, std::string(name)});
+            if (binding != members->end())
+                return &binding->second;
+        }
+    }
+    return nullptr;
+}
+
 const Binding* semantic::Scope::resolve(std::string_view key) const {
     for (auto env = this; env; env = env->parent)
         if (auto binding = find_binding(env->bindings, key))

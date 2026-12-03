@@ -1,0 +1,518 @@
+#include "elaborator.hpp"
+#include <algorithm>
+#include <functional>
+
+namespace islang {
+Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::Scope& env,
+                                                 std::optional<CompentRef> enumeration) {
+    PattNames names;
+    return elaborate_patt(ref, env, enumeration, names);
+}
+
+Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::Scope& env,
+                                                 std::optional<CompentRef> enumeration,
+                                                 PattNames& names) {
+    const auto& node = parsent[ref];
+    if (auto group = std::get_if<parser::Group>(&node.as))
+        return elaborate_patt(*group->inner, env, enumeration, names);
+    const auto& syntax = std::get<parser::PattTerm>(node.as);
+    using Syntax = parser::PattSyntax;
+    Patt pattern{PattOp::any};
+    pattern.gaps = syntax.gaps;
+    pattern.unordered = syntax.unordered;
+    pattern.operation = syntax.operation;
+    pattern.writable = syntax.writable;
+    auto capture_reference = [&](parser::ParsentRef operand) {
+        const auto* node = &parsent[operand];
+        if (const auto* retain = std::get_if<parser::Retain>(&node->as); retain && retain->resolve)
+            node = &parsent[retain->operand];
+        const auto* name = std::get_if<parser::Name>(&node->as);
+        if (!name || name->builtin)
+            return false;
+        auto found = names.find(name->text);
+        if (found == names.end())
+            return false;
+        pattern.reference = *name;
+        pattern.reference_binding = found->second;
+        pattern.depends_on_capture = true;
+        return true;
+    };
+    switch (syntax.kind) {
+        case Syntax::any: break;
+        case Syntax::exact:
+        case Syntax::variant: {
+            if (syntax.kind == Syntax::exact && capture_reference(*syntax.operand)) {
+                pattern.op = PattOp::reference;
+                break;
+            }
+            auto value = [&]() -> Result<CompentRef> {
+                if (enumeration) {
+                    const auto* name = std::get_if<parser::Name>(&parsent[*syntax.operand].as);
+                    if (name && !name->builtin)
+                        if (auto member = lookup_member(*enumeration, name->text)) {
+                            record(name->span, member->target, OccurrenceRole::reference,
+                                   member->declaration);
+                            return member->target;
+                        }
+                }
+                return elaborate_compent(*syntax.operand, env);
+            }();
+            if (!value)
+                return value.error();
+            if (syntax.kind == Syntax::exact && std::holds_alternative<Patt>(ctx[*value]) &&
+                !std::holds_alternative<parser::KindKeyword>(parsent[*syntax.operand].as)) {
+                auto collect = [&](auto&& self, CompentRef ref) -> void {
+                    const auto& child = std::get<Patt>(ctx[ref]);
+                    if (child.capture)
+                        names.try_emplace(child.capture->text, child.capture->span);
+                    for (auto part : child.parts)
+                        self(self, part);
+                    for (auto selector : child.tuple_indices)
+                        if (selector)
+                            self(self, *selector);
+                };
+                collect(collect, *value);
+                return *value;
+            }
+            auto variant = std::get_if<EnumVariant>(&ctx[*value]);
+            if (syntax.kind == Syntax::variant && ctx.is_type(*value)) {
+                if (*value == Compctx::unit && !syntax.parts.empty())
+                    return Diag{DiagId::invalid_operation, node.span, "unit alternative has no payload"};
+                pattern.op = PattOp::sum_variant;
+                pattern.operand = *value;
+                break;
+            }
+            if (syntax.kind == Syntax::variant && !variant)
+                return Diag{DiagId::invalid_operation, node.span,
+                            "expected an enum variant or sum alternative type"};
+            if (variant && enumeration && variant->owner != *enumeration)
+                return Diag{DiagId::invalid_operation, node.span, "pattern belongs to a different enum"};
+            if (variant && variant->payload == Compctx::unit && !syntax.parts.empty())
+                return Diag{DiagId::invalid_operation, node.span, "variant has no payload"};
+            pattern.op = variant ? PattOp::variant : PattOp::exact;
+            pattern.operand = *value;
+            break;
+        }
+        case Syntax::constraint: {
+            // The general tuple type pattern can bootstrap without looking up Type,
+            // whose library definition contains Tuple.
+            auto inner = syntax.parts.front();
+            while (const auto* group = std::get_if<parser::Group>(&parsent[inner].as))
+                inner = *group->inner;
+            const auto* tuple = std::get_if<parser::PattTerm>(&parsent[inner].as);
+            if (kind_reference(parsent, *syntax.operand) == Kind::type && tuple &&
+                tuple->kind == Syntax::tuple && tuple->parts.empty() && !tuple->gaps.empty())
+                return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::tuple)});
+            pattern.op = PattOp::constraint;
+            if (!capture_reference(*syntax.operand)) {
+                auto constraint = elaborate_constraint(*syntax.operand, env);
+                if (!constraint)
+                    return constraint.error();
+                pattern.operand = *constraint;
+            }
+            break;
+        }
+        case Syntax::capture:
+            if (syntax.legacy_capture && warnings && warned_legacy_captures.insert(ref).second)
+                warnings->push_back({DiagId::invalid_operation, syntax.name->span,
+                    "bare variant payload capture is deprecated; write 'as " + syntax.name->text + "'",
+                    Severity::warning});
+            pattern.op = PattOp::capture;
+            if (syntax.name->text != "_")
+                pattern.capture = syntax.name;
+            break;
+        case Syntax::either: pattern.op = PattOp::either; break;
+        case Syntax::pack:
+        case Syntax::tuple:
+            pattern.op = syntax.kind == Syntax::pack ? PattOp::pack : PattOp::tuple;
+            for (const auto& selector : syntax.tuple_selectors)
+                pattern.fields.push_back(selector.name
+                    ? Patt::Field{selector.name->text, {}, selector.name->span} : Patt::Field{});
+            break;
+        case Syntax::array:  pattern.op = PattOp::array; break;
+        case Syntax::name_binding: pattern.op = PattOp::name_binding; break;
+        case Syntax::signature:
+            pattern.op = PattOp::signature;
+            pattern.signature_kind = syntax.signature_kind;
+            for (const auto& field : syntax.fields)
+                pattern.fields.push_back({field.text, {}, field.span});
+            break;
+        case Syntax::nominal: pattern.op = PattOp::nominal; break;
+        case Syntax::sum: pattern.op = PattOp::sum; break;
+        case Syntax::concept_structure:
+            if (!pattern.gaps.empty() && syntax.relations.empty())
+                return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::concept_)});
+            pattern.op = PattOp::concept_structure;
+            pattern.relations = syntax.relations;
+            break;
+        case Syntax::construction: {
+            if (!syntax.operand)
+                return ctx.add(Patt{.op = PattOp::shape, .shapes = aggregate_shape(Kind::construct)});
+            auto type = elaborate_compent(*syntax.operand, env);
+            if (!type)
+                return type.error();
+            const auto* structure = std::get_if<Struct>(&ctx[*type]);
+            if (!structure)
+                return Diag{DiagId::expected_type, parsent[*syntax.operand].span,
+                            "expected a struct type in an initializer pattern"};
+            const auto fields = structure->fields;
+            pattern.op = PattOp::construction;
+            pattern.operand = *type;
+            std::set<std::size_t> selected;
+            for (auto target : syntax.initialization_targets) {
+                const auto& selector = parsent[target];
+                auto field = [&]() -> Result<CompentRef> {
+                    if (const auto* name = std::get_if<parser::Name>(&selector.as);
+                        name && !name->builtin) {
+                        if (const auto* member = lookup_member(*type, name->text)) {
+                            record(name->span, member->target, OccurrenceRole::reference, member->declaration);
+                            return interpret(member->target, name->span, Access::normal);
+                        }
+                        if (!env.resolve(name->text))
+                            return missing_member(*type, *name);
+                    }
+                    return elaborate_compent(target, env);
+                }();
+                if (!field)
+                    return field.error();
+                auto found = std::ranges::find(fields, *field);
+                if (found == fields.end())
+                    return Diag{DiagId::invalid_initializer, selector.span,
+                                "constructor pattern target must be a field of its struct type"};
+                auto position = static_cast<std::size_t>(found - fields.begin());
+                if (!selected.insert(position).second)
+                    return Diag{DiagId::duplicate_binding, selector.span,
+                                "constructor pattern names the same field twice"};
+                pattern.fields.push_back({{}, position, selector.span});
+            }
+            break;
+        }
+        case Syntax::structure: {
+            if (!syntax.operand && syntax.parts.empty() && (!syntax.gaps.empty() || syntax.unordered))
+                return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::structure)});
+            pattern.op = PattOp::structure;
+            if (syntax.operand) {
+                auto type = elaborate_compent(*syntax.operand, env);
+                if (!type)
+                    return type.error();
+                if (!std::holds_alternative<Struct>(ctx[*type]))
+                    return Diag{DiagId::expected_type, parsent[*syntax.operand].span,
+                                "expected a struct type in value pattern"};
+                pattern.operand = *type;
+            }
+            std::set<std::string_view> names;
+            std::set<std::size_t> positions;
+            for (const auto& field : syntax.fields) {
+                if (field.text.empty()) {
+                    pattern.fields.push_back({});
+                    continue;
+                }
+                if (!names.insert(field.text).second)
+                    return Diag{DiagId::duplicate_binding, field.span,
+                                "duplicate struct pattern field '" + field.text + "'"};
+                if (!pattern.operand) {
+                    pattern.fields.push_back({field.text, {}, field.span});
+                    continue;
+                }
+                const auto& fields = std::get<Struct>(ctx[*pattern.operand]).fields;
+                const auto* member = lookup_member(*pattern.operand, field.text);
+                auto found = member ? std::ranges::find(fields, member->target) : fields.end();
+                if (found == fields.end())
+                    return Diag{DiagId::unknown_member, field.span,
+                                "unknown instance field '" + field.text + "'"};
+                auto position = static_cast<std::size_t>(found - fields.begin());
+                if (!positions.insert(position).second)
+                    return Diag{DiagId::duplicate_binding, field.span,
+                                "struct pattern names the same field twice"};
+                pattern.fields.push_back({field.text, position, field.span});
+                record(field.span, member->target, OccurrenceRole::reference, member->declaration);
+            }
+            break;
+        }
+        case Syntax::bindings: {
+            if (syntax.parts.empty() && (!syntax.gaps.empty() || syntax.unordered))
+                return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(*syntax.binding_kind)});
+            pattern.op = PattOp::bindings;
+            pattern.binding_kind = syntax.binding_kind;
+            std::set<std::string_view> names;
+            for (const auto& member : syntax.fields) {
+                if (member.text.empty()) {
+                    pattern.fields.push_back({});
+                    continue;
+                }
+                if (!names.insert(member.text).second)
+                    return Diag{DiagId::duplicate_binding, member.span,
+                                "duplicate pattern binding '" + member.text + "'"};
+                pattern.fields.push_back({member.text, {}, member.span});
+            }
+            break;
+        }
+        case Syntax::scope:
+        case Syntax::constscope:
+            pattern.op = PattOp::shape;
+            pattern.shapes = scope_shape(syntax.kind == Syntax::constscope);
+            break;
+        case Syntax::region:
+            if (syntax.parts.empty() && !syntax.writable) {
+                pattern.op = PattOp::shape;
+                pattern.shapes = region_shape();
+            } else {
+                pattern.op = PattOp::region;
+            }
+            break;
+        case Syntax::literal:
+            pattern.op = PattOp::shape;
+            pattern.shapes = literal_shape();
+            break;
+        case Syntax::pattern:
+            pattern.op = PattOp::shape;
+            pattern.shapes = aggregate_shape(Kind::pattern);
+            break;
+        case Syntax::array_type: pattern.op = PattOp::array_type; break;
+        case Syntax::slice_type: pattern.op = PattOp::slice_type; break;
+        case Syntax::pointer_type: pattern.op = PattOp::pointer_type; break;
+        case Syntax::expr: {
+            auto category = ctx.add(Patt{PattOp::shape, {}, {}, {}, expr_shape()});
+            if (syntax.parts.empty())
+                return category;
+            auto inner = elaborate_patt(syntax.parts.front(), env, {}, names);
+            if (!inner)
+                return inner.error();
+            const auto dependent = std::get<Patt>(ctx[*inner]).depends_on_capture;
+            return ctx.add(Patt{.op = PattOp::constraint, .parts = {*inner}, .operand = category,
+                .depends_on_capture = dependent});
+        }
+        case Syntax::expr_operation: pattern.op = PattOp::expr_operation; break;
+    }
+
+    pattern.repeats = syntax.repeats;
+    const auto prior = syntax.kind == Syntax::either ? names : PattNames{};
+    for (std::size_t i = 0; i < syntax.parts.size(); ++i) {
+        auto branch_names = prior;
+        auto& captures = syntax.kind == Syntax::either ? branch_names : names;
+        if (!syntax.tuple_selectors.empty()) {
+            std::optional<CompentRef> index;
+            if (auto selector = syntax.tuple_selectors[i].pattern) {
+                auto child = elaborate_patt(*selector, env, {}, captures);
+                if (!child)
+                    return child.error();
+                index = *child;
+                pattern.depends_on_capture |= std::get<Patt>(ctx[*child]).depends_on_capture;
+            }
+            pattern.tuple_indices.push_back(index);
+        }
+        auto child = elaborate_patt(syntax.parts[i], env, syntax.kind == Syntax::either ||
+            syntax.kind == Syntax::capture || syntax.kind == Syntax::constraint ? enumeration :
+            std::nullopt, captures);
+        if (syntax.kind == Syntax::either && i == 0)
+            names = std::move(branch_names);
+        if (!child)
+            return child.error();
+        if (syntax.kind == Syntax::bindings && syntax.binding_constraints[i]) {
+            auto constraint = elaborate_constraint(*syntax.binding_constraints[i], env);
+            if (!constraint)
+                return constraint.error();
+            child = ctx.add(Patt{PattOp::constraint, {*child}, *constraint});
+        }
+        pattern.parts.push_back(*child);
+        pattern.depends_on_capture |= std::get<Patt>(ctx[*child]).depends_on_capture;
+    }
+    if (pattern.op == PattOp::capture && !pattern.capture)
+        return pattern.parts.front();
+    if (pattern.capture)
+        names.try_emplace(pattern.capture->text, pattern.capture->span);
+
+    const auto any = [&](CompentRef part) { return std::get<Patt>(ctx[part]).op == PattOp::any; };
+    if (pattern.op == PattOp::signature) {
+        const auto count = pattern.fields.size();
+        const auto kind = *pattern.signature_kind;
+        const bool any_parameters = count == 0 ? !pattern.gaps.empty() :
+            pattern.repeats.size() == count &&
+            std::ranges::all_of(pattern.fields, [](const auto& field) {
+                return field.name.empty() || field.name == "_";
+            }) &&
+            std::ranges::none_of(pattern.tuple_indices, [](const auto& selector) {
+                return selector.has_value();
+            }) &&
+            std::all_of(pattern.parts.begin(), pattern.parts.begin() + count, any);
+        // A form can lack a result constraint. Even ':' followed by a
+        // wildcard requires that a result constraint exists.
+        const bool any_result = pattern.parts.size() == count ||
+            (kind != Kind::form && any(pattern.parts.back()));
+        if (any_parameters && any_result)
+            return ctx.add(Patt{.op = PattOp::signature, .shapes = aggregate_shape(kind)});
+    }
+    if (pattern.op == PattOp::name_binding && std::ranges::all_of(pattern.parts, any))
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::name)});
+    if (pattern.op == PattOp::pack && pattern.parts.empty() && !pattern.gaps.empty())
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::pack)});
+    if (pattern.op == PattOp::nominal && any(pattern.parts.front()))
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, nominal_shape()});
+    if (pattern.op == PattOp::pointer_type && any(pattern.parts.front()))
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, pointer_shape()});
+    if (pattern.op == PattOp::sum && pattern.parts.empty() && pattern.unordered)
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, sum_shape()});
+    if ((pattern.op == PattOp::array_type || pattern.op == PattOp::slice_type) &&
+        std::ranges::all_of(pattern.parts, any)) {
+        const auto mask = pattern.op == PattOp::array_type ? aggregate_shape(Kind::array) : slice_shape();
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, mask});
+    }
+    if (pattern.op == PattOp::array_type) {
+        auto normalize_bound = [&](auto&& self, CompentRef ref) -> CompentRef {
+            auto bound = std::get<Patt>(ctx[ref]);
+            if (bound.op == PattOp::exact) {
+                auto size = ctx.integer_value(*bound.operand);
+                if (size && *size >= 0)
+                    bound.operand = ctx.intern_literal(Number{ValueType::usize, static_cast<std::uint64_t>(*size)});
+                else
+                    return ref;
+            } else if (bound.op == PattOp::capture || bound.op == PattOp::constraint ||
+                       bound.op == PattOp::either) {
+                for (auto& child : bound.parts)
+                    child = self(self, child);
+            } else {
+                return ref;
+            }
+            return ctx.add(std::move(bound));
+        };
+        pattern.parts[1] = normalize_bound(normalize_bound, pattern.parts[1]);
+    }
+
+    if (pattern.op == PattOp::shape && !pattern.parts.empty() &&
+        std::get<Patt>(ctx[pattern.parts.front()]).op == PattOp::any)
+        pattern.parts.clear();
+
+    if (pattern.op == PattOp::either) {
+        std::uint64_t mask = 0;
+        bool signatures_only = true;
+        for (auto part : pattern.parts) {
+            const auto& child = std::get<Patt>(ctx[part]);
+            const auto child_mask = child.category_mask();
+            if (!child_mask) {
+                mask = 0;
+                break;
+            }
+            mask |= child_mask;
+            signatures_only &= child.op == PattOp::signature;
+        }
+        if (mask)
+            pattern = Patt{.op = signatures_only ? PattOp::signature : PattOp::shape,
+                              .shapes = mask};
+    }
+    return ctx.add(std::move(pattern));
+}
+
+Status Elaborator::validate_patt(CompentRef id, Span span) const {
+    using Names = std::set<std::string_view>;
+    auto collect = [&](auto&& recurse, CompentRef ref) -> Result<Names> {
+        const auto& pattern = std::get<Patt>(ctx[ref]);
+        Names names;
+        if (pattern.capture)
+            names.insert(pattern.capture->text);
+        for (std::size_t i = 0; i < pattern.parts.size(); ++i) {
+            auto inner = recurse(recurse, pattern.parts[i]);
+            if (!inner)
+                return inner.error();
+            if (pattern.op == PattOp::either) {
+                if (i == 0)
+                    names = std::move(*inner);
+                else if (names != *inner)
+                    return Diag{DiagId::invalid_operation, span,
+                                "pattern alternatives must capture the same names"};
+                continue;
+            }
+            for (auto name : *inner)
+                if (!names.insert(name).second)
+                    return Diag{DiagId::duplicate_binding, span,
+                                "duplicate pattern capture '" + std::string(name) + "'"};
+        }
+        for (auto index : pattern.tuple_indices) {
+            if (!index)
+                continue;
+            auto inner = recurse(recurse, *index);
+            if (!inner)
+                return inner.error();
+            for (auto name : *inner)
+                if (!names.insert(name).second)
+                    return Diag{DiagId::duplicate_binding, span,
+                                "duplicate pattern capture '" + std::string(name) + "'"};
+        }
+        return names;
+    };
+    auto captures = collect(collect, id);
+    if (!captures)
+        return captures.error();
+    return std::monostate{};
+}
+
+Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, semantic::Scope& env,
+                                 SemTree* program, bool mut) {
+    if (program)
+        for (const auto& capture : captures)
+            if (!ctx.type_of_value(capture.value.id))
+                return Diag{DiagId::expected_type, capture.name.span, "capture has no value type"};
+
+    for (const auto& capture : captures) {
+        auto target = capture.value.id;
+        if (program) {
+            auto value = read_value(capture.value);
+            const auto type = *ctx.type_of_value(value.id);
+            if (type == Compctx::unit) {
+                target = stage_value(value, *program).id;
+            } else {
+                target = ctx.add(Region{type, mut ? RegionAccess::writable : RegionAccess::immutable, value});
+                owned.insert(target);
+                declare_region(*program, {target, capture.name.span}, value);
+            }
+        }
+        parser::Declaration decl{capture.name, {}, false, false, {},
+                                 program ? std::optional{parser::BindingConstraint{}} : std::nullopt};
+        if (auto status = establish_binding(decl, target, env); !status)
+            return status;
+    }
+    return std::monostate{};
+}
+
+Status Elaborator::destructure(const parser::Destructure& syntax, semantic::Scope& env,
+                               SemTree* program) {
+    const auto span = parsent[syntax.pattern].span;
+    if (syntax.region && !program)
+        return Diag{DiagId::invalid_operation, span, "let destructuring requires a value scope"};
+    auto pattern = elaborate_patt(syntax.pattern, env);
+    if (!pattern)
+        return pattern.error();
+    if (auto status = validate_patt(*pattern, span); !status)
+        return status;
+    auto subject = syntax.region ? runtime_value(syntax.subject, env) : resolve_compent(syntax.subject, env);
+    if (!subject)
+        return subject.error();
+    if (syntax.region) {
+        SemTree staging{};
+        auto saved = stage_pattern_subject(*subject, *ctx.type_of_value(subject->id), staging);
+        auto result = match_patt(*pattern, saved, true);
+        if (!result)
+            return result.error();
+        if (!result->possible || result->condition)
+            return Diag{DiagId::invalid_operation, span, "let pattern must match every value of the type"};
+        program->statements.insert(program->statements.end(), staging.statements.begin(), staging.statements.end());
+        return bind_captures(result->captures, env, program, syntax.mut);
+    }
+    auto result = match_patt(*pattern, *subject);
+    if (!result)
+        return result.error();
+    if (!result->possible)
+        return Diag{DiagId::invalid_operation, span, "use destructuring pattern did not match"};
+    if (auto status = bind_captures(result->captures, env); !status)
+        return status;
+    if (program) {
+        for (const auto& capture : result->captures) {
+            auto* region = std::get_if<Region>(&ctx[capture.value.id]);
+            if (region && !region->is_static && owned.insert(capture.value.id).second) {
+                const auto initial = region->initial;
+                declare_region(*program, {capture.value.id, capture.name.span}, initial);
+            }
+        }
+    }
+    return std::monostate{};
+}
+} // namespace islang

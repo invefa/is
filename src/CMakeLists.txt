@@ -15,34 +15,64 @@ add_library(islang_compiler STATIC
   compiler/lexer/lexer.cpp
   compiler/lexer/location.cpp
 
-  compiler/parser/parser.cpp
+  compiler/parser/array.cpp
   compiler/parser/binding.cpp
+  compiler/parser/braced_init.cpp
   compiler/parser/calls.cpp
-  compiler/parser/composite.cpp
+  compiler/parser/concept.cpp
   compiler/parser/control.cpp
   compiler/parser/directive.cpp
+  compiler/parser/enum.cpp
   compiler/parser/expression.cpp
+  compiler/parser/fn.cpp
+  compiler/parser/form.cpp
+  compiler/parser/parser.cpp
   compiler/parser/path.cpp
-  compiler/parser/pattern.cpp
+  compiler/parser/patt.cpp
+  compiler/parser/space.cpp
+  compiler/parser/struct.cpp
+  compiler/parser/tuple.cpp
 
   compiler/semantic/captures.cpp
   compiler/semantic/kind.cpp
-  compiler/semantic/pattern.cpp
+  compiler/semantic/patt.cpp
   compiler/semantic/scope.cpp
 
-  compiler/semantic/elab/elaborate.cpp
-  compiler/semantic/elab/construction.cpp
+  compiler/semantic/elab/array.cpp
+  compiler/semantic/elab/assignment.cpp
+  compiler/semantic/elab/binding.cpp
+  compiler/semantic/elab/comptime.cpp
+  compiler/semantic/elab/concept.cpp
+  compiler/semantic/elab/constexpr.cpp
+  compiler/semantic/elab/constraint.cpp
+  compiler/semantic/elab/constscope.cpp
+  compiler/semantic/elab/control.cpp
   compiler/semantic/elab/dot.cpp
+  compiler/semantic/elab/elaborate.cpp
   compiler/semantic/elab/enum.cpp
-  compiler/semantic/elab/expression.cpp
+  compiler/semantic/elab/expr.cpp
   compiler/semantic/elab/fn.cpp
   compiler/semantic/elab/form.cpp
+  compiler/semantic/elab/instance_init.cpp
   compiler/semantic/elab/linkage.cpp
-  compiler/semantic/elab/pattern.cpp
+  compiler/semantic/elab/literal.cpp
+  compiler/semantic/elab/match.cpp
+  compiler/semantic/elab/mod.cpp
+  compiler/semantic/elab/name.cpp
+  compiler/semantic/elab/path.cpp
+  compiler/semantic/elab/patt.cpp
+  compiler/semantic/elab/patt_match.cpp
+  compiler/semantic/elab/pointer.cpp
+  compiler/semantic/elab/region.cpp
+  compiler/semantic/elab/scope.cpp
+  compiler/semantic/elab/slice.cpp
   compiler/semantic/elab/space.cpp
-  compiler/semantic/elab/storage.cpp
+  compiler/semantic/elab/struct.cpp
   compiler/semantic/elab/sum.cpp
+  compiler/semantic/elab/tuple.cpp
   compiler/semantic/elab/type.cpp
+  compiler/semantic/elab/union.cpp
+  compiler/semantic/elab/value.cpp
 
   compiler/semantic/eval/eval.cpp
 

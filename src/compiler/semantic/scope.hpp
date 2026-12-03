@@ -28,6 +28,15 @@ const Binding* find_binding(const Bindings& bindings, std::string_view key);
 std::optional<CompentRef> lookup(const Bindings& bindings, std::string_view key);
 
 namespace semantic {
+struct UnavailableMember {
+    Span span;
+};
+
+struct MemberProbe {
+    ConceptMembers* members{};
+    std::optional<UnavailableMember> unavailable{};
+};
+
 struct ExitTarget {
     ExitKind                  kind;
     ExitId                    id;
@@ -46,6 +55,11 @@ struct Scope {
     ExitTarget*               exit_target{};
     std::optional<CompentRef> construction;
     bool                      unreachable{};
+    MemberProbe*              probe{};
+    bool                      independent_definition{};
+    const ConceptMembers*     guaranteed_members{};
+    MemberProbe* member_probe() const;
+    const Binding* guaranteed_member(CompentRef owner, std::string_view name) const;
     std::optional<CompentRef> construction_subject() const;
     const Binding* resolve(std::string_view key) const;
     Bindings capture() const;

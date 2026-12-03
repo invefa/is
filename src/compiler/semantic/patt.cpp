@@ -1,4 +1,4 @@
-#include "pattern.hpp"
+#include "patt.hpp"
 #include "compiler/compctx.hpp"
 #include <utility>
 
@@ -54,7 +54,7 @@ std::uint64_t aggregate_shape(Kind kind) {
         case Kind::tuple: return shape<Tuple> | shape<Unit>;
         case Kind::pack: return shape<Pack>;
         case Kind::array: return shape<Array>;
-        case Kind::pattern: return shape<Pattern>;
+        case Kind::pattern: return shape<Patt>;
         case Kind::fntype: return shape<FnType>;
         case Kind::fnproto: return shape<FnProto>;
         case Kind::fn: return shape<Fn>;
@@ -84,7 +84,7 @@ void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins) {
         {"Sum", shape<Sum>},
         {"Enum", shape<Enum>}, {"EnumVariant", shape<EnumVariant>}, {"Union", shape<Union>}, {"Nominal", shape<Type>},
         {"FnType", shape<FnType>}, {"FnProto", shape<FnProto>}, {"Fn", shape<Fn>},
-        {"Form", shape<Form>}, {"Pattern", shape<Pattern>}, {"Concept", shape<Concept>}, {"Computation", shape<Expr>},
+        {"Form", shape<Form>}, {"Pattern", shape<Patt>}, {"Concept", shape<Concept>}, {"Computation", shape<Expr>},
         {"Region", shape<Region>}, {"FieldPlace", shape<FieldPlace>}, {"ArrayIndex", shape<ArrayIndex>},
         {"UnionMember", shape<UnionMember>}, {"Dereference", shape<Dereference>},
         {"StructInit", shape<StructInit>}, {"InstanceInit", shape<InstanceInit>},
@@ -93,7 +93,7 @@ void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins) {
     };
     for (const auto& [name, mask] : shapes)
         primitives.exports.emplace_back(std::string(name), ctx.add(
-            Pattern{PatternOp::shape, {}, {}, {}, mask}));
+            Patt{PattOp::shape, {}, {}, {}, mask}));
     builtins.bindings.emplace_back("Primitive", ctx.add(std::move(primitives)));
 }
 } // namespace islang

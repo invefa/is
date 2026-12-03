@@ -53,7 +53,7 @@ class Elaborator {
                                     const semantic::Scope& env, Span span);
     Status elaborate_fn_body(CompentRef id, const FnBody& body);
 
-    Result<CompentRef> elaborate_mod(parser::ParsentRef ref, Span span);
+    Result<CompentRef> elaborate_mod(parser::ParsentRef ref, Span span, const semantic::Scope& env);
     Result<FnExport> elaborate_export(const parser::Export& control, const semantic::Scope& env);
 
     Result<CompentRef> complete_binding(CompentRef slot, Span where);
@@ -73,13 +73,18 @@ class Elaborator {
     void declare_region(SemTree& scope, EntRef region, std::optional<EntRef> initial,
                         bool use_defaults = true);
     void finish_fields(SemTree& program, EntRef place, std::optional<EntRef> initial);
-    Result<CompentRef> elaborate_instance(const parser::StructInit& form,
+    Result<CompentRef> elaborate_struct(const parser::Struct& syntax, semantic::Scope& local, Span span);
+    Result<CompentRef> elaborate_union(const parser::Union& syntax, semantic::Scope& local, Span span);
+    Result<CompentRef> elaborate_struct_init(const parser::BracedInit& syntax,
+                                              const semantic::Scope& env, CompentRef type);
+    Result<CompentRef> elaborate_union_init(const parser::BracedInit& syntax, CompentRef type);
+    Result<CompentRef> elaborate_instance(const parser::BracedInit& syntax,
                                            const semantic::Scope& env, CompentRef type);
-    Result<CompentRef> elaborate_struct_init(const parser::StructInit& form,
+    Result<CompentRef> elaborate_braced_init(const parser::BracedInit& syntax,
                                              const semantic::Scope&    env,
                                              std::optional<CompentRef> expected = {});
 
-    Result<EntRef> use(parser::ParsentRef ref, const semantic::Scope& env);
+    Result<EntRef> resolve_compent(parser::ParsentRef ref, const semantic::Scope& env);
     struct TupleExpansion {
         std::vector<EntRef> parts;
         Bindings members;
@@ -94,7 +99,12 @@ class Elaborator {
     Result<CompentRef> elaborate_literal(const parser::Literal& literal, Span span,
                                          std::optional<CompentRef> expected = {});
 
-    EntRef as_value(EntRef use);
+    Result<CompentRef> elaborate_string(const parser::StringLiteral& literal, Span span);
+    Result<CompentRef> elaborate_sum(const parser::SumType& syntax, const semantic::Scope& env);
+    Result<CompentRef> elaborate_nominal(const parser::Type& syntax, const semantic::Scope& env);
+    Result<CompentRef> elaborate_pointer(const parser::Pointer& syntax, const semantic::Scope& env);
+
+    EntRef read_value(EntRef use);
     Diag type_mismatch(Span span, std::string message, CompentRef expected, CompentRef actual,
                        DiagId code = DiagId::invalid_operation) const;
 
@@ -114,42 +124,52 @@ class Elaborator {
     Result<CompentRef> resolve_name(CompentRef id, Span span);
     const parser::Name* unbinding(const parser::Declaration& decl) const;
 
-    Result<CompentRef> evaluate_constscope(CompentRef id, Span span);
+    Result<CompentRef> elaborate_constscope(parser::ParsentRef ref, const semantic::Scope& env,
+                                              Access access);
+    Result<CompentRef> elaborate_scope(const parser::Scope& block, semantic::Scope& local, Span span,
+                                         bool* constructed_region);
+    Result<CompentRef> force_constscope(CompentRef id, Span span);
 
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::Scope& env);
     Result<CompentRef> elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env);
     Result<bool> matches_constraint(EntRef target, CompentRef constraint,
                                     ConceptMembers* evidence = nullptr);
     Result<bool> test_concept_form(CompentRef form, EntRef argument, ConceptMembers* evidence);
-    Result<CompentRef> evaluate_concept(CompentRef id, Span span, ConceptMembers* evidence = nullptr);
+    struct ConceptCheck {
+        bool satisfied;
+        ConceptMembers members;
+    };
+    using ConceptSubject = std::variant<EntRef, semantic::UnavailableMember>;
+    Result<ConceptCheck> check_concept(CompentRef id, Span span, bool collect_members);
+    Result<bool> check_requirements(const parser::Concept& syntax, const semantic::Scope& env,
+                                    ConceptMembers* members);
+    Result<ConceptSubject> probe_concept_subject(parser::ParsentRef ref, const semantic::Scope& env,
+                                                ConceptMembers* members);
+    Result<CompentRef> evaluate_concept(CompentRef id, Span span);
     std::set<CompentRef> active_concepts;
-    ConceptMembers* probing_members{};
-    bool probing_subject{};
-    const ConceptMembers* confirmed_members{};
     Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,
                                      const ConceptMembers* evidence = nullptr);
 
-    struct PatternCapture {
+    struct PattCapture {
         parser::Name name;
         EntRef       value;
     };
-    struct PatternMatch {
+    struct PattMatch {
         bool possible = true;
         std::optional<EntRef> condition;
-        std::vector<PatternCapture> captures;
+        std::vector<PattCapture> captures;
     };
-    using PatternNames = std::map<std::string, Span, std::less<>>;
-    Result<CompentRef> elaborate_pattern(parser::ParsentRef ref, const semantic::Scope& env,
+    using PattNames = std::map<std::string, Span, std::less<>>;
+    Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::Scope& env,
                                           std::optional<CompentRef> enumeration = {});
-    Result<CompentRef> elaborate_pattern(parser::ParsentRef ref, const semantic::Scope& env,
-                                          std::optional<CompentRef> enumeration, PatternNames& names);
-    Status validate_pattern(CompentRef pattern, Span span) const;
-    Result<PatternMatch> match_pattern(CompentRef pattern, EntRef subject, bool runtime = false,
+    Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::Scope& env,
+                                          std::optional<CompentRef> enumeration, PattNames& names);
+    Status validate_patt(CompentRef pattern, Span span) const;
+    Result<PattMatch> match_patt(CompentRef pattern, EntRef subject, bool runtime = false,
                                        std::optional<CompentRef> variant = {},
-                                       std::span<const PatternCapture> captures = {});
-    Result<CompentRef> elaborate_concept(const parser::Concept& concept_, const semantic::Scope& env);
-    Status destructure(const parser::Destructure& form, semantic::Scope& env, SemTree* program);
-    Status bind_captures(const std::vector<PatternCapture>& captures, semantic::Scope& env,
+                                       std::span<const PattCapture> captures = {});
+    Status destructure(const parser::Destructure& syntax, semantic::Scope& env, SemTree* program);
+    Status bind_captures(const std::vector<PattCapture>& captures, semantic::Scope& env,
                          SemTree* program = nullptr, bool mut = false);
     std::optional<CompentRef> infer_form_result(const parser::Form& syntax, const Form& form,
                                                parser::ParsentRef result) const;
@@ -169,47 +189,48 @@ class Elaborator {
                                  const semantic::Scope& env, Span span,
                                  bool* constructed_region);
 
-    Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span);
+    Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span,
+                                const ConceptMembers* evidence);
 
-    Result<CompentRef> conditional(const parser::Conditional& form, const semantic::Scope& env,
+    Result<CompentRef> conditional(const parser::Conditional& syntax, const semantic::Scope& env,
                                    Span span, std::optional<CompentRef> expected = {});
 
     Status bind_exit_label(semantic::ExitTarget& target, std::optional<parser::ParsentRef> label,
                            const semantic::Scope& env);
     Result<semantic::ExitTarget*> find_exit_label(parser::ParsentRef label, const semantic::Scope& env,
                                                   bool comptime = false);
-    Result<CompentRef> elaborate_exit(const parser::Exit& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_exit(const parser::Exit& syntax, const semantic::Scope& env,
                                       Span span);
 
-    Result<CompentRef> elaborate_while(const parser::While& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_while(const parser::While& syntax, const semantic::Scope& env,
                                        Span span);
 
-    Result<CompentRef> logical_not(const parser::LogicalNot& form, const semantic::Scope& env,
+    Result<CompentRef> logical_not(const parser::LogicalNot& syntax, const semantic::Scope& env,
                                    Span span);
 
-    Result<CompentRef> unary_expression(const parser::Unary& form, const semantic::Scope& env,
+    Result<CompentRef> unary_expression(const parser::Unary& syntax, const semantic::Scope& env,
                                          Span span);
     Result<CompentRef> update(EntRef target, EntRef operand, BinaryOp op, bool old_value, Span span);
-    Result<CompentRef> elaborate_update(const parser::Update& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_update(const parser::Update& syntax, const semantic::Scope& env,
                                          Span span);
-    Result<CompentRef> binary_expression(const parser::Binary& form, const semantic::Scope& env);
+    Result<CompentRef> binary_expression(const parser::Binary& syntax, const semantic::Scope& env);
 
-    Result<CompentRef> region(const parser::Let& form, const semantic::Scope& env, Span span,
+    Result<CompentRef> region(const parser::Let& syntax, const semantic::Scope& env, Span span,
                               bool* constructed_region);
 
-    Result<CompentRef> elaborate_array(const parser::Subscript& form, const semantic::Scope& env);
-    Result<CompentRef> elaborate_array_init(const parser::ArrayInit& form,
+    Result<CompentRef> elaborate_array(const parser::Subscript& syntax, const semantic::Scope& env);
+    Result<CompentRef> elaborate_array_init(const parser::ArrayInit& syntax,
                                             const semantic::Scope& env, Span span,
                                             std::optional<CompentRef> expected = {});
 
-    Result<CompentRef> elaborate_slice(const parser::Slice& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_slice(const parser::Slice& syntax, const semantic::Scope& env,
                                         Span span);
-    Result<CompentRef> elaborate_indirect(const parser::Indirect& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_indirect(const parser::Indirect& syntax, const semantic::Scope& env,
                                            Span span);
-    Result<CompentRef> elaborate_tuple(const parser::Tuple& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_tuple(const parser::Tuple& syntax, const semantic::Scope& env,
                                        std::optional<CompentRef> expected = {});
 
-    Result<CompentRef> elaborate_fn(const parser::Fn& form, const semantic::Scope& env, Span span,
+    Result<CompentRef> elaborate_fn(const parser::Fn& syntax, const semantic::Scope& env, Span span,
                                     bool defer_body = false);
 
     enum class Construction { form, constscope };
@@ -244,17 +265,17 @@ class Elaborator {
 
     Result<CompentRef> select_space(const parser::SpaceSelection& selection, const semantic::Scope& env);
     Result<CompentRef> select_members(CompentRef base, std::span<const parser::Name> names,
-                                      bool direct = true);
+                                     const semantic::Scope& env, bool direct = true);
     Status import(const parser::Import& item, semantic::Scope& local, Space* exports = nullptr,
                   std::optional<EntRef>* effect = nullptr);
     std::optional<EntRef> adopt_region(EntRef binding);
 
     Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
                                           const semantic::Scope& env, Span span);
-    Result<CompentRef> elaborate_match(const parser::Match& form, const semantic::Scope& env,
+    Result<CompentRef> elaborate_match(const parser::Match& syntax, const semantic::Scope& env,
                                         Span span, std::optional<CompentRef> expected = {});
-    Result<CompentRef> elaborate_enum(const parser::Enum& form, const semantic::Scope& env, Span span);
-    Result<CompentRef> elaborate_enum_init(const parser::StructInit& syntax,
+    Result<CompentRef> elaborate_enum(const parser::Enum& syntax, const semantic::Scope& env, Span span);
+    Result<CompentRef> elaborate_enum_init(const parser::BracedInit& syntax,
                                            const semantic::Scope& env, CompentRef type);
     Result<CompentRef> initialize_variant(CompentRef id, parser::ParsentRef payload,
                                            const semantic::Scope& env);
@@ -267,8 +288,11 @@ class Elaborator {
                                                       semantic::Scope& local, Span span,
                                                       std::vector<CompentRef>* static_regions);
 
-    const Binding* lookup_member(CompentRef parent, std::string_view name) const;
-    Diag missing_member(CompentRef owner, const parser::Name& name) const;
+    const Binding* lookup_member(CompentRef parent, std::string_view name,
+                                 const semantic::Scope* env = nullptr) const;
+    Diag missing_member(CompentRef owner, const parser::Name& name,
+                        const semantic::Scope* env = nullptr) const;
+    static Diag unavailable_member(Diag diagnostic, const semantic::Scope& env);
 
     Status check_constraint(const std::optional<parser::BindingConstraint>& constraint,
                             CompentRef target, const semantic::Scope& env);

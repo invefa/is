@@ -159,14 +159,14 @@ struct Group {
     std::optional<ParsentRef> inner;
 };
 
-enum class PatternSyntax {
+enum class PattSyntax {
     any, exact, constraint, capture, either, tuple, pack, array, structure, variant, scope, constscope,
     region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding,
     signature, nominal, sum, concept_structure, pattern, construction
 };
 
-struct PatternTerm {
-    PatternSyntax kind;
+struct PattTerm {
+    PattSyntax kind;
     std::vector<ParsentRef> parts{};
     std::optional<ParsentRef> operand{};
     std::optional<Name> name{};
@@ -190,7 +190,7 @@ struct PatternTerm {
     std::vector<ParsentRef> initialization_targets{};
 };
 
-struct PatternExpression {
+struct PattExpression {
     ParsentRef term;
 };
 
@@ -326,7 +326,7 @@ struct Struct {
     Scope body;
 };
 
-struct StructInit {
+struct BracedInit {
     ParsentRef              type;
     std::vector<ParsentRef> arguments;
     std::optional<Scope>    body;
@@ -343,9 +343,9 @@ struct Enum {
 
 using AstNodeAs =
     std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
-                 Let, Assignment, Scope, Struct, StructInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, SumType, Fn,
+                 Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, SumType, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
-                 Retain, ConstScope, Form, Mod, PatternTerm, PatternExpression, Concept>;
+                 Retain, ConstScope, Form, Mod, PattTerm, PattExpression, Concept>;
 
 struct AstNode {
     Span      span;

@@ -17,44 +17,10 @@ Result<CompentRef> comptime_assert(EntRef condition, Span call, Compctx& ctx,
 }
 } // namespace
 
-Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env) {
-    const auto& syntax = parsent[ref];
-    if (syntax.span.begin == syntax.span.end)
-        if (auto kind = kind_reference(parsent, ref))
-            return builtin_kind(ctx, builtins, *kind);
-    auto compent = use(ref, env);
-    if (!compent)
-        return compent.error();
-    const auto& value = ctx[compent->id];
-    if (auto prototype = std::get_if<FnProto>(&value))
-        return prototype->signature;
-    if (std::holds_alternative<Pattern>(value) ||
-        ctx.is_type(compent->id))
-        return compent->id;
-    if (auto form = std::get_if<Form>(&value); form && form->parameters.size() == 1 &&
-        form->tail == parser::ParameterTail::none)
-        return compent->id;
-    return Diag{DiagId::invalid_operation, syntax.span,
-                "constraint requires a type, pattern or single-parameter form"};
-}
-
-Result<bool> Elaborator::matches_constraint(EntRef target, CompentRef constraint,
-                                            ConceptMembers* evidence) {
-    if (std::holds_alternative<Pattern>(ctx[constraint])) {
-        auto result = match_pattern(constraint, target);
-        if (!result)
-            return result.error();
-        return result->possible;
-    }
-    if (std::holds_alternative<Form>(ctx[constraint]))
-        return test_concept_form(constraint, target, evidence);
-    return ctx.type_of_value(target.id) == constraint;
-}
-
 std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& syntax, const Form& form,
                                                       parser::ParsentRef result) const {
     const auto& node = parsent[result].as;
-    if (std::holds_alternative<parser::PatternExpression>(node))
+    if (std::holds_alternative<parser::PattExpression>(node))
         return builtin_kind(ctx, builtins, Kind::pattern);
     if (std::holds_alternative<parser::Concept>(node))
         return builtin_kind(ctx, builtins, Kind::concept_);
@@ -160,12 +126,14 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
 }
 
 Result<CompentRef> Elaborator::run_form(const FormBody& body,
-                                       const std::vector<EntRef>& arguments, Span span) {
+                                       const std::vector<EntRef>& arguments, Span span,
+                                       const ConceptMembers* evidence) {
     const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
     if (trace)
         form_definitions.push_back((*body.source)[body.definition].span);
     semantic::Scope captured{nullptr, body.captures};
     semantic::Scope local{&captured};
+    local.guaranteed_members = evidence;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const auto& parameter = definition.parameters[i].name;
         if (parameter.text != "_") {
@@ -197,7 +165,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     std::optional<Compctx::RegionCreations> created;
     if (constructed_region)
         created.emplace(ctx);
-    auto callee    = use(application.callee, env);
+    auto callee    = resolve_compent(application.callee, env);
     if (!callee)
         return callee.error();
     auto target = std::get_if<Form>(&ctx[callee->id]);
@@ -256,7 +224,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
             constraint_kind(resolve(form.parameters[arguments.size()]), ctx) == Kind::name;
         auto compent = [&]() -> Result<EntRef> {
             if (!named)
-                return use(argument, env);
+                return resolve_compent(argument, env);
             auto name = elaborate_compent(argument, env, Access::direct);
             if (!name)
                 return name.error();
@@ -287,9 +255,6 @@ Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<E
     if (form_depth >= max_form_depth)
         return Diag{DiagId::invalid_operation, span, "form application depth limit exceeded"};
     ++form_depth;
-    const auto* previous = confirmed_members;
-    if (evidence && !evidence->empty())
-        confirmed_members = evidence;
     auto result = std::visit(
         [&](const auto& body) -> Result<CompentRef> {
             using Body = std::decay_t<decltype(body)>;
@@ -297,7 +262,7 @@ Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<E
                 return comptime_assert(arguments.front(), span, ctx,
                                            trace ? &trace->evaluations : nullptr);
             else
-                return run_form(body, arguments, span);
+                return run_form(body, arguments, span, evidence);
         },
         form.body);
     auto checked = [&]() -> Result<CompentRef> {
@@ -316,30 +281,7 @@ Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<E
                         "form result must be of kind '" + std::string(kind_spelling(*kind)) + "'"};
         return Diag{DiagId::invalid_operation, span, "form result does not fit its type"};
     }();
-    confirmed_members = previous;
     --form_depth;
     return checked;
-}
-
-Result<bool> Elaborator::test_concept_form(CompentRef id, EntRef argument, ConceptMembers* evidence) {
-    const auto form = std::get<Form>(ctx[id]);
-    auto accept = matches_constraint(argument, form.parameters.front());
-    if (!accept || !*accept)
-        return accept;
-    auto result = invoke_form(form, {argument}, argument.span);
-    if (!result)
-        return result.error();
-    if (std::holds_alternative<Concept>(ctx[*result])) {
-        auto checked = evaluate_concept(*result, argument.span, evidence);
-        if (!checked)
-            return checked.error();
-        return *checked == Compctx::boolean(true);
-    }
-    if (ctx.type_of_value(*result) != Compctx::bool_type)
-        return Diag{DiagId::invalid_operation, argument.span, "constraint form must return a concept or comptime bool"};
-    auto folded = eval_constant(as_value({*result, argument.span}));
-    if (!folded)
-        return folded.error();
-    return *folded == Compctx::boolean(true);
 }
 } // namespace islang

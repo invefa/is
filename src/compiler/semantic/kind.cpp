@@ -58,12 +58,12 @@ std::optional<Kind> kind_reference(const parser::Parsent& source, parser::Parsen
 }
 
 bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
-    const auto& pattern = std::get<Pattern>(ctx[ctx.kind_pattern(kind)]);
+    const auto& pattern = std::get<Patt>(ctx[ctx.kind_pattern(kind)]);
     return (pattern.shapes & compent_shape(id, ctx)) != 0;
 }
 
 std::optional<Kind> constraint_kind(CompentRef id, const Compctx& ctx) {
-    if (auto pattern = std::get_if<Pattern>(&ctx[id]))
+    if (auto pattern = std::get_if<Patt>(&ctx[id]))
         return pattern->category;
     return std::nullopt;
 }
@@ -116,11 +116,11 @@ Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition
         auto member = std::ranges::find(kinds.exports, item.member, &Binding::name);
         if (member == kinds.exports.end())
             return Diag{DiagId::invalid_operation, {}, "missing prelude kind " + std::string(item.member)};
-        const auto* pattern = std::get_if<Pattern>(&ctx[member->target]);
+        const auto* pattern = std::get_if<Patt>(&ctx[member->target]);
         const auto mask = pattern ? pattern->category_mask() : 0;
         if (!mask)
             return Diag{DiagId::invalid_operation, {}, "prelude kind requires a shape pattern"};
-        member->target = ctx.register_kind(item.kind, Pattern{.op = PatternOp::shape, .shapes = mask});
+        member->target = ctx.register_kind(item.kind, Patt{.op = PattOp::shape, .shapes = mask});
         member->declaration.reset();
         member->retained_name.reset();
     }

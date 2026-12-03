@@ -90,7 +90,7 @@ public:
         return kind_patterns[static_cast<std::size_t>(kind)];
     }
 
-    CompentRef register_kind(Kind kind, Pattern pattern);
+    CompentRef register_kind(Kind kind, Patt pattern);
 
     class RegionCreations {
         Compctx& ctx;

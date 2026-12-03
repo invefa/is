@@ -2,7 +2,7 @@
 #include <algorithm>
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax, const semantic::Scope& env,
                                             Span span, bool defer_body) {
     FnType                   signature{};
     std::vector<std::string> names;
@@ -11,7 +11,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     semantic::Scope          local{&env};
     bool                     named = false;
     using parser::ParameterTail;
-    for (const auto& parameter : form.parameters) {
+    for (const auto& parameter : declaration_syntax.parameters) {
         signature.tail = parameter.tail;
         if (parameter.tail == ParameterTail::rest)
             break;
@@ -19,7 +19,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
         if (!type)
             return type.error();
         signature.parameters.push_back(*type);
-        if (form.body && !is_stored_value(ctx.value_type_of(*type)))
+        if (declaration_syntax.body && !is_stored_value(ctx.value_type_of(*type)))
             return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
@@ -39,15 +39,15 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     // The temporary signature exposes the parameter types during elaboration.
     signature.result = Compctx::never_type;
     std::optional<CompentRef> result_proto;
-    if (form.result) {
-        auto result = elaborate_compent(*form.result, env);
+    if (declaration_syntax.result) {
+        auto result = elaborate_compent(*declaration_syntax.result, env);
         if (!result)
             return result.error();
         if (const auto* proto = std::get_if<FnProto>(&ctx[*result])) {
             signature.result = proto->signature;
-            if (!form.body) {
+            if (!declaration_syntax.body) {
                 // A nested signature carries the names of its own parameter group.
-                auto syntax = *form.result;
+                auto syntax = *declaration_syntax.result;
                 while (const auto* group = std::get_if<parser::Group>(&parsent[syntax].as)) {
                     if (!group->inner)
                         break;
@@ -59,11 +59,11 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
         } else if (ctx.is_type(*result)) {
             signature.result = *result;
         } else {
-            return Diag{DiagId::expected_type, parsent[*form.result].span, "expected type"};
+            return Diag{DiagId::expected_type, parsent[*declaration_syntax.result].span, "expected type"};
         }
     }
     auto type = ctx.intern_type(std::move(signature));
-    if (!form.body) {
+    if (!declaration_syntax.body) {
         auto id = named || result_proto
             ? ctx.add(FnProto{type, std::move(names), std::move(declarations), result_proto})
             : type;
@@ -72,7 +72,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& form, const semant
     }
     auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names)});
     record(span, id, OccurrenceRole::definition);
-    FnBody body{*form.body, std::move(local), !form.result, span};
+    FnBody body{*declaration_syntax.body, std::move(local), !declaration_syntax.result, span};
     if (defer_body) {
         // The surrounding space can resolve aliases as soon as it has the signature.
         pending_fns.emplace(id, std::move(body));
@@ -137,7 +137,8 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     auto expected = description.infer_result ? std::nullopt : std::optional{signature.result};
     semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};
     auto                 env = description.environment;
-    env.exit_target          = &target;
+    env.exit_target = &target;
+    env.independent_definition = true;
     auto elaborate_body = [&](const parser::Scope& syntax) -> Result<EntRef> {
         semantic::Scope local{&env};
         auto scope = this->body(syntax, local, nullptr, expected);
@@ -181,21 +182,21 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     return std::monostate{};
 }
 
-Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
+Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
                                        const semantic::Scope& env, Span span) {
-    auto callee = use(form.callee, env);
+    auto callee = resolve_compent(syntax.callee, env);
     if (!callee)
         return callee.error();
     const auto& target = ctx[callee->id];
     if (auto signature = std::get_if<FnType>(&target)) {
-        if (signature->parameters.size() != form.arguments.size())
+        if (signature->parameters.size() != syntax.arguments.size())
             return Diag{DiagId::invalid_operation, span, "wrong number of fnproto parameter names: expected " +
                         std::to_string(signature->parameters.size()) + ", found " +
-                        std::to_string(form.arguments.size())};
+                        std::to_string(syntax.arguments.size())};
         std::vector<std::string> names;
         std::vector<std::optional<Span>> declarations;
         std::set<std::string_view> used;
-        for (auto argument : form.arguments) {
+        for (auto argument : syntax.arguments) {
             auto name = std::get_if<parser::Name>(&parsent[argument].as);
             if (!name)
                 return Diag{DiagId::expected_name, parsent[argument].span, "expected a parameter name"};
@@ -217,7 +218,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
         return ctx.add(FnProto{callee->id, std::move(names), std::move(declarations)});
     }
     if (std::holds_alternative<EnumVariant>(target))
-        return construct_variant(callee->id, form, env, span);
+        return construct_variant(callee->id, syntax, env, span);
     if (trace && !form_definitions.empty()) {
         // A dependent call site can denote a function in another application.
         auto& site = trace->enum_calls[{span.begin, span.end}];
@@ -240,17 +241,17 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
     const auto fixed = signature.parameters.size() - (repeated ? 1 : 0);
     if (signature.tail == ParameterTail::rest)
         return Diag{DiagId::invalid_operation, span, "unconstrained variadic fn calls have no defined calling convention"};
-    const bool splice = std::ranges::any_of(form.arguments, [&](auto argument) {
+    const bool splice = std::ranges::any_of(syntax.arguments, [&](auto argument) {
         return std::holds_alternative<parser::Solve>(parsent[argument].as);
     });
     auto count_error = [&](std::size_t count) {
         return Diag{DiagId::invalid_operation, span, "wrong argument count: expected " +
                     (repeated ? std::string("at least ") : std::string{}) + std::to_string(fixed) + ", found " + std::to_string(count)};
     };
-    if (!splice && (form.arguments.size() < fixed || (!repeated && form.arguments.size() != fixed)))
-        return count_error(form.arguments.size());
+    if (!splice && (syntax.arguments.size() < fixed || (!repeated && syntax.arguments.size() != fixed)))
+        return count_error(syntax.arguments.size());
     SemTree program;
-    FnCall invocation{as_value(*callee), {}};
+    FnCall invocation{read_value(*callee), {}};
     std::vector<EntRef> tail;
     auto append = [&](EntRef value) -> Status {
         const auto position = invocation.arguments.size();
@@ -262,10 +263,10 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& form,
                 "argument type mismatch for argument " + std::to_string(position + tail.size() + 1),
                 expected, actual.value_or(Compctx::never_type));
         auto& arguments = position < fixed ? invocation.arguments : tail;
-        arguments.push_back(program.statements.empty() ? as_value(value) : stage_value(value, program));
+        arguments.push_back(program.statements.empty() ? read_value(value) : stage_value(value, program));
         return std::monostate{};
     };
-    for (auto argument : form.arguments) {
+    for (auto argument : syntax.arguments) {
         SemTree preparation;
         auto expanded = expand_tuple(argument, env, preparation);
         if (!expanded)

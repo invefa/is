@@ -65,7 +65,7 @@ class Products {
             return {};
         }
         if (std::holds_alternative<parser::Concept>(node)) return Product{"concept", 0};
-        if (std::holds_alternative<parser::PatternExpression>(node)) return Product{"pattern", 0};
+        if (std::holds_alternative<parser::PattExpression>(node)) return Product{"pattern", 0};
         if (std::holds_alternative<parser::Struct>(node))     return Product{"struct", 0};
         if (std::holds_alternative<parser::Enum>(node))       return Product{"enum", 0};
         if (std::holds_alternative<parser::Union>(node))      return Product{"union", 0};

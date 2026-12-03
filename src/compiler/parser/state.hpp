@@ -41,7 +41,7 @@ class Parser {
     Result<Name> name();
     Name take_name();
     bool is_name(const Token& token) const;
-    bool is_pattern_keyword(std::string_view word) const;
+    bool is_patt_keyword(std::string_view word) const;
     void recover_statement(std::size_t start);
 
     Result<ParsentRef> primary(bool allow_struct_init = true);
@@ -78,7 +78,7 @@ class Parser {
     Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true);
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
-    Result<ParsentRef> parse_pattern(bool match_arm = false);
+    Result<ParsentRef> parse_patt(bool match_arm = false);
     Result<ParsentRef> pattern_item(bool match_arm, bool type_suffix = true,
                                     bool before_fn_body = false);
     Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm);
@@ -87,7 +87,7 @@ class Parser {
     Result<ParsentRef> pattern_atom(bool match_arm, bool before_fn_body = false);
     Result<ParsentRef> pattern_signature(std::size_t begin, bool form);
     Result<ParsentRef> pattern_concept(std::size_t begin);
-    Result<ParsentRef> pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm,
+    Result<ParsentRef> pattern_sequence(std::size_t begin, PattTerm term, bool match_arm,
                                        std::optional<Span> sum_open = {});
     Result<ParsentRef> pattern_bindings(std::size_t begin, Kind kind, std::string_view close);
     Result<ParsentRef> pattern_initializers(std::size_t begin, ParsentRef type, bool match_arm);
@@ -126,7 +126,7 @@ class Parser {
     Result<ParsentRef> parse_subscript(ParsentRef base, std::size_t begin, Span open,
                                         std::optional<Span> reversal = {});
     bool starts_binding() const;
-    Result<ParsentRef> parse_initializer(ParsentRef type, std::size_t begin, Span open);
+    Result<ParsentRef> parse_braced_init(ParsentRef type, std::size_t begin, Span open);
     Result<ParsentRef> initializer(ParsentRef type, std::size_t begin, Span open,
                                    const bool& uses_subject);
 

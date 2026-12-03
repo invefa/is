@@ -5,19 +5,19 @@
 #include <cstdint>
 
 namespace islang {
-enum class PatternOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
+enum class PattOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
                        region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
                        construction };
 
-struct Pattern {
+struct Patt {
     struct Field {
         std::string name;
         std::optional<std::size_t> position{};
         Span span{};
     };
 
-    PatternOp op;
+    PattOp op;
     std::vector<CompentRef> parts{};
     std::optional<CompentRef> operand{};
     std::optional<parser::Name> capture{};

@@ -1,8 +1,58 @@
 #include "elaborator.hpp"
+#include <algorithm>
 #include <set>
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_enum_init(const parser::StructInit& syntax,
+Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
+                                              const semantic::Scope& env, Span span) {
+    semantic::Scope local{&env};
+    local.independent_definition = true;
+    const auto first_occurrence = trace ? trace->occurrences.size() : 0;
+    std::vector<CompentRef> regions;
+    for (const auto& statement : syntax.body.statements) {
+        const auto* decl = std::get_if<parser::Declaration>(&statement);
+        if (!decl || !decl->label)
+            return Diag{DiagId::invalid_operation, span, "enum requires named variant region declarations"};
+        const auto& name = *decl->label;
+        if (lookup(local.bindings, name.text))
+            return Diag{DiagId::duplicate_binding, name.span, "duplicate enum variant '" + name.text + "'"};
+
+        bool constructed = false;
+        auto target = elaborate_compent(decl->target, local, Access::normal, &constructed);
+        if (!target)
+            return target.error();
+        const auto* region = std::get_if<Region>(&ctx[*target]);
+        if (!region || decl->is_static || region->is_static || region->initial)
+            return Diag{DiagId::invalid_initializer, name.span,
+                        "enum variant requires an uninitialized, non-static region"};
+        if (std::ranges::find(regions, *target) == regions.end()) {
+            if (!constructed)
+                return Diag{DiagId::invalid_initializer, name.span, "enum variant must belong to this enum"};
+            ctx.inherit_region_access(*target);
+            regions.push_back(*target);
+        }
+        if (auto status = check_constraint(decl->constraint, *target, local); !status)
+            return status.error();
+        local.bindings.emplace_back(name.text, *target, name.span);
+    }
+    auto result = ctx.intern_enum(regions, local.bindings);
+    if (trace) {
+        const auto& enumeration = std::get<Enum>(ctx[result]);
+        for (auto i = first_occurrence; i < trace->occurrences.size(); ++i) {
+            auto& occurrence = trace->occurrences[i];
+            if (occurrence.role != OccurrenceRole::reference)
+                continue;
+            auto region = std::ranges::find(regions, occurrence.compent);
+            if (region != regions.end())
+                occurrence.compent = enumeration.variants[region - regions.begin()].target;
+        }
+        for (const auto& member : local.bindings)
+            record(*member.declaration, *lookup(enumeration.members, member.name), OccurrenceRole::member);
+    }
+    return result;
+}
+
+Result<CompentRef> Elaborator::elaborate_enum_init(const parser::BracedInit& syntax,
                                                    const semantic::Scope& env, CompentRef type) {
     const auto span = parsent[syntax.type].span;
     if (!syntax.arguments.empty() || !syntax.body || syntax.body->statements.size() != 1)
@@ -18,9 +68,9 @@ Result<CompentRef> Elaborator::elaborate_enum_init(const parser::StructInit& syn
     if (!subject || subject->text != "_" || !member)
         return Diag{DiagId::invalid_initializer, lhs.span, "expected an enum variant selector '_.name'"};
 
-    const auto* binding = lookup_member(type, member->text);
+    const auto* binding = lookup_member(type, member->text, &env);
     if (!binding)
-        return Diag{DiagId::unknown_member, member->span, "unknown enum variant '" + member->text + "'"};
+        return unavailable_member({DiagId::unknown_member, member->span, "unknown enum variant '" + member->text + "'"}, env);
     const auto variant = binding->target;
     record(member->span, variant, OccurrenceRole::reference, binding->declaration);
     return initialize_variant(variant, assignment->rhs, env);
@@ -107,103 +157,5 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
     auto packed = tuple_payload ? ctx.add(TupleInit{variant.payload, std::move(arguments)})
                                 : ctx.add(StructInit{variant.payload, std::move(arguments)});
     return lower(tuple_payload ? EnumPayload::tuple : EnumPayload::structure, EntRef{packed, span});
-}
-
-Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const semantic::Scope& env,
-                                                Span span, std::optional<CompentRef> expected) {
-    auto value = runtime_value(form.subject, env);
-    if (!value)
-        return value.error();
-    const auto type = *ctx.type_of_value(value->id);
-    const bool enumeration = std::holds_alternative<Enum>(ctx[type]);
-    const bool tagged = enumeration || std::holds_alternative<Sum>(ctx[type]);
-    if (enumeration && std::get<Enum>(ctx[type]).variants.empty())
-        return Diag{DiagId::invalid_operation, value->span, "match requires a nonempty enum type"};
-
-    SemTree program{};
-    auto subject = stage_pattern_subject(*value, type, program);
-
-    struct Arm {
-        std::optional<EntRef> condition;
-        EntRef value;
-    };
-    std::vector<Arm> arms;
-    std::vector<std::optional<CompentRef>> uncovered;
-    if (const auto* enumeration = std::get_if<Enum>(&ctx[type])) {
-        for (const auto& variant : enumeration->variants)
-            uncovered.push_back(variant.target);
-    } else if (const auto* sum = std::get_if<Sum>(&ctx[type])) {
-        uncovered.assign(sum->variants.begin(), sum->variants.end());
-    } else if (type == Compctx::bool_type) {
-        uncovered = {Compctx::boolean(false), Compctx::boolean(true)};
-    } else {
-        uncovered.push_back(std::nullopt);
-    }
-
-    std::optional<CompentRef> result;
-    for (const auto& arm : form.arms) {
-        const auto arm_span = parsent[arm.pattern].span;
-        if (uncovered.empty())
-            return Diag{DiagId::invalid_operation, arm_span, "unreachable match arm"};
-        auto pattern = elaborate_pattern(arm.pattern, env, enumeration ? std::optional{type} :
-                                        std::nullopt);
-        if (!pattern)
-            return pattern.error();
-        if (auto status = validate_pattern(*pattern, arm_span); !status)
-            return status.error();
-        auto checked = match_pattern(*pattern, subject, true);
-        if (!checked)
-            return checked.error();
-        if (!checked->possible)
-            return Diag{DiagId::invalid_operation, arm_span, "match pattern cannot match the subject type"};
-
-        bool reachable = false;
-        std::vector<std::optional<CompentRef>> remaining;
-        for (auto candidate : uncovered) {
-            auto test_subject = candidate && type == Compctx::bool_type
-                ? EntRef{*candidate, subject.span} : subject;
-            auto test = match_pattern(*pattern, test_subject, true, tagged ? candidate :
-                                      std::nullopt);
-            if (!test)
-                return test.error();
-            reachable |= test->possible;
-            if (!test->possible || test->condition)
-                remaining.push_back(candidate);
-        }
-        if (!reachable)
-            return Diag{DiagId::invalid_operation, arm_span,
-                        tagged ? "duplicate match variant" : "unreachable match arm"};
-        uncovered = std::move(remaining);
-
-        semantic::Scope local{&env};
-        SemTree branch{};
-        if (auto status = bind_captures(checked->captures, local, &branch); !status)
-            return status.error();
-        auto body = runtime_value(arm.value, local, expected ? expected : result);
-        if (!body)
-            return body.error();
-        auto arm_type = *ctx.type_of_value(body->id);
-        if (arm_type != Compctx::never_type) {
-            if ((result && result != arm_type) || (expected && expected != arm_type))
-                return Diag{DiagId::invalid_operation, body->span, "match arm result type mismatch"};
-            result = arm_type;
-        }
-        auto branch_value = *body;
-        if (!branch.statements.empty()) {
-            branch.tail = *body;
-            branch.result = arm_type;
-            branch_value = {ctx.add(Scope{std::move(branch)}), body->span};
-        }
-        arms.push_back({checked->condition, branch_value});
-    }
-    if (!uncovered.empty())
-        return Diag{DiagId::invalid_operation, span, "non-exhaustive match"};
-    auto result_type = result.value_or(Compctx::never_type);
-    auto body = arms.back().value;
-    for (auto it = std::next(arms.rbegin()); it != arms.rend(); ++it)
-        body = {ctx.add(Expr{result_type, Conditional{*it->condition, it->value, body}}), span};
-    program.tail = body;
-    program.result = result_type;
-    return ctx.add(Expr{result_type, Match{std::move(program)}});
 }
 } // namespace islang

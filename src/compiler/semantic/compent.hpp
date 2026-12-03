@@ -2,7 +2,7 @@
 #include "expr.hpp"
 #include "form.hpp"
 #include "kind.hpp"
-#include "pattern.hpp"
+#include "patt.hpp"
 #include "base/value.hpp"
 #include "semnode.hpp"
 #include "scope.hpp"
@@ -217,5 +217,5 @@ struct ParameterReference {
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form, Pattern, Sum, Concept, Pack, ParameterReference>;
+                             Type, FnType, FnProto, Fn, Form, Patt, Sum, Concept, Pack, ParameterReference>;
 } // namespace islang

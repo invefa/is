@@ -43,7 +43,7 @@ Result<EntRef> Elaborator::inject_sum(EntRef value, CompentRef sum) {
 
     // Widening remaps the discriminant and shares a single evaluation of the source.
     auto saved = ctx.add(Region{*type, RegionAccess::immutable, value});
-    auto subject = as_value({saved, value.span});
+    auto subject = read_value({saved, value.span});
     SemTree program{};
     program.statements.emplace_back(Declare{{saved, value.span}, value});
     program.result = sum;
@@ -66,7 +66,7 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
     const auto* literal = std::get_if<parser::Literal>(&syntax.as);
     const auto* array = std::get_if<parser::ArrayInit>(&syntax.as);
     const auto* tuple = std::get_if<parser::Tuple>(&syntax.as);
-    const auto* init = std::get_if<parser::StructInit>(&syntax.as);
+    const auto* init = std::get_if<parser::BracedInit>(&syntax.as);
     const bool number = literal && !literal->suffix &&
                         std::holds_alternative<std::string>(literal->value);
     const auto* name = init ? std::get_if<parser::Name>(&parsent[init->type].as) : nullptr;
@@ -109,4 +109,17 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
         return value.error();
     return inject_sum(*value, sum);
 }
+
+Result<CompentRef> Elaborator::elaborate_sum(const parser::SumType& syntax, const semantic::Scope& env) {
+    std::vector<CompentRef> types;
+    types.reserve(syntax.alternatives.size());
+    for (auto alternative : syntax.alternatives) {
+        auto type = elaborate_type(alternative, env);
+        if (!type)
+            return type.error();
+        types.push_back(*type);
+    }
+    return ctx.intern_sum(types);
+}
+
 } // namespace islang

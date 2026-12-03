@@ -1,10 +1,10 @@
 #include "elaborator.hpp"
-#include "compiler/semantic/eval/eval.hpp"
 #include "compiler/source/sources.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope& local,
                                      Span span, bool file_scope, std::vector<Diag>* diagnostics) {
+    local.independent_definition = true;
     if (block.tail) {
         auto error = Diag{DiagId::invalid_operation, parsent[*block.tail].span,
                           "space has no tail result"};
@@ -137,197 +137,9 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
     return result;
 }
 
-const parser::Name* Elaborator::unbinding(const parser::Declaration& decl) const {
-    if (!decl.label)
-        return nullptr;
-    auto unwrap = [&](parser::ParsentRef ref) -> const parser::AstNode& {
-        while (const auto* group = std::get_if<parser::Group>(&parsent[ref].as)) {
-            if (!group->inner)
-                break;
-            ref = *group->inner;
-        }
-        return parsent[ref];
-    };
-    const auto* retain = std::get_if<parser::Retain>(&unwrap(decl.target).as);
-    if (!retain || retain->resolve)
-        return nullptr;
-    const auto* name = std::get_if<parser::Name>(&unwrap(retain->operand).as);
-    return name && !name->builtin && name->text == decl.label->text ? name : nullptr;
-}
-
-Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
-    auto       item   = pending.find(slot);
-    if (auto failure = failed_bindings.find(slot); failure != failed_bindings.end())
-        return failure->second;
-    const auto target = std::get<Name>(ctx[slot]).target;
-    if (target)
-        return *target;
-    if (item == pending.end())
-        return slot;
-    if (item->second.active)
-        return Diag{DiagId::invalid_operation, where, "cyclic space binding"};
-
-    item->second.active    = true;
-    auto        definition = item->second.definition;
-    const auto& env        = *item->second.environment;
-    const auto* node       = &parsent[definition];
-    while (auto group = std::get_if<parser::Group>(&node->as)) {
-        if (!group->inner)
-            break;
-        node = &parsent[*group->inner];
-    }
-
-    auto fn = std::get_if<parser::Fn>(&node->as);
-    bool constructed_region = false;
-    const auto* self = item->second.unbinding;
-    if (self)
-        record(self->span, slot, OccurrenceRole::reference, where);
-    auto value = self ? Result<CompentRef>{slot}
-                    : fn ? elaborate_fn(*fn, env, node->span, true)
-                    : elaborate_compent(definition, env, Access::normal, &constructed_region);
-    if (!value)
-        return value.error();
-    if (auto status = check_constraint(item->second.constraint, *value, env); !status)
-        return status.error();
-    if (item->second.file_scope && constructed_region && std::holds_alternative<Region>(ctx[*value])) {
-        auto initial = std::get<Region>(ctx[*value]).initial;
-        if (!initial || !is_scalar(ctx.value_type(initial->id)))
-            return Diag{DiagId::invalid_initializer, node->span,
-                        "module region requires a scalar constant initializer"};
-        auto constant = eval_constant(*initial);
-        if (!constant)
-            return constant.error();
-        ctx.set_region_initial(*value, EntRef{*constant, initial->span});
-        ctx.set_static(*value);
-        owned.insert(*value);
-    }
-    if (*value != slot)
-        ctx.bind_name(slot, *value);
-    pending.erase(item);
-    return *value;
-}
-
-Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const semantic::Scope& env,
-                                              std::optional<CompentRef> inferred_type, bool direct) {
-    const auto* base_name = std::get_if<parser::Name>(&parsent[path.base].as);
-    auto        base      = inferred_type && base_name && base_name->text == "_"
-                                ? Result<CompentRef>{*inferred_type}
-                                : elaborate_compent(path.base, env);
-    if (!base)
-        return base.error();
-
-    return select_members(*base, path.names, direct);
-}
-
-Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<const parser::Name> names,
-                                               bool direct) {
-    for (std::size_t i = 0; i < names.size(); ++i) {
-        const auto& name = names[i];
-        auto target = lookup_member(current, name.text);
-        if (!target)
-            return missing_member(current, name);
-        if (i + 1 == names.size()) {
-            const auto id = direct ? target->target : target->retained_name.value_or(target->target);
-            auto resolved = direct ? Result<CompentRef>{id} : resolve_name(id, name.span);
-            if (!resolved)
-                return resolved.error();
-            record(name.span, *resolved, OccurrenceRole::reference, target->declaration);
-            return *resolved;
-        }
-        auto resolved = interpret(target->retained_name.value_or(target->target), name.span, Access::normal,
-                                  OccurrenceRole::reference, target->declaration);
-        if (!resolved)
-            return resolved.error();
-        current = *resolved;
-    }
-    return current;
-}
-
-Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access,
-                                         std::optional<OccurrenceRole> role,
-                                         std::optional<Span> declaration) {
-    auto resolved = [&]() -> Result<CompentRef> {
-        if (access != Access::direct)
-            return resolve_name(id, span);
-        if (auto failure = failed_bindings.find(id); failure != failed_bindings.end())
-            return failure->second;
-        if (pending.contains(id))
-            return complete_binding(id, span);
-        return id;
-    }();
-    if (!resolved)
-        return resolved.error();
-    if (role)
-        record(span, *resolved, *role, declaration);
-    if (access == Access::normal && std::holds_alternative<ConstScope>(ctx[*resolved]))
-        return evaluate_constscope(*resolved, span);
-    return resolved;
-}
-
-Diag Elaborator::missing_member(CompentRef owner, const parser::Name& name) const {
-    if (const auto* space = std::get_if<Space>(&ctx[owner])) {
-        if (auto member = space->private_members.find(name.text); member != space->private_members.end())
-            return {DiagId::unknown_member, name.span, "member '" + name.text + "' is private",
-                    Severity::error, {{member->second, "mark this binding with 'pub' to export it"}}};
-    }
-    auto description = ctx.is_type(owner) ? ctx.describe_type(owner) : ctx.describe_compent(owner);
-    return {DiagId::unknown_member, name.span, "unknown member '" + name.text + "' on " + description};
-}
-
-const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view name) const {
-    if (confirmed_members) {
-        auto known = confirmed_members->find({parent, std::string(name)});
-        if (known != confirmed_members->end())
-            return &known->second;
-    }
-    auto resolve = [&]() -> const Binding* {
-        const auto& compent = ctx[parent];
-        if (auto structure = std::get_if<Struct>(&compent))
-            return find_binding(structure->members, name);
-        if (auto union_type = std::get_if<Union>(&compent))
-            return find_binding(union_type->members, name);
-        if (auto enum_type = std::get_if<Enum>(&compent))
-            return find_binding(enum_type->members, name);
-        if (auto pack = std::get_if<Pack>(&compent))
-            return find_binding(pack->members, name);
-        if (auto tuple = std::get_if<Tuple>(&compent))
-            return find_binding(tuple->members, name);
-        if (auto space = std::get_if<Space>(&compent))
-            return find_binding(space->exports, name);
-        return nullptr;
-    };
-    const auto* result = resolve();
-    if (result && probing_subject && probing_members)
-        probing_members->try_emplace({parent, std::string(name)}, *result);
-    return result;
-}
-
-Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {
-    std::set<CompentRef> seen;
-    while (auto name = std::get_if<Name>(&ctx[id])) {
-        if (auto failure = failed_bindings.find(id); failure != failed_bindings.end())
-            return failure->second;
-        if (!seen.insert(id).second)
-            return id;
-        if (pending.contains(id)) {
-            auto binding = complete_binding(id, span);
-            if (!binding)
-                return binding.error();
-            if (*binding == id)
-                return id;
-            id = *binding;
-            continue;
-        }
-        if (!name->target)
-            return id;
-        id = *name->target;
-    }
-    return id;
-}
-
 Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& selection,
                                              const semantic::Scope& env) {
-    auto base = use(selection.base, env);
+    auto base = resolve_compent(selection.base, env);
     if (!base)
         return base.error();
     auto source = std::get_if<Space>(&ctx[base->id]);
@@ -352,9 +164,9 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
             }
             continue;
         }
-        const auto* binding = find_binding(source->exports, item.name->text);
+        const auto* binding = lookup_member(base->id, item.name->text, &env);
         if (!binding)
-            return missing_member(base->id, *item.name);
+            return missing_member(base->id, *item.name, &env);
         record(item.name->span, binding->target, OccurrenceRole::reference, binding->declaration);
         auto projected = *binding;
         if (item.alias) {
@@ -369,7 +181,7 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
 
 Status Elaborator::import(const parser::Import& item, semantic::Scope& local, Space* exports,
                           std::optional<EntRef>* effect) {
-    auto target = use(item.space, local);
+    auto target = resolve_compent(item.space, local);
     if (!target)
         return target.error();
     auto space = std::get_if<Space>(&ctx[(*target).id]);

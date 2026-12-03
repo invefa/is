@@ -20,7 +20,7 @@ Result<FnExport> Elaborator::elaborate_export(const parser::Export& control,
         return Diag{DiagId::invalid_operation, control.abi.span,
                     "unknown export ABI '" + control.abi.text + "'"};
 
-    auto target = use(control.target, env);
+    auto target = resolve_compent(control.target, env);
     if (!target)
         return target.error();
     if (!std::holds_alternative<Fn>(ctx[target->id]))
@@ -41,7 +41,7 @@ Result<FnExport> Elaborator::elaborate_export(const parser::Export& control,
         return Diag{DiagId::expected_type, target->span,
                     "C export requires fixed-width numeric or bool types and allows unit as the result"};
 
-    auto symbol = use(control.symbol, env);
+    auto symbol = resolve_compent(control.symbol, env);
     if (!symbol)
         return symbol.error();
     const auto& name = std::get<std::string>(std::get<Literal>(ctx[symbol->id]).value);

@@ -63,7 +63,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
             return Diag{DiagId::invalid_operation, syntax.span,
                         "no construction subject for implicit field access"};
         }
-        return use(dot.lhs, env);
+        return resolve_compent(dot.lhs, env);
     }();
     if (!lhs)
         return lhs.error();
@@ -74,7 +74,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
 
     if (auto pointer = std::get_if<Pointer>(&ctx[*type]); pointer && lhs->id != *type) {
         type = pointer->target;
-        lhs = EntRef{ctx.add(Dereference{*type, as_value(*lhs)}), lhs->span};
+        lhs = EntRef{ctx.add(Dereference{*type, read_value(*lhs)}), lhs->span};
     }
 
     const auto& rhs      = parsent[dot.rhs];
@@ -87,7 +87,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
                 return ctx.intern_literal(Number{ValueType::usize,
                                                  static_cast<std::uint64_t>(array->extent)});
         } else {
-            auto result = ctx.add(Expr{ctx.basetype(ValueType::usize), Length{as_value(*lhs)}});
+            auto result = ctx.add(Expr{ctx.basetype(ValueType::usize), Length{read_value(*lhs)}});
             record(rhs.span, result, OccurrenceRole::expression);
             return result;
         }
@@ -95,7 +95,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
     std::optional<Span> declaration;
     auto        selector = [&]() -> Result<CompentRef> {
         if (auto name = std::get_if<parser::Name>(&rhs.as)) {
-            if (auto member = lookup_member(*type, name->text)) {
+            if (auto member = lookup_member(*type, name->text, &env)) {
                 declaration = member->declaration;
                 return interpret(member->target, rhs.span, Access::normal);
             }
@@ -117,7 +117,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         auto resolved = elaborate_compent(dot.rhs, env);
         if (!resolved && resolved.error().code == DiagId::unknown_name) {
             if (auto name = std::get_if<parser::Name>(&rhs.as); name && !env.resolve(name->text))
-                return missing_member(*type, *name);
+                return missing_member(*type, *name, &env);
         }
         return resolved;
     }();
@@ -144,7 +144,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         const auto* tuple = std::get_if<Tuple>(&ctx[*type]);
         const auto* parts = pack ? &std::get<Pack>(ctx[*type]).parts : tuple ? &tuple->parts : nullptr;
         if (!parts || *position < 0 || static_cast<std::uint64_t>(*position) >= parts->size())
-            return Diag{DiagId::unknown_member, rhs.span, "tuple position is out of range"};
+            return unavailable_member({DiagId::unknown_member, rhs.span, "tuple position is out of range"}, env);
         auto part = (*parts)[static_cast<std::size_t>(*position)];
         if (lhs->id == *type)
             return applied(part);
@@ -157,7 +157,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         if (ctx.value_type_of(*type) != ValueType::union_)
             return Diag{DiagId::invalid_operation, lhs->span, "union has no supported runtime layout"};
         if (std::ranges::find(choice->regions, *selector) == choice->regions.end())
-            return Diag{DiagId::unknown_member, rhs.span, "expected a stored union member"};
+            return unavailable_member({DiagId::unknown_member, rhs.span, "expected a stored union member"}, env);
         return applied(ctx.add(UnionMember{*lhs, *selector}));
     }
 

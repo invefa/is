@@ -44,7 +44,7 @@ std::string sum_list(std::string items) {
 // These constructors return a compent without creating runtime storage.
 bool scoped_compent_constructor(const AstNodeAs& value) {
     return std::holds_alternative<Concept>(value) ||
-           std::holds_alternative<PatternExpression>(value) ||
+           std::holds_alternative<PattExpression>(value) ||
            std::holds_alternative<Type>(value) || std::holds_alternative<SumType>(value) ||
            std::holds_alternative<Struct>(value) ||
            std::holds_alternative<Enum>(value) || std::holds_alternative<Union>(value) ||
@@ -796,7 +796,7 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
             if (auto suffix = number_suffix(ref); !suffix.empty())
                 require(Sugar::numeric_suffix_omission, node.span,
                         std::get<std::string>(literal->value) + std::string(suffix));
-        } else if (const auto* construction = std::get_if<StructInit>(&node.as)) {
+        } else if (const auto* construction = std::get_if<BracedInit>(&node.as)) {
             const auto& target = parsent[construction->type];
             if (const auto* name = std::get_if<Name>(&target.as); name && name->text == "_")
                 if (auto type = type_path(target.span); !type.empty())
@@ -1040,7 +1040,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return "union " + block(item.body);
         } else if constexpr (std::is_same_v<T, Enum>) {
             return "enum " + block(item.body);
-        } else if constexpr (std::is_same_v<T, StructInit>) {
+        } else if constexpr (std::is_same_v<T, BracedInit>) {
             auto output = operand(item.type);
             if (output == "_") {
                 auto inferred = type_path(parsent[item.type].span);
@@ -1207,10 +1207,10 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 return indent(expression(arm.pattern) + " => " + expression(arm.value));
             });
             return "match " + operand(item.subject) + " {\n" + arms + "\n}";
-        } else if constexpr (std::is_same_v<T, PatternExpression>) {
+        } else if constexpr (std::is_same_v<T, PattExpression>) {
             return "patt " + expression(item.term);
-        } else if constexpr (std::is_same_v<T, PatternTerm>) {
-            using Syntax = PatternSyntax;
+        } else if constexpr (std::is_same_v<T, PattTerm>) {
+            using Syntax = PattSyntax;
             switch (item.kind) {
                 case Syntax::any: return "_";
                 case Syntax::exact: {
@@ -1224,18 +1224,18 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::constraint: {
                     const auto part = item.parts.front();
                     auto subject = expression(part);
-                    if (const auto* inner = std::get_if<PatternTerm>(&parsent[part].as);
+                    if (const auto* inner = std::get_if<PattTerm>(&parsent[part].as);
                         inner && inner->kind == Syntax::constraint)
                         subject = "(" + subject + ")";
                     return subject + ": " + expression(*item.operand);
                 }
                 case Syntax::capture: {
                     const auto part = item.parts.front();
-                    if (const auto* term = std::get_if<PatternTerm>(&parsent[part].as)) {
+                    if (const auto* term = std::get_if<PattTerm>(&parsent[part].as)) {
                         if (term->kind == Syntax::any && retain(Sugar::pattern_capture_omission))
                             return "as " + item.name->text;
                         if (term->kind == Syntax::constraint) {
-                            const auto* subject = std::get_if<PatternTerm>(&parsent[term->parts.front()].as);
+                            const auto* subject = std::get_if<PattTerm>(&parsent[term->parts.front()].as);
                             if (item.name->text == "_") {
                                 auto constraint = expression(*term->operand);
                                 if (subject && subject->kind == Syntax::any &&
@@ -1260,7 +1260,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::sum: {
                     auto items = join(item.parts, ", ", [&](auto part) {
                         auto text = expression(part);
-                        const auto* pattern = std::get_if<PatternTerm>(&parsent[part].as);
+                        const auto* pattern = std::get_if<PattTerm>(&parsent[part].as);
                         return pattern && pattern->kind == Syntax::either ? "(" + text + ")" : text;
                     });
                     if (item.unordered)
@@ -1379,7 +1379,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::pointer_type: {
                     const auto part = item.parts.front();
                     auto base = expression(part);
-                    const auto* term = std::get_if<PatternTerm>(&parsent[part].as);
+                    const auto* term = std::get_if<PattTerm>(&parsent[part].as);
                     if (term && term->kind != Syntax::any && term->kind != Syntax::exact)
                         base = "(" + base + ")";
                     if (item.kind == Syntax::pointer_type)

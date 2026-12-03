@@ -32,7 +32,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     const bool destructure_region = token.text == "let";
     const bool mutable_pattern = destructure_region && tokens[index + 1].text == "mut";
     if ((token.text == "use" || destructure_region) &&
-        is_pattern_keyword(tokens[index + (mutable_pattern ? 2 : 1)].text)) {
+        is_patt_keyword(tokens[index + (mutable_pattern ? 2 : 1)].text)) {
         if (exported || members)
             return expected("destructuring requires a scope");
         advance();
@@ -40,7 +40,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             advance();
         const auto keyword = token.span;
         advance(); // pattern
-        auto pattern = parse_pattern();
+        auto pattern = parse_patt();
         if (!pattern)
             return pattern.error();
         if (!take("="))

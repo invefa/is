@@ -506,7 +506,7 @@ public:
 
         if (auto kind = constraint_kind(id, ctx))
             return {"kind", std::string(kind_spelling(*kind))};
-        if (const auto* pattern = std::get_if<Pattern>(&compent)) {
+        if (const auto* pattern = std::get_if<Patt>(&compent)) {
             CompentDescription result{"pattern", {}};
             for (std::size_t i = 0; i < pattern->parts.size(); ++i) {
                 auto name = i < pattern->fields.size() ? pattern->fields[i].name :

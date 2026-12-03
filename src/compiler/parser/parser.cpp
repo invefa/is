@@ -118,7 +118,7 @@ Name Parser::take_name() {
     return result;
 }
 
-bool Parser::is_pattern_keyword(std::string_view word) const {
+bool Parser::is_patt_keyword(std::string_view word) const {
     return word == "patt" || (controls.legacy_pattern && word == "pattern");
 }
 
@@ -128,7 +128,7 @@ bool Parser::is_name(const Token& token) const {
         "pub", "type", "as", "mod", "in", "xor", "fn", "form", "if", "match", "while", "loop",
         "return", "done", "break", "continue", "else", "true", "false", "concept",
     };
-    return token.kind == TokenKind::word && !is_pattern_keyword(token.text) &&
+    return token.kind == TokenKind::word && !is_patt_keyword(token.text) &&
            std::ranges::find(reserved, token.text) == std::end(reserved);
 }
 

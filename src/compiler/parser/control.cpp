@@ -127,7 +127,7 @@ Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
     Match match{*subject, {}};
     std::vector<Span> operators{keyword, previous()};
     while (token.text != "}") {
-        auto pattern = parse_pattern(true);
+        auto pattern = parse_patt(true);
         if (!pattern)
             return pattern.error();
         if (!take("=>"))
@@ -173,7 +173,7 @@ Result<ParsentRef> Parser::parse_control(std::size_t begin, bool is_while) {
         return expected("expected ')' after condition");
     const bool group_condition = parenthesized &&
         std::any_of(parsent.nodes.begin() + first_condition_node, parsent.nodes.end(),
-                    [](const AstNode& item) { return std::holds_alternative<StructInit>(item.as); });
+                    [](const AstNode& item) { return std::holds_alternative<BracedInit>(item.as); });
     if (!is_while) {
         auto arm = [&]() -> Result<ParsentRef> {
             if (token.text == "{" || labeled_block())

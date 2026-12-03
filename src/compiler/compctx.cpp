@@ -128,7 +128,7 @@ bool Compctx::RegionCreations::contains(CompentRef region) const {
     return std::ranges::binary_search(std::span{ctx.created_regions}.subspan(begin), region);
 }
 
-CompentRef Compctx::register_kind(Kind kind, Pattern pattern) {
+CompentRef Compctx::register_kind(Kind kind, Patt pattern) {
     pattern.category = kind;
     auto id = add(std::move(pattern));
     kind_patterns[static_cast<std::size_t>(kind)] = id;
