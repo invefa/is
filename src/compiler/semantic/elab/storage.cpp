@@ -37,20 +37,21 @@ Result<CompentRef> Elaborator::elaborate_slice(const parser::Slice& form,
 Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& form,
                                                    const semantic::Scope& env, Span span) {
     if (form.address) {
-        auto place = use(form.operand, env);
-        if (!place)
-            return place.error();
-        auto type = ctx.type_of_value(place->id);
+        auto operand = use(form.operand, env);
+        if (!operand)
+            return operand.error();
+        auto type = ctx.type_of_value(operand->id);
+        auto place = ctx.place_of(operand->id);
         if (auto receiver = env.construction_subject();
-            receiver && ctx.storage_root(place->id) == receiver)
-            return Diag{DiagId::invalid_operation, place->span,
+            receiver && place && place->root == receiver)
+            return Diag{DiagId::invalid_operation, operand->span,
                         "cannot take the address of a region under construction"};
-        if (std::holds_alternative<UnionMember>(ctx[place->id]))
+        if (std::holds_alternative<UnionMember>(ctx[operand->id]))
             return Diag{DiagId::invalid_operation, span, "address requires an independent region"};
-        if (!ctx.storage_root(place->id) || !type || !is_stored_value(ctx.value_type_of(*type)))
+        if (!place || !type || !is_stored_value(ctx.value_type_of(*type)))
             return Diag{DiagId::invalid_operation, span, "address requires a stored region"};
         auto pointer = ctx.intern_type(Pointer{*type});
-        return ctx.add(Expr{pointer, Address{*place}});
+        return ctx.add(Expr{pointer, Address{*operand}});
     }
     auto operand = runtime_value(form.operand, env);
     if (!operand)

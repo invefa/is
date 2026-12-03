@@ -315,9 +315,10 @@ Result<CompentRef> Elaborator::unary_expression(const parser::Unary& form,
 
 Result<CompentRef> Elaborator::update(EntRef target, EntRef operand, BinaryOp op, bool old_value,
                                       Span span) {
-    if (!ctx.storage_root(target.id))
+    const auto place = ctx.place_of(target.id);
+    if (!place)
         return Diag{DiagId::invalid_operation, target.span, "update requires a region"};
-    if (!ctx.writable(target.id))
+    if (!place->may_write())
         return Diag{DiagId::invalid_operation, target.span, "cannot modify immutable region"};
     auto type = ctx.value_type(target.id);
     auto operand_type = ctx.value_type(operand.id);
@@ -333,10 +334,13 @@ Result<CompentRef> Elaborator::elaborate_update(const parser::Update& form,
     auto target = use(form.operand, env);
     if (!target)
         return target.error();
-    if (auto receiver = env.construction_subject(); receiver && ctx.storage_root(target->id) == receiver &&
-        std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]))
-        return Diag{DiagId::invalid_operation, target->span,
-                    "increment or decrement requires a writable, initialized region"};
+    if (auto receiver = env.construction_subject()) {
+        const auto place = ctx.place_of(target->id);
+        if (place && place->root == receiver &&
+            std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]))
+            return Diag{DiagId::invalid_operation, target->span,
+                        "increment or decrement requires a writable, initialized region"};
+    }
     auto type = ctx.value_type(target->id);
     if (!is_number(type))
         return Diag{DiagId::invalid_operation, target->span, "increment or decrement requires a number"};

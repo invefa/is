@@ -58,6 +58,19 @@ assert(rows[1;2] == 100);
 assert(saved[2] == 42);
 assert(saved[1..2].len == 1usize);
 
+let mut points = [Point{20}, Point{22}];
+let mut point_index = 0;
+let point_list = &points;
+(*point_list)[point_index++].horizontal += points[1].x;
+assert(points[0].x == 42 && point_index == 1);
+const folded_update = ({
+    let mut local_points = [Point{20}, Point{22}];
+    let mut index = 0;
+    local_points[index++].horizontal += local_points[1].x;
+    local_points[0].x + index
+});
+assert_const<folded_update == 43>;
+
 use Reading = enum { missing, ready(i32, bool) };
 fn read(r:Reading) {
     match r {

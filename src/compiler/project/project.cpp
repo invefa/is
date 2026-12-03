@@ -530,38 +530,37 @@ class Projection {
 
     struct Place {
         EntRef root;
-        std::vector<std::variant<EntRef, std::size_t>> indices;
+        std::vector<PlaceIndex> indices;
     };
 
     Place place_path(EntRef target) const {
         Place place{target, {}};
         auto& root = place.root;
         while (!locals.contains(root.id)) {
-            if (auto element = std::get_if<ArrayIndex>(&ctx[root.id])) {
-                place.indices.push_back(element->index);
-                root = element->base;
-            } else if (auto field = std::get_if<FieldPlace>(&ctx[root.id])) {
-                place.indices.push_back(ctx.field_position(*field));
-                root.id = field->base;
-            } else {
+            auto projection = ctx.place_projection(root);
+            if (!projection)
                 break;
-            }
+            place.indices.push_back(projection->index);
+            root = projection->base;
         }
         return place;
     }
 
     Status push_path(const Place& place, Span span) {
         for (auto it = place.indices.rbegin(); it != place.indices.rend(); ++it) {
-            if (auto position = std::get_if<std::size_t>(&*it))
-                push_index(*position, span);
-            else if (auto status = value(std::get<EntRef>(*it)); !status)
+            if (it->field_position)
+                push_index(*it->field_position, span);
+            else if (auto status = value(it->source); !status)
                 return status;
         }
         return std::monostate{};
     }
 
     Status pointer_to(EntRef target) {
-        auto place = place_path(target);
+        return pointer_to(target, place_path(target));
+    }
+
+    Status pointer_to(EntRef target, const Place& place) {
         if (auto deref = std::get_if<Dereference>(&ctx[place.root.id])) {
             if (auto status = value(deref->pointer); !status)
                 return status;
@@ -631,7 +630,7 @@ class Projection {
         auto place = place_path(member.base);
         auto type = ctx.value_type(member.member);
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
-            if (auto status = pointer_to(member.base); !status)
+            if (auto status = pointer_to(member.base, place); !status)
                 return status;
             routine.code.push_back({lir::UnionAccess{lir::UnionOp::write_pointer, type}, target.span});
             return std::monostate{};
@@ -674,7 +673,7 @@ class Projection {
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
             if (!ctx.writable(op.target.id))
                 return invalid(op.target.span, "cannot modify immutable region");
-            if (auto status = pointer_to(op.target); !status)
+            if (auto status = pointer_to(op.target, place); !status)
                 return status;
             routine.code.push_back({lir::WritePointer{}, op.target.span});
             return std::monostate{};

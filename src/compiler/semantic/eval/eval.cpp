@@ -165,24 +165,20 @@ class Evaluator {
         place.member = std::get_if<UnionMember>(&ctx[root.id]);
         if (place.member)
             root = place.member->base;
-        std::vector<std::pair<EntRef, std::optional<std::size_t>>> path;
+        std::vector<PlaceIndex> path;
         while (!frame.slot(root.id)) {
-            if (auto index = std::get_if<ArrayIndex>(&ctx[root.id])) {
-                path.emplace_back(index->index, std::nullopt);
-                root = index->base;
-            } else if (auto field = std::get_if<FieldPlace>(&ctx[root.id])) {
-                path.emplace_back(root, ctx.field_position(*field));
-                root.id = field->base;
-            } else {
+            auto projection = ctx.place_projection(root);
+            if (!projection)
                 break;
-            }
+            path.push_back(projection->index);
+            root = projection->base;
         }
         for (auto it = path.rbegin(); it != path.rend(); ++it) {
-            place.indices.push_back(it->first);
-            if (it->second) {
-                place.offsets.emplace_back(Number{ValueType::usize, *it->second});
+            place.indices.push_back(it->source);
+            if (it->field_position) {
+                place.offsets.emplace_back(Number{ValueType::usize, *it->field_position});
             } else {
-                auto value = eval(it->first, frame);
+                auto value = eval(it->source, frame);
                 if (!value)
                     return value.error();
                 if (value->target)

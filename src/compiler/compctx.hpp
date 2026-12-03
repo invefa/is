@@ -7,6 +7,25 @@
 #include <span>
 
 namespace islang {
+enum class PlaceAccess { immutable, writable, pointer };
+
+struct PlaceInfo {
+    CompentRef root;
+    PlaceAccess access;
+
+    bool may_write() const { return access != PlaceAccess::immutable; }
+};
+
+struct PlaceIndex {
+    EntRef source;
+    std::optional<std::size_t> field_position;
+};
+
+struct PlaceProjection {
+    EntRef base;
+    PlaceIndex index;
+};
+
 class Compctx {
     std::vector<Compent> compents{
         Basetype{ValueType::i32},
@@ -121,7 +140,8 @@ public:
     const Region*             region_of(CompentRef id) const;
     std::optional<EntRef>     field_initializer(CompentRef field, std::span<const EntRef> arguments,
                                                 std::size_t position, bool use_defaults = true) const;
-    std::optional<CompentRef> storage_root(CompentRef id) const;
+    std::optional<PlaceInfo>  place_of(CompentRef id) const;
+    std::optional<PlaceProjection> place_projection(EntRef target) const;
     bool                      writable(CompentRef id) const;
 
     template <class T> CompentRef intern_type(T type) {

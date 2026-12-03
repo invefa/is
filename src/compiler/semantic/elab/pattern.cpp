@@ -1637,7 +1637,7 @@ Result<CompentRef> Elaborator::elaborate_concept(const parser::Concept& concept_
             if (!*result)
                 return fail(i + 1);
         } else if (ctx.is_type(*right) && !ctx.is_type(subject->id)) {
-            if (ctx.storage_root(subject->id) || ctx.type_of_value(subject->id) != *right)
+            if (ctx.place_of(subject->id) || ctx.type_of_value(subject->id) != *right)
                 return fail(i + 1);
         } else if (subject->id != *right) {
             return fail(i + 1);

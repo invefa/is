@@ -179,34 +179,42 @@ std::optional<EntRef> Compctx::field_initializer(CompentRef field, std::span<con
     return use_defaults ? region_of(field)->initial : std::nullopt;
 }
 
-bool Compctx::writable(CompentRef id) const {
-    if (auto index = std::get_if<ArrayIndex>(&(*this)[id])) {
-        auto type = type_of_value(index->base.id);
-        return type && !std::holds_alternative<Slice>((*this)[*type]) && writable(index->base.id);
+std::optional<PlaceInfo> Compctx::place_of(CompentRef id) const {
+    for (;;) {
+        const auto& entity = (*this)[id];
+        if (const auto* index = std::get_if<ArrayIndex>(&entity)) {
+            auto type = type_of_value(index->base.id);
+            if (!type || std::holds_alternative<Slice>((*this)[*type]))
+                return {};
+            id = index->base.id;
+        } else if (const auto* field = std::get_if<FieldPlace>(&entity)) {
+            id = field->base;
+        } else if (const auto* member = std::get_if<UnionMember>(&entity)) {
+            id = member->base.id;
+        } else if (const auto* region = std::get_if<Region>(&entity)) {
+            auto access = region->access == RegionAccess::writable ? PlaceAccess::writable
+                                                                  : PlaceAccess::immutable;
+            return PlaceInfo{id, access};
+        } else if (std::holds_alternative<Dereference>(entity)) {
+            return PlaceInfo{id, PlaceAccess::pointer};
+        } else {
+            return {};
+        }
     }
-    if (std::holds_alternative<Dereference>((*this)[id]))
-        return true;
-    if (auto member = std::get_if<UnionMember>(&(*this)[id]))
-        return writable(member->base.id);
-    if (auto place = std::get_if<FieldPlace>(&(*this)[id]))
-        return writable(place->base);
-    auto region = region_of(id);
-    return region && region->access == RegionAccess::writable;
 }
 
-std::optional<CompentRef> Compctx::storage_root(CompentRef id) const {
-    if (auto index = std::get_if<ArrayIndex>(&(*this)[id])) {
-        auto type = type_of_value(index->base.id);
-        if (type && std::holds_alternative<Slice>((*this)[*type]))
-            return {};
-        return storage_root(index->base.id);
-    }
-    if (auto field = std::get_if<FieldPlace>(&(*this)[id]))
-        return storage_root(field->base);
-    if (auto member = std::get_if<UnionMember>(&(*this)[id]))
-        return storage_root(member->base.id);
-    return region_of(id) || std::holds_alternative<Dereference>((*this)[id]) ?
-        std::optional{id} : std::nullopt;
+std::optional<PlaceProjection> Compctx::place_projection(EntRef target) const {
+    const auto& entity = (*this)[target.id];
+    if (const auto* index = std::get_if<ArrayIndex>(&entity))
+        return PlaceProjection{index->base, {index->index, {}}};
+    if (const auto* field = std::get_if<FieldPlace>(&entity))
+        return PlaceProjection{{field->base, target.span}, {target, field_position(*field)}};
+    return {};
+}
+
+bool Compctx::writable(CompentRef id) const {
+    const auto place = place_of(id);
+    return place && place->may_write();
 }
 
 bool Compctx::is_type(CompentRef id) const {

@@ -164,8 +164,8 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     }
     const bool expression = std::holds_alternative<Expr>(compent) ||
                             fits_kind(*resolved, Kind::construct, ctx) ||
-                            (std::holds_alternative<UnionMember>(compent) && !ctx.storage_root(*resolved)) ||
-                            (std::holds_alternative<ArrayIndex>(compent) && !ctx.storage_root(*resolved));
+                            ((std::holds_alternative<UnionMember>(compent) ||
+                              std::holds_alternative<ArrayIndex>(compent)) && !ctx.place_of(*resolved));
     if (position == ConstructUse::compent && (ctx.is_literal(*resolved) || !expression))
         return Constructed{*resolved};
 

@@ -394,31 +394,34 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
     auto lhs = use(assign.lhs, env);
     if (!lhs)
         return lhs.error();
-    auto target_root = ctx.storage_root(lhs->id);
-    if (!target_root)
+    auto target = ctx.place_of(lhs->id);
+    if (!target)
         return Diag{DiagId::invalid_operation, lhs->span, "assignment requires a region"};
+    const auto expected_type = ctx.type_of_value(lhs->id);
+    if (!expected_type)
+        return Diag{DiagId::invalid_operation, lhs->span, "cannot assign to a region without storage"};
+    const auto root = target->root;
     auto receiver = env.construction_subject();
     // A region produced during compile-time construction can be used by an
     // escaping assignment without admitting it into the caller's scope.
-    bool local_region = temporary && target_root != receiver &&
-                        std::holds_alternative<Region>(ctx[*target_root]) &&
-                        !ctx.region_of(*target_root)->is_static && !owned.contains(*target_root);
+    bool local_region = temporary && root != receiver &&
+                        std::holds_alternative<Region>(ctx[root]) &&
+                        !ctx.region_of(root)->is_static && !owned.contains(root);
     SemTree local{{}, {}, {}, Compctx::unit};
     auto& program = local_region ? local : scope;
     if (local_region) {
-        auto initial = ctx.region_of(*target_root)->initial;
-        declare_region(program, EntRef{*target_root, lhs->span}, initial);
+        auto initial = ctx.region_of(root)->initial;
+        declare_region(program, EntRef{root, lhs->span}, initial);
     }
-    if (assign.field_initializer && (!receiver || target_root != receiver))
+    if (assign.field_initializer && (!receiver || root != receiver))
         return Diag{DiagId::invalid_initializer, lhs->span,
                     "initializer requires a field of the current instance"};
     auto op = binary_op(assign.compound);
-    auto expected_type = ctx.type_of_value(lhs->id);
     auto rhs = runtime_value(assign.rhs, env,
                              op && shifting(*op) ? std::nullopt : expected_type);
     if (!rhs)
         return rhs.error();
-    auto initializing = receiver && target_root == receiver &&
+    auto initializing = receiver && root == receiver &&
         std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]);
     const Span span{lhs->span.begin, rhs->span.end};
     if (op) {
@@ -434,8 +437,11 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
         else
             program.statements.emplace_back(DoStmt{{*change, span}});
     } else {
-        if (expected_type != ctx.type_of_value(rhs->id))
-            return type_mismatch(rhs->span, "assignment type mismatch", *expected_type, *ctx.type_of_value(rhs->id));
+        const auto source_type = ctx.type_of_value(rhs->id);
+        if (!source_type)
+            return Diag{DiagId::expected_type, rhs->span, "assignment source has no value type"};
+        if (expected_type != source_type)
+            return type_mismatch(rhs->span, "assignment type mismatch", *expected_type, *source_type);
         Assign write{*lhs, *rhs, initializing};
         if (yields_value)
             program.tail = EntRef{ctx.add(Expr{*expected_type, write}), span};
