@@ -1115,6 +1115,7 @@ assert(const A == Alias);
 | `i32`、`42`、`@name` | 匹配指定的类型、字面量或名称实体 |
 | `_: i32` | 用类型指称检查当前对象 |
 | `{ ... }`、`const { ... }` | 匹配普通 scope 或保留的 constscope，跳过块体 |
+| `patt _` | 匹配模式 compent，外层写 `patt patt _` 构造这个类别模式 |
 | `let: P`、`let mut: P`、`let mut: P = Q` | 检查声明类型、可变性和初值槽。写出 `= Q` 时匹配初值，省略时要求无初值 |
 | `const _` | 匹配内容已经在编译期确定的类型值 |
 | `(A, B)`、`(A, ...)` | 匹配元组。结尾的 `...` 接受零个或多个剩余分量 |
@@ -1268,9 +1269,13 @@ assert_const<concept { Input <=> i32, Output <=> bool }!>;
 
 `patt use _ = _` 检查任意名称实体。两侧可分别捕获。未绑定时，直接目标就是名称自身，因此 `patt use (as N) = @:N` 能检查解绑。对于名称环，可以继续沿着模式捕获直接目标。
 
+`patt patt _` 检查对象本身是否为模式。用 `use Matcher = patt true;` 构造一个模式后，`concept { Matcher <=> patt patt _ }!` 检查 `Matcher` 的类别。`use patt Matcher = true;` 则直接用已命名的 `Matcher` 执行匹配。
+
 `space` 复用成员绑定模式，按导出的书写顺序检查可见成员，包括重新导入并导出的成员。名称检查可以用 `...` 跳过连续成员，或用末尾的 `..?` 放宽顺序。
 
 函数和泛式的签名按柯里化层次匹配。独立的 `...` 接受余项，`P ...` 对相邻的零项或多项重复匹配。重复中的捕获按位置收集为泛元组，零次匹配也会交付空泛元组。运行时值模式在结果形状确定时可用普通元组承载重复捕获。
+
+`patt fn(...)`、`patt fn(_: _ ...)`、`patt fn(...) { ... }` 和 `patt form<...>` 分别只检查 fntype、fnproto、fn 和 form 类别。编译器把这些模式归约为类别检查。指定参数数量、名称、指称或捕获时，仍按签名逐项匹配。`patt form<...>: _` 要求泛式实际具有结果指称。
 
 ~~~is
 use Sig = fn(i32, bool, i32): str;
@@ -1333,8 +1338,8 @@ assert_const<Bump<41> == 42>;
 | `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `::Kinds::Type` |
 | `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `::Kinds::Struct`、`::Kinds::Enum`、`::Kinds::Union` |
 | `space` | 命名空间，包括模块 | `::Kinds::Space` |
-| `fn`、`form` | 函数、泛式 | `::Kinds::Fn`、`::Kinds::Form` |
-| `patt`、`concept` | 模式、已经构造的 concept | `::Kinds::Pattern`、`::Kinds::Concept` |
+| `fn`、`form` | 函数、泛式 | `patt fn(...) { ... }`、`patt form<...>` |
+| `patt`、`concept` | 模式、已经构造的 concept | `patt patt _`、`patt concept { ... }` |
 
 `T: type` 指称类型实体。`f: fn` 指称函数实体。带参数的完整签名 `f: fn(i32): i32` 检查值与该签名是否适合。`struct<T> { ... }` 满足 `form`，应用这个泛式才得到满足 `struct` 的类型。泛化的 `concept` 同理。
 
@@ -1343,7 +1348,7 @@ assert_const<Bump<41> == 42>;
 | 普通 scope、constscope | `patt { ... }`、`patt const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
 | name、basetype | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Basetype` |
 | tuple、array | `patt ((...): type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
-| fntype、fnproto | `::Kinds::FnType`、`::Kinds::FnProto` |
+| fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
 | expr、construct、Kind | `patt expr _` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
 | slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
 | 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |

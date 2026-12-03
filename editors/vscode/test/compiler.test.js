@@ -553,6 +553,14 @@ test("reports tuple index selectors and expression-pattern operators", async () 
     assert.equal(semantics.entities[captured.target].valueType, "i32");
 });
 
+test("reports the inner keyword of a pattern category", async () => {
+    const source = "use PatternOnly = patt patt _;\nuse Matcher: PatternOnly = patt true;";
+    const { diagnostics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const category = syntax.nodes.find(node => node.label === "Pattern category");
+    assert.deepEqual(category.operators, [[source.lastIndexOf("patt _"), source.lastIndexOf("patt _") + 4]]);
+});
+
 test("indexes both delimiters of sum constructions and sum patterns", async () => {
     const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?|;";
     const { diagnostics, syntax } = await report(source);

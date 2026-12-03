@@ -221,6 +221,7 @@ class SyntaxTree {
                     "Binding pattern", "Array type pattern", "Slice type pattern", "Pointer type pattern",
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
+                    "Pattern category",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (item.binding_kind)

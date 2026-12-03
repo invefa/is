@@ -52,6 +52,11 @@ std::uint64_t aggregate_shape(Kind kind) {
         case Kind::tuple: return shape<Tuple> | shape<Unit>;
         case Kind::pack: return shape<Pack>;
         case Kind::array: return shape<Array>;
+        case Kind::pattern: return shape<Pattern>;
+        case Kind::fntype: return shape<FnType>;
+        case Kind::fnproto: return shape<FnProto>;
+        case Kind::fn: return shape<Fn>;
+        case Kind::form: return shape<Form>;
         default: return 0;
     }
 }

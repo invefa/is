@@ -494,6 +494,12 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         return node(begin, PatternTerm{PatternSyntax::any});
     if (take("|"))
         return pattern_sequence(begin, PatternTerm{PatternSyntax::sum}, match_arm, previous());
+    if (is_pattern_keyword(token.text) && tokens[index + 1].text == "_") {
+        const auto keyword = token.span;
+        advance();
+        advance();
+        return node(begin, PatternTerm{PatternSyntax::pattern}, {keyword});
+    }
     if (take("use")) {
         auto name = pattern_item(match_arm);
         if (!name)

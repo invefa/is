@@ -3,7 +3,7 @@ pub use Constscope = patt const { ... };
 pub use Region = patt let;
 pub use Literal = patt const _;
 
-pub use Pattern = ::Primitive::Pattern;
+pub use Pattern = patt patt _;
 pub use Concept = patt concept { ... };
 pub use Kind = Pattern;
 pub use Name = patt use _ = _;
@@ -15,10 +15,10 @@ pub use Pack = patt <...>;
 pub use Array = patt _[_];
 pub use Enum = patt enum { ... };
 pub use Union = patt union { ... };
-pub use FnType = ::Primitive::FnType;
-pub use FnProto = ::Primitive::FnProto;
-pub use Fn = ::Primitive::Fn;
-pub use Form = ::Primitive::Form;
+pub use FnType = patt fn(...);
+pub use FnProto = patt fn(_: _ ...);
+pub use Fn = patt fn(...) { ... };
+pub use Form = patt form<...>;
 
 pub use Type = patt (Basetype | Tuple | Array | Struct | Enum | Union |
     _[] | _* | type _ | |..?| | FnType);

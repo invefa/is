@@ -1304,6 +1304,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::scope: return "{ ... }";
                 case Syntax::constscope: return "const { ... }";
                 case Syntax::literal: return "const _";
+                case Syntax::pattern: return "patt _";
                 case Syntax::region:
                     if (item.parts.empty())
                         return item.writable ? "let mut: _" : "let";

@@ -264,7 +264,7 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         spelling === ":" ? colon :
         node.kind === "concept" && spelling === "=>" ? "Fit requirement" :
         node.kind === "concept" && spelling === "<=>" ? "Exact requirement" :
-        node.kind === "pattern" && node.label === "Sum type pattern" ? node.label :
+        node.kind === "pattern" && ["Sum type pattern", "Pattern category"].includes(node.label) ? node.label :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
     section(result, operation ?? "Operator");
     const source = document.getText(range(document, state, node.range));

@@ -117,9 +117,10 @@ Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition
         if (member == kinds.exports.end())
             return Diag{DiagId::invalid_operation, {}, "missing prelude kind " + std::string(item.member)};
         const auto* pattern = std::get_if<Pattern>(&ctx[member->target]);
-        if (!pattern || pattern->op != PatternOp::shape || pattern->writable || !pattern->parts.empty())
+        const auto mask = pattern ? pattern->category_mask() : 0;
+        if (!mask)
             return Diag{DiagId::invalid_operation, {}, "prelude kind requires a shape pattern"};
-        member->target = ctx.register_kind(item.kind, *pattern);
+        member->target = ctx.register_kind(item.kind, Pattern{.op = PatternOp::shape, .shapes = mask});
         member->declaration.reset();
         member->retained_name.reset();
     }

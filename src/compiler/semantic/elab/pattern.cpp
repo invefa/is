@@ -222,6 +222,10 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
             pattern.op = PatternOp::shape;
             pattern.shapes = literal_shape();
             break;
+        case Syntax::pattern:
+            pattern.op = PatternOp::shape;
+            pattern.shapes = aggregate_shape(Kind::pattern);
+            break;
         case Syntax::array_type: pattern.op = PatternOp::array_type; break;
         case Syntax::slice_type: pattern.op = PatternOp::slice_type; break;
         case Syntax::pointer_type: pattern.op = PatternOp::pointer_type; break;
@@ -277,6 +281,25 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
         names.try_emplace(pattern.capture->text, pattern.capture->span);
 
     const auto any = [&](CompentRef part) { return std::get<Pattern>(ctx[part]).op == PatternOp::any; };
+    if (pattern.op == PatternOp::signature) {
+        const auto count = pattern.fields.size();
+        const auto kind = *pattern.signature_kind;
+        const bool any_parameters = count == 0 ? !pattern.gaps.empty() :
+            pattern.repeats.size() == count &&
+            std::ranges::all_of(pattern.fields, [](const auto& field) {
+                return field.name.empty() || field.name == "_";
+            }) &&
+            std::ranges::none_of(pattern.tuple_indices, [](const auto& selector) {
+                return selector.has_value();
+            }) &&
+            std::all_of(pattern.parts.begin(), pattern.parts.begin() + count, any);
+        // A form can lack a result constraint. Even ':' followed by a
+        // wildcard requires that a result constraint exists.
+        const bool any_result = pattern.parts.size() == count ||
+            (kind != Kind::form && any(pattern.parts.back()));
+        if (any_parameters && any_result)
+            return ctx.add(Pattern{.op = PatternOp::signature, .shapes = aggregate_shape(kind)});
+    }
     if (pattern.op == PatternOp::name_binding && std::ranges::all_of(pattern.parts, any))
         return ctx.add(Pattern{PatternOp::shape, {}, {}, {}, aggregate_shape(Kind::name)});
     if (pattern.op == PatternOp::pack && pattern.parts.empty() && !pattern.gaps.empty())
@@ -319,16 +342,20 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
 
     if (pattern.op == PatternOp::either) {
         std::uint64_t mask = 0;
+        bool signatures_only = true;
         for (auto part : pattern.parts) {
             const auto& child = std::get<Pattern>(ctx[part]);
-            if (child.op != PatternOp::shape || child.writable || !child.parts.empty()) {
+            const auto child_mask = child.category_mask();
+            if (!child_mask) {
                 mask = 0;
                 break;
             }
-            mask |= child.shapes;
+            mask |= child_mask;
+            signatures_only &= child.op == PatternOp::signature;
         }
         if (mask)
-            pattern = Pattern{PatternOp::shape, {}, {}, {}, mask};
+            pattern = Pattern{.op = signatures_only ? PatternOp::signature : PatternOp::shape,
+                              .shapes = mask};
     }
     return ctx.add(std::move(pattern));
 }
@@ -1169,6 +1196,8 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
         case PatternOp::signature: {
             if (runtime)
                 return unmatched;
+            if (pattern.shapes)
+                return pattern.shapes & compent_shape(subject.id, ctx) ? PatternMatch{} : unmatched;
             std::vector<CompentRef> parameters;
             std::vector<std::string> labels;
             std::vector<std::optional<Span>> declarations;

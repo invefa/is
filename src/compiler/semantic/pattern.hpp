@@ -36,6 +36,10 @@ struct Pattern {
     std::optional<Kind> signature_kind{};
     std::vector<bool> relations{};
     std::vector<std::size_t> repeats{};
+
+    std::uint64_t category_mask() const {
+        return !writable && parts.empty() ? shapes : 0;
+    }
 };
 
 class Compctx;

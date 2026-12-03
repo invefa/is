@@ -161,7 +161,8 @@ struct Group {
 
 enum class PatternSyntax {
     any, exact, constraint, capture, either, tuple, pack, array, structure, variant, scope, constscope,
-    region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding, signature, nominal, sum, concept_structure
+    region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding,
+    signature, nominal, sum, concept_structure, pattern
 };
 
 struct PatternTerm {

@@ -40,6 +40,37 @@ assert_const<!concept { Proto <=> fn }!>;
 assert_const<!concept { Cell <=> type }!>;
 assert_const<!concept { Record <=> i32 }!>;
 
+use PatternOnly = patt patt _;
+use patt PatternOnly as CapturedPattern = Irrefutable;
+assert_const<concept { CapturedPattern <=> PatternOnly, Irrefutable <=> ::Kinds::Kind }!>;
+assert_const<!concept { i32 <=> PatternOnly }!>;
+assert_const<!concept { 42 <=> ::Kinds::Pattern }!>;
+
+use AnySignature = patt fn(_ ...): _;
+use AnyPrototype = patt fn(_: _ ...): _;
+use AnyFunction = patt fn(...) { ... };
+use AnyForm = patt form<...>;
+use EmptySignature = fn(): i32;
+use PartialProto = fn(i32, x: bool): i32;
+use RepeatedSignature = fn(i32 ...): i32;
+use RestSignature = fn(i32, ...): i32;
+form WithoutResult<> { done i32; }
+assert_const<concept {
+    EmptySignature <=> AnySignature,
+    RepeatedSignature <=> AnySignature,
+    RestSignature <=> ::Kinds::FnType,
+    PartialProto <=> AnyPrototype,
+    Increment <=> AnyFunction,
+    WithoutResult <=> AnyForm,
+}!>;
+assert_const<!concept { WithoutResult <=> patt form<...>: _ }!>;
+assert_const<!concept { Signature <=> AnyPrototype }!>;
+assert_const<!concept { Increment <=> AnySignature }!>;
+assert_const<!concept { EmptySignature <=> patt fn(i32, ...): _ }!>;
+assert_const<!concept { Proto <=> patt fn(_: _ ...): bool }!>;
+assert_const<!concept { PartialProto <=> patt fn((_: ::Kinds::Name): _ ...) }!>;
+assert(match 5 { (AnySignature | AnyFunction) | _ => 42 } == 42);
+
 use Delayed = @const { done 42; };
 use Ordinary = { 42 };
 assert_const<concept {
