@@ -39,6 +39,7 @@ class Compctx {
     };
     std::map<Scalar, CompentRef>                                         literals;
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
+    std::map<CompentRef, CompentRef> implicit_initializers;
     std::set<CompentRef> composite_literals;
     std::array<CompentRef, static_cast<std::size_t>(Kind::count)> kind_patterns{};
     std::map<std::pair<std::string, std::optional<CompentRef>>, CompentRef> retained_names;
@@ -138,8 +139,10 @@ public:
     std::size_t               field_position(const FieldPlace& place) const;
     CompentRef                field_place(CompentRef base, CompentRef field);
     const Region*             region_of(CompentRef id) const;
+    std::optional<EntRef>     implicit_initializer(CompentRef type, Span span) const;
     std::optional<EntRef>     field_initializer(CompentRef field, std::span<const EntRef> arguments,
-                                                std::size_t position, bool use_defaults = true) const;
+                                                std::size_t position, Span span,
+                                                bool use_defaults = true) const;
     std::optional<PlaceInfo>  place_of(CompentRef id) const;
     std::optional<PlaceProjection> place_projection(EntRef target) const;
     bool                      writable(CompentRef id) const;

@@ -78,20 +78,25 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
     std::vector<CompentRef> parts;
     const auto& payload = ctx[variant.payload];
     const auto* tuple = std::get_if<Tuple>(&payload);
+    const auto* structure = std::get_if<Struct>(&payload);
     if (tuple) {
         parts = tuple->parts;
-    } else if (auto structure = std::get_if<Struct>(&payload)) {
+    } else if (structure) {
         for (auto field : structure->fields)
             parts.push_back(ctx.region_of(field)->type);
     } else {
         return Diag{DiagId::invalid_initializer, span, "enum payload type mismatch"};
     }
-    if (parts.size() != call.arguments.size())
+    if (call.arguments.size() > parts.size() || (tuple && parts.size() != call.arguments.size()))
         return Diag{DiagId::invalid_initializer, span, "wrong enum payload argument count"};
+    if (structure)
+        for (auto i = call.arguments.size(); i < parts.size(); ++i)
+            if (!ctx.field_initializer(structure->fields[i], {}, i, span))
+                return Diag{DiagId::invalid_initializer, span, "enum struct payload is missing a required field"};
 
     bool tuple_payload = tuple != nullptr;
     std::vector<EntRef> arguments;
-    for (std::size_t i = 0; i < parts.size(); ++i) {
+    for (std::size_t i = 0; i < call.arguments.size(); ++i) {
         auto value = runtime_value(call.arguments[i], env, parts[i]);
         if (!value)
             return value.error();
@@ -115,12 +120,8 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& form, const 
     if (enumeration && std::get<Enum>(ctx[type]).variants.empty())
         return Diag{DiagId::invalid_operation, value->span, "match requires a nonempty enum type"};
 
-    // Keep the subject in one region so tests and capture projections share an evaluation.
-    auto temporary = ctx.add(Region{type, RegionAccess::immutable, *value});
-    owned.insert(temporary);
-    auto subject = as_value({temporary, value->span});
     SemTree program{};
-    program.statements.emplace_back(Declare{{temporary, value->span}, *value});
+    auto subject = stage_pattern_subject(*value, type, program);
 
     struct Arm {
         std::optional<EntRef> condition;

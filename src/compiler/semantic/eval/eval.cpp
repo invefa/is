@@ -496,7 +496,7 @@ public:
                 std::vector<EntRef> arguments;
                 arguments.reserve(fields.size());
                 for (std::size_t i = 0; i < fields.size(); ++i) {
-                    auto initial = ctx.field_initializer(fields[i], init->arguments, i);
+                    auto initial = ctx.field_initializer(fields[i], init->arguments, i, use.span);
                     if (!initial)
                         return error(use.span, "struct value requires every field to be initialized");
                     arguments.push_back(*initial);

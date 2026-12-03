@@ -364,14 +364,13 @@ void record_initializers(const Compctx& ctx, const SemTree& body, CompentRef ins
     }
 }
 
-bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit* initial) {
-    const auto arguments = initial ? std::span<const EntRef>{initial->arguments} : std::span<const EntRef>{};
+bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit& initial, Span span) {
     for (std::size_t i = 0; i < type.fields.size(); ++i) {
-        auto value = ctx.field_initializer(type.fields[i], arguments, i);
+        auto value = ctx.field_initializer(type.fields[i], initial.arguments, i, span);
         if (!value)
             return false;
         if (auto nested = std::get_if<StructInit>(&ctx[value->id]);
-            nested && !complete_struct(ctx, std::get<Struct>(ctx[nested->type]), nested))
+            nested && !complete_struct(ctx, std::get<Struct>(ctx[nested->type]), *nested, value->span))
             return false;
     }
     return true;
@@ -389,12 +388,12 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
         }
     }
     const auto* region = ctx.region_of(place.id);
+    if (!initial && use_defaults)
+        initial = ctx.implicit_initializer(region->type, place.span);
     if (auto structure = std::get_if<Struct>(&ctx[region->type]);
         structure && (!initial || std::holds_alternative<StructInit>(ctx[initial->id]))) {
         const auto* init = initial ? std::get_if<StructInit>(&ctx[initial->id]) : nullptr;
-        if (use_defaults && complete_struct(ctx, *structure, init)) {
-            if (!initial)
-                initial = EntRef{ctx.add(StructInit{region->type, {}}), place.span};
+        if (use_defaults && init && complete_struct(ctx, *structure, *init, initial->span)) {
             scope.statements.emplace_back(Declare{place, initial});
             return;
         }
@@ -406,14 +405,10 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
             arguments = std::get<StructInit>(ctx[initial->id]).arguments;
         for (std::size_t i = 0; i < fields.size(); ++i) {
             auto field = fields[i];
-            auto value = ctx.field_initializer(field, arguments, i, use_defaults);
+            auto value = ctx.field_initializer(field, arguments, i, place.span, use_defaults);
             declare_region(scope, {ctx.field_place(place.id, field), place.span}, value, use_defaults);
         }
         return;
-    }
-    if (!initial && use_defaults && ctx.value_type_of(region->type) == ValueType::union_) {
-        auto type = region->type;
-        initial = EntRef{ctx.add(UnionInit{type, {}}), place.span};
     }
     scope.statements.emplace_back(Declare{place, initial});
 }
@@ -429,7 +424,7 @@ void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<Ent
         }
         for (std::size_t i = 0; i < fields.size(); ++i) {
             auto field = fields[i];
-            auto value = ctx.field_initializer(field, parts, i);
+            auto value = ctx.field_initializer(field, parts, i, place.span);
             finish_fields(program, {ctx.field_place(place.id, field), place.span}, value);
         }
     } else if (initial) {

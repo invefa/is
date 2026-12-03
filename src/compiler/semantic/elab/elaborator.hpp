@@ -88,6 +88,7 @@ class Elaborator {
     Result<std::optional<TupleExpansion>> expand_tuple(parser::ParsentRef ref, const semantic::Scope& env,
                                                        SemTree& program, bool allow_type = false);
     EntRef stage_value(EntRef value, SemTree& program);
+    EntRef stage_pattern_subject(EntRef value, CompentRef type, SemTree& program);
 
     Result<CompentRef> elaborate_literal(const parser::Literal& literal, Span span,
                                          std::optional<CompentRef> expected = {});

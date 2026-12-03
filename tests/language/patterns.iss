@@ -69,6 +69,13 @@ assert(pick((42, 0)) == 42);
 assert(pick((1, 2)) == 0);
 assert((match (1, 42) { (1, as ordered) | (as ordered, _) => ordered }) == 42);
 assert(match true { true => 42, false => 0 } == 42);
+assert(match () { () => 42 } == 42);
+assert_const<const (match () { () => 42 } == 42)>;
+let mut unit_calls = 0;
+fn do_work(): () { unit_calls += 1; }
+assert(match do_work() { as unit_value => concept { unit_value <=> () }! });
+let patt () = do_work();
+assert(unit_calls == 2);
 
 enum Reading { missing, got(i32, bool) };
 fn reading_value(reading: Reading) {

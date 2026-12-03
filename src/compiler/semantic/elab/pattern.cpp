@@ -1211,13 +1211,13 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                     return EntRef{field, span};
                 if (compact) {
                     const auto& args = std::get<StructInit>(ctx[subject.id]).arguments;
-                    return ctx.field_initializer(field, args, position);
+                    return ctx.field_initializer(field, args, position, subject.span);
                 }
                 if (runtime)
                     return project(ctx.region_of(field)->type, position);
                 auto found = scoped_fields.find(field);
                 if (found == scoped_fields.end())
-                    return ctx.field_initializer(field, {}, position, !opaque);
+                    return ctx.field_initializer(field, {}, position, subject.span, !opaque);
                 const auto source = found->second;
                 if (!source || ctx.is_literal(source->id))
                     return source;
@@ -1685,10 +1685,14 @@ Status Elaborator::bind_captures(const std::vector<PatternCapture>& captures, se
         auto target = capture.value.id;
         if (program) {
             auto value = as_value(capture.value);
-            target = ctx.add(Region{*ctx.type_of_value(value.id),
-                mut ? RegionAccess::writable : RegionAccess::immutable, value});
-            owned.insert(target);
-            declare_region(*program, {target, capture.name.span}, value);
+            const auto type = *ctx.type_of_value(value.id);
+            if (type == Compctx::unit) {
+                target = stage_value(value, *program).id;
+            } else {
+                target = ctx.add(Region{type, mut ? RegionAccess::writable : RegionAccess::immutable, value});
+                owned.insert(target);
+                declare_region(*program, {target, capture.name.span}, value);
+            }
         }
         parser::Declaration decl{capture.name, {}, false, false, {},
                                  program ? std::optional{parser::BindingConstraint{}} : std::nullopt};
@@ -1712,17 +1716,14 @@ Status Elaborator::destructure(const parser::Destructure& form, semantic::Scope&
     if (!subject)
         return subject.error();
     if (form.region) {
-        const auto initial = *subject;
-        auto type = *ctx.type_of_value(subject->id);
-        auto temporary = ctx.add(Region{type, RegionAccess::immutable, initial});
-        auto saved = as_value({temporary, initial.span});
+        SemTree staging{};
+        auto saved = stage_pattern_subject(*subject, *ctx.type_of_value(subject->id), staging);
         auto result = match_pattern(*pattern, saved, true);
         if (!result)
             return result.error();
         if (!result->possible || result->condition)
             return Diag{DiagId::invalid_operation, span, "let pattern must match every value of the type"};
-        owned.insert(temporary);
-        program->statements.emplace_back(Declare{{temporary, initial.span}, initial});
+        program->statements.insert(program->statements.end(), staging.statements.begin(), staging.statements.end());
         return bind_captures(result->captures, env, program, form.mut);
     }
     auto result = match_pattern(*pattern, *subject);

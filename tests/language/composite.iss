@@ -82,11 +82,28 @@ assert(read(Reading::ready(42, true)) == 42);
 assert(read(Reading::ready((42, true))) == 42);
 assert(read(Reading::missing()) == 0);
 
+enum Parcel { point(Point) };
+let packed_point = Parcel::point(20);
+let primitive_point = Parcel{_.point = Point{20};};
+assert(match packed_point { point(Point { x: 20, y: 22 }) => true, _ => false });
+assert(match primitive_point { point(Point { x: 20, y: 22 }) => true, _ => false });
+
 use Bits = union { word:u16, low:u8; };
 let first = Bits{word: 256, .low = 42u8;};
 let second = Bits{_.word = 256; low: 42u8};
 assert(first.word == 298u16);
 assert(second.word == first.word);
+
+struct DefaultLeaf { value: i32 = 42 };
+struct Parent { leaf: DefaultLeaf, bits: Bits };
+assert((Parent{}).leaf.value == 42);
+assert((Parent{();}).leaf.value == 42);
+assert_const<const ((Parent{}).leaf.value == 42)>;
+use PendingParent = Parent{};
+assert_const<concept { PendingParent <=> patt Parent { leaf: DefaultLeaf { value: 42 }, ... } }!>;
+let mut parent = Parent{();};
+parent.bits.word = 42u16;
+assert(parent.bits.word == 42u16);
 
 enum Optional<T> { none, some(T) };
 union NamedBits { word:u32, first:u8 };

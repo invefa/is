@@ -104,6 +104,17 @@ EntRef Elaborator::stage_value(EntRef value, SemTree& program) {
     return as_value({stored, value.span});
 }
 
+EntRef Elaborator::stage_pattern_subject(EntRef value, CompentRef type, SemTree& program) {
+    if (type == Compctx::unit)
+        return stage_value(value, program);
+
+    // Check exhaustiveness against the whole type, even for a literal subject.
+    auto temporary = ctx.add(Region{type, RegionAccess::immutable, value});
+    owned.insert(temporary);
+    program.statements.emplace_back(Declare{{temporary, value.span}, value});
+    return as_value({temporary, value.span});
+}
+
 void Elaborator::record_list_expansion(Span span, std::size_t count, const Bindings& members,
                                        std::optional<CompentRef> runtime_type) {
     if (!trace)

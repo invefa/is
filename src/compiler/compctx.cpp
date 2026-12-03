@@ -172,11 +172,22 @@ const Region* Compctx::region_of(CompentRef id) const {
     return std::get_if<Region>(&(*this)[id]);
 }
 
+std::optional<EntRef> Compctx::implicit_initializer(CompentRef type, Span span) const {
+    const auto found = implicit_initializers.find(type);
+    if (found == implicit_initializers.end())
+        return {};
+    return EntRef{found->second, span};
+}
+
 std::optional<EntRef> Compctx::field_initializer(CompentRef field, std::span<const EntRef> arguments,
-                                                std::size_t position, bool use_defaults) const {
+                                                std::size_t position, Span span,
+                                                bool use_defaults) const {
     if (position < arguments.size())
         return arguments[position];
-    return use_defaults ? region_of(field)->initial : std::nullopt;
+    if (!use_defaults)
+        return {};
+    const auto& region = *region_of(field);
+    return region.initial ? region.initial : implicit_initializer(region.type, span);
 }
 
 std::optional<PlaceInfo> Compctx::place_of(CompentRef id) const {
@@ -392,7 +403,14 @@ CompentRef Compctx::intern_struct(Struct value) {
         if (equivalent_regions(other_regions, other->members, regions, value.members))
             return CompentRef{i};
     }
-    return add(std::move(value));
+    const auto defaultable = std::ranges::all_of(value.fields, [&](CompentRef field) {
+        const auto& region = *region_of(field);
+        return region.initial || implicit_initializers.contains(region.type);
+    });
+    const auto type = add(std::move(value));
+    if (defaultable)
+        implicit_initializers.emplace(type, add(StructInit{type, {}}));
+    return type;
 }
 
 CompentRef Compctx::intern_union(Union value) {
@@ -402,7 +420,10 @@ CompentRef Compctx::intern_union(Union value) {
             equivalent_regions(other->regions, other->members, value.regions, value.members))
             return CompentRef{i};
     }
-    return add(std::move(value));
+    const auto type = add(std::move(value));
+    if (value_type_of(type) == ValueType::union_)
+        implicit_initializers.emplace(type, add(UnionInit{type, {}}));
+    return type;
 }
 
 CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bindings& members) {
