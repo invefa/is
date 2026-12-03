@@ -14,6 +14,9 @@
 - [结构体和字段](#结构体和字段)
 - [其他复合类型与名义类型](#其他复合类型与名义类型)
 - [模式与 concept](#模式与-concept)
+  - [类别指称与 Kinds](#类别指称与-kinds)
+  - [签名模式](#签名模式)
+  - [和类型模式](#和类型模式)
 - [泛式](#泛式)
 - [诊断与实现范围](#诊断与实现范围)
 
@@ -1127,7 +1130,8 @@ assert(const A == Alias);
 | `space { use member = P; ... }` | 匹配 space 的有序导出绑定 |
 | `fn(P): R`、`fn(x: P): R`、`fn(x: P): R { ... }` | 分别匹配 fntype、fnproto、fn 的签名 |
 | `form<X: P>: R` | 匹配泛式的形参指称和结果指称 |
-| `type P`、成对竖线模式 | 分别检查名义类型的底层类型和匿名和类型的备选 |
+| `type P` | 匹配名义类型的底层类型 |
+| [成对竖线模式](#和类型模式) | 匹配匿名和类型归并后的备选集合 |
 | `concept { P => Q, ... }` | 匹配 concept 的要求关系及其两侧 |
 | `expr _`、`expr (P)` | 检查表达式 compent，或解构它的语义操作数 |
 | `E::variant(P)` | 匹配指定变体，再用 `P` 匹配其载荷 |
@@ -1209,7 +1213,54 @@ use Empty = space {};
 assert_const<!CanMake<Empty>!>;
 ~~~
 
-`::Kinds` 是预导入的 space，编译器构建时嵌入 [类别库](../lib/kinds.is)。成员是可直接用于指称的模式。例如 `::Kinds::Region` 在库中定义为 `patt let`，可在指称位直接写 `let`。isprim 对可直接表达的类别输出关键词，其余类别继续引用模式。isprim 的 `pattern_capture_omission` 控制捕获短写，严格输出采用 `P: C as name` 和 `_ as name`。`P: C as name: D` 会保留两次检查，写成 `(P: C): D as name`。
+### 类别指称与 Kinds
+
+`::Kinds` 是预导入的 space，成员是可以赋名和复用的类别模式。实际定义见[类别库](../lib/kinds.is)。同一个 compent 可以满足多个类别，例如 literal 同时属于 Expr，fntype 同时属于 Type。`::Primitive` 提供更底层的形态模式，`Basetype` 和 `Construct` 等定义仍使用其中的形态。
+
+指称位根据右侧决定检查对象的类别、结构或值类型。`F: fn` 检查函数 compent，`F: fn(i32): i32` 检查 `F` 在值位是否适合这个签名，`S: patt fn(...)` 检查函数类型 compent。通过指称的绑定保留原对象的身份。
+
+~~~is
+fn increment(value: i32): i32 => value + 1;
+use Callable: fn(i32): i32 = increment;
+use Signature: patt fn(...) = fn(i32): i32;
+use Prototype: patt fn(_: _ ...) = fn(value: i32): i32;
+
+use Matcher: patt = patt 42;
+use patt Matcher = 42;
+assert_const<concept {
+    increment <=> fn,
+    Signature <=> type,
+    Matcher <=> patt patt _,
+}!>;
+assert(Callable(41) == 42);
+~~~
+
+| 关键词指称 | 检查的 compent | 等价的类别模式 |
+| --- | --- | --- |
+| `let` | region 声明或枚举变体 region | `::Kinds::Region`、`patt let` |
+| `const` | literal，包括已算出的复合值与 unit | `::Kinds::Literal`、`patt const _` |
+| `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `::Kinds::Type` |
+| `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `::Kinds::Struct`、`::Kinds::Enum`、`::Kinds::Union` |
+| `space` | 命名空间，包括模块 | `::Kinds::Space` |
+| `fn`、`form` | 函数、泛式 | `patt fn(...) { ... }`、`patt form<...>` |
+| `patt`、`concept` | 模式、已经构造的 concept | `patt patt _`、`patt concept { ... }` |
+
+`T: type` 指称类型实体。`f: fn` 指称函数实体。带参数的完整签名 `f: fn(i32): i32` 检查值与该签名是否适合。`struct<T> { ... }` 满足 `form`，应用这个泛式才得到满足 `struct` 的类型。泛化的 `concept` 同理。
+
+| 其他类别 | 可直接使用的模式 |
+| --- | --- |
+| 普通 scope、constscope | `patt { ... }`、`patt const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
+| name、basetype | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Basetype` |
+| tuple、array | `patt ((...): type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
+| fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
+| expr、construct、Kind | `patt expr _` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
+| 匿名和类型 | `patt \|..?\|`，匹配归并后仍有多个备选的匿名和类型 |
+| slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
+| 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
+| 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
+| 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |
+
+isprim 对有对应关键词的类别指称优先输出关键词。严格输出将捕获短写展开为 `P: C as name` 或 `_ as name`。`P: C as name: D` 保留两次指称检查，展开为 `(P: C): D as name`。
 
 ### 复合类型的成员绑定模式
 
@@ -1269,13 +1320,15 @@ assert_const<concept { Input <=> i32, Output <=> bool }!>;
 
 `patt use _ = _` 检查任意名称实体。两侧可分别捕获。未绑定时，直接目标就是名称自身，因此 `patt use (as N) = @:N` 能检查解绑。对于名称环，可以继续沿着模式捕获直接目标。
 
-`patt patt _` 检查对象本身是否为模式。用 `use Matcher = patt true;` 构造一个模式后，`concept { Matcher <=> patt patt _ }!` 检查 `Matcher` 的类别。`use patt Matcher = true;` 则直接用已命名的 `Matcher` 执行匹配。
+`patt patt _` 的外层 `patt` 构造模式，内层 `patt _` 描述模式类别。用 `use patt Named = subject;` 引用已有模式时，名前的 `patt` 引出解构所用的模式。
 
 `space` 复用成员绑定模式，按导出的书写顺序检查可见成员，包括重新导入并导出的成员。名称检查可以用 `...` 跳过连续成员，或用末尾的 `..?` 放宽顺序。
 
+#### 签名模式
+
 函数和泛式的签名按柯里化层次匹配。独立的 `...` 接受余项，`P ...` 对相邻的零项或多项重复匹配。重复中的捕获按位置收集为泛元组，零次匹配也会交付空泛元组。运行时值模式在结果形状确定时可用普通元组承载重复捕获。
 
-`patt fn(...)`、`patt fn(_: _ ...)`、`patt fn(...) { ... }` 和 `patt form<...>` 分别只检查 fntype、fnproto、fn 和 form 类别。编译器把这些模式归约为类别检查。指定参数数量、名称、指称或捕获时，仍按签名逐项匹配。`patt form<...>: _` 要求泛式实际具有结果指称。
+`patt fn(...)`、`patt fn(_: _ ...)`、`patt fn(...) { ... }` 和 `patt form<...>` 分别只检查 fntype、fnproto、fn 和 form 类别。编译器把这些模式归约为类别检查。指定参数数量、名称、指称或捕获时，仍按签名逐项匹配。`fn(i32, ...)` 至少要求一个 `i32` 参数。`fn(i32 ...)` 逐项要求 `i32`，允许零项。`patt form<...>` 接受省略结果指称的泛式，`patt form<...>: _` 只接受已经具有结果指称的泛式。
 
 ~~~is
 use Sig = fn(i32, bool, i32): str;
@@ -1289,6 +1342,8 @@ assert_const<Select<i32, 42> == 42>;
 
 `fn(_: _ ...): _` 检查原型，名称通配也接受省略的形参名称。可用 `(_ as: ::Kinds::Name): _` 要求这一槽确实有名称，完整形态为 `(_ as _: ::Kinds::Name): _`。泛式签名检查保留对前置形参的直接引用，应用时由实参确定其指称。函数与泛式声明中的 `T ...` 对余项逐项检查，裸 `...` 接受无逐项限制的余项。运行时同类型的函数余项在函数体内表现为切片，泛式余项在泛式体内表现为泛元组。无约束变长函数的调用约定尚未定义。
 
+#### 和类型模式
+
 `patt type (as Base)` 取得名义类型的底层类型。和类型模式检查归并后的备选集合。
 
 ```islang
@@ -1297,7 +1352,9 @@ patt |str, ..?|
 patt (i32 | str)
 ```
 
-第一种要求恰好有两个备选，顺序不限。第二种要求存在 `str`，允许余项。第三种是择一模式，按顺序对整个对象尝试两项。若单个备选的模式需要择一，可在竖线内对它分组，例如 `patt |(i32 | bool), str|`。`patt |..?|` 匹配任意匿名和类型。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。已有的 `patt sum (P, Q)` 仍可读取。
+第一种要求恰好有两个备选，顺序不限。第二种要求存在 `str`，允许余项。第三种是择一模式，按顺序对整个对象尝试两项。若单个备选的模式需要择一，可在竖线内对它分组，例如 `patt |(i32 | bool), str|`。`patt |..?|` 匹配任意匿名和类型。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。已有的 `patt sum (P, Q)` 仍可读取。运行时要检查选中的备选并解构载荷，使用 `match` 的 `T(P)` 形态，见[匿名和类型](#匿名和类型sum)。
+
+#### concept 结构模式
 
 `concept { P => Q, ... }` 按声明顺序检查要求。左侧和右侧可分别捕获，`=>` 与 `<=>` 必须和原要求一致。整个匹配不执行 concept 判定。通配的一侧可以直接跳过解析，末尾的 `...` 跳过剩余要求。
 
@@ -1331,29 +1388,7 @@ assert_const<Bump<41> == 42>;
 
 泛式参数和结果的 `:` 与 `use` 共用指称规则，接受类别关键词、类型、模式和单参 concept form。类别关键词也可用于模式指称和 concept 的关系右件。
 
-| 关键词指称 | 检查的 compent | 等价的类别模式 |
-| --- | --- | --- |
-| `let` | region 声明或枚举变体 region | `::Kinds::Region`、`patt let` |
-| `const` | literal，包括已算出的复合值与 unit | `::Kinds::Literal`、`patt const _` |
-| `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `::Kinds::Type` |
-| `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `::Kinds::Struct`、`::Kinds::Enum`、`::Kinds::Union` |
-| `space` | 命名空间，包括模块 | `::Kinds::Space` |
-| `fn`、`form` | 函数、泛式 | `patt fn(...) { ... }`、`patt form<...>` |
-| `patt`、`concept` | 模式、已经构造的 concept | `patt patt _`、`patt concept { ... }` |
-
-`T: type` 指称类型实体。`f: fn` 指称函数实体。带参数的完整签名 `f: fn(i32): i32` 检查值与该签名是否适合。`struct<T> { ... }` 满足 `form`，应用这个泛式才得到满足 `struct` 的类型。泛化的 `concept` 同理。
-
-| 其他类别 | 可直接使用的模式 |
-| --- | --- |
-| 普通 scope、constscope | `patt { ... }`、`patt const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
-| name、basetype | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Basetype` |
-| tuple、array | `patt ((...): type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
-| fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
-| expr、construct、Kind | `patt expr _` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
-| slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
-| 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
-| 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
-| 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |
+这类检查的写法和例子见[类别指称与 Kinds](#类别指称与-kinds)。
 
 `form F<>: struct { ... }` 中的花括号是泛式体。块式泛式的结果指称如果需要写完整的构造表达式，可以用括号定界，例如 `form F<>: (struct { value: i32 }) { ... }`。
 
