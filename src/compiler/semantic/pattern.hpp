@@ -5,8 +5,9 @@
 #include <cstdint>
 
 namespace islang {
-enum class PatternOp { any, exact, constraint, capture, either, tuple, array, structure,
-                       variant, sum_variant, shape, bindings, array_type, slice_type, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure };
+enum class PatternOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
+                       variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
+                       region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure };
 
 struct Pattern {
     struct Field {
@@ -34,6 +35,7 @@ struct Pattern {
     bool depends_on_capture{};
     std::optional<Kind> signature_kind{};
     std::vector<bool> relations{};
+    std::vector<std::size_t> repeats{};
 };
 
 class Compctx;
@@ -43,6 +45,7 @@ std::uint64_t region_shape();
 std::uint64_t literal_shape();
 std::uint64_t expr_shape();
 std::uint64_t slice_shape();
+std::uint64_t pointer_shape();
 std::uint64_t nominal_shape();
 std::uint64_t sum_shape();
 std::uint64_t aggregate_shape(Kind kind);

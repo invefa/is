@@ -2,6 +2,7 @@
 #include "json.hpp"
 #include "product.hpp"
 #include "compiler/semantic/kind.hpp"
+#include "compiler/semantic/occurrence.hpp"
 #include <algorithm>
 #include <type_traits>
 
@@ -32,6 +33,7 @@ struct Node {
 class SyntaxTree {
     const Parsent&    parsent;
     std::vector<Node> nodes;
+    const SemanticTrace& trace;
 
     ParsentRef add(Node node) {
         auto id = ParsentRef{nodes.size()};
@@ -132,7 +134,10 @@ class SyntaxTree {
                     parent.child(add({statement.span, "control", "export", {},
                                       {statement.target, statement.symbol}}));
                 } else if constexpr (std::is_same_v<T, Destructure>) {
-                    parent.child(statement.pattern);
+                    Node pattern{{statement.keyword.begin, parsent[statement.pattern].span.end},
+                        "pattern", "Destructuring pattern", {}, {statement.pattern}};
+                    pattern.operators.push_back(statement.keyword);
+                    parent.child(add(std::move(pattern)));
                     parent.child(statement.subject);
                 } else {
                     parent.child(statement.value);
@@ -207,9 +212,9 @@ class SyntaxTree {
                 node.kind = "pattern";
                 static constexpr std::string_view patterns[] = {
                     "Wildcard", "Exact match", "Constraint", "Capture", "Alternative",
-                    "Tuple pattern", "Array pattern", "Struct pattern", "Variant or sum pattern",
+                    "Tuple pattern", "Pack pattern", "Array pattern", "Struct pattern", "Variant or sum pattern",
                     "Scope pattern", "Constscope pattern", "Region pattern", "Literal pattern",
-                    "Binding pattern", "Array type pattern", "Slice type pattern",
+                    "Binding pattern", "Array type pattern", "Slice type pattern", "Pointer type pattern",
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
                 };
@@ -223,8 +228,10 @@ class SyntaxTree {
                 if (item.fields.empty() && item.tuple_selectors.empty() && !item.name)
                     node.children = item.parts;
                 node.child(item.operand);
-                if (item.name)
+                if (item.name && item.name->text != "_")
                     named_child(node, "pattern capture", *item.name, item.parts.front());
+                else if (item.name)
+                    node.child(item.parts.front());
                 for (std::size_t i = 0; i < item.tuple_selectors.size(); ++i) {
                     const auto& selector = item.tuple_selectors[i];
                     if (selector.name) {
@@ -234,12 +241,13 @@ class SyntaxTree {
                             const auto* group = std::get_if<Group>(&parsent[*selector.pattern].as);
                             const auto* term = group && group->inner
                                 ? std::get_if<PatternTerm>(&parsent[*group->inner].as) : nullptr;
-                            if (term && term->name)
+                            if (term && term->name && !item.signature_kind)
                                 named_child(node, "pattern index capture", *term->name, term->parts.front());
                             else
                                 node.child(selector.pattern);
                         }
-                        node.child(item.parts[i]);
+                        if (!item.signature_kind || i >= item.fields.size())
+                            node.child(item.parts[i]);
                     }
                 }
                 for (std::size_t i = 0; i < item.fields.size(); ++i) {
@@ -289,7 +297,7 @@ class SyntaxTree {
                 node.child(item.type);
                 node.child(item.initial);
             } else if constexpr (std::is_same_v<T, Scope>) {
-                node.kind = item.introduces_done ? "scope" : "scoped binding";
+                node.kind = item.in_bindings ? "scoped binding" : "scope";
                 scope(node, item);
             } else if constexpr (std::is_same_v<T, Struct>) {
                 node.kind = "struct";
@@ -310,7 +318,7 @@ class SyntaxTree {
                         named_child(node, "variant", *variant->label, variant->target, variant->binding_operator,
                                     variant->constraint ? variant->constraint->term : std::nullopt);
             } else if constexpr (std::is_same_v<T, Tuple>) {
-                node.kind = "tuple";
+                node.kind = item.pack ? "pack" : "tuple";
                 for (const auto& part : item.parts) {
                     if (part.name)
                         named_child(node, "component", *part.name, part.operand);
@@ -388,7 +396,8 @@ class SyntaxTree {
                 else if constexpr (std::is_same_v<T, ConstExpr>)
                     node.kind = "const";
                 else if constexpr (std::is_same_v<T, Solve>)
-                    node.kind = "solve";
+                    node.kind = trace.boundary_expansions.contains({syntax.span.begin, syntax.span.end})
+                        ? "boundary expansion" : "solve";
                 else {
                     static_assert(std::is_same_v<T, Retain>);
                     node.kind = item.resolve ? "retain target" : "retain";
@@ -400,7 +409,8 @@ class SyntaxTree {
     }
 
 public:
-    SyntaxTree(const Parsent& input, std::size_t count) : parsent(input), nodes(count) {}
+    SyntaxTree(const Parsent& input, std::size_t count, const SemanticTrace& semantics)
+        : parsent(input), nodes(count), trace(semantics) {}
 
     void write(std::ostream& out, std::size_t source_size) {
         const auto syntax_nodes = nodes.size();
@@ -419,7 +429,7 @@ public:
 } // namespace
 
 void write_syntax(std::ostream& out, const parser::Parsent& parsent, std::size_t source_size,
-                  std::size_t node_count) {
-    SyntaxTree(parsent, node_count).write(out, source_size);
+                  std::size_t node_count, const SemanticTrace& trace) {
+    SyntaxTree(parsent, node_count, trace).write(out, source_size);
 }
 } // namespace islang::analysis

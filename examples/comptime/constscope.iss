@@ -24,7 +24,7 @@ const Folded = {
 };
 assert_const<Folded == 42>;
 
-use Kept: ::Kinds::Scope = const if (true) { 42 } else { 0 };
+use Kept: ::Kinds::Scope = const if (true) {{ 42 }} else { 0 };
 use SelectedType = const if (true) const { done i32; } else i64;
 let answer: SelectedType = Kept;
 assert(answer == 42);

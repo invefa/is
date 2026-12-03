@@ -41,6 +41,10 @@ endif()
 file(WRITE "${case_dir}/scoped_form.is" [=[
 pub form IsIt<T: ::Kinds::Type> => use Alias = T in concept { Alias <=> T };
 pub form Identity<T: ::Kinds::Type> => use Alias = T in Alias;
+pub form Relay<T: patt _> => use Alias = T in Alias;
+pub form Select<T: patt _> => use Alias = T in Alias::Member;
+pub form RuntimePair<N: const> => let x = N in x + x;
+pub form RuntimeExit<N: const> => let x = N in done x + x;
 ]=])
 execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}"
   -o "${case_dir}/scoped_form.isp" "${case_dir}/scoped_form.is"
@@ -54,6 +58,11 @@ file(WRITE "${case_dir}/scoped_form_consumer.iss" [=[
 use M = mod scoped_form_primitive;
 assert_const<M::IsIt<i32>!>;
 assert_const<const M::Identity<i32> == i32>;
+assert_const<const M::Relay<i32> == i32>;
+space Input { pub use Member = i32; }
+assert_const<const M::Select<Input> == i32>;
+assert(M::RuntimePair<21> == 42);
+assert(M::RuntimeExit<21> == 42);
 ]=])
 execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/scoped_form_consumer.iss"
   RESULT_VARIABLE status ERROR_VARIABLE error)
@@ -102,14 +111,14 @@ if(NOT status EQUAL 0 OR NOT error STREQUAL "")
   message(FATAL_ERROR "lowered variant capture should run without a migration warning: ${error}")
 endif()
 
-file(WRITE "${case_dir}/capture_options.iss" "use pattern 42i32 as exact = 42i32;")
+file(WRITE "${case_dir}/capture_options.iss" "use patt 42i32 as exact = 42i32;")
 execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar pattern_capture_omission
   "${case_dir}/capture_options.iss" RESULT_VARIABLE status OUTPUT_VARIABLE exact_capture)
 if(NOT status EQUAL 0 OR exact_capture MATCHES "#sugar" OR
    NOT exact_capture MATCHES "42i32 as exact")
   message(FATAL_ERROR "an exact capture should not emit an unused sugar directive")
 endif()
-file(WRITE "${case_dir}/capture_options.iss" "use pattern _: i32 as value = 42i32;")
+file(WRITE "${case_dir}/capture_options.iss" "use patt _: i32 as value = 42i32;")
 execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar pattern_capture_omission
   "${case_dir}/capture_options.iss" RESULT_VARIABLE status OUTPUT_VARIABLE short_capture)
 if(NOT status EQUAL 0 OR NOT short_capture MATCHES "#sugar.*pattern_capture_omission" OR
@@ -161,7 +170,7 @@ if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use in
 endif()
 
 file(READ "${case_dir}/tests/language/patterns.isp" patterns)
-if(NOT patterns MATCHES "pattern [(]_: i32 as a, _: i32 as b[)]" OR
+if(NOT patterns MATCHES "patt [(]_: i32 as a, _: i32 as b[)]" OR
    NOT patterns MATCHES "R.*got[(][(]_ as n, true[)][)]" OR
    NOT patterns MATCHES "[(]_: i32[)]: const as twice_checked")
   message(FATAL_ERROR "isprim must expand constrained captures and enum payload patterns")
@@ -170,7 +179,7 @@ endif()
 file(READ "${case_dir}/tests/language/calls.isp" calls)
 if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
    NOT calls MATCHES "CombineValues<4i32><2i32>" OR
-   NOT calls MATCHES "form => form<B: const>")
+   NOT calls MATCHES "form [{][ \n]+form<B: const>")
   message(FATAL_ERROR "grouped declarations and calls must emit nested fn and form primitives")
 endif()
 
@@ -192,3 +201,25 @@ foreach(expected IN ITEMS "use empty: let = let:();" "Local{ _.count = 42i32 }"
     message(FATAL_ERROR "missing expected enum primitive: ${expected}")
   endif()
 endforeach()
+
+file(WRITE "${case_dir}/redundant_spreads.iss" [=[
+struct Point { x: i32, y: i32 };
+let mut steps = 0;
+fn first(): Point { steps = steps * 10 + 1; Point{20, 0} }
+fn second(): Point { steps = steps * 10 + 2; Point{0, 0} }
+let updated = Point{first()!, second()!, y: 22};
+assert(updated.x + updated.y == 42 && steps == 12);
+]=])
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar strict "${case_dir}/redundant_spreads.iss"
+  RESULT_VARIABLE status OUTPUT_VARIABLE primitive ERROR_VARIABLE warnings)
+if(NOT status EQUAL 0 OR NOT warnings MATCHES "warning: redundant struct expansion" OR
+   primitive MATCHES "::_?y = __spread" OR NOT primitive MATCHES "second[(][)];")
+  message(FATAL_ERROR "redundant spread must warn, preserve evaluation and omit the overwritten field")
+endif()
+file(WRITE "${case_dir}/redundant_spreads.isp" "${primitive}")
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/redundant_spreads.isp"
+  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT result STREQUAL "()
+")
+  message(FATAL_ERROR "lowered struct spreads changed initialization or evaluation order: ${result}${error}")
+endif()

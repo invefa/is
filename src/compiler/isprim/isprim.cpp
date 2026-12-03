@@ -48,24 +48,13 @@ bool scoped_compent_constructor(const AstNodeAs& value) {
 // when every local binding and the tail are known to produce pure compents.
 void find_comptime_form_scopes(const Parsent& parsent, const Form& form,
                               std::set<ParsentRef>& scopes) {
-    const auto* body = std::get_if<ParsentRef>(&form.body);
+    const auto* expression = std::get_if<ParsentRef>(&form.body);
+    const auto body = expression ? std::optional{*expression} : std::get<Scope>(form.body).tail;
     if (!body)
         return;
     std::set<std::string> known;
-    for (const auto& parameter : form.parameters) {
-        if (auto kind = kind_reference(parsent, parameter.constraint)) {
-            switch (*kind) {
-                case Kind::type: case Kind::basetype: case Kind::structure: case Kind::tuple:
-                case Kind::array: case Kind::union_: case Kind::enumeration: case Kind::fntype:
-                case Kind::fnproto: case Kind::fn: case Kind::form: case Kind::space:
-                case Kind::literal: case Kind::pattern: case Kind::concept_: case Kind::kind:
-                    known.insert(parameter.name.text);
-                    break;
-                default:
-                    break;
-            }
-        }
-    }
+    for (const auto& parameter : form.parameters)
+        known.insert(parameter.name.text);
     const auto ungroup = [&](ParsentRef ref) {
         while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
             if (!group->inner)
@@ -77,7 +66,7 @@ void find_comptime_form_scopes(const Parsent& parsent, const Form& form,
     const auto pure = [&](ParsentRef ref) {
         const auto& value = parsent[ungroup(ref)].as;
         if (auto name = std::get_if<Name>(&value))
-            return !name->builtin && known.contains(name->text);
+            return name->builtin || known.contains(name->text);
         if (auto group = std::get_if<Group>(&value))
             return !group->inner;
         return scoped_compent_constructor(value);
@@ -96,7 +85,9 @@ void find_comptime_form_scopes(const Parsent& parsent, const Form& form,
         chain.push_back(ref);
         ref = ungroup(*local->tail);
     }
-    if (!chain.empty() && pure(ref))
+    if (!chain.empty() &&
+        (pure(ref) || std::holds_alternative<Name>(parsent[ref].as) ||
+         std::holds_alternative<Path>(parsent[ref].as)))
         scopes.insert(chain.begin(), chain.end());
 }
 } // namespace
@@ -105,7 +96,9 @@ Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* 
                Sugars sugars)
     : parsent(parsent), ctx(ctx), trace(trace), sugars(std::move(sugars)) {
     scope_positions.emplace(&parsent.root, std::pair<std::size_t, std::size_t>{0, 0});
-    for (const auto& node : parsent.nodes) {
+    for (std::size_t i = 0; i < parsent.nodes.size(); ++i) {
+        const auto& node = parsent.nodes[i];
+        const auto ref = ParsentRef{i};
         if (auto name = std::get_if<Name>(&node.as))
             occupied_names.insert(name->text);
         const Scope* scope = std::get_if<Scope>(&node.as);
@@ -115,6 +108,28 @@ Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* 
             form_ranges.push_back(node.span);
             scope = std::get_if<Scope>(&form->body);
             find_comptime_form_scopes(parsent, *form, deferred_comptime_scopes);
+            if (const auto* value = std::get_if<ParsentRef>(&form->body)) {
+                auto& body = expression_bodies[ref];
+                body.tail = *value;
+                if (auto local = std::get_if<Scope>(&parsent[*value].as);
+                    local && local->in_bindings && !local->demand_regions) {
+                    body = *local;
+                    body.in_bindings.reset();
+                    body.introduces_done = true;
+                }
+                scope = &body;
+            }
+        } else if (auto fn = std::get_if<Fn>(&node.as); fn && fn->body) {
+            const auto* written = std::get_if<Scope>(&parsent[*fn->body].as);
+            if (!written || !written->introduces_done || written->label) {
+                auto& body = expression_bodies[ref];
+                body.tail = *fn->body;
+                scope = &body;
+            }
+        } else if (auto proto = std::get_if<FnFromProto>(&node.as)) {
+            auto& body = expression_bodies[ref];
+            body.tail = proto->body;
+            scope = &body;
         }
         if (scope)
             scope_positions.emplace(scope, key(node.span));
@@ -175,17 +190,22 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
         }
         return "(" + alternatives + ")";
     }
-    if (auto tuple = std::get_if<islang::Tuple>(&compent); tuple && tuple->members.empty()) {
+    if (auto tuple = std::get_if<islang::Tuple>(&compent)) {
         std::string parts;
-        for (auto ref : tuple->parts) {
-            auto spelling = type_spelling(ref, depth + 1);
+        for (std::size_t i = 0; i < tuple->parts.size(); ++i) {
+            auto spelling = type_spelling(tuple->parts[i], depth + 1);
             if (spelling.empty())
                 return {};
             if (!parts.empty())
                 parts += ", ";
+            for (const auto& member : tuple->members)
+                if (ctx->integer_value(member.target) == static_cast<std::int64_t>(i)) {
+                    parts += member.name + (spelling.starts_with("::") ? ": " : ":");
+                    break;
+                }
             parts += spelling;
         }
-        return "(" + parts + (tuple->parts.size() == 1 ? ",)" : ")");
+        return "(" + parts + (tuple->parts.size() == 1 && tuple->members.empty() ? ",)" : ")");
     }
     if (auto fn = std::get_if<FnType>(&compent)) {
         std::string parameters;
@@ -197,6 +217,10 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
                 parameters += ", ";
             parameters += spelling;
         }
+        if (fn->tail == ParameterTail::repeat)
+            parameters += " ...";
+        if (fn->tail == ParameterTail::rest)
+            parameters += parameters.empty() ? "..." : ", ...";
         auto result = type_spelling(fn->result, depth + 1);
         if (std::holds_alternative<FnType>((*ctx)[fn->result]) && !result.empty())
             result = "(" + result + ")";
@@ -249,6 +273,14 @@ std::string Isprim::statement(const Statement& statement) const {
     if (auto declaration = std::get_if<Declaration>(&statement)) {
         if (!declaration->label)
             return expression(declaration->target) + ";";
+        if (declaration->expand_members &&
+            (declaration->label->text == "_" || !trace ||
+             !trace->member_expansions.contains(declaration->label->span.begin) ||
+             retain(Sugar::member_expansion))) {
+            emitted_sugars.insert(Sugar::member_expansion);
+            const auto& let = std::get<Let>(parsent[declaration->target].as);
+            return declaration->label->text + "!: " + expression(*let.type) + ";";
+        }
         if (declaration->is_static) {
             const auto& let = std::get<Let>(parsent[declaration->target].as);
             std::string output = let.mut ? "static mut " : "static ";
@@ -283,13 +315,33 @@ std::string Isprim::statement(const Statement& statement) const {
                expression(control->symbol) + ")";
     if (auto destructure = std::get_if<Destructure>(&statement))
         return std::string(destructure->region ? (destructure->mut ? "let mut " : "let ") : "use ") +
-            "pattern " + expression(destructure->pattern) + " = " +
+            "patt " + expression(destructure->pattern) + " = " +
             expression(destructure->subject) + ";";
-    const auto ref = std::get<DoStmt>(statement).value;
+    const auto& step = std::get<DoStmt>(statement);
+    const auto ref = step.value;
+    if (step.expand_fields && trace && trace->boundary_expansions.contains(key(parsent[ref].span))) {
+        const auto source = std::get<Solve>(parsent[ref].as).operand;
+        if (!retain(Sugar::boundary_expansion)) {
+            auto expansion = trace->field_expansions.find(parsent[source].span.begin);
+            if (expansion != trace->field_expansions.end()) {
+                const auto& plan = expansion->second;
+                if (plan.fields.empty())
+                    return expression(source) + ";";
+                auto temporary = temporary_name();
+                auto text = "use " + temporary + ": let = let: " + plan.type + " = " + expression(source) + ";";
+                for (const auto& field : plan.fields)
+                    text += "\n_." + plan.type + "::" + field + " = " + temporary + "." +
+                            plan.type + "::" + field + ";";
+                return text;
+            }
+        }
+        emitted_sugars.insert(Sugar::boundary_expansion);
+        return expression(ref) + ";";
+    }
     auto output = expression(ref);
     if (trace && ctx && trace->scoped_compents.contains(key(parsent[ref].span)))
         if (auto result = resolved_compent(ref); result && !ctx->type_of_value(*result))
-            output = "use pattern _ = " + output;
+            output = "use patt _ = " + output;
     return output + ";";
 }
 
@@ -332,9 +384,17 @@ std::string Isprim::exit_label() const {
     return {};
 }
 
-std::string Isprim::block(const Scope& scope, bool arm) const {
-    const auto inserted = scope.in_bindings.has_value();
-    const auto owns_done = scope.introduces_done && !(arm && const_arms);
+std::string Isprim::temporary_name() const {
+    std::string name;
+    do {
+        name = "__spread" + std::to_string(++next_spread);
+    } while (!occupied_names.insert(name).second);
+    return name;
+}
+
+std::string Isprim::block(const Scope& scope, bool arm, Tail tail_kind) const {
+    const auto inserted = !scope.introduces_done && (arm || scope.in_bindings.has_value());
+    const auto owns_done = scope.introduces_done;
     if (inserted || owns_done)
         done_frames.push_back({&scope, inserted});
     std::string output = "{";
@@ -342,8 +402,30 @@ std::string Isprim::block(const Scope& scope, bool arm) const {
         output += "\n";
         for (const auto& item : scope.statements)
             output += indent(statement(item)) + "\n";
-        if (scope.tail)
-            output += indent(expression(*scope.tail)) + "\n";
+        for (const auto& item : scope.statements) {
+            const auto* decl = std::get_if<Declaration>(&item);
+            if (!decl || !decl->expand_members || decl->label->text == "_" || !trace ||
+                sugars.contains(Sugar::member_expansion))
+                continue;
+            auto expansion = trace->member_expansions.find(decl->label->span.begin);
+            if (expansion == trace->member_expansions.end())
+                continue;
+            const auto& let = std::get<Let>(parsent[decl->target].as);
+            auto type = expression(*let.type);
+            for (const auto& [name, relative] : expansion->second)
+                output += indent("use " + name + (relative ? ": ::Kinds::Expr = " : " = ") +
+                    (relative ? decl->label->text + "." : "") + type + "::" + name + ";") + "\n";
+        }
+        if (scope.tail) {
+            auto tail = expression(*scope.tail);
+            if (tail_kind == Tail::compent) {
+                auto name = temporary_name();
+                output += indent("use " + name + " = " + tail + ";") + "\n";
+                tail = "@:" + name;
+            } else if (tail_kind == Tail::grouped)
+                tail = "(" + tail + ")";
+            output += indent(tail) + "\n";
+        }
     }
     output += "}";
     if (inserted || owns_done)
@@ -357,6 +439,218 @@ std::string Isprim::block(const Scope& scope, bool arm) const {
     if (auto label = exit_labels.find(&scope); label != exit_labels.end())
         return label->second + " " + output;
     return output;
+}
+
+std::string Isprim::scoped_regions(const Scope& scope, Span range) const {
+    if (!trace || !scope.tail)
+        return {};
+    const auto first = scope.statements.begin();
+    const auto end = first + *scope.in_bindings;
+    const bool dependent = std::ranges::any_of(form_ranges, [&](Span form) {
+        return form.begin <= range.begin && range.end <= form.end;
+    });
+    auto observed = [&](auto& sites) {
+        return std::any_of(first, end, [&](const Statement& item) {
+            const auto* decl = std::get_if<Declaration>(&item);
+            return decl && sites.contains(key(parsent[decl->target].span));
+        });
+    };
+    const bool unused = observed(trace->unused_scoped_regions);
+    const bool used = observed(trace->used_scoped_regions);
+    if (!dependent && !(unused && used))
+        return {};
+    if (!dependent && !contains_exit(range)) {
+        std::string output = "const {\n";
+        for (auto item = first; item != end; ++item)
+            output += indent(statement(*item)) + "\n";
+        Scope continuation = scope;
+        continuation.statements.erase(continuation.statements.begin(),
+                                      continuation.statements.begin() + *scope.in_bindings);
+        return output + indent(block(continuation)) + "\n}";
+    }
+    std::vector<std::string> declarations;
+    for (auto item = first; item != end; ++item) {
+        const auto* decl = std::get_if<Declaration>(&*item);
+        if (!decl || !decl->label)
+            return {};
+        const auto* region = std::get_if<Let>(&parsent[decl->target].as);
+        if (!region)
+            return {};
+        auto type = region->type ? expression(*region->type) : region_type(decl->target);
+        auto text = std::string(region->mut ? "mut " : "") + decl->label->text;
+        if (!type.empty())
+            text += constraint_suffix(type);
+        if (region->initial)
+            text += " = " + expression(*region->initial);
+        declarations.push_back(std::move(text));
+    }
+    emitted_sugars.insert(Sugar::named_region);
+    emitted_sugars.insert(Sugar::binding_list);
+    emitted_sugars.insert(Sugar::scoped_binding);
+    std::string tail;
+    if (end == scope.statements.end()) {
+        tail = expression(*scope.tail);
+    } else {
+        Scope continuation = scope;
+        continuation.statements.erase(continuation.statements.begin(),
+                                      continuation.statements.begin() + *scope.in_bindings);
+        continuation.in_bindings.reset();
+        tail = block(continuation, true);
+    }
+    return "(let { " + join(declarations, ", ", [](const auto& item) { return item; }) +
+           " } in " + tail + ")";
+}
+
+bool Isprim::contains_exit(Span range) const {
+    return std::ranges::any_of(parsent.nodes, [&](const AstNode& node) {
+        return range.begin <= node.span.begin && node.span.end <= range.end &&
+               std::holds_alternative<Exit>(node.as);
+    });
+}
+
+std::vector<TuplePart> Isprim::expanded_parts(const std::vector<TuplePart>& parts, bool pack) const {
+    std::vector<TuplePart> result;
+    for (const auto& part : parts) {
+        const auto& node = parsent[part.operand];
+        if (const auto* spread = std::get_if<Solve>(&node.as);
+            spread && trace && trace->boundary_expansions.contains(key(node.span))) {
+            if (!retain(Sugar::boundary_expansion) && !part.name) {
+                auto ref = spread->operand;
+                while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
+                    if (!group->inner)
+                        break;
+                    ref = *group->inner;
+                }
+                if (const auto* inner = std::get_if<Tuple>(&parsent[ref].as); inner && inner->pack == pack) {
+                    auto children = expanded_parts(inner->parts, pack);
+                    result.insert(result.end(), children.begin(), children.end());
+                    continue;
+                }
+                if (const auto* group = std::get_if<Group>(&parsent[ref].as); !pack && group && !group->inner)
+                    continue;
+            }
+        }
+        result.push_back(part);
+    }
+    return result;
+}
+
+std::string Isprim::application(ParsentRef callee, const std::vector<ParsentRef>& arguments,
+                                bool pack) const {
+    std::vector<TuplePart> parts;
+    for (auto argument : arguments)
+        parts.push_back({{}, argument});
+    return list(parts, pack, callee);
+}
+
+std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
+                         std::optional<ParsentRef> callee) const {
+    const auto parts = expanded_parts(entries, pack);
+    std::optional<std::size_t> last_expansion;
+    std::vector<const SemanticTrace::ListExpansion*> plans(parts.size());
+    bool runtime = false;
+    bool retained_expansion = false;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto& part = parts[i];
+        if (!std::holds_alternative<Solve>(parsent[part.operand].as))
+            continue;
+        const auto span = parsent[part.operand].span;
+        const bool dependent = std::ranges::any_of(form_ranges, [&](Span form) {
+            return form.begin <= span.begin && span.end <= form.end;
+        });
+        const bool expanded = trace && trace->boundary_expansions.contains(key(span));
+        if (!expanded && (!dependent || resolved_compent(part.operand)))
+            continue;
+        if (!expanded || dependent || part.name || retain(Sugar::boundary_expansion)) {
+            emitted_sugars.insert(Sugar::boundary_expansion);
+            retained_expansion = true;
+            continue;
+        }
+        auto plan = trace->list_expansions.find(key(span));
+        if (plan == trace->list_expansions.end() || !plan->second) {
+            emitted_sugars.insert(Sugar::boundary_expansion);
+            retained_expansion = true;
+            continue;
+        }
+        plans[i] = &*plan->second;
+        last_expansion = i;
+        runtime |= plans[i]->runtime_type.has_value();
+    }
+    if (retained_expansion && last_expansion) {
+        last_expansion.reset();
+        std::ranges::fill(plans, nullptr);
+    }
+    if (last_expansion)
+        done_frames.push_back({nullptr, true});
+
+    std::string steps;
+    auto stage = [&](ParsentRef ref, std::string value, std::optional<CompentRef> type = {}) {
+        if (runtime) {
+            if (!type)
+                if (auto compent = resolved_compent(ref))
+                    type = ctx->type_of_value(*compent);
+            if (type == Compctx::unit) {
+                steps += indent(value + ";") + "\n";
+                return std::string("()");
+            }
+        }
+        auto name = temporary_name();
+        auto binding = "use " + name;
+        if (runtime) {
+            auto spelling = type ? type_spelling(*type) : std::string{};
+            if (spelling.empty())
+                spelling = type_path(parsent[ref].span);
+            if (spelling.empty()) {
+                emitted_sugars.insert(Sugar::let_type_omission);
+                spelling = "_";
+            }
+            binding += ": let = let: " + spelling;
+        }
+        steps += indent(binding + " = " + value + ";") + "\n";
+        return name;
+    };
+    auto target = callee ? operand(*callee) : std::string{};
+    if (callee && last_expansion) {
+        const auto compent = resolved_compent(*callee);
+        const auto* fn = compent ? std::get_if<islang::Fn>(&(*ctx)[*compent]) : nullptr;
+        if (!fn || !fn->builtin)
+            target = stage(*callee, target);
+    }
+    std::vector<std::string> values;
+    bool named = false;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto& part = parts[i];
+        if (auto plan = plans[i]) {
+            const auto source = std::get<Solve>(parsent[part.operand].as).operand;
+            const auto saved = stage(source, expression(source), plan->runtime_type);
+            for (std::size_t j = 0; j < plan->names.size(); ++j) {
+                const auto& name = plan->names[j];
+                named |= !callee && !name.empty();
+                values.push_back((name.empty() || callee ? std::string{} : name + ":") +
+                    saved + "." + std::to_string(j) + "i32");
+            }
+        } else {
+            auto value = expression(part.operand);
+            if (last_expansion && i < *last_expansion &&
+                !std::holds_alternative<Literal>(parsent[part.operand].as) &&
+                !std::holds_alternative<StringLiteral>(parsent[part.operand].as))
+                value = stage(part.operand, std::move(value));
+            named |= !callee && part.name.has_value();
+            values.push_back((!callee && part.name ? part.name->text + ":" : std::string{}) + value);
+        }
+    }
+    auto contents = join(values, ", ", [](const auto& item) { return item; });
+    auto result = pack ? target + (contents.starts_with("<") ? "< " : "<") + contents + ">" :
+        target + "(" + contents +
+        (!callee && values.size() == 1 && !named ? ",)" : ")");
+    if (!last_expansion)
+        return result;
+    done_frames.pop_back();
+    if (runtime)
+        return "{\n" + steps + indent(result) + "\n}";
+    const auto name = temporary_name();
+    return "const {\n" + steps + indent("use " + name + " = " + result + ";") +
+           "\n" + indent("@:" + name) + "\n}";
 }
 
 std::string Isprim::expression_list(const std::vector<ParsentRef>& refs, std::string_view separator) const {
@@ -464,6 +758,8 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
                     std::string(sugar_name(sugar)) + " requires #sugar; write " + std::string(primitive)});
         };
         const auto ref = ParsentRef{i};
+        if (trace && trace->boundary_expansions.contains(key(node.span)))
+            require(Sugar::boundary_expansion, node.span, "separate list items");
         if (const auto* let = std::get_if<Let>(&node.as); let && !let->type) {
             if (auto type = region_type(ref); !type.empty())
                 require(Sugar::let_type_omission, node.span, "let:" + type);
@@ -558,8 +854,11 @@ std::string Isprim::dot(const Dot& syntax) const {
                     return left + "." + std::to_string(*index) + "i32";
             }
             if (auto lhs = resolved_compent(syntax.lhs)) {
-                if (auto tuple = std::get_if<islang::Tuple>(&(*ctx)[*lhs])) {
-                    auto position = lookup(tuple->members, name->text);
+                const auto& receiver = (*ctx)[*lhs];
+                auto tuple = std::get_if<islang::Tuple>(&receiver);
+                auto pack = std::get_if<islang::Pack>(&receiver);
+                if (tuple || pack) {
+                    auto position = lookup(tuple ? tuple->members : pack->members, name->text);
                     if (auto index = position ? ctx->integer_value(*position) : std::nullopt)
                         return left + "." + std::to_string(*index) + "i32";
                 }
@@ -629,7 +928,11 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 return "mod \"" + *item.string_path + "\"";
             return "mod " + join(item.path, "::", [](const Name& name) { return name.text; });
         } else if constexpr (std::is_same_v<T, Let>) {
-            std::string result = item.mut ? "let mut:" : "let:";
+            bool writable = item.mut;
+            if (auto resolved = resolved_compent(ref); ctx && resolved)
+                if (auto region = ctx->region_of(*resolved))
+                    writable |= region->access == RegionAccess::inherited;
+            std::string result = writable ? "let mut:" : "let:";
             auto type = item.type ? expression(*item.type) : std::string{};
             if (type.empty())
                 type = region_type(ref);
@@ -676,10 +979,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 output += expression(*item.upper);
             return output + "]";
         } else if constexpr (std::is_same_v<T, Tuple>) {
-            auto contents = join(item.parts, ", ", [&](const auto& part) {
-                return (part.name ? part.name->text + ":" : std::string{}) + expression(part.operand);
-            });
-            return "(" + contents + (item.parts.size() == 1 && !item.parts[0].name ? ",)" : ")");
+            return list(item.parts, item.pack);
         } else if constexpr (std::is_same_v<T, Type>) {
             return "type " + operand(item.type);
         } else if constexpr (std::is_same_v<T, Pointer>) {
@@ -705,11 +1005,15 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, ConstExpr>) {
             return "const (" + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, Scope>) {
+            if (item.demand_regions)
+                if (auto lowered = scoped_regions(item, parsent[ref].span); !lowered.empty())
+                    return lowered;
             const bool resolved_comptime = deferred_comptime_scopes.contains(ref) ||
                 (trace && trace->scoped_compents.contains(key(parsent[ref].span)));
             const bool comptime = item.in_bindings && (item.comptime_bindings || const_arms || resolved_comptime);
             auto previous = std::exchange(const_arms, comptime);
-            auto output = block(item);
+            auto output = block(item, false, comptime && resolved_comptime && !item.comptime_bindings
+                ? Tail::compent : Tail::normal);
             const_arms = previous;
             return comptime ? "const " + output : output;
         } else if constexpr (std::is_same_v<T, Space>) {
@@ -737,7 +1041,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             if (!item.body)
                 return output + "{" + expression_list(item.arguments, ", ") + "}";
             auto syntax = *item.body;
-            if (item.fn_tail) {
+            if (item.fn_tail &&
+                (!trace || !trace->boundary_expansions.contains(key(parsent[*item.fn_tail].span)))) {
                 syntax.tail = item.fn_tail;
                 syntax.statements.pop_back();
             }
@@ -749,7 +1054,11 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return output + body;
         } else if constexpr (std::is_same_v<T, Fn>) {
             auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
-                return (parameter.name ? parameter.name->text + ":" : std::string{}) + expression(parameter.type);
+                if (parameter.tail == ParameterTail::rest)
+                    return std::string("...");
+                return (parameter.name ? parameter.name->text + ": " : std::string{}) +
+                    expression(parameter.type) +
+                    (parameter.tail == ParameterTail::repeat ? " ..." : "");
             });
             auto output = "fn(" + parameters + ")";
             auto result = item.result ? expression(*item.result) : std::string{};
@@ -762,17 +1071,28 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 output += (result.starts_with("::") ? ": " : ":") + result;
             if (item.body) {
                 const auto* scope = std::get_if<Scope>(&parsent[*item.body].as);
-                const bool block_body = scope && !scope->label && retain(Sugar::fn_block_body);
-                output += (block_body ? " " : " => ") + expression(*item.body);
+                if (scope && scope->introduces_done && !scope->label)
+                    output += " " + block(*scope);
+                else if (sugars.contains(Sugar::fn_expression_body) &&
+                         !contains_exit(parsent[*item.body].span) && retain(Sugar::fn_expression_body))
+                    output += " => " + expression(*item.body);
+                else
+                    output += " " + block(expression_bodies.at(ref));
             }
             return output;
         } else if constexpr (std::is_same_v<T, Form>) {
             auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
+                if (parameter.tail == ParameterTail::rest)
+                    return std::string("...");
                 auto term = constraint_spelling(parameter.constraint);
-                return parameter.name.text + constraint_suffix(term);
+                return parameter.name.text + constraint_suffix(term) +
+                    (parameter.tail == ParameterTail::repeat ? " ..." : "");
             });
             auto output = "form<" + parameters + ">";
             auto term = item.result ? constraint_spelling(*item.result) : std::string{};
+            if (item.result && term.find('{') != std::string::npos &&
+                !std::holds_alternative<Group>(parsent[*item.result].as))
+                term = "(" + term + ")";
             if (term.empty()) {
                 term = form_result(ref);
                 if (!term.empty() && retain(Sugar::form_result_omission))
@@ -780,11 +1100,22 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             }
             if (!term.empty())
                 output += constraint_suffix(term);
-            if (auto value = std::get_if<ParsentRef>(&item.body))
-                return output + " => " + expression(*value);
+            if (auto value = std::get_if<ParsentRef>(&item.body)) {
+                if (sugars.contains(Sugar::form_expression_body) &&
+                    !contains_exit(parsent[*value].span) && retain(Sugar::form_expression_body))
+                    return output + " => " + expression(*value);
+                return output + " " + block(expression_bodies.at(ref));
+            }
             return output + " " + block(std::get<Scope>(item.body));
         } else if constexpr (std::is_same_v<T, FnFromProto>) {
-            return operand(item.prototype) + " => " + expression(item.body);
+            auto prototype = operand(item.prototype);
+            if (sugars.contains(Sugar::fn_expression_body) &&
+                !contains_exit(parsent[item.body].span) && retain(Sugar::fn_expression_body))
+                return prototype + " => " + expression(item.body);
+            auto body = block(expression_bodies.at(ref), false, Tail::grouped);
+            if (!body.starts_with("{"))
+                body = "{\n" + indent("(" + body + ")") + "\n}";
+            return prototype + " " + body;
         } else if constexpr (std::is_same_v<T, Call>) {
             if (ctx && trace) {
                 auto selected = trace->enum_calls.find(key(parsent[ref].span));
@@ -805,19 +1136,23 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     emitted_sugars.insert(Sugar::enum_variant_call);
                 }
             }
-            return operand(item.callee) + "(" + expression_list(item.arguments, ", ") + ")";
+            return application(item.callee, item.arguments, false);
         } else if constexpr (std::is_same_v<T, FormApplication>) {
-            return operand(item.callee) + "<" + expression_list(item.arguments, ", ") + ">";
+            return application(item.callee, item.arguments, true);
         } else if constexpr (std::is_same_v<T, Conditional>) {
             auto condition = expression(item.condition);
-            auto arm = [&](auto value) {
-                if (item.block_arms) {
-                    if (const auto* scope = std::get_if<Scope>(&parsent[value].as); scope && !scope->label)
-                        return block(*scope, true);
-                }
-                return expression(value);
+            auto unbraced = [&](auto ref) {
+                const auto& scope = std::get<Scope>(parsent[ref].as);
+                return !scope.introduces_done && scope.statements.empty() && scope.tail;
             };
-            auto output = item.block_arms ? "if " + condition : "if(" + condition + ")";
+            const bool open = (unbraced(item.consequent) ||
+                (item.alternative && unbraced(*item.alternative))) && retain(Sugar::unbraced_if_arm);
+            auto arm = [&](auto value) {
+                const auto& scope = std::get<Scope>(parsent[value].as);
+                return open && unbraced(value) ? expression(*scope.tail) : block(scope, true);
+            };
+            auto output = open || item.group_condition || condition.starts_with("(")
+                ? "if (" + condition + ")" : "if " + condition;
             output += " " + arm(item.consequent);
             if (item.alternative)
                 output += " else " + arm(*item.alternative);
@@ -862,7 +1197,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             });
             return "match " + operand(item.subject) + " {\n" + arms + "\n}";
         } else if constexpr (std::is_same_v<T, PatternExpression>) {
-            return "pattern " + expression(item.term);
+            return "patt " + expression(item.term);
         } else if constexpr (std::is_same_v<T, PatternTerm>) {
             using Syntax = PatternSyntax;
             switch (item.kind) {
@@ -890,6 +1225,13 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                             return "as " + item.name->text;
                         if (term->kind == Syntax::constraint) {
                             const auto* subject = std::get_if<PatternTerm>(&parsent[term->parts.front()].as);
+                            if (item.name->text == "_") {
+                                auto constraint = expression(*term->operand);
+                                if (subject && subject->kind == Syntax::any &&
+                                    retain(Sugar::pattern_capture_omission))
+                                    return "as: " + constraint;
+                                return expression(term->parts.front()) + " as _: " + constraint;
+                            }
                             if (subject && subject->kind == Syntax::any &&
                                 retain(Sugar::pattern_capture_omission))
                                 return "as " + item.name->text + ": " + expression(*term->operand);
@@ -914,10 +1256,16 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     for (std::size_t i = 0; i < item.fields.size(); ++i) {
                         if (i)
                             out += ", ";
-                        if (!item.fields[i].text.empty())
+                        if (item.tuple_selectors[i].pattern)
+                            out += "(" + expression(*item.tuple_selectors[i].pattern) + "): ";
+                        else if (!item.fields[i].text.empty())
                             out += item.fields[i].text + ": ";
                         out += expression(item.parts[i]);
+                        if (std::ranges::binary_search(item.repeats, i))
+                            out += " ...";
                     }
+                    if (!item.gaps.empty())
+                        out += item.fields.empty() ? "..." : ", ...";
                     out += form ? ">" : ")";
                     if (item.parts.size() > item.fields.size())
                         out += ": " + expression(item.parts.back());
@@ -938,14 +1286,20 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case Syntax::scope: return "{ ... }";
                 case Syntax::constscope: return "const { ... }";
                 case Syntax::literal: return "const _";
-                case Syntax::region: return std::string(item.writable ? "let mut: " : "let: ") +
-                    (item.parts.empty() ? "_" : expression(item.parts.front()));
+                case Syntax::region:
+                    if (item.parts.empty())
+                        return item.writable ? "let mut: _" : "let";
+                    return std::string(item.writable ? "let mut: " : "let: ") +
+                        expression(item.parts.front()) +
+                        (item.parts.size() == 2 ? " = " + expression(item.parts.back()) : "");
                 case Syntax::structure:
                 case Syntax::bindings:
+                case Syntax::pack:
                 case Syntax::tuple:
                 case Syntax::array: {
                     const bool bindings = item.kind == Syntax::bindings;
-                    const bool tuple = item.kind == Syntax::tuple;
+                    const bool pack = item.kind == Syntax::pack;
+                    const bool tuple = pack || item.kind == Syntax::tuple;
                     const bool array = item.kind == Syntax::array;
                     const auto separator = bindings ? "; " : ", ";
                     std::vector<std::string> entries;
@@ -972,6 +1326,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                             else if (selector.pattern)
                                 part = expression(*selector.pattern) + ": " + part;
                         }
+                        if (std::ranges::binary_search(item.repeats, i))
+                            part += " ...";
                         entries.push_back(std::move(part));
                     }
                     if (item.unordered)
@@ -979,6 +1335,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     auto text = join(entries, separator, [](const auto& part) { return part; });
                     if (bindings && !entries.empty() && entries.back() != "..." && entries.back() != "..?")
                         text += ";";
+                    if (pack)
+                        return (text.starts_with("<") ? "< " : "<") + text + ">";
                     if (tuple && item.parts.size() == 1 && entries.size() == 1)
                         text += ",";
                     if (tuple)
@@ -990,12 +1348,15 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return head + (text.empty() ? " {}" : " { " + text + " }");
                 }
                 case Syntax::array_type:
-                case Syntax::slice_type: {
+                case Syntax::slice_type:
+                case Syntax::pointer_type: {
                     const auto part = item.parts.front();
                     auto base = expression(part);
                     const auto* term = std::get_if<PatternTerm>(&parsent[part].as);
                     if (term && term->kind != Syntax::any && term->kind != Syntax::exact)
                         base = "(" + base + ")";
+                    if (item.kind == Syntax::pointer_type)
+                        return base + "*";
                     return base + "[" + (item.kind == Syntax::array_type ? expression(item.parts[1]) : "") + "]";
                 }
                 case Syntax::expr:

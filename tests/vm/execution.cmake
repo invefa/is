@@ -72,7 +72,7 @@ check(--run "use f = fn(n:i32):i32 { let mut y = n; y = y * 2; y }; f(21)" 0 "42
 check(--run "use f = fn(n:i32):i32 => n * 2; const (f(21))" 1 "fn calls are only allowed at runtime")
 check(--run "use f = fn():i32 => 42; f()!" 1 "fn calls are only allowed at runtime")
 check(--run "use f = fn():i32 => 42; const { f(); }; 0" 1 "fn calls are only allowed at runtime")
-check(--run "use S = space { pub use a = @b; pub use b = @c; pub use c = @a; }; assert_const<concept { S::a <=> pattern use (as A) = _, (@:S::a) <=> S::b }!>" 0 "()")
+check(--run "use S = space { pub use a = @b; pub use b = @c; pub use c = @a; }; assert_const<concept { S::a <=> patt use (as A) = _, (@:S::a) <=> S::b }!>" 0 "()")
 check(--run "use S = space { pub use a = b; pub use b = a; }; 0" 1 "cyclic space binding")
 
 check(--run "use S = space { use a = 1; } use p = S::a;" 1 "expected ';' after use binding")
@@ -167,8 +167,8 @@ check(--run "assert(1)" 1 "argument type mismatch")
 check(--run "assert()" 1 "wrong argument count")
 check(--run "let mut n = 0; assert({ n = n + 1; n == 1 }); n" 0 "1")
 check(--run "if 1 + 1 == 2 { 42 } else { 1 / 0 }" 0 "42")
-check(--run "if !true { 0 } else if false { 1 } else { 42 }" 0 "42")
-check(--run "let flag = true; if flag 42 else 0" 1 "expected '[{]' after condition")
+check(--run "if !true { 0 } else { if false { 1 } else { 42 } }" 0 "42")
+check(--run "let flag = true; if flag 42 else 0" 1 "expected '[{]' to start an if branch")
 check(--run "if true { 42 } else { missing }" 1 "unknown name")
 check(--run "let mut n = 0; while n < 42 { n = n + 1; }; n" 0 "42")
 check(--run "let mut n = 0; while(n < 42) { n = n + 1; } else n" 0 "42")
@@ -275,11 +275,7 @@ check(--run [=[
 const Answer = {
     use x = 20 + 22;
     assert_const<const x == 42>;
-    if x == 42 {
-        done x;
-    } else {
-        done missing;
-    };
+    if (x == 42) done x else done missing;
     0
 };
 use Choice = const { if true { i32 } else { str } };
@@ -398,7 +394,7 @@ assert(values[0_1] == inferred + 1);
 assert((0, 42).0_1 == 42);
 assert_const<-2_147_483_648i32 < -1_000i32>;
 assert_const<1_000.2_50e-0_2f64 == 10.0025f64>;
-assert_const<concept { 1_000 <=> pattern 1000 }!>;
+assert_const<concept { 1_000 <=> patt 1000 }!>;
 18_446_744_073_709_551_615u64
 ]=] 0 "18446744073709551615")
 foreach(invalid IN ITEMS "1__000" "1_" "1_u64" "1_.0" "1.2_e3" "1e_2" "1e+_2" "1e2_")
@@ -457,21 +453,21 @@ while i < 2 {
 check(--run "use E = enum { a }; fn f():i64 { match E::a() { a => { done 42; } } } f()" 0 "42")
 check(--run "use E = enum { a, b }; match E::a() { a => 42 }" 1 "non-exhaustive match")
 check(--run "use E = enum { a, b }; use Alias = E::a; match E::a() { a => 0, Alias => 42, _ => 1 }" 1 "duplicate match variant")
-check(--run "use Invalid = pattern (as x, as x);" 1 "duplicate pattern capture")
-check(--run "use Invalid = pattern ((0, as x) | (1, as y));" 1 "pattern alternatives must capture the same names")
-check(--run "use pattern (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
-check(--run "let pattern (0, as x) = (42, 1);" 1 "let pattern must match every value of the type")
-check(--run "use S: pattern { ... } = 42;" 1 "binding does not match its pattern")
-check(--run "use Invalid = pattern { _ };" 1 "expected '{ ... }' scope pattern")
-check(--run "use Invalid = pattern const { _ };" 1 "expected '{ ... }' scope pattern")
-check(--run "use Invalid = pattern struct { use x = _; use x = _; };" 1 "duplicate pattern binding 'x'")
-check(--run "use Invalid = pattern struct { 0: _ };" 1 "expected")
-check(--run "use Invalid = pattern (use part = 0; ...);" 1 "expected")
-check(--run "use Invalid = pattern [..., 1, ..?];" 1 "unordered pattern cannot contain ordered gaps")
-check(--run "use Invalid = pattern ((as x): as x, ...);" 1 "duplicate pattern capture")
-check(--run "struct S { x: i32 }; let pattern struct { use x = _; ... } = S{42};" 1 "binding pattern requires a compile-time type")
+check(--run "use Invalid = patt (as x, as x);" 1 "duplicate pattern capture")
+check(--run "use Invalid = patt ((0, as x) | (1, as y));" 1 "pattern alternatives must capture the same names")
+check(--run "use patt (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
+check(--run "let patt (0, as x) = (42, 1);" 1 "let pattern must match every value of the type")
+check(--run "use S: patt { ... } = 42;" 1 "binding does not match its pattern")
+check(--run "use Invalid = patt { _ };" 1 "expected '{ ... }' scope pattern")
+check(--run "use Invalid = patt const { _ };" 1 "expected '{ ... }' scope pattern")
+check(--run "use Invalid = patt struct { use x = _; use x = _; };" 1 "duplicate pattern binding 'x'")
+check(--run "use Invalid = patt struct { 0: _ };" 1 "expected")
+check(--run "use Invalid = patt (use part = 0; ...);" 1 "expected")
+check(--run "use Invalid = patt [..., 1, ..?];" 1 "unordered pattern cannot contain ordered gaps")
+check(--run "use Invalid = patt ((as x): as x, ...);" 1 "duplicate pattern capture")
+check(--run "struct S { x: i32 }; let patt struct { use x = _; ... } = S{42};" 1 "binding pattern requires a compile-time type")
 check(--run "concept { unknown => i32 }!" 1 "unknown name 'unknown'")
-check(--run "form Wrong<X: pattern _> => 42; concept { 0 => Wrong }!" 1 "constraint form must return a concept or comptime bool")
+check(--run "form Wrong<X: patt _> => 42; concept { 0 => Wrong }!" 1 "constraint form must return a concept or comptime bool")
 check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "match arm result type mismatch")
 check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(as x) => x, _ => 0 }" 0 "42")
 check(--run [=[
@@ -582,12 +578,12 @@ grid^[n++;n++]
 ]=] 0 "42")
 check(--run "use U = union { member:u8 }; U{member = 42u8}" 1 "unknown name 'member'")
 
-# A parenthesized condition selects a scope entity for runtime use.
+# An inner ordinary scope can be selected for runtime use.
 check(--run [=[
 fn answer() { 42 }
-use selected = const if (true) { answer() } else { 0 };
+use selected = const if (true) {{ answer() }} else { 0 };
 assert(selected == 42);
-use retained = const { if (true) { answer() } else { 0 } };
+use retained = const { if (true) {{ answer() }} else { 0 } };
 retained
 ]=] 0 "42")
 check(--run "const if true { 42 } else { 1 / 0 }" 0 "42")
@@ -634,14 +630,21 @@ check(--run "let x:(i32 | str) = 42; match x { i32(as n) => n }" 1 "non-exhausti
 check(--run "let x:(i32 | str) = 42; match x { bool(_) => 0, _ => 42 }" 1
   "match pattern cannot match the subject type")
 check(--run "use X = i32 | 42;" 1 "requires two types to construct a sum")
-check(--run "let pattern [as x] = [20,22];" 1 "let pattern must match every value of the type")
-check(--run "let pattern [42] = [42];" 1 "let pattern must match every value of the type")
-check(--run "use pattern [_, ... , as last] = [20,22]; last" 0 "22")
-check(--run "struct S { x:i32, y:i32 }; use P = pattern S { absent: _, ... };" 1
+check(--run "let patt [as x] = [20,22];" 1 "let pattern must match every value of the type")
+check(--run "let patt [42] = [42];" 1 "let pattern must match every value of the type")
+check(--run "use patt [_, ... , as last] = [20,22]; last" 0 "22")
+check(--run "struct S { x:i32, y:i32 }; use P = patt S { absent: _, ... };" 1
   "unknown instance field 'absent'")
-check(--run "struct S { x:i32; use alias = x; }; use P = pattern S { x: _, alias: _, ... };" 1
+check(--run "struct S { x:i32; use alias = x; }; use P = patt S { x: _, alias: _, ... };" 1
   "struct pattern names the same field twice")
-check(--run "struct S { x:i32, y:i32 }; let pattern S { x: as x } = S{20,22};" 1
+check(--run "struct S { x:i32, y:i32 }; let patt S { x: as x } = S{20,22};" 1
   "let pattern must match every value of the type")
 check(--run "fn addr():i32* { let local = 42; &local } *addr()" 1
   "pointer refers to a region outside its lifetime")
+
+check(--run "use pattern = 42; pattern" 0 "42")
+check(--run "use P = pattern _;" 1 "expected")
+check(--run "#[legacy_pattern = true]\nuse P = pattern _; assert_const<concept { 42 <=> P }!>; 42" 0 "42")
+check(--run "let mut r: i32 = 42; assert_const<concept { r <=> patt let mut: i32 = 42 }!>; assert_const<!concept { r <=> patt let mut: i32 }!>; r" 0 "42")
+check(--run "use P = fn(value: i32, bool): i32; assert_const<concept { P <=> patt fn(_: _ ...): _ }!>; assert_const<!concept { P <=> patt fn((_ as: ::Kinds::Name): _ ...): _ }!>; 42" 0 "42")
+check(--run "use A = fn(i32, i32 ...): i32; use B = fn(i32, i32): i32; assert_const<const A != B>; assert_const<!concept { A <=> patt fn(i32, i32): i32 }!>; 42" 0 "42")

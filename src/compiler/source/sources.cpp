@@ -16,7 +16,13 @@ fs::path source_path(std::string_view utf8) {
     return fs::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
-Sources::Sources(std::string_view text, fs::path path, bool recover) {
+Sources::Sources(std::string_view text, fs::path path, bool recover, SourceOverlays snapshots) {
+    for (auto& [name, content] : snapshots) {
+        std::error_code error;
+        auto canonical = fs::weakly_canonical(name, error);
+        if (!error)
+            overlays.insert_or_assign(std::move(canonical), std::move(content));
+    }
     if (!path.empty()) {
         std::error_code error;
         auto canonical = fs::weakly_canonical(path, error);
@@ -82,8 +88,8 @@ Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstN
             return Diag{DiagId::invalid_module, span, "expected a relative .is module path"};
 
         std::error_code error;
-        auto path = fs::canonical(from.path.parent_path() / relative, error);
-        if (error || !fs::is_regular_file(path, error))
+        auto path = fs::weakly_canonical(from.path.parent_path() / relative, error);
+        if (error || (!overlays.contains(path) && !fs::is_regular_file(path, error)))
             return fs::path{};
         return path;
     };
@@ -105,18 +111,24 @@ Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstN
         return ModuleImport{existing->second, segments};
     }
 
-    std::ifstream stream(path, std::ios::binary);
-    if (!stream)
-        return Diag{DiagId::invalid_module, span, "cannot open module '" + requested + "'"};
-    std::ostringstream text;
-    text << stream.rdbuf();
-    if (stream.bad() || text.bad())
-        return Diag{DiagId::invalid_module, span, "cannot read module '" + requested + "'"};
+    std::string text;
+    if (auto source = overlays.find(path); source != overlays.end()) {
+        text = source->second;
+    } else {
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream)
+            return Diag{DiagId::invalid_module, span, "cannot open module '" + requested + "'"};
+        std::ostringstream contents;
+        contents << stream.rdbuf();
+        if (stream.bad() || contents.bad())
+            return Diag{DiagId::invalid_module, span, "cannot read module '" + requested + "'"};
+        text = std::move(contents).str();
+    }
 
     const auto index = files.size();
     const auto origin = files.back().origin + files.back().text.size() + 1;
     by_path.emplace(path, index);
-    files.push_back({path, text.str(), origin});
+    files.push_back({path, std::move(text), origin});
     parse_file(index, false);
     return ModuleImport{index, segments};
 }

@@ -39,6 +39,19 @@ async function checkModules() {
 
         const libDoc = await vscode.workspace.openTextDocument(vscode.Uri.file(library));
         const editor = await vscode.window.showTextDocument(libDoc);
+        const original = "pub fn step(n:i32):i32 { n + 1 }";
+        assert.ok(await editor.edit(edit => edit.replace(
+            new vscode.Range(0, 0, 0, libDoc.getText().length), original.replace("step", "next"),
+        )));
+        await waitFor(() => vscode.languages.getDiagnostics(document.uri).some(
+            item => item.message.includes("unknown member 'step'")));
+        assert.equal(await fs.readFile(library, "utf8"), original);
+        assert.ok(libDoc.isDirty);
+        assert.ok(await editor.edit(edit => edit.replace(
+            new vscode.Range(0, 0, 0, libDoc.getText().length), original,
+        )));
+        await waitFor(() => !vscode.languages.getDiagnostics(document.uri).length);
+
         assert.ok(await editor.edit(edit => edit.replace(
             new vscode.Range(0, 0, 0, libDoc.getText().length), "assert(false);",
         )));
@@ -87,6 +100,11 @@ async function checkExamples() {
     assert.ok(batchTokens.some(([name, type]) => name === "gcd" && type === "function"));
     assert.deepEqual(vscode.languages.getDiagnostics(batch.uri), []);
 
+    const packs = await open("examples/comptime/pack.iss");
+    const packTokens = await tokensByName(packs);
+    assert.ok(packTokens.some(([name, type]) => name === "Parts" && type === "islangConst"));
+    assert.deepEqual(vscode.languages.getDiagnostics(packs.uri), []);
+
     const patterns = await open("examples/composite/patterns.iss");
     const patternTokens = await tokensByName(patterns);
     assert.ok(patternTokens.some(([name, type]) => name === "first_ready" && type === "function"));
@@ -128,7 +146,7 @@ async function checkExamples() {
     const generic = await vscode.workspace.openTextDocument({
         language: "islang",
         content: [
-            "concept CanMake<S: pattern _> { S::make => fn(i32): i32 }",
+            "concept CanMake<S: patt _> { S::make => fn(i32): i32 }",
             "form Maker<T: CanMake> => T::make;",
         ].join("\n"),
     });
@@ -143,19 +161,28 @@ async function checkExamples() {
 
     const structural = await open("tests/language/patterns.iss");
     const structuralTokens = await tokensByName(structural);
-    const field = structural.getText().indexOf("horizontal: (let: i32)");
+    const patternExample = await open("examples/composite/patterns.iss");
+    const exampleTokens = await tokensByName(patternExample);
+    for (const text of ["use patt struct", "let patt [", "patt sum ("]) {
+        const offset = patternExample.getText().indexOf(text);
+        assert.ok(offset >= 0);
+        const line = patternExample.positionAt(offset).line;
+        assert.ok(exampleTokens.some(([name, type, row]) =>
+            name === "patt" && type === "keyword" && row === line), text);
+    }
+    const field = structural.getText().indexOf("horizontal: (let mut: i32)");
     const fieldLine = structural.positionAt(field).line;
     assert.ok(structuralTokens.some(([name, type, line]) =>
         name === "horizontal" && type === "property" && line === fieldLine));
     const closedPatternLine = structural.positionAt(structural.getText()
-        .indexOf("pattern struct { x: let")).line;
+        .indexOf("patt struct { x: let")).line;
     assert.ok(structuralTokens.some(([name, type, line]) =>
         name === "x" && type === "property" && line === closedPatternLine));
     assert.ok(!structuralTokens.some(([name]) => name === "absent"));
     assert.equal(structuralTokens.filter(([name, type]) => name === "XField" && type === "islangPattern").length, 2);
     const fieldHover = await hoverAt(structural, field);
     assert.match(fieldHover, /Field selector/);
-    assert.match(fieldHover, /let: i32/);
+    assert.match(fieldHover, /let mut: i32/);
     const capture = structural.getText().indexOf("as field", field) + 3;
     assert.match(await hoverAt(structural, capture), /Capture · region/);
     const fieldTargets = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",

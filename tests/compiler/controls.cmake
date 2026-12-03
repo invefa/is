@@ -122,10 +122,15 @@ file(WRITE "${case_dir}/bad_header.isp" "#isprim(script)\n#sugar([unknown])\n42i
 check(1 "unknown syntax sugar 'unknown'" --run "${case_dir}/bad_header.isp")
 file(WRITE "${case_dir}/late_header.isp" "use x = 42i32;\n#isprim(script)\nx\n")
 check(1 "file control must appear in the file header" --run "${case_dir}/late_header.isp")
+file(WRITE "${case_dir}/unbraced_if.isp" "#isprim(script)\nif (true) 42i32 else { 0i32 }\n")
+check(1 "unbraced_if_arm requires #sugar" --run "${case_dir}/unbraced_if.isp")
+file(WRITE "${case_dir}/unbraced_if.isp"
+  "#isprim(script)\n#sugar([unbraced_if_arm])\nif (true) 42i32 else { 0i32 }\n")
+check(0 "^42\n$" --run "${case_dir}/unbraced_if.isp")
 file(WRITE "${case_dir}/shorthand.isp" [=[
 #isprim(script)
 #sugar([export_shorthand, named_entity])
-#[export(c)] fn increment(x: i32): i32 => x + 1i32;
+#[export(c)] fn increment(x: i32): i32 { x + 1i32 }
 increment(41i32)
 ]=])
 check(0 "^42\n$" --run "${case_dir}/shorthand.isp")
@@ -141,7 +146,7 @@ check(1 "use_constraint_omission requires #sugar" --run "${case_dir}/field_only.
 file(WRITE "${case_dir}/result.isp" [=[
 #isprim(script)
 use Point = struct { use x: ::Kinds::Region = let:i32; };
-use make = fn() => Point{42i32};
+use make = fn() { Point{42i32} };
 make().Point::x
 ]=])
 check(1 "fn_result_omission requires #sugar" --run "${case_dir}/result.isp")
@@ -150,7 +155,7 @@ string(REPLACE "#isprim(script)" "#isprim(script)\n#sugar([fn_result_omission])"
        inferred_result "${inferred_result}")
 file(WRITE "${case_dir}/result.isp" "${inferred_result}")
 check(0 "^42\n$" --run "${case_dir}/result.isp")
-check(0 "fn[(][)]:Point => " --emit-prim "${case_dir}/result.isp")
+check(0 "fn[(][)]:Point [{]" --emit-prim "${case_dir}/result.isp")
 
 file(WRITE "${case_dir}/headerless.isp" [=[
 #sugar([named_region])

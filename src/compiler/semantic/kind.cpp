@@ -23,6 +23,7 @@ constexpr KindName kind_names[]{
     {"space", "Space", Kind::space, "space"},
     {"struct", "Struct", Kind::structure, "struct"},
     {"tuple", "Tuple", Kind::tuple},
+    {"pack", "Pack", Kind::pack},
     {"array", "Array", Kind::array},
     {"enum", "Enum", Kind::enumeration, "enum"},
     {"union", "Union", Kind::union_, "union"},
@@ -31,7 +32,7 @@ constexpr KindName kind_names[]{
     {"fn", "Fn", Kind::fn, "fn"},
     {"form", "Form", Kind::form, "form"},
     {"kind", "Kind", Kind::kind},
-    {"pattern", "Pattern", Kind::pattern, "pattern"},
+    {"pattern", "Pattern", Kind::pattern, "patt"},
     {"concept", "Concept", Kind::concept_, "concept"},
 };
 } // namespace
@@ -71,7 +72,7 @@ std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
         Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
         Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
-        Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::basetype, Kind::type,
+        Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::pack, Kind::basetype, Kind::type,
         Kind::expr,
     };
     for (auto kind : selectors)

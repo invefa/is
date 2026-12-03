@@ -6,8 +6,8 @@ use Explicit: enum = enum {
 };
 assert_const<const Reading == Explicit>;
 assert_const<concept {
-    Reading::empty <=> pattern let: (),
-    Reading::number <=> pattern let: i32,
+    Reading::empty <=> patt let mut: (),
+    Reading::number <=> patt let mut: i32,
 }!>;
 
 enum Local {

@@ -19,7 +19,7 @@ use Compatible: fn(i32): i32 = Increment;
 assert(Compatible(41) == Numbers::answer);
 assert(Computed == Result[0] + Result[1]);
 
-use Irrefutable: pattern = pattern _;
+use Irrefutable: patt = patt _;
 use Verdict: concept = concept {
     Record <=> struct,
     Choice <=> enum,
@@ -30,7 +30,7 @@ use Verdict: concept = concept {
     Computed <=> const,
     Scalar <=> type,
     Increment <=> fn,
-    Irrefutable <=> pattern,
+    Irrefutable <=> patt,
     Choice::ready <=> ::Primitive::EnumVariant,
 };
 assert_const<Verdict!>;
@@ -43,8 +43,8 @@ assert_const<!concept { Record <=> i32 }!>;
 use Delayed = @const { done 42; };
 use Ordinary = { 42 };
 assert_const<concept {
-    @:Delayed <=> pattern const { ... },
-    Ordinary <=> pattern { ... },
+    @:Delayed <=> patt const { ... },
+    Ordinary <=> patt { ... },
 }!>;
 assert_const<!concept { @:Delayed <=> const }!>;
 assert_const<concept { Delayed <=> const }!>;
@@ -81,8 +81,8 @@ form NamedBlock<>: const @finish { done:@finish 42; }
 form ComputedBlock<>: const :(End) { done:(End) 42; }
 assert_const<NamedBlock<> == ComputedBlock<>>;
 
-use Alternative: pattern = pattern (_: struct | _: enum);
-use pattern _: struct as Captured = Record;
+use Alternative: patt = patt (_: struct | _: enum);
+use patt _: struct as Captured = Record;
 assert_const<concept { Captured <=> Alternative, Choice <=> Alternative }!>;
 let value: i32 = use N: const = 42 in N;
 assert(value == 42);

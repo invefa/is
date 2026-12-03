@@ -48,7 +48,13 @@ void analyze(std::string_view source, std::ostream& out) {
 void analyze(const Sources& sources, std::ostream& out) {
     const auto& entry = sources.entry();
     const auto& parsent = sources.parsent();
-    out << "{\"version\":4,\"syntax\":";
+    out << "{\"version\":4,\"dependencies\":[";
+    for (std::size_t i = 1; i < sources.file_count(); ++i) {
+        if (i != 1)
+            out << ',';
+        analysis::write_string(out, path_text(sources.file(i).path));
+    }
+    out << "],\"syntax\":";
     if (entry.error) {
         out << "null,\"semantics\":null,\"diagnostics\":[";
         write_diagnostic(out, sources, "parse", *entry.error);
@@ -56,12 +62,12 @@ void analyze(const Sources& sources, std::ostream& out) {
         return;
     }
 
-    analysis::write_syntax(out, parsent, entry.text.size(), sources.entry_node_count());
-    out << ",\"semantics\":";
     SemanticTrace trace;
     std::vector<Diag> elab_errors;
     std::vector<Diag> warnings;
     auto module = elaborate(parsent, &trace, &sources, &elab_errors, &warnings);
+    analysis::write_syntax(out, parsent, entry.text.size(), sources.entry_node_count(), trace);
+    out << ",\"semantics\":";
     if (module) {
         analysis::write_semantics(out, *module, trace, sources);
         if (sources.has_primitive_syntax()) {

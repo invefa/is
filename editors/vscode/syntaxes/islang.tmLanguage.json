@@ -72,11 +72,15 @@
           }
         },
         {
-          "match": "\\b(pattern)[ \\t]+(expr|sum)(?=[ \\t]+(?:_|\\())",
+          "match": "\\b(patt)[ \\t]+(expr|sum)(?=[ \\t]+(?:_|\\())",
           "captures": {
-            "1": { "name": "storage.type.islang" },
+            "1": { "name": "keyword.control.pattern.islang" },
             "2": { "name": "storage.type.islang" }
           }
+        },
+        {
+          "name": "keyword.control.pattern.islang",
+          "match": "\\bpatt\\b"
         },
         {
           "name": "keyword.control.operator.pattern.islang",
@@ -88,7 +92,7 @@
         },
         {
           "name": "storage.type.islang",
-          "match": "\\b(fn|form|struct|enum|union|space|mod|type|pattern|concept)\\b"
+          "match": "\\b(fn|form|struct|enum|union|space|mod|type|concept)\\b"
         },
         {
           "name": "storage.modifier.islang",

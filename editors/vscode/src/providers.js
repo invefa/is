@@ -55,6 +55,7 @@ function tokenType(entity, role) {
         case "fn": return "function";
         case "concept": return "islangConcept";
         case "pattern": return "islangPattern";
+        case "pack": return "islangConst";
         case "form": return "macro";
         case "kind": return "keyword";
         case "space": return "namespace";
@@ -167,7 +168,9 @@ function collectTokens(document, state) {
             node.label?.startsWith("Expression pattern");
         const angleOperator = angleOperators.has(spelling) &&
             (node.kind === "binary" || node.kind === "assignment" || expressionPattern);
-        const type = expressionPattern && spelling === "expr" ? "keyword" : "islangBuiltinOperator";
+        const patternKeyword = node.kind === "pattern" && (spelling === "patt" || spelling === "pattern");
+        const type = patternKeyword || (expressionPattern && spelling === "expr")
+            ? "keyword" : "islangBuiltinOperator";
         if ((type === "keyword" || builtinSpellings.has(spelling) || angleOperator) &&
             start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type, modifiers: [] });

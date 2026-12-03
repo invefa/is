@@ -19,6 +19,7 @@ const comparisons = new Set(["==", "!=", "<", "<=", ">", ">="]);
 const operatorKinds = new Map([
     ["logical not", "Logical negation"], ["retain", "Entity retention"],
     ["retain target", "Retention of the resolved target"], ["solve", "Entity interpretation"],
+    ["boundary expansion", "Expand one level of components"],
     ["dot", "Member or position selection"], ["path", "Path lookup"],
     ["call", "Function call"], ["form application", "Form application"],
     ["subscript", "Array subscript"], ["slice", "Array slice"],
@@ -26,7 +27,7 @@ const operatorKinds = new Map([
     ["address", "Region address"], ["dereference", "Pointer dereference"], ["array initializer", "Array construction"],
     ["initializer", "Instance construction"],
     ["const", "Compile-time evaluation"], ["constscope", "Compile-time scope"],
-    ["group", "Expression grouping"], ["unit", "Unit"], ["tuple", "Tuple construction"],
+    ["group", "Expression grouping"], ["unit", "Unit"], ["tuple", "Tuple construction"], ["pack", "Pack construction"],
     ["type", "Nominal type construction"], ["assignment", "Assignment"],
     ["unary", "Unary operation"], ["update", "Region update"],
     ["scoped binding", "Single-statement scope"],

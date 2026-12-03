@@ -376,34 +376,11 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
             record(node.span, *result, OccurrenceRole::expression);
         return result;
     }
-    if (auto branch = std::get_if<parser::Conditional>(&node.as); branch && branch->block_arms) {
+    if (std::holds_alternative<parser::Conditional>(node.as)) {
         auto result = construct_expression(ref, env, Construction::constscope, ConstructUse::compent);
         if (!result)
             return result.error();
         return result->compent;
-    } else if (branch) {
-        auto condition = elaborate_constexpr(branch->condition, env);
-        if (!condition)
-            return condition.error();
-        if (*condition != Compctx::boolean(true) && *condition != Compctx::boolean(false))
-            return Diag{DiagId::invalid_operation, parsent[branch->condition].span,
-                        "expected bool condition"};
-        auto selected = *condition == Compctx::boolean(true)
-            ? std::optional{branch->consequent} : branch->alternative;
-        if (!selected)
-            return Compctx::unit;
-        auto ref = *selected;
-        while (auto group = std::get_if<parser::Group>(&parsent[ref].as)) {
-            if (!group->inner)
-                break;
-            ref = *group->inner;
-        }
-        auto value = use(ref, env);
-        if (!value)
-            return value.error();
-        if (std::holds_alternative<Scope>(ctx[value->id]) || !ctx.type_of_value(value->id))
-            return value->id;
-        return eval_constant(as_value(*value));
     }
 
     if (auto binary = std::get_if<parser::Binary>(&node.as);

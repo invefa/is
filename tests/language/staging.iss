@@ -4,7 +4,7 @@ let n: Scaled = 42;
 assert(n == 42);
 
 fn runtime() => 42;
-use Kept: ::Kinds::Scope = const if (true) { runtime() } else missing;
+use Kept: ::Kinds::Scope = const if (true) {{ runtime() }} else missing;
 assert(Kept == 42);
 use Open = const if (true) const { done i32; } else missing;
 use Closed = const if true { done i32; } else { missing; };

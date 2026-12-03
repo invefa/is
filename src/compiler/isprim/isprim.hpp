@@ -23,6 +23,7 @@ class Isprim {
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
     std::set<ParsentRef> deferred_comptime_scopes;
+    std::map<ParsentRef, Scope> expression_bodies;
     std::vector<Span> form_ranges;
 
     struct DoneFrame {
@@ -34,6 +35,7 @@ class Isprim {
     std::map<const Scope*, std::pair<std::size_t, std::size_t>> scope_positions;
     mutable std::set<std::string> occupied_names;
     mutable std::size_t next_label{};
+    mutable std::size_t next_spread{};
     mutable bool const_arms{};
 
     std::optional<CompentRef> resolved_compent(ParsentRef ref) const;
@@ -49,7 +51,11 @@ class Isprim {
     std::string constraint_spelling(ParsentRef ref) const;
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
-    std::string block(const Scope& scope, bool arm = false) const;
+    enum class Tail { normal, compent, grouped };
+    std::string block(const Scope& scope, bool arm = false, Tail tail = Tail::normal) const;
+    std::string scoped_regions(const Scope& scope, Span range) const;
+    bool contains_exit(Span range) const;
+    std::string temporary_name() const;
     std::string label_operand(parser::ParsentRef label) const;
     std::string exit_label() const;
     std::string next_exit_label() const;
@@ -59,6 +65,10 @@ class Isprim {
     bool enum_selector(const Dot& syntax) const;
     std::string enum_call(const Call& syntax, const EnumCall& selection, Span span) const;
     std::string subscript(ParsentRef ref) const;
+    std::vector<TuplePart> expanded_parts(const std::vector<TuplePart>& parts, bool pack) const;
+    std::string list(const std::vector<TuplePart>& parts, bool pack,
+                     std::optional<ParsentRef> callee = {}) const;
+    std::string application(ParsentRef callee, const std::vector<ParsentRef>& arguments, bool pack) const;
     std::string expression_list(const std::vector<ParsentRef>& refs, std::string_view separator) const;
     std::string operand(ParsentRef ref) const;
 

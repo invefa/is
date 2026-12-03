@@ -475,13 +475,17 @@ test("warns at the legacy payload capture without changing its binding", async (
 
 test("reports pattern captures and keeps failed destructuring atomic", async () => {
     const source = [
-        "use Pair = pattern (as good: i32, as next: i32);",
-        "let pattern Pair = (20, 22);",
-        "use pattern (as partial, 0) = (42, 1);",
+        "use Pair = patt (as good: i32, as next: i32);",
+        "let patt Pair = (20, 22);",
+        "use patt (as partial, 0) = (42, 1);",
         "good + next",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
     assert.ok(syntax.nodes.some(node => node.kind === "pattern"));
+    const keywords = syntax.nodes.filter(node => node.kind === "pattern")
+        .flatMap(node => node.operators ?? [])
+        .filter(([begin, end]) => source.slice(begin, end) === "patt");
+    assert.equal(keywords.length, 3);
     assert.ok(diagnostics.some(item => /destructuring pattern did not match/.test(item.message)));
     const bindings = new Map(semantics.bindings.map(binding => [binding.name, binding.target]));
     assert.equal(semantics.entities[bindings.get("Pair")].kind, "pattern");
@@ -493,7 +497,7 @@ test("reports pattern captures and keeps failed destructuring atomic", async () 
 test("resolves named struct pattern fields and nested array captures", async () => {
     const source = [
         "struct Point { x: i32; use horizontal = x; y: i32; };",
-        "let pattern [Point { horizontal: as px, ... }, ...] = [Point{42, 0}];",
+        "let patt [Point { horizontal: as px, ... }, ...] = [Point{42, 0}];",
         "px",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
@@ -514,8 +518,8 @@ test("resolves named struct pattern fields and nested array captures", async () 
 test("reports pattern member targets, constraints and missing bindings", async () => {
     const source = [
         "struct Point { x: i32; use horizontal = x; };",
-        "use pattern struct { use horizontal: let = (let: i32) as field; ..? } = Point;",
-        "assert_const<!concept { Point <=> pattern struct { use missing = _; ... } }!>;",
+        "use patt struct { use horizontal: let = (let mut: i32) as field; ..? } = Point;",
+        "assert_const<!concept { Point <=> patt struct { use missing = _; ... } }!>;",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
     assert.deepEqual(diagnostics, []);
@@ -533,9 +537,9 @@ test("reports pattern member targets, constraints and missing bindings", async (
 test("reports tuple index selectors and expression-pattern operators", async () => {
     const source = [
         "use Pair = (left: i32, right: i32);",
-        "use pattern ((as position): i32, right: i32) = Pair;",
-        "use Add = pattern expr ((as lhs) + (as rhs));",
-        "use pattern Add = (20 + 22);",
+        "use patt ((as position): i32, right: i32) = Pair;",
+        "use Add = patt expr ((as lhs) + (as rhs));",
+        "use patt Add = (20 + 22);",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
     assert.deepEqual(diagnostics, []);
@@ -553,7 +557,7 @@ test("indexes declarations in files with pattern captures and space selection al
     const source = [
         "use S = space { pub use item = 42; };",
         "use Selected = S::{item as alias};",
-        "let pattern [as count] = [Selected::alias];",
+        "let patt [as count] = [Selected::alias];",
         "count",
     ].join("\n");
     const { diagnostics, syntax } = await report(source);
@@ -585,4 +589,25 @@ test("reports anonymous sum alternatives and the narrowed payload type", async (
     const captured = semantics.occurrences.find(item =>
         item.role === "reference" && source.slice(...item.range) === "n");
     assert.equal(semantics.entities[captured.target].valueType, "i32");
+});
+
+test("analyzes transitive modules using unsaved UTF-8 buffers", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "islang-overlay-"));
+    try {
+        const first = path.join(root, "first.is");
+        const second = path.join(root, "second.is");
+        const entry = path.join(root, "entry.iss");
+        await fs.writeFile(first, 'pub use dependency = mod "second";\n');
+        await fs.writeFile(second, 'pub use original = 42;\n');
+        const source = 'use dependency = mod "first"; assert(dependency::dependency::更新 == 42);';
+        const snapshot = { path: second, text: "pub use 更新 = 42;\r\n" };
+        const saved = await report(source, entry);
+        assert.ok(saved.diagnostics.some(item => item.message.includes("unknown member")));
+        const live = await analyze(executable, source, new AbortController().signal, entry, [snapshot]);
+        assert.deepEqual(live.diagnostics, []);
+        assert.equal(live.dependencies.length, 2);
+        assert.equal(await fs.readFile(second, "utf8"), "pub use original = 42;\n");
+    } finally {
+        await fs.rm(root, { recursive: true, force: true });
+    }
 });

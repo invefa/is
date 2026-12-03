@@ -22,6 +22,8 @@ ctest --preset gcc -R '^examples$'
 
 - [多维数组](composite/arrays.iss) 对照连续维度、分号维度和倒置写法，检查复制、索引和传参。
 - [复合值](composite/composite_values.iss) 演示结构体数组、切片、枚举匹配和联合体重叠存储。
+- [边界展开](composite/boundary_expansion.iss) 在调用和构造中展开分量，并通过转发成员访问子对象。
+- [泛元组](comptime/pack.iss) 通过常量索引访问 compent，解构签名并传递变长泛式实参。
 - [复合模式](composite/patterns.iss) 通过字段别名捕获 region 声明，再用嵌套模式解构和匹配结构体数组。
 - [构造作用域](composite/construction_scope.iss) 使用字段初始化简写、隐式实例，以及指针数组的倒置解引用。
 - [字段与别名](composite/struct_fields.iss) 检查默认值、字段身份和嵌套字段的可写性。

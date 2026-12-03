@@ -1,7 +1,13 @@
-let from_expression = if(true) 2 else 0;
+let from_expression = if (true) 2 else { 0 };
 let from_block = if false { 0 } else { 3 };
 assert(from_expression == 2);
 assert(from_block == 3);
+
+fn sum_branch(first: bool): i32 {
+    if (first) (let 20 as part) + part + 2 else part + (let 21 as part)
+}
+assert(sum_branch(true) == 42);
+assert(sum_branch(false) == 42);
 
 let mut i = 0;
 let counted = while(i < 3) {

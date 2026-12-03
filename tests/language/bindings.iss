@@ -58,8 +58,29 @@ assert(!short_circuited);
 assert(ready);
 assert(touches == 1);
 let chosen = if (false) (let touch(&touches) as unused_arm) else true;
-assert(chosen && unused_arm);
-assert(touches == 2);
+assert(chosen);
+assert(touches == 1);
+let skipped_initial = let skipped = touch(&touches) in 42;
+let scoped_wide: i64 = use Unused = i64 in 42;
+assert(skipped_initial == 42 && touches == 1);
+assert(scoped_wide == 42i64);
+let shared_initial = let shared = touch(&touches) in shared && shared;
+assert(shared_initial && touches == 2);
+let mixed_initial = let { used = touch(&touches), idle = touch(&touches) } in used;
+assert(mixed_initial && touches == 3);
+use DeferredInitial = const {
+    let local = touch(&touches);
+    { local && local }
+};
+assert(touches == 3);
+assert(DeferredInitial && touches == 4);
+
+let mut indexed = [20, 22];
+(use Index = 0 in indexed[Index]) = 42;
+assert(indexed[0] == 42);
+use SumOfFields = use Index = 1 in indexed[0] + indexed[Index];
+assert_const<concept { SumOfFields <=> patt expr (_ + _) }!>;
+assert(SumOfFields == 64);
 let postposed_use = (use 20 + 22 as deferred_sum);
 assert(postposed_use == deferred_sum);
 fn local_postposed(n:i32) => (let n + 1 as result:i32);
@@ -67,7 +88,7 @@ assert(local_postposed(41) == 42);
 const scoped_constant = use a = 20 in use b = a + 2 in const a + b;
 assert_const<scoped_constant == 42>;
 use scoped_done = const {
-    use x = 42 in if true { done x; };
+    use x = 42 in if (true) done x;
     0
 };
 assert_const<scoped_done == 42>;

@@ -17,7 +17,7 @@ function parseReport(json) {
     return report;
 }
 
-function analyze(executable, source, signal, sourcePath) {
+function analyze(executable, source, signal, sourcePath, overlays = []) {
     if (signal.aborted) {
         return Promise.resolve(null);
     }
@@ -25,6 +25,9 @@ function analyze(executable, source, signal, sourcePath) {
         const args = ["--analyze"];
         if (sourcePath) {
             args.push("--source-path", sourcePath);
+        }
+        if (sourcePath && overlays.length) {
+            args.push("--overlay-stdin");
         }
         args.push("-");
         const child = spawn(executable, args, {
@@ -98,7 +101,16 @@ function analyze(executable, source, signal, sourcePath) {
             }
         });
 
-        child.stdin.end(source, "utf8");
+        if (sourcePath && overlays.length) {
+            const frames = overlays.flatMap(({ path, text }) => {
+                const name = Buffer.from(path, "utf8");
+                const contents = Buffer.from(text, "utf8");
+                return [Buffer.from(`${name.length} ${contents.length}\n`), name, contents];
+            });
+            child.stdin.end(Buffer.concat([...frames, Buffer.from("\n"), Buffer.from(source, "utf8")]));
+        } else {
+            child.stdin.end(source, "utf8");
+        }
     });
 }
 

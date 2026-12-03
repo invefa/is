@@ -67,7 +67,8 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
     }();
     if (!lhs)
         return lhs.error();
-    auto type = ctx.is_type(lhs->id) ? std::optional{lhs->id} : ctx.type_of_value(lhs->id);
+    const bool pack = std::holds_alternative<Pack>(ctx[lhs->id]);
+    auto type = pack || ctx.is_type(lhs->id) ? std::optional{lhs->id} : ctx.type_of_value(lhs->id);
     if (!type)
         return Diag{DiagId::invalid_operation, lhs->span, "dot requires a type or typed operand"};
 
@@ -132,7 +133,7 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         return result;
     };
 
-    if (std::holds_alternative<Tuple>(ctx[*type]) || *type == Compctx::unit) {
+    if (pack || std::holds_alternative<Tuple>(ctx[*type]) || *type == Compctx::unit) {
         auto constant = eval_constant({*selector, rhs.span});
         if (!constant)
             return constant.error();
@@ -140,10 +141,11 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         if (!position)
             return Diag{DiagId::invalid_operation, rhs.span,
                         "tuple position requires a compile-time integer"};
-        auto tuple = std::get_if<Tuple>(&ctx[*type]);
-        if (!tuple || *position < 0 || static_cast<std::uint64_t>(*position) >= tuple->parts.size())
+        const auto* tuple = std::get_if<Tuple>(&ctx[*type]);
+        const auto* parts = pack ? &std::get<Pack>(ctx[*type]).parts : tuple ? &tuple->parts : nullptr;
+        if (!parts || *position < 0 || static_cast<std::uint64_t>(*position) >= parts->size())
             return Diag{DiagId::unknown_member, rhs.span, "tuple position is out of range"};
-        auto part = tuple->parts[static_cast<std::size_t>(*position)];
+        auto part = (*parts)[static_cast<std::size_t>(*position)];
         if (lhs->id == *type)
             return applied(part);
         return applied(ctx.add(ArrayIndex{part, *lhs, {*constant, rhs.span}}));
@@ -167,9 +169,18 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
         if (lhs->id == *type)
             return Diag{DiagId::invalid_operation, lhs->span,
                         "field selection requires a struct value"};
-        if (std::find(structure->fields.begin(), structure->fields.end(), *selector) !=
-            structure->fields.end())
-            return applied(ctx.field_place(lhs->id, *selector));
+        std::vector<CompentRef> path;
+        auto root = *selector;
+        while (const auto* relative = std::get_if<FieldPlace>(&ctx[root])) {
+            path.push_back(relative->field);
+            root = relative->base;
+        }
+        if (std::ranges::find(structure->fields, root) != structure->fields.end()) {
+            auto place = ctx.field_place(lhs->id, root);
+            for (auto step = path.rbegin(); step != path.rend(); ++step)
+                place = ctx.field_place(place, *step);
+            return applied(place);
+        }
         return Diag{DiagId::invalid_operation, rhs.span,
                     "dot operand is not a field of this struct"};
     }

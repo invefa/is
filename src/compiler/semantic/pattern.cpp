@@ -37,6 +37,7 @@ std::uint64_t expr_shape() {
 }
 
 std::uint64_t slice_shape() { return shape<Slice>; }
+std::uint64_t pointer_shape() { return shape<Pointer>; }
 std::uint64_t nominal_shape() { return shape<Type>; }
 std::uint64_t sum_shape() { return shape<Sum>; }
 
@@ -49,6 +50,7 @@ std::uint64_t aggregate_shape(Kind kind) {
         case Kind::enumeration: return shape<Enum>;
         case Kind::union_: return shape<Union>;
         case Kind::tuple: return shape<Tuple> | shape<Unit>;
+        case Kind::pack: return shape<Pack>;
         case Kind::array: return shape<Array>;
         default: return 0;
     }
@@ -70,7 +72,7 @@ void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins) {
     const std::pair<std::string_view, std::uint64_t> shapes[]{
         {"Basetype", shape<Basetype>}, {"Unit", shape<Unit>}, {"Name", shape<Name>},
         {"Space", shape<Space>}, {"Struct", shape<Struct>}, {"Tuple", shape<Tuple>},
-        {"Array", shape<Array>}, {"Slice", shape<Slice>}, {"Pointer", shape<Pointer>},
+        {"Pack", shape<Pack>}, {"Array", shape<Array>}, {"Slice", shape<Slice>}, {"Pointer", pointer_shape()},
         {"Sum", shape<Sum>},
         {"Enum", shape<Enum>}, {"EnumVariant", shape<EnumVariant>}, {"Union", shape<Union>}, {"Nominal", shape<Type>},
         {"FnType", shape<FnType>}, {"FnProto", shape<FnProto>}, {"Fn", shape<Fn>},

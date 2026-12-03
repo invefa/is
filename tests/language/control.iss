@@ -4,7 +4,13 @@ let braced = if true { count += 1; 42 } else { assert(false); 0 };
 assert(direct == 42);
 assert(braced == direct);
 assert(count == 2);
-assert((if false { 0 } else if true { 42 } else { 0 }) == 42);
+assert((if false { 0 } else { if true { 42 } else { 0 } }) == 42);
+
+fn branch_local(cond: bool): i32 {
+    if (cond) (let 1 as x) + x + 1 else x + (let 2 as x) + 2
+}
+assert(branch_local(true) == 3);
+assert(branch_local(false) == 6);
 
 let mut first = 0;
 let mut second = 0;
@@ -26,7 +32,7 @@ assert((while(false) 1 / 0 else 42) == 42);
 
 fn tick(n:i32*) { *n += 1; *n }
 let mut ticks = 0;
-use retained = const if (true) { tick(&ticks) } else { 0 };
+use retained = const if (true) {{ tick(&ticks) }} else { 0 };
 assert(ticks == 0);
 assert(retained == 1);
 assert(retained == 2);
@@ -113,3 +119,9 @@ assert_const<ComputedConst == 42>;
 
 @reuse {};
 @reuse {};
+
+assert((if (true) { 42 } else 0) == 42);
+assert((if (false) 0 else { 42 }) == 42);
+assert((if (true) const { 42 } else 0) == 42);
+assert({ if (true) done 42 else (); 0 } == 42);
+assert({ if (true) { done 0; } else 0; 42 } == 42);

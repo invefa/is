@@ -28,7 +28,9 @@ enum class Sugar {
     wrapper_call,
     reversed_form_call,
     form_type_omission,
-    fn_block_body,
+    fn_expression_body,
+    form_expression_body,
+    unbraced_if_arm,
     control_label_prefix,
     slice_start_omission,
     export_shorthand,
@@ -41,6 +43,8 @@ enum class Sugar {
     pattern_capture_omission,
     enum_variant_declaration,
     enum_variant_call,
+    member_expansion,
+    boundary_expansion,
 };
 using Sugars = std::set<Sugar>;
 
@@ -70,7 +74,9 @@ inline constexpr std::pair<Sugar, std::string_view> sugar_names[]{
     {Sugar::wrapper_call, "wrapper_call"},
     {Sugar::reversed_form_call, "reversed_form_call"},
     {Sugar::form_type_omission, "form_type_omission"},
-    {Sugar::fn_block_body, "fn_block_body"},
+    {Sugar::fn_expression_body, "fn_expression_body"},
+    {Sugar::form_expression_body, "form_expression_body"},
+    {Sugar::unbraced_if_arm, "unbraced_if_arm"},
     {Sugar::control_label_prefix, "control_label_prefix"},
     {Sugar::slice_start_omission, "slice_start_omission"},
     {Sugar::export_shorthand, "export_shorthand"},
@@ -83,6 +89,8 @@ inline constexpr std::pair<Sugar, std::string_view> sugar_names[]{
     {Sugar::pattern_capture_omission, "pattern_capture_omission"},
     {Sugar::enum_variant_declaration, "enum_variant_declaration"},
     {Sugar::enum_variant_call, "enum_variant_call"},
+    {Sugar::member_expansion, "member_expansion"},
+    {Sugar::boundary_expansion, "boundary_expansion"},
 };
 
 constexpr std::optional<Sugar> find_sugar(std::string_view spelling) {
@@ -105,5 +113,6 @@ struct FileControls {
     std::optional<FileMode> isprim;
     Sugars                  sugars;
     bool                    restricted{};
+    bool                    legacy_pattern{};
 };
 } // namespace islang::parser

@@ -16,7 +16,7 @@ const basetypes = [
 ];
 const keywords = [
     "use", "let", "const", "space", "fn", "form", "struct", "union", "enum", "type", "mod",
-    "if", "else", "while", "loop", "match", "pattern", "concept",
+    "if", "else", "while", "loop", "match", "patt", "concept",
     "return", "done", "break", "continue", "true", "false",
 ];
 
@@ -273,7 +273,10 @@ function activeCall(document, position, state) {
     let entity = entities[at?.target] ?? initial;
     if (!at && frame.group && entity?.kind !== "form") {
         for (let step = 0; step < frame.group; ++step) {
-            const body = entities[entity?.links?.find(link => link.name === "body")?.target];
+            let body = entities[entity?.links?.find(link => link.name === "body")?.target];
+            while (body?.kind === "scope") {
+                body = entities[body.links.find(link => link.name === "tail")?.target];
+            }
             const type = entity?.kind === "fntype" ? entity :
                 entities[entity?.valueTypeRef ?? entity?.links?.find(link => link.name === "signature")?.target];
             entity = body?.kind === "fn" ? body :

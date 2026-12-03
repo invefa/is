@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/semantic/captures.hpp"
 #include "compiler/semantic/eval/eval.hpp"
 #include <algorithm>
 
@@ -44,6 +45,19 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     }
 
     if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done) {
+        if (mode == Construction::form && block->demand_regions && !block->comptime_bindings) {
+            const bool exits_form = std::ranges::any_of(parsent.nodes, [&](const parser::AstNode& term) {
+                const auto* exit = std::get_if<parser::Exit>(&term.as);
+                return exit && exit->kind == ExitKind::done &&
+                    node.span.begin <= term.span.begin && term.span.end <= node.span.end;
+            });
+            if (!exits_form) {
+                auto result = elaborate_compent(ref, env);
+                if (!result)
+                    return result.error();
+                return Constructed{*result};
+            }
+        }
         semantic::Scope local{&env};
         return construct(*block, local, node.span, mode, position);
     }
@@ -100,17 +114,13 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
             return Constructed{Compctx::unit};
 
         const auto& body = parsent[*selected];
-        auto result = [&]() -> Result<Constructed> {
-            if (branch->block_arms) {
-                if (auto block = std::get_if<parser::Scope>(&body.as)) {
-                    semantic::Scope local{&env};
-                    return construct(*block, local, body.span, mode, position);
-                }
-            }
-            return construct_expression(*selected, env, mode, position);
-        }();
-        if (result && !result->done)
+        const auto& block = std::get<parser::Scope>(body.as);
+        semantic::Scope local{&env};
+        auto result = construct(block, local, body.span, mode, position);
+        if (result && (!result->done || (block.introduces_done && !result->destination))) {
             record(node.span, result->compent, OccurrenceRole::expression);
+            return Constructed{result->compent};
+        }
         return result;
     }
 
@@ -140,7 +150,9 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     if (!resolved)
         return resolved.error();
 
-    if (position == ConstructUse::binding)
+    const auto* retained = std::get_if<parser::Retain>(&node.as);
+    if (position == ConstructUse::binding ||
+        (position == ConstructUse::compent && retained && retained->resolve))
         return Constructed{*resolved};
 
     const auto& compent = ctx[*resolved];
@@ -183,6 +195,7 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     auto previous = local.exit_target;
     if (block.label)
         local.exit_target = &target;
+    std::vector<EntRef> regions;
     auto construct_body = [&]() -> Result<Constructed> {
         for (const auto& item : block.statements) {
             if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
@@ -213,11 +226,16 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
             auto decl = std::get_if<parser::Declaration>(&item);
             if (!decl)
                 return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
+            const auto first_new = ctx.next_ref();
             auto binding = construct_expression(decl->target, local, mode, ConstructUse::binding);
             if (!binding || binding->done)
                 return binding;
             if (auto status = establish_binding(*decl, binding->compent, local); !status)
                 return status.error();
+            if ((mode == Construction::constscope || block.demand_regions) &&
+                binding->compent >= first_new &&
+                std::holds_alternative<Region>(ctx[binding->compent]))
+                regions.push_back({binding->compent, parsent[decl->target].span});
         }
         if (block.tail)
             return construct_expression(*block.tail, local, mode, tail_use);
@@ -225,7 +243,31 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     };
     auto result = construct_body();
     local.exit_target = previous;
-    if (result && result->destination == target.id)
+    if (!result)
+        return result;
+    if (!regions.empty() && !std::holds_alternative<Region>(ctx[result->compent])) {
+        if (auto type = ctx.type_of_value(result->compent)) {
+            SemTree program{{}, as_value({result->compent, span}), {}, *type};
+            auto needed = referenced_regions(program, ctx);
+            std::vector<EntRef> live;
+            for (auto region = regions.rbegin(); region != regions.rend(); ++region) {
+                if (!needed.contains(region->id) || !adopt_region(*region))
+                    continue;
+                live.push_back(*region);
+                SemTree initializer;
+                initializer.tail = ctx.region_of(region->id)->initial;
+                auto dependencies = referenced_regions(initializer, ctx);
+                needed.merge(dependencies);
+            }
+            for (auto region = live.rbegin(); region != live.rend(); ++region)
+                declare_region(program, *region, ctx.region_of(region->id)->initial);
+            if (!live.empty())
+                return Constructed{ctx.add(Scope{std::move(program)}),
+                    result->done && result->destination != target.id,
+                    result->destination == target.id ? std::nullopt : result->destination};
+        }
+    }
+    if (result->destination == target.id)
         return Constructed{result->compent};
     return result;
 }
@@ -406,7 +448,73 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
         program.statements.emplace_back(Assign{{place, value->span}, *value, true});
     }
 
-    auto steps = body(*form.body, local);
+    std::set<CompentRef> explicit_fields(fields.begin(), fields.begin() + form.arguments.size());
+    const bool has_expansion = std::ranges::any_of(form.body->statements, [](const auto& step) {
+        const auto* expression = std::get_if<parser::DoStmt>(&step);
+        return expression && expression->expand_fields;
+    });
+    if (has_expansion)
+        for (const auto& step : form.body->statements) {
+            const auto* assign = std::get_if<parser::Assignment>(&step);
+            const auto* dot = assign ? std::get_if<parser::Dot>(&parsent[assign->lhs].as) : nullptr;
+            const auto* subject = dot ? std::get_if<parser::Name>(&parsent[dot->lhs].as) : nullptr;
+            if (!subject || subject->text != "_")
+                continue;
+            auto target = use(assign->lhs, local);
+            if (!target)
+                continue;
+            if (const auto* field = std::get_if<FieldPlace>(&ctx[target->id]); field && field->base == instance.id)
+                explicit_fields.insert(field->field);
+        }
+
+    const auto members = structure ? std::get<Struct>(ctx[type]).members : Bindings{};
+    bool already_expanded = false;
+    auto expand = [&](parser::ParsentRef ref, const semantic::Scope& scope, SemTree& steps) -> Status {
+        const auto expansion_span = parsent[ref].span;
+        ref = std::get<parser::Solve>(parsent[ref].as).operand;
+        if (!structure)
+            return Diag{DiagId::invalid_initializer, parsent[ref].span, "field expansion requires a struct constructor"};
+        auto source = runtime_value(ref, scope, type);
+        if (!source)
+            return source.error();
+        if (ctx.type_of_value(source->id) != type)
+            return type_mismatch(source->span, "field expansion requires the same struct type", type,
+                                 *ctx.type_of_value(source->id));
+        if (trace)
+            trace->boundary_expansions.emplace(expansion_span.begin, expansion_span.end);
+        if (already_expanded && warnings)
+            warnings->push_back({DiagId::invalid_initializer, source->span,
+                                 "redundant struct expansion supplies fields already covered",
+                                 Severity::warning});
+        auto snapshot = ctx.add(Region{type, RegionAccess::immutable, *source});
+        declare_region(steps, {snapshot, source->span}, *source);
+        SemanticTrace::FieldExpansion plan;
+        bool spellable = true;
+        if (!already_expanded)
+            for (auto field : fields) {
+                if (explicit_fields.contains(field))
+                    continue;
+                auto target = ctx.field_place(instance.id, field);
+                auto selected = ctx.field_place(snapshot, field);
+                steps.statements.emplace_back(Assign{{target, source->span},
+                    as_value({selected, source->span}), true});
+                auto binding = std::ranges::find(members, field, &Binding::target);
+                spellable &= binding != members.end();
+                if (binding != members.end())
+                    plan.fields.push_back(binding->name);
+            }
+        already_expanded = true;
+        if (trace && spellable && form_definitions.empty()) {
+            record_type_path(parsent[ref].span, type, scope);
+            auto name = trace->type_paths.find({parsent[ref].span.begin, parsent[ref].span.end});
+            if (name != trace->type_paths.end()) {
+                plan.type = name->second;
+                trace->field_expansions.insert_or_assign(parsent[ref].span.begin, std::move(plan));
+            }
+        }
+        return std::monostate{};
+    };
+    auto steps = body(*form.body, local, nullptr, {}, nullptr, expand);
     if (!steps)
         return steps.error();
     bool completes = steps->result != Compctx::never_type;

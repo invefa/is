@@ -3,6 +3,7 @@
 #include "kinds_source.hpp"
 #include <algorithm>
 #include "compiler/semantic/eval/eval.hpp"
+#include "compiler/semantic/captures.hpp"
 #include "compiler/source/sources.hpp"
 
 namespace islang {
@@ -457,7 +458,8 @@ Result<CompentRef> Elaborator::assignment_value(const parser::Assignment& assign
 Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
                                  std::vector<Diag>* diagnostics,
                                  std::optional<CompentRef> expected,
-                                 std::optional<CompentRef>* scoped_compent) {
+                                 std::optional<CompentRef>* scoped_compent,
+                                 const std::function<Status(parser::ParsentRef, const semantic::Scope&, SemTree&)>& expand) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.expected = expected;
     if (auto status = bind_exit_label(target, block.label, enclosing); !status)
@@ -467,13 +469,19 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
                              enclosing.construction};
     SemTree              scope;
     bool                 falls_through = true;
-    auto elaborate_statement = [&](const parser::Statement& item) -> Status {
+    std::vector<std::pair<EntRef, const parser::Declaration*>> deferred;
+    auto elaborate_statement = [&](const parser::Statement& item, bool in_prefix) -> Status {
         if (auto decl = std::get_if<parser::Declaration>(&item)) {
-            auto effect = declaration(*decl, env);
+            auto effect = declaration(*decl, env, in_prefix && !block.demand_regions
+                ? Admission::constructed_here : Admission::unowned);
             if (!effect)
                 return effect.error();
-            if (*effect && falls_through)
-                declare_region(scope, **effect, ctx.region_of((**effect).id)->initial);
+            if (*effect && falls_through) {
+                if (in_prefix && block.demand_regions)
+                    deferred.emplace_back(**effect, decl);
+                else
+                    declare_region(scope, **effect, ctx.region_of((**effect).id)->initial);
+            }
         } else if (auto include = std::get_if<parser::Import>(&item)) {
             std::optional<EntRef> effect;
             if (auto status = import(*include, env, nullptr, &effect); !status)
@@ -492,7 +500,12 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             SemTree discarded;
             return elaborate_assignment(*assign, env, falls_through ? scope : discarded, true);
         } else {
-            const auto ref = std::get<parser::DoStmt>(item).value;
+            const auto& expression = std::get<parser::DoStmt>(item);
+            const auto ref = expression.value;
+            if (expression.expand_fields && expand) {
+                SemTree discarded;
+                return expand(ref, env, falls_through ? scope : discarded);
+            }
             const auto* scoped = std::get_if<parser::Scope>(&parsent[ref].as);
             auto operand = scoped && scoped->in_bindings ? use(ref, env) : runtime_value(ref, env);
             if (!operand)
@@ -511,12 +524,10 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         if (!tail)
             return tail.error();
         const auto type = ctx.type_of_value(tail->id);
-        if (scoped_compent && falls_through && scope.statements.empty() &&
-            (!type || ctx.is_literal(tail->id) || std::holds_alternative<Fn>(ctx[tail->id]) ||
-             std::holds_alternative<Scope>(ctx[tail->id]) ||
-             std::holds_alternative<Region>(ctx[tail->id]))) {
+        if (scoped_compent && falls_through && scope.statements.empty() && type != Compctx::never_type) {
             *scoped_compent = tail->id;
-            return std::monostate{};
+            if (!type)
+                return std::monostate{};
         }
         if (!type) {
             if (scoped_compent)
@@ -529,10 +540,11 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             scope.tail = as_value(*tail);
         return std::monostate{};
     };
-    for (const auto& item : block.statements) {
+    for (std::size_t i = 0; i < block.statements.size(); ++i) {
+        const auto& item = block.statements[i];
         env.unreachable = !falls_through;
         const auto before = target;
-        auto status = elaborate_statement(item);
+        auto status = elaborate_statement(item, block.in_bindings && i < *block.in_bindings);
         if (!status) {
             if (!diagnostics)
                 return status.error();
@@ -559,6 +571,45 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
             if (!diagnostics)
                 return status.error();
             diagnostics->push_back(status.error());
+        }
+    }
+    if (!deferred.empty()) {
+        auto needed = referenced_regions(scope, ctx);
+        std::vector<EntRef> live;
+        for (auto entry = deferred.rbegin(); entry != deferred.rend(); ++entry) {
+            const auto& [region, syntax] = *entry;
+            const auto span = parsent[syntax->target].span;
+            if (needed.contains(region.id)) {
+                if (trace)
+                    trace->used_scoped_regions.emplace(span.begin, span.end);
+                live.push_back(region);
+                SemTree initializer;
+                initializer.tail = ctx.region_of(region.id)->initial;
+                auto dependencies = referenced_regions(initializer, ctx);
+                needed.merge(dependencies);
+            } else {
+                owned.erase(region.id);
+                if (trace)
+                    trace->unused_scoped_regions.emplace(span.begin, span.end);
+                if (warnings && syntax->label && syntax->label->text != "_")
+                    warnings->push_back({DiagId::invalid_operation, syntax->label->span,
+                        "scoped region '" + syntax->label->text + "' has no runtime use" +
+                        (ctx.region_of(region.id)->initial ? "; its initializer will not execute" : ""),
+                        Severity::warning});
+            }
+        }
+        if (!live.empty()) {
+            SemTree declarations;
+            for (auto region = live.rbegin(); region != live.rend(); ++region)
+                declare_region(declarations, *region, ctx.region_of(region->id)->initial);
+            scope.statements.insert(scope.statements.begin(), declarations.statements.begin(),
+                                    declarations.statements.end());
+            if (scoped_compent && *scoped_compent) {
+                if (!scope.tail)
+                    return Diag{DiagId::invalid_operation, parsent[*block.tail].span,
+                                "scoped comptime result cannot carry runtime statements"};
+                scoped_compent->reset();
+            }
         }
     }
     auto result = falls_through ? Compctx::unit : Compctx::never_type;
@@ -611,9 +662,16 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
         if (expected) {
             if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->comptime_bindings) {
                 semantic::Scope local{&env};
-                auto scope = body(*block, local, nullptr, expected);
+                std::optional<CompentRef> scoped_compent;
+                auto scope = body(*block, local, nullptr, expected,
+                                  block->in_bindings ? &scoped_compent : nullptr);
                 if (!scope)
                     return scope.error();
+                if (scoped_compent) {
+                    if (trace)
+                        trace->scoped_compents.emplace(node.span.begin, node.span.end);
+                    return *scoped_compent;
+                }
                 auto id = ctx.add(Scope{std::move(scope).value()});
                 record(node.span, id, OccurrenceRole::definition);
                 return id;

@@ -198,6 +198,10 @@ class CompentDescriptions {
                 result += names[i] + ": ";
             result += type(signature.parameters[i]);
         }
+        if (signature.tail == parser::ParameterTail::repeat)
+            result += " ...";
+        if (signature.tail == parser::ParameterTail::rest)
+            result += signature.parameters.empty() ? "..." : ", ...";
         return result + "): " + type(signature.result);
     }
 
@@ -465,6 +469,13 @@ public:
         }
         if (auto space = std::get_if<Space>(&compent))
             return {"space", std::to_string(space->exports.size()) + " exports", space->exports};
+        if (auto reference = std::get_if<ParameterReference>(&compent))
+            return {"parameter reference", reference->name};
+        if (auto pack = std::get_if<Pack>(&compent)) {
+            CompentDescription result{"pack", std::to_string(pack->parts.size()) + " components", pack->members};
+            append_positions(result, pack->parts, "component");
+            return result;
+        }
         if (auto tuple = std::get_if<Tuple>(&compent)) {
             CompentDescription result{"tuple", type(id, 0, false), tuple->members};
             append_positions(result, tuple->parts, "component");
@@ -510,6 +521,8 @@ public:
             return {"concept", {}};
         const auto& form = std::get<Form>(compent);
         auto constraint = [&](CompentRef ref) {
+            if (auto parameter = std::get_if<ParameterReference>(&ctx[ref]))
+                return parameter->name;
             if (auto kind = constraint_kind(ref, ctx)) {
                 if (auto keyword = kind_keyword(*kind); !keyword.empty())
                     return std::string(keyword);
@@ -528,6 +541,10 @@ public:
                 signature += syntax->parameters[i].name.text + ": ";
             signature += constraint(form.parameters[i]);
         }
+        if (form.tail == parser::ParameterTail::repeat)
+            signature += " ...";
+        if (form.tail == parser::ParameterTail::rest)
+            signature += form.parameters.empty() ? "..." : ", ...";
         signature += ">";
         if (form.result) {
             signature += ": ";

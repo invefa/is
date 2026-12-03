@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "elaborate.hpp"
 #include <set>
 #include <span>
@@ -78,6 +79,15 @@ class Elaborator {
                                              std::optional<CompentRef> expected = {});
 
     Result<EntRef> use(parser::ParsentRef ref, const semantic::Scope& env);
+    struct TupleExpansion {
+        std::vector<EntRef> parts;
+        Bindings members;
+    };
+    void record_list_expansion(Span span, std::size_t count, const Bindings& members,
+                               std::optional<CompentRef> runtime_type = {});
+    Result<std::optional<TupleExpansion>> expand_tuple(parser::ParsentRef ref, const semantic::Scope& env,
+                                                       SemTree& program, bool allow_type = false);
+    EntRef stage_value(EntRef value, SemTree& program);
 
     Result<CompentRef> elaborate_literal(const parser::Literal& literal, Span span,
                                          std::optional<CompentRef> expected = {});
@@ -261,7 +271,8 @@ public:
     Result<SemTree> body(const parser::Scope& block, semantic::Scope& env,
                          std::vector<Diag>* diagnostics = nullptr,
                          std::optional<CompentRef> expected = {},
-                         std::optional<CompentRef>* scoped_compent = nullptr);
+                         std::optional<CompentRef>* scoped_compent = nullptr,
+                         const std::function<Status(parser::ParsentRef, const semantic::Scope&, SemTree&)>& expand = {});
 
 private:
     Result<EntRef> runtime_value(parser::ParsentRef ref, const semantic::Scope& env,

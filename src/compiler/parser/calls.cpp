@@ -16,8 +16,14 @@ void Parser::pair_angles() {
                 opens.resize(floors.back());
                 floors.pop_back();
             }
-        } else if (text == "<" && i != 0 && tokens[i - 1].span.end == tokens[i].span.begin) {
-            opens.push_back(i);
+        } else if (text == "<") {
+            const auto prior = i == 0 ? std::string_view{} : tokens[i - 1].text;
+            if (i == 0 || tokens[i - 1].span.end == tokens[i].span.begin ||
+                prior == "=" || prior == "=>" || prior == "<=>" || prior == "," ||
+                prior == "(" || prior == "[" || prior == "<" || prior == ":" ||
+                prior == "patt" || prior == "pattern" || prior == "done" || prior == "return" ||
+                prior == "in" || prior == "{" || prior == ";")
+                opens.push_back(i);
         } else if (text == ">" && opens.size() > floors.back()) {
             if (starts_right_shift(i, opens.size() - floors.back())) {
                 ++i;
@@ -60,18 +66,27 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
     std::vector<std::vector<Parameter>> groups(1);
     if (token.text != ")") {
         for (;;) {
-            std::optional<Name> label;
-            if (token.kind == TokenKind::word && tokens[index + 1].text == ":") {
-                auto identifier = name();
-                if (!identifier)
-                    return identifier.error();
-                label = std::move(identifier).value();
-                advance();
+            if (take("...")) {
+                groups.back().push_back({{}, node(previous().begin, Group{}), ParameterTail::rest});
+                if (token.text != ";")
+                    break;
+            } else {
+                std::optional<Name> label;
+                if (token.kind == TokenKind::word && tokens[index + 1].text == ":") {
+                    auto identifier = name();
+                    if (!identifier)
+                        return identifier.error();
+                    label = std::move(identifier).value();
+                    advance();
+                }
+                auto type = expression();
+                if (!type)
+                    return type.error();
+                const auto tail = take("...") ? ParameterTail::repeat : ParameterTail::none;
+                groups.back().push_back({std::move(label), *type, tail});
+                if (tail != ParameterTail::none && token.text == ",")
+                    return expected("variadic fn parameter must be last in its group");
             }
-            auto type = expression();
-            if (!type)
-                return type.error();
-            groups.back().push_back({std::move(label), *type});
             if (take(";")) {
                 use_sugar(Sugar::parameter_groups, previous());
                 groups.emplace_back();
@@ -89,20 +104,19 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
         if (!type)
             return type.error();
         result = *type;
-    } else if (token.text != "{" && token.text != "=>") {
+    } else if (token.text != "{" && token.text != "=>" && !labeled_block()) {
         return expected("expected fn result type or body");
     }
 
     std::optional<ParsentRef> body;
     std::optional<std::size_t> body_start;
-    if (token.text == "{" || token.text == "=>") {
-        const bool block = token.text == "{";
-        if (block)
-            use_sugar(Sugar::fn_block_body, token.span);
+    if (token.text == "{" || token.text == "=>" || labeled_block()) {
+        const bool block = token.text != "=>";
         if (block_body)
             *block_body = block;
         body_start = token.span.begin;
         if (!block) {
+            use_sugar(Sugar::fn_expression_body, token.span);
             advance();
             operators.push_back(previous());
         }
@@ -136,7 +150,7 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
             // A named prototype can still omit individual parameter names.
             if (prototype)
                 for (auto& parameter : parameters)
-                    if (!parameter.name) {
+                    if (!parameter.name && parameter.tail != ParameterTail::rest) {
                         auto position = parsent[parameter.type].span.begin;
                         parameter.name = Name{"_", {position, position}};
                     }
@@ -169,22 +183,32 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
         return expected("expected '<' after form");
     FormGroups groups(1);
     while (token.text != ">") {
-        auto label = name();
-        if (!label)
-            return label.error();
-        std::optional<ParsentRef> constraint;
-        if (take(":")) {
-            auto term = constraint_operand();
-            if (!term)
-                return term.error();
-            constraint = *term;
-        } else if (default_type) {
-            use_sugar(Sugar::form_type_omission, label->span);
-            constraint = kind_term("type", label->span.end);
+        if (take("...")) {
+            const auto at = previous();
+            groups.back().push_back({Name{"_", at}, kind_term("pattern", at.begin), ParameterTail::rest});
+            if (token.text != ";")
+                break;
         } else {
-            return expected("expected ':' after form parameter");
+            auto label = name();
+            if (!label)
+                return label.error();
+            std::optional<ParsentRef> constraint;
+            if (take(":")) {
+                auto term = constraint_operand();
+                if (!term)
+                    return term.error();
+                constraint = *term;
+            } else if (default_type) {
+                use_sugar(Sugar::form_type_omission, label->span);
+                constraint = kind_term("type", label->span.end);
+            } else {
+                return expected("expected ':' after form parameter");
+            }
+            const auto tail = take("...") ? ParameterTail::repeat : ParameterTail::none;
+            groups.back().push_back({std::move(label).value(), *constraint, tail});
+            if (tail != ParameterTail::none && token.text == ",")
+                return expected("variadic form parameter must be last in its group");
         }
-        groups.back().push_back({std::move(label).value(), *constraint});
         if (take(";")) {
             use_sugar(Sugar::parameter_groups, previous());
             if (token.text == ">")
@@ -232,7 +256,7 @@ Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body) {
             return underlying.error();
         return node(begin, Type{*underlying}, {keyword.span});
     }
-    if (keyword.text == "pattern") {
+    if (is_pattern_keyword(keyword.text)) {
         auto term = parse_pattern();
         if (!term)
             return term.error();
@@ -254,6 +278,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
     }
     if (take("=>")) {
         auto arrow = previous();
+        use_sugar(Sugar::form_expression_body, arrow);
         auto enclosing = std::exchange(expression_bindings, nullptr);
         auto body = expression();
         expression_bindings = enclosing;

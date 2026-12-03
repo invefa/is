@@ -84,9 +84,9 @@ use Chosen = const ({
     let value: Answer = 42;
     value
 });
-use pattern i32(as number) = Chosen;
+use patt i32(as number) = Chosen;
 assert_const<number == 42>;
-assert_const<!concept { Chosen <=> pattern str(_) }!>;
+assert_const<!concept { Chosen <=> patt str(_) }!>;
 assert_const<const ({
     let value: Expanded = Chosen;
     match value { i32(as n) => n, str(_) | bool(_) => 0 }

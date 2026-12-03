@@ -1,28 +1,29 @@
-pub use Scope = pattern { ... };
-pub use Constscope = pattern const { ... };
-pub use Region = pattern let: _;
-pub use Literal = pattern const _;
+pub use Scope = patt { ... };
+pub use Constscope = patt const { ... };
+pub use Region = patt let;
+pub use Literal = patt const _;
 
 pub use Pattern = ::Primitive::Pattern;
-pub use Concept = pattern concept { ... };
+pub use Concept = patt concept { ... };
 pub use Kind = Pattern;
-pub use Name = pattern use _ = _;
-pub use Space = pattern space { ... };
+pub use Name = patt use _ = _;
+pub use Space = patt space { ... };
 pub use Basetype = ::Primitive::Basetype;
-pub use Struct = pattern struct { ... };
-pub use Tuple = pattern ((...): type);
-pub use Array = pattern _[_];
-pub use Enum = pattern enum { ... };
-pub use Union = pattern union { ... };
+pub use Struct = patt struct { ... };
+pub use Tuple = patt ((...): type);
+pub use Pack = patt <...>;
+pub use Array = patt _[_];
+pub use Enum = patt enum { ... };
+pub use Union = patt union { ... };
 pub use FnType = ::Primitive::FnType;
 pub use FnProto = ::Primitive::FnProto;
 pub use Fn = ::Primitive::Fn;
 pub use Form = ::Primitive::Form;
 
-pub use Type = pattern (Basetype | Tuple | Array | Struct | Enum | Union |
-    _[] | ::Primitive::Pointer | type _ | sum (..?) | FnType);
+pub use Type = patt (Basetype | Tuple | Array | Struct | Enum | Union |
+    _[] | _* | type _ | sum (..?) | FnType);
 
-pub use Construct = pattern (::Primitive::StructInit | ::Primitive::InstanceInit |
+pub use Construct = patt (::Primitive::StructInit | ::Primitive::InstanceInit |
     ::Primitive::ArrayInit | ::Primitive::TupleInit | ::Primitive::EnumInit | ::Primitive::UnionInit);
 
-pub use Expr = pattern expr _;
+pub use Expr = patt expr _;

@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <io.h>
 #endif
+#include <charconv>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -40,6 +41,37 @@ std::optional<islang::parser::Sugars> select_sugars(std::string_view option) {
     }
 }
 
+bool read_overlays(std::string_view& input, islang::SourceOverlays& overlays) {
+    auto count = [](std::string_view text, std::size_t& value) {
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        return error == std::errc{} && end == text.data() + text.size();
+    };
+    for (;;) {
+        const auto line = input.find('\n');
+        if (line == std::string_view::npos)
+            return false;
+        const auto header = input.substr(0, line);
+        input.remove_prefix(line + 1);
+        if (header.empty())
+            return true;
+        const auto separator = header.find(' ');
+        std::size_t name_size{}, content_size{};
+        if (separator == std::string_view::npos ||
+            !count(header.substr(0, separator), name_size) ||
+            !count(header.substr(separator + 1), content_size) ||
+            !name_size || name_size > input.size() || content_size > input.size() - name_size)
+            return false;
+        const auto name = input.substr(0, name_size);
+        if (name.find('\0') != std::string_view::npos)
+            return false;
+        const auto path = islang::source_path(name);
+        if (!path.is_absolute())
+            return false;
+        overlays.insert_or_assign(path, std::string(input.substr(name_size, content_size)));
+        input.remove_prefix(name_size + content_size);
+    }
+}
+
 int run(std::span<const std::string> args) {
     const auto argc = args.size();
     std::size_t      index = 1;
@@ -70,6 +102,9 @@ int run(std::span<const std::string> args) {
         source_path = islang::source_path(args[index + 1]);
         index += 2;
     }
+    const bool overlays_on_stdin = mode == "--analyze" && index < argc && args[index] == "--overlay-stdin";
+    if (overlays_on_stdin)
+        ++index;
     bool escaped = index < argc && args[index] == "--";
     if (escaped)
         ++index;
@@ -96,6 +131,10 @@ int run(std::span<const std::string> args) {
         return 2;
     }
     const bool stdin_source = !escaped && path == "-";
+    if (overlays_on_stdin && (!stdin_source || source_path.empty())) {
+        std::cerr << "--overlay-stdin requires stdin and --source-path\n";
+        return 2;
+    }
     if (!source_path.empty() && !stdin_source) {
         std::cerr << "--source-path requires stdin\n";
         return 2;
@@ -121,7 +160,14 @@ int run(std::span<const std::string> args) {
 #endif
     std::ostringstream source;
     source << input->rdbuf();
-    const islang::Sources text(source.str(), std::move(source_path), mode == "--analyze");
+    const auto contents = std::move(source).str();
+    std::string_view input_source = contents;
+    islang::SourceOverlays overlays;
+    if (overlays_on_stdin && !read_overlays(input_source, overlays)) {
+        std::cerr << "Invalid analysis overlay frame\n";
+        return 2;
+    }
+    const islang::Sources text(input_source, std::move(source_path), mode == "--analyze", std::move(overlays));
     if (mode == "--analyze") {
         islang::analyze(text, std::cout);
         return 0;

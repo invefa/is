@@ -32,7 +32,8 @@ class Parser {
     void use_sugar(Sugar sugar, Span span);
     Result<Name> name();
     Name take_name();
-    static bool is_name(const Token& token);
+    bool is_name(const Token& token) const;
+    bool is_pattern_keyword(std::string_view word) const;
     void recover_statement(std::size_t start);
 
     Result<ParsentRef> primary(bool allow_struct_init = true);
@@ -67,9 +68,9 @@ class Parser {
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_pattern(bool match_arm = false);
-    Result<ParsentRef> pattern_item(bool match_arm, bool array_suffix = true,
+    Result<ParsentRef> pattern_item(bool match_arm, bool type_suffix = true,
                                     bool before_fn_body = false);
-    Result<ParsentRef> pattern_array_suffix(ParsentRef base, bool match_arm);
+    Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm);
     Result<ParsentRef> pattern_expr(int minimum = 1);
     bool take_unordered_pattern();
     Result<ParsentRef> pattern_atom(bool match_arm, bool before_fn_body = false);
@@ -121,7 +122,7 @@ class Parser {
     Result<ParsentRef> region_form(std::size_t begin);
     Result<ParsentRef> region_after_name(std::size_t begin, bool mut, Scope* enclosing = nullptr);
     Status single_statement_scope(Scope& body, std::size_t first, std::size_t begin,
-                                  bool exported, bool operand);
+                                  bool exported, bool operand, bool demand_regions = false);
     ParsentRef kind_term(std::string spelling, std::size_t position);
     BindingConstraint binding_kind(std::string spelling, std::size_t position);
     Result<BindingConstraint> binding_constraint();
@@ -129,7 +130,7 @@ class Parser {
                             bool is_static = false, std::optional<std::size_t> binding_begin = {},
                             bool operand = false);
     Status finish_binding(Scope& body, std::size_t first, std::size_t start, bool exported,
-                          bool operand);
+                          bool operand, bool demand_regions = false);
     Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand);
 
     bool starts_control(std::string_view control) const;

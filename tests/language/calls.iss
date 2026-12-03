@@ -68,3 +68,12 @@ use MakeProto = fn<T>(x: T): T;
 use CopyI32 = MakeProto<i32>;
 use copy_i32 = CopyI32 => x;
 assert(copy_i32(42) == 42);
+
+fn with_exit(): i32 => done 42;
+assert(with_exit() == 42);
+form WithComptimeExit<> => done i32;
+assert_const<const WithComptimeExit<> == i32>;
+form WithScopedExit<> => use T = i32 in done T;
+assert_const<const WithScopedExit<> == i32>;
+fn branch_exit(flag: bool): i32 => if (flag) done 42 else 0;
+assert(branch_exit(true) == 42 && branch_exit(false) == 0);

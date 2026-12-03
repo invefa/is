@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include <algorithm>
 #include <utility>
 
 namespace islang::parser {
@@ -163,12 +164,54 @@ Result<ParsentRef> Parser::parse_control(std::size_t begin, bool is_while) {
         label = *marker;
     }
     bool parenthesized = take("(");
+    const auto first_condition_node = parsent.nodes.size();
     // A brace immediately after an unparenthesized condition starts the arm.
     auto condition = expression(1, parenthesized);
     if (!condition)
         return condition.error();
     if (parenthesized && !take(")"))
         return expected("expected ')' after condition");
+    const bool group_condition = parenthesized &&
+        std::any_of(parsent.nodes.begin() + first_condition_node, parsent.nodes.end(),
+                    [](const AstNode& item) { return std::holds_alternative<StructInit>(item.as); });
+    if (!is_while) {
+        auto arm = [&]() -> Result<ParsentRef> {
+            if (token.text == "{" || labeled_block())
+                return primary();
+            if (!parenthesized)
+                return expected("expected '{' to start an if branch");
+            use_sugar(Sugar::unbraced_if_arm, token.span);
+            const auto start = token.span.begin;
+            Scope scope;
+            scope.introduces_done = false;
+            auto enclosing = std::exchange(expression_bindings, &scope.statements);
+            auto value = expression();
+            expression_bindings = enclosing;
+            if (!value)
+                return value.error();
+            scope.tail = *value;
+            return node(start, std::move(scope));
+        };
+        auto body = arm();
+        if (!body)
+            return body.error();
+        std::optional<ParsentRef> alternative;
+        if (take("else")) {
+            operators.push_back(previous());
+            auto parsed = arm();
+            if (!parsed)
+                return parsed.error();
+            alternative = *parsed;
+        }
+        auto result = node(begin, Conditional{*condition, *body, alternative, group_condition},
+                           std::move(operators));
+        if (!label)
+            return result;
+        Scope labeled;
+        labeled.label = label;
+        labeled.tail = result;
+        return node(begin, std::move(labeled));
+    }
     if (!parenthesized && token.text != "{" && !labeled_block())
         return expected("expected '{' after condition");
 
@@ -186,17 +229,8 @@ Result<ParsentRef> Parser::parse_control(std::size_t begin, bool is_while) {
             return arm.error();
         alternative = *arm;
     }
-    if (is_while)
-        return node(begin, While{*condition, *body, alternative, !parenthesized, label},
-                    std::move(operators));
-    auto result = node(begin, Conditional{*condition, *body, alternative, !parenthesized},
-                       std::move(operators));
-    if (!label)
-        return result;
-    Scope labeled;
-    labeled.label = label;
-    labeled.tail = result;
-    return node(begin, std::move(labeled));
+    return node(begin, While{*condition, *body, alternative, !parenthesized, label},
+                std::move(operators));
 }
 
 Result<ParsentRef> Parser::parse_exit(std::size_t begin, ExitKind kind) {

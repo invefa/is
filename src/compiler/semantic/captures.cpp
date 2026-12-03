@@ -168,4 +168,11 @@ FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
         captures.emplace(id, std::move(refs.regions));
     return captures;
 }
+
+std::set<CompentRef> referenced_regions(const SemTree& entry, const Compctx& ctx) {
+    auto regions = Collect(ctx).scan(entry).regions;
+    for (auto& [function, captures] : find_captures(entry, ctx))
+        regions.merge(captures);
+    return regions;
+}
 } // namespace islang

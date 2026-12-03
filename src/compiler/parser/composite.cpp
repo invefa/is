@@ -221,6 +221,11 @@ Result<ParsentRef> Parser::initializer(ParsentRef type, std::size_t begin, Span 
                     return item.error();
                 body.statements.emplace_back(std::move(item).value());
                 scoped = true;
+            } else if (std::holds_alternative<Solve>(parsent[*arg].as)) {
+                if (token.text == "}")
+                    init.fn_tail = *arg;
+                body.statements.emplace_back(DoStmt{*arg, true});
+                scoped = true;
             } else if ((scoped || token.text == ";")) {
                 if (token.text == "}")
                     init.fn_tail = *arg;

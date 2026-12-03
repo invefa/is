@@ -40,6 +40,12 @@ Status Parser::file_control(bool& has_sugars) {
                 return label.error();
             root_label = *label;
         }
+    } else if (directive.text == "legacy_pattern") {
+        if (controls.legacy_pattern)
+            return Diag{DiagId::duplicate_binding, directive.span, "duplicate legacy_pattern control"};
+        if (!take("true"))
+            return expected("expected true to enable the legacy pattern keyword");
+        controls.legacy_pattern = true;
     } else {
         if (!controls.restricted)
             return Diag{DiagId::invalid_operation, directive.span,

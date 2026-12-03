@@ -60,6 +60,11 @@ async function compilerPath(context, document) {
     return executable;
 }
 
+function fileKey(file) {
+    const normalized = path.normalize(file);
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+}
+
 class Analysis {
     constructor(context) {
         this.context = context;
@@ -67,6 +72,28 @@ class Analysis {
         this.coloring = new Map();
         this.changed = new vscode.EventEmitter();
         this.onDidChange = this.changed.event;
+    }
+
+    overlays(document) {
+        return vscode.workspace.textDocuments
+            .filter(other => other !== document && other.isDirty && other.languageId === islang &&
+                other.uri.scheme === "file" && path.extname(other.uri.fsPath) === ".is")
+            .map(other => ({ path: other.uri.fsPath, text: other.getText() }));
+    }
+
+    invalidateDependents(document) {
+        if (document.uri.scheme !== "file" || path.extname(document.uri.fsPath) !== ".is") return;
+        const updated = fileKey(document.uri.fsPath);
+        for (const other of vscode.workspace.textDocuments) {
+            if (other === document) continue;
+            const job = this.jobs.get(other.uri.toString());
+            if (!job) continue;
+            const dependencies = job.state.report?.dependencies;
+            if (job.state.status === "ready" && dependencies &&
+                !dependencies.some(file => fileKey(file) === updated)) continue;
+            this.forget(other);
+            this.schedule(other);
+        }
     }
 
     peek(document) {
@@ -110,7 +137,7 @@ class Analysis {
                 }
                 const executable = await compilerPath(this.context, document);
                 const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
-                const report = await analyze(executable, source, job.controller.signal, sourcePath);
+                const report = await analyze(executable, source, job.controller.signal, sourcePath, this.overlays(document));
                 if (!report || this.jobs.get(key) !== job || document.version !== job.version) {
                     return;
                 }
@@ -159,7 +186,7 @@ class Analysis {
         try {
             const executable = await compilerPath(this.context, document);
             const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
-            const report = await analyze(executable, source, controller.signal, sourcePath);
+            const report = await analyze(executable, source, controller.signal, sourcePath, this.overlays(document));
             return report ? { report, offsets: utf8Offsets(source) } : undefined;
         } catch (error) {
             // A completion probe is speculative. Keep the existing analysis if it fails.
@@ -189,11 +216,13 @@ class Analysis {
             });
         }
         this.schedule(document);
+        this.invalidateDependents(document);
     }
 
     close(document) {
         this.forget(document);
         this.coloring.delete(document.uri.toString());
+        this.invalidateDependents(document);
     }
 
     forget(document) {

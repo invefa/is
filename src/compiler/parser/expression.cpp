@@ -31,12 +31,35 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
             return operand.error();
         return apply_unary(op, *operand, begin, !reversed, std::move(operators));
     }
+    if (token.text == "<") {
+        const auto close = angle_closes[index];
+        if (!close)
+            return expected("expected '>' after pack");
+        const auto outer_end = std::exchange(angle_end, close);
+        advance();
+        Tuple pack{{}, true};
+        while (index < *close) {
+            auto part = tuple_part();
+            if (!part) {
+                angle_end = outer_end;
+                return part.error();
+            }
+            pack.parts.push_back(std::move(*part));
+            if (!take(","))
+                break;
+        }
+        angle_end = outer_end;
+        if (index != *close || !take(">"))
+            return expected("expected '>' after pack");
+        return node(begin, std::move(pack));
+    }
     if (take("match"))
         return parse_match(begin, previous());
-    if (entity_constructor(token.text) || token.text == "pattern") {
+    if (entity_constructor(token.text) || is_pattern_keyword(token.text)) {
         auto keyword = token;
         advance();
-        if (token.text != "<")
+        if (token.text != "<" ||
+            (is_pattern_keyword(keyword.text) && keyword.span.end != token.span.begin))
             return parse_constructor(keyword);
         use_sugar(Sugar::anonymous_constructor_form, keyword.span);
         auto parameters = form_parameters(true);
@@ -212,11 +235,11 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
 std::optional<ParsentRef> Parser::category_constraint(bool before_form_body) {
     if (token.kind != TokenKind::word)
         return {};
-    const auto kind = keyword_kind(token.text);
+    const auto kind = is_pattern_keyword(token.text) ? std::optional{Kind::pattern} : keyword_kind(token.text);
     if (!kind)
         return {};
     const auto& next = tokens[index + 1];
-    constexpr std::string_view delimiters[]{"=", "=>", "<=>", ",", ";", ")", "]", "}", ">", "as", "|"};
+    constexpr std::string_view delimiters[]{"=", "=>", "<=>", ",", ";", ")", "]", "}", ">", "as", "|", "..."};
     bool bare = next.kind == TokenKind::end || std::ranges::find(delimiters, next.text) != std::end(delimiters);
     if (before_form_body && next.text == ":" && labeled_block(1))
         bare = true;
@@ -362,6 +385,7 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
     }
     if (minimum == 1 && index != angle_end && index != requirement_arrow && take("=>")) {
         const auto arrow = previous();
+        use_sugar(Sugar::fn_expression_body, arrow);
         auto body = function_operand();
         if (!body)
             return body.error();
@@ -462,7 +486,8 @@ bool Parser::pointer_suffix() const {
     auto after = next.text;
     return next.kind == TokenKind::end || after == "[" || after == "*" ||
            after == "]" || after == ")" || after == "}" || after == ";" ||
-           after == "," || after == "=" || after == ">" || after == "=>" || after == "{" ||
+           after == "," || after == "=" || after == ">" || after == "=>" || after == "<=>" ||
+           after == "|" || after == "{" ||
            after == "in" || after == "as";
 }
 } // namespace islang::parser

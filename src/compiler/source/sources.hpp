@@ -28,6 +28,8 @@ struct ModuleImport {
     std::size_t path_segments;
 };
 
+using SourceOverlays = std::map<std::filesystem::path, std::string>;
+
 // Parser references and spans are unique within a compilation. Each file has
 // its own byte interval, including its end-of-input position.
 class Sources {
@@ -36,6 +38,7 @@ class Sources {
     std::map<std::filesystem::path, std::size_t>  by_path;
     std::map<parser::ParsentRef, Result<ModuleImport>> imports;
     std::set<std::size_t>                        loading;
+    SourceOverlays                               overlays;
     std::vector<Diag>                             parse_errors;
     std::size_t                                   entry_nodes{};
 
@@ -43,7 +46,8 @@ class Sources {
     Result<ModuleImport> resolve(const SourceFile& from, const parser::AstNode& node);
 
 public:
-    Sources(std::string_view text, std::filesystem::path path = {}, bool recover = false);
+    Sources(std::string_view text, std::filesystem::path path = {}, bool recover = false,
+            SourceOverlays overlays = {});
 
     const parser::Parsent& parsent() const { return syntax; }
     const SourceFile& entry() const { return files.front(); }

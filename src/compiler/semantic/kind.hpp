@@ -16,7 +16,7 @@ struct Scope;
 
 enum class Kind {
     type, basetype, literal, construct, expr, region, name, scope, constscope, space, structure,
-    tuple, array, enumeration, union_, fntype, fnproto, fn, form, kind, pattern, concept_, count,
+    tuple, pack, array, enumeration, union_, fntype, fnproto, fn, form, kind, pattern, concept_, count,
 };
 
 class Compctx;

@@ -68,6 +68,12 @@ struct Tuple {
     bool                    operator==(const Tuple&) const = default;
 };
 
+struct Pack {
+    std::vector<CompentRef> parts;
+    Bindings members;
+    bool operator==(const Pack&) const = default;
+};
+
 struct Array {
     CompentRef    element;
     std::int64_t  extent;
@@ -107,6 +113,7 @@ struct ArrayIndex {
 struct FnType {
     std::vector<CompentRef> parameters;
     CompentRef              result;
+    parser::ParameterTail   tail{};
     bool                    operator==(const FnType&) const = default;
 };
 
@@ -189,8 +196,13 @@ struct Scope {
     SemTree body;
 };
 
+struct ParameterReference {
+    std::size_t index;
+    std::string name;
+};
+
 using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
                              Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
                              ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form, Pattern, Sum, Concept>;
+                             Type, FnType, FnProto, Fn, Form, Pattern, Sum, Concept, Pack, ParameterReference>;
 } // namespace islang

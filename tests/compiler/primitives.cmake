@@ -52,16 +52,16 @@ check("use region = i32; use scope = i32; use x:region = 42; use y:scope = x;" 0
 check("use T = { i32 };" 1 "ordinary scope must produce a runtime value")
 check("use T = { done i32; };" 1 "expected runtime value")
 check("use T = use X = i32 in X;" 0 "T = @T")
-check("use T = let x = 1 in i32;" 1 "scoped comptime result cannot carry runtime statements")
+check("use T = let x = 1 in i32;" 0 "initializer will not execute")
 check("@same { @same {}; };" 1 "control label 'same' is already active")
 check("use A = @same; use B = const { use same = 1; done @same; }; :(A) { :(B) {}; };"
   1 "control label 'same' is already active")
 check("use x = 1; :(x) {};" 1 "control label requires a name entity")
 check("use C = concept { undefined_subject => i32 }; C!;" 1 "unknown name 'undefined_subject'")
 check("use C = concept { 1 => undefined_constraint }; C!;" 1 "unknown name 'undefined_constraint'")
-check("space S { pub concept Recurse<X: pattern _> { X => Recurse } }; S::Recurse<1>!;"
+check("space S { pub concept Recurse<X: patt _> { X => Recurse } }; S::Recurse<1>!;"
   1 "concept evaluation depth limit exceeded")
-check("use T = const if (true) { i32 } else i32;" 1 "ordinary scope must produce a runtime value")
+check("use T = const if (true) { i32 } else i32; let n:T = 42;" 0 "")
 check("use F = const { let hidden:i32; done hidden = 42; }; F; hidden" 1 "unknown name 'hidden'")
 check("const { let mut x = 1; x = 2; }" 1 "cannot write runtime region at compile time")
 check("use x = 1; use x = 2;" 0 ":1:16: warning: replacing binding")

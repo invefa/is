@@ -21,7 +21,7 @@ Result<ParsentRef> Parser::parse_pattern(bool match_arm) {
     return node(parsent[*first].span.begin, std::move(choice), std::move(operators));
 }
 
-Result<ParsentRef> Parser::pattern_item(bool match_arm, bool array_suffix,
+Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
                                        bool before_fn_body) {
     const auto begin = token.span.begin;
     const bool implicit = token.text == "as";
@@ -33,8 +33,8 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool array_suffix,
         use_sugar(Sugar::pattern_capture_omission, token.span);
         parsent.nodes.back().span.end = begin;
     }
-    if (!implicit && array_suffix) {
-        part = pattern_array_suffix(*part, match_arm);
+    if (!implicit && type_suffix) {
+        part = pattern_type_suffix(*part, match_arm);
         if (!part)
             return part.error();
     }
@@ -54,16 +54,22 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool array_suffix,
     if (!take("as"))
         return part;
     auto marker = previous();
-    auto capture = name();
-    if (!capture)
-        return capture.error();
+    Name capture{"_", {marker.end, marker.end}};
+    if (token.text == ":")
+        use_sugar(Sugar::pattern_capture_omission, marker);
+    else {
+        auto named = name();
+        if (!named)
+            return named.error();
+        capture = std::move(*named);
+    }
     if (token.text == ":") {
-        if (!implicit)
+        if (!implicit && capture.text != "_")
             use_sugar(Sugar::pattern_capture_omission, token.span);
         if (auto status = qualify(); !status)
             return status.error();
     }
-    return node(begin, PatternTerm{PatternSyntax::capture, {*part}, {}, *capture}, {marker});
+    return node(begin, PatternTerm{PatternSyntax::capture, {*part}, {}, std::move(capture)}, {marker});
 }
 
 bool Parser::take_unordered_pattern() {
@@ -78,7 +84,8 @@ bool Parser::take_unordered_pattern() {
 Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm) {
     const bool tuple = term.kind == PatternSyntax::tuple;
     const bool structure = term.kind == PatternSyntax::structure;
-    const auto close = tuple || term.kind == PatternSyntax::sum ||
+    const bool pack = term.kind == PatternSyntax::pack;
+    const auto close = pack ? ">" : tuple || term.kind == PatternSyntax::sum ||
         term.kind == PatternSyntax::expr_operation ? ")" : structure ? "}" : "]";
     bool components = !tuple;
     if (tuple) {
@@ -126,7 +133,7 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
                 term.fields.push_back({});
             }
         }
-        if (tuple && components) {
+        if ((tuple && components) || pack) {
             PatternTerm::TupleSelector selector;
             auto following = index + 1;
             if (token.kind == TokenKind::digits && tokens[following].span.begin == token.span.end &&
@@ -165,6 +172,11 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PatternTerm term,
         if (!components && tuple && take(")"))
             return node(begin, Group{*item});
         term.parts.push_back(*item);
+        if (take("...")) {
+            if (structure || term.kind == PatternSyntax::sum)
+                return expected("repetition requires a positional sequence");
+            term.repeats.push_back(term.parts.size() - 1);
+        }
         if (!take(","))
             break;
     }
@@ -228,10 +240,23 @@ Result<ParsentRef> Parser::pattern_bindings(std::size_t begin, Kind kind, std::s
     return node(begin, std::move(term));
 }
 
-Result<ParsentRef> Parser::pattern_array_suffix(ParsentRef base, bool match_arm) {
+Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm) {
     const auto begin = parsent[base].span.begin;
     std::vector<ParsentRef> bounds;
-    while (token.text == "[" || (token.text == "^" && tokens[index + 1].text == "[")) {
+    auto finish_bounds = [&] {
+        for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
+            base = node(begin, PatternTerm{PatternSyntax::array_type, {base, *it}});
+        bounds.clear();
+    };
+    for (;;) {
+        if (token.text == "*" && token.span.begin == previous().end) {
+            finish_bounds();
+            advance();
+            base = node(begin, PatternTerm{PatternSyntax::pointer_type, {base}}, {previous()});
+            continue;
+        }
+        if (token.text != "[" && !(token.text == "^" && tokens[index + 1].text == "["))
+            break;
         const auto reversed = take("^");
         if (reversed)
             use_sugar(Sugar::array_reversal, previous());
@@ -255,8 +280,7 @@ Result<ParsentRef> Parser::pattern_array_suffix(ParsentRef base, bool match_arm)
         if (reversed)
             std::reverse(bounds.begin() + first, bounds.end());
     }
-    for (auto it = bounds.rbegin(); it != bounds.rend(); ++it)
-        base = node(begin, PatternTerm{PatternSyntax::array_type, {base, *it}});
+    finish_bounds();
     return base;
 }
 
@@ -325,13 +349,54 @@ Result<ParsentRef> Parser::pattern_signature(std::size_t begin, bool form) {
     const auto close = form ? ">" : ")";
     bool named = false;
     while (token.text != close) {
+        if (take("...")) {
+            term.gaps.push_back(term.parts.size());
+            break;
+        }
+        PatternTerm::TupleSelector selector;
         Name label;
+        bool grouped_slot = false;
+        if (token.text == "(") {
+            std::size_t depth = 1;
+            for (auto i = index + 1; tokens[i].kind != TokenKind::end && depth; ++i) {
+                if (tokens[i].text == "(")
+                    ++depth;
+                else if (tokens[i].text == ")")
+                    --depth;
+                else if (depth == 1 && tokens[i].text == ":" && tokens[index + 1].text == "(") {
+                    grouped_slot = true;
+                    break;
+                }
+            }
+        }
+        if (grouped_slot)
+            advance();
         if (is_name(token) && tokens[index + 1].text == ":") {
             label = take_name();
             named = true;
             advance();
         }
+        if (label.text.empty() && token.text == "(") {
+            auto next = index;
+            std::size_t depth = 0;
+            do {
+                if (tokens[next].text == "(")
+                    ++depth;
+                else if (tokens[next].text == ")")
+                    --depth;
+                ++next;
+            } while (depth && tokens[next].kind != TokenKind::end);
+            if (tokens[next].text == ":") {
+                auto candidate = pattern_atom(false);
+                if (!candidate)
+                    return candidate.error();
+                selector.pattern = *candidate;
+                advance();
+                named = true;
+            }
+        }
         term.fields.push_back(std::move(label));
+        term.tuple_selectors.push_back(std::move(selector));
         auto category = form ? category_constraint() : std::nullopt;
         auto part = category ? node(parsent[*category].span.begin,
                                     PatternTerm{PatternSyntax::exact, {}, *category})
@@ -339,11 +404,15 @@ Result<ParsentRef> Parser::pattern_signature(std::size_t begin, bool form) {
         if (!part)
             return part.error();
         term.parts.push_back(*part);
+        if (grouped_slot && !take(")"))
+            return expected("expected ')' after parameter slot pattern");
+        if (take("..."))
+            term.repeats.push_back(term.parts.size() - 1);
         if (!take(","))
             break;
     }
     if (!take(close))
-        return expected("expected closing delimiter after fixed signature pattern");
+        return expected("expected closing delimiter after signature pattern");
     if (take(":")) {
         auto category = form ? category_constraint() : std::nullopt;
         auto result = category ? node(parsent[*category].span.begin,
@@ -352,6 +421,7 @@ Result<ParsentRef> Parser::pattern_signature(std::size_t begin, bool form) {
         if (!result)
             return result.error();
         term.parts.push_back(*result);
+        term.tuple_selectors.push_back({});
     }
     bool body = false;
     if (!form && token.text == "{" && tokens[index + 1].text == "..." &&
@@ -435,7 +505,7 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         auto base = pattern_atom(match_arm, before_fn_body);
         if (!base)
             return base.error();
-        base = pattern_array_suffix(*base, match_arm);
+        base = pattern_type_suffix(*base, match_arm);
         if (!base)
             return base.error();
         return node(begin, PatternTerm{PatternSyntax::nominal, {*base}});
@@ -469,6 +539,8 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
     }
     if (take("("))
         return pattern_sequence(begin, PatternTerm{PatternSyntax::tuple}, match_arm);
+    if (take("<"))
+        return pattern_sequence(begin, PatternTerm{PatternSyntax::pack}, match_arm);
     if (take("["))
         return pattern_sequence(begin, PatternTerm{PatternSyntax::array}, match_arm);
     if (take("struct")) {
@@ -508,10 +580,16 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
             auto type = pattern_atom(false);
             if (!type)
                 return type.error();
-            type = pattern_array_suffix(*type, false);
+            type = pattern_type_suffix(*type, false);
             if (!type)
                 return type.error();
             region.parts.push_back(*type);
+            if (take("=")) {
+                auto initial = pattern_item(match_arm);
+                if (!initial)
+                    return initial.error();
+                region.parts.push_back(*initial);
+            }
         }
         return node(begin, std::move(region));
     }

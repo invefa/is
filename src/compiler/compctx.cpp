@@ -78,8 +78,14 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
     }
     if (auto tuple = std::get_if<Tuple>(&compent))
         return '(' + list(tuple->parts) + (tuple->parts.size() == 1 ? ",)" : ")");
-    if (auto fn = std::get_if<FnType>(&compent))
-        return "fn(" + list(fn->parameters) + "):" + describe(fn->result);
+    if (auto fn = std::get_if<FnType>(&compent)) {
+        auto parameters = list(fn->parameters);
+        if (fn->tail == parser::ParameterTail::repeat)
+            parameters += " ...";
+        if (fn->tail == parser::ParameterTail::rest)
+            parameters += parameters.empty() ? "..." : ", ...";
+        return "fn(" + parameters + "):" + describe(fn->result);
+    }
     return label("type", id);
 }
 
@@ -339,11 +345,19 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
             return false;
 
         // Internal aliases correspond by field position. External references retain their identity.
-        auto expected = left.target;
-        auto field    = std::find(left_regions.begin(), left_regions.end(), left.target);
+        auto lhs = left.target;
+        auto rhs = right.target;
+        while (const auto* selection = std::get_if<FieldPlace>(&(*this)[lhs])) {
+            const auto* other = std::get_if<FieldPlace>(&(*this)[rhs]);
+            if (!other || selection->field != other->field)
+                break;
+            lhs = selection->base;
+            rhs = other->base;
+        }
+        auto field = std::ranges::find(left_regions, lhs);
         if (field != left_regions.end())
-            expected = right_regions[field - left_regions.begin()];
-        if (expected != right.target)
+            lhs = right_regions[field - left_regions.begin()];
+        if (lhs != rhs)
             return false;
     }
     return true;

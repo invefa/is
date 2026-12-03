@@ -71,6 +71,7 @@ struct TuplePart {
 
 struct Tuple {
     std::vector<TuplePart> parts;
+    bool pack{};
 };
 
 struct Slice {
@@ -96,9 +97,12 @@ struct ArrayInit {
     std::vector<ParsentRef> elements;
 };
 
+enum class ParameterTail { none, repeat, rest };
+
 struct Parameter {
     std::optional<Name> name;
     ParsentRef          type;
+    ParameterTail       tail{};
 };
 
 struct Fn {
@@ -152,8 +156,8 @@ struct Group {
 };
 
 enum class PatternSyntax {
-    any, exact, constraint, capture, either, tuple, array, structure, variant, scope, constscope,
-    region, literal, bindings, array_type, slice_type, expr, expr_operation, name_binding, signature, nominal, sum, concept_structure
+    any, exact, constraint, capture, either, tuple, pack, array, structure, variant, scope, constscope,
+    region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding, signature, nominal, sum, concept_structure
 };
 
 struct PatternTerm {
@@ -177,6 +181,7 @@ struct PatternTerm {
     std::string operation{};
     std::optional<Kind> signature_kind{};
     std::vector<bool> relations{};
+    std::vector<std::size_t> repeats{};
 };
 
 struct PatternExpression {
@@ -205,7 +210,7 @@ struct Match {
 struct Conditional {
     ParsentRef                condition, consequent;
     std::optional<ParsentRef> alternative;
-    bool                      block_arms;
+    bool                      group_condition{};
 };
 
 struct While {
@@ -245,6 +250,7 @@ struct Declaration {
     bool                is_static{};
     std::optional<Span> binding_operator{};
     std::optional<BindingConstraint> constraint{};
+    bool expand_members{};
 };
 
 struct Import {
@@ -256,6 +262,7 @@ struct Import {
 struct Destructure {
     ParsentRef pattern, subject;
     bool region, mut;
+    Span keyword;
 };
 
 struct Assignment {
@@ -267,6 +274,7 @@ struct Assignment {
 
 struct DoStmt {
     ParsentRef value;
+    bool expand_fields{};
 };
 
 struct Export {
@@ -285,6 +293,7 @@ struct Scope {
     std::optional<std::size_t> in_bindings;
     std::optional<ParsentRef>  label{};
     bool                      comptime_bindings{};
+    bool                      demand_regions{};
 };
 
 struct ConstScope {
@@ -294,6 +303,7 @@ struct ConstScope {
 struct FormParameter {
     Name       name;
     ParsentRef constraint;
+    ParameterTail tail{};
 };
 
 struct Form {
