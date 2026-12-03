@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/semantic/captures.hpp"
 #include <algorithm>
 #include <functional>
 
@@ -1160,8 +1161,9 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
             if (!structure)
                 return unmatched;
             const auto count = structure->fields.size();
-            const bool construct = std::holds_alternative<StructInit>(ctx[subject.id]);
-            if (pattern.operand && !construct && !runtime)
+            const bool compact = std::holds_alternative<StructInit>(ctx[subject.id]);
+            const auto* scoped = runtime ? nullptr : std::get_if<InstanceInit>(&ctx[subject.id]);
+            if (pattern.operand && !compact && !scoped && !runtime)
                 return unmatched;
             std::vector<Position> pins;
             std::set<std::size_t> selected;
@@ -1189,14 +1191,40 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
             }
             if (missing)
                 return unmatched;
+
+            std::map<CompentRef, std::optional<EntRef>> scoped_fields;
+            std::optional<CompentRef> receiver;
+            bool opaque = false;
+            if (scoped && !pattern.parts.empty()) {
+                receiver = scoped->instance.id;
+                const auto& initializers = scoped->explicit_initializers;
+                opaque = initializers.extent != initializers.writes.size();
+                for (const auto& write : initializers.writes) {
+                    auto [entry, unique] = scoped_fields.try_emplace(write.field, write.source);
+                    if (!unique)
+                        entry->second.reset();
+                }
+            }
             return match_parts(count, [&](std::size_t position) -> std::optional<EntRef> {
                 const auto field = std::get<Struct>(ctx[type]).fields[position];
                 if (!pattern.operand)
                     return EntRef{field, span};
-                if (!construct)
+                if (compact) {
+                    const auto& args = std::get<StructInit>(ctx[subject.id]).arguments;
+                    return ctx.field_initializer(field, args, position);
+                }
+                if (runtime)
                     return project(ctx.region_of(field)->type, position);
-                const auto& args = std::get<StructInit>(ctx[subject.id]).arguments;
-                return ctx.field_initializer(field, args, position);
+                auto found = scoped_fields.find(field);
+                if (found == scoped_fields.end())
+                    return ctx.field_initializer(field, {}, position, !opaque);
+                const auto source = found->second;
+                if (!source || ctx.is_literal(source->id))
+                    return source;
+                // Only expose inputs that can be used outside the construction scope.
+                if (opaque || referenced_regions(SemTree{.tail = source}, ctx).contains(*receiver))
+                    return {};
+                return source;
             }, pins);
         }
         case PatternOp::construction: {

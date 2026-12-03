@@ -421,6 +421,14 @@ use PrimitiveInit = InitializerPoint{_.InitializerPoint::x = 20;};
 use BothInit = InitializerPoint{20, 22};
 use ReorderedInit = InitializerPoint{y: 22, x: 20};
 use FoldedInit = const InitializerPoint{20};
+use Contents = patt InitializerPoint { horizontal: 20, y: 22 };
+assert_const<concept {
+    PositionalInit <=> Contents,
+    NamedInit <=> Contents,
+    PrimitiveInit <=> Contents,
+    ReorderedInit <=> Contents,
+    FoldedInit <=> Contents,
+}!>;
 use patt FirstInput = NamedInit;
 assert_const<First == 20>;
 assert_const<concept {
@@ -443,6 +451,7 @@ assert_const<concept {
 assert_const<!concept { BothInit <=> SameInputs }!>;
 use RepeatedWrite = InitializerPoint{_.x = 20; _.x = 21; _.y = 22;};
 assert_const<!concept { RepeatedWrite <=> FirstInput }!>;
+assert_const<!concept { RepeatedWrite <=> Contents }!>;
 assert_const<!concept { FoldedInit <=> Constructor }!>;
 assert_const<!concept { FoldedInit <=> ExactInput }!>;
 assert_const<!concept { InitializerPoint <=> Constructor }!>;
@@ -463,8 +472,13 @@ fn point_input(): i32 {
     initializer_calls += 1;
     20
 }
-use DelayedPoint = InitializerPoint{x: point_input()};
+use PointInput = point_input();
+use DelayedPoint = InitializerPoint{x: PointInput};
+use PositionalPoint = InitializerPoint{PointInput};
 use patt InitializerPoint { _.x = as CallInput; ... } = DelayedPoint;
+use patt InitializerPoint { horizontal: as NamedField, y: 22 } = DelayedPoint;
+use patt InitializerPoint { x: as PositionalField, y: 22 } = PositionalPoint;
+assert_const<concept { NamedField <=> PointInput, PositionalField <=> NamedField, CallInput <=> NamedField }!>;
 assert(initializer_calls == 0);
 assert(CallInput == 20 && initializer_calls == 1);
 let initialized_point = DelayedPoint;
@@ -477,6 +491,14 @@ use BranchedPoint = InitializerPoint{
 };
 assert_const<concept { BranchedPoint <=> ExplicitY }!>;
 assert_const<!concept { BranchedPoint <=> FirstInput }!>;
+assert_const<concept { BranchedPoint <=> patt InitializerPoint { ..., y: 22 } }!>;
+assert_const<!concept { BranchedPoint <=> Contents }!>;
+assert(match BranchedPoint { InitializerPoint { x: 20, y: 22 } => true, _ => false });
+
+use ReadsReceiver = InitializerPoint{_.x = 20; _.y = _.x + 2;};
+assert_const<!concept { ReadsReceiver <=> patt InitializerPoint { ..., y: _ } }!>;
+assert(match ReadsReceiver { InitializerPoint { x: 20, y: 22 } => true, _ => false });
+
 use EffectThenWrite = InitializerPoint{point_input(); _.x = 20;};
 assert_const<!concept { EffectThenWrite <=> ExactInput }!>;
 assert_const<concept { EffectThenWrite <=> patt InitializerPoint { ...; _.x = 20; } }!>;
