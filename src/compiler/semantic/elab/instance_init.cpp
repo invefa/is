@@ -71,79 +71,95 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
         initializers.writes.push_back({field, *value, initializers.extent++});
     }
 
-    std::set<CompentRef> explicit_fields(fields.begin(), fields.begin() + syntax.arguments.size());
-    const bool has_expansion = std::ranges::any_of(syntax.body->statements, [](const auto& step) {
-        const auto* expression = std::get_if<parser::DoStmt>(&step);
-        return expression && expression->expand_fields;
-    });
-    if (has_expansion)
-        for (const auto& step : syntax.body->statements) {
-            const auto* assign = std::get_if<parser::Assignment>(&step);
-            const auto* dot = assign ? std::get_if<parser::Dot>(&parsent[assign->lhs].as) : nullptr;
-            const auto* subject = dot ? std::get_if<parser::Name>(&parsent[dot->lhs].as) : nullptr;
-            if (!subject || subject->text != "_")
-                continue;
-            auto target = resolve_compent(assign->lhs, local);
-            if (!target)
-                continue;
-            if (const auto* field = std::get_if<FieldPlace>(&ctx[target->id]); field && field->base == instance.id)
-                explicit_fields.insert(field->field);
-        }
-
-    const auto members = is_struct ? std::get<Struct>(ctx[type]).members : Bindings{};
-    bool already_expanded = false;
+    struct FieldSpread {
+        CompentRef snapshot;
+        Span source;
+        std::optional<std::size_t> insertion;
+        std::string type_path;
+    };
+    std::optional<FieldSpread> first_spread;
     auto expand = [&](parser::ParsentRef ref, const semantic::Scope& scope, SemTree& steps) -> Status {
         const auto expansion_span = parsent[ref].span;
         ref = std::get<parser::Solve>(parsent[ref].as).operand;
+        const auto source_span = parsent[ref].span;
         if (!is_struct)
-            return Diag{DiagId::invalid_initializer, parsent[ref].span, "field expansion requires a struct constructor"};
+            return Diag{DiagId::invalid_initializer, source_span, "field expansion requires a struct constructor"};
         auto source = runtime_value(ref, scope, type);
         if (!source)
             return source.error();
-        if (ctx.type_of_value(source->id) != type)
-            return type_mismatch(source->span, "field expansion requires the same struct type", type,
-                                 *ctx.type_of_value(source->id));
-        if (trace)
+        if (auto actual = ctx.type_of_value(source->id); actual != type)
+            return type_mismatch(source->span, "field expansion requires the same struct type", type, *actual);
+
+        std::string type_path;
+        if (trace) {
             trace->boundary_expansions.emplace(expansion_span.begin, expansion_span.end);
-        if (already_expanded && warnings)
-            warnings->push_back({DiagId::invalid_initializer, source->span,
-                                 "redundant struct expansion supplies fields already covered",
-                                 Severity::warning});
+            if (form_definitions.empty()) {
+                record_type_path(source_span, type, scope);
+                if (auto name = trace->type_paths.find({source_span.begin, source_span.end});
+                    name != trace->type_paths.end())
+                    type_path = name->second;
+            }
+        }
+
         auto snapshot = ctx.add(Region{type, RegionAccess::immutable, *source});
         declare_region(steps, {snapshot, source->span}, *source);
-        SemanticTrace::FieldExpansion plan;
-        bool spellable = true;
-        if (!already_expanded)
-            for (auto field : fields) {
-                if (explicit_fields.contains(field))
-                    continue;
-                auto target = ctx.field_place(instance.id, field);
-                auto selected = ctx.field_place(snapshot, field);
-                steps.statements.emplace_back(Assign{{target, source->span},
-                    read_value({selected, source->span}), true});
-                auto binding = std::ranges::find(members, field, &Binding::target);
-                spellable &= binding != members.end();
-                if (binding != members.end())
-                    plan.fields.push_back(binding->name);
-            }
-        already_expanded = true;
-        if (trace && spellable && form_definitions.empty()) {
-            record_type_path(parsent[ref].span, type, scope);
-            auto name = trace->type_paths.find({parsent[ref].span.begin, parsent[ref].span.end});
-            if (name != trace->type_paths.end()) {
-                plan.type = name->second;
-                trace->field_expansions.insert_or_assign(parsent[ref].span.begin, std::move(plan));
-            }
+        if (!first_spread) {
+            const auto insertion = scope.unreachable ? std::nullopt : std::optional{steps.statements.size()};
+            first_spread = FieldSpread{snapshot, source_span, insertion, std::move(type_path)};
+        } else {
+            if (warnings)
+                warnings->push_back({DiagId::invalid_initializer, source->span,
+                                     "redundant struct expansion supplies fields already covered",
+                                     Severity::warning});
+            if (!type_path.empty())
+                trace->field_expansions.insert_or_assign(source_span.begin,
+                    SemanticTrace::FieldExpansion{std::move(type_path), {}});
         }
         return std::monostate{};
     };
-    auto steps = body(*syntax.body, local, nullptr, {}, nullptr, expand);
-    if (!steps)
-        return steps.error();
+    auto elaborated = body(*syntax.body, local, nullptr, {}, nullptr, expand);
+    if (!elaborated)
+        return elaborated.error();
+    auto steps = std::move(elaborated).value();
+
+    if (first_spread) {
+        // Resolve assignments in their own lexical environment before deciding what to copy.
+        ExplicitInitializers explicit_initializers;
+        record_initializers(ctx, steps, instance.id, explicit_initializers);
+        std::set<CompentRef> explicit_fields(fields.begin(), fields.begin() + syntax.arguments.size());
+        for (const auto& write : explicit_initializers.writes)
+            explicit_fields.insert(write.field);
+
+        const auto members = std::get<Struct>(ctx[type]).members;
+        const auto& spread = *first_spread;
+        SemanticTrace::FieldExpansion plan{spread.type_path, {}};
+        bool spellable = !plan.type.empty();
+        std::vector<SemNode> copies;
+        for (auto field : fields) {
+            if (explicit_fields.contains(field))
+                continue;
+            if (spread.insertion) {
+                auto target = ctx.field_place(instance.id, field);
+                auto selected = ctx.field_place(spread.snapshot, field);
+                copies.emplace_back(Assign{{target, spread.source}, read_value({selected, spread.source}), true});
+            }
+            if (spellable) {
+                auto binding = std::ranges::find(members, field, &Binding::target);
+                if (binding != members.end())
+                    plan.fields.push_back(binding->name);
+                else
+                    spellable = false;
+            }
+        }
+        if (spread.insertion)
+            steps.statements.insert(steps.statements.begin() + *spread.insertion, copies.begin(), copies.end());
+        if (spellable)
+            trace->field_expansions.insert_or_assign(spread.source.begin, std::move(plan));
+    }
     if (is_struct)
-        record_initializers(ctx, *steps, instance.id, initializers);
-    bool completes = steps->result != Compctx::never_type;
-    program.statements.emplace_back(DoStmt{{ctx.add(Scope{std::move(steps).value()}), span}});
+        record_initializers(ctx, steps, instance.id, initializers);
+    bool completes = steps.result != Compctx::never_type;
+    program.statements.emplace_back(DoStmt{{ctx.add(Scope{std::move(steps)}), span}});
     if (completes) {
         if (access == RegionAccess::immutable) {
             finish_fields(program, instance, {});

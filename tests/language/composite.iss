@@ -18,6 +18,19 @@ assert(positional.x + positional.y == 42);
 assert(named.x + named.y == 42);
 assert(explicit.Point::x + explicit._::y == 42);
 
+use vertical = Point::y;
+assert(positional.vertical == 22);
+let mut spread_calls = 0;
+fn spread_source(): Point { spread_calls += 1; Point{20, 0} }
+let spread_with_alias = Point {
+    spread_source()!;
+    use selected = Point::y;
+    _.selected = _.horizontal + 2;
+};
+assert(spread_with_alias.y == 22 && spread_calls == 1);
+let spread_with_outer_alias = Point{positional!; _.vertical = 32;};
+assert(spread_with_outer_alias.x == 20 && spread_with_outer_alias.y == 32);
+
 space Types {
     pub struct Remote { value:i32 };
 }

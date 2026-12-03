@@ -853,6 +853,8 @@ std::string Isprim::dot(const Dot& syntax) const {
     if (auto name = std::get_if<Name>(&right.as)) {
         if (enum_selector(syntax))
             return left + "." + name->text;
+        if (trace && trace->lexical_selectors.contains(key(right.span)))
+            return left + ".(" + name->text + ")";
         auto member = member_references.find(key(right.span));
         if (ctx && member != member_references.end()) {
             if (retain(Sugar::field_access))

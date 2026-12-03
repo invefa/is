@@ -119,6 +119,8 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
             if (auto name = std::get_if<parser::Name>(&rhs.as); name && !env.resolve(name->text))
                 return missing_member(*type, *name, &env);
         }
+        if (resolved && trace && form_definitions.empty() && std::holds_alternative<parser::Name>(rhs.as))
+            trace->lexical_selectors.emplace(rhs.span.begin, rhs.span.end);
         return resolved;
     }();
     if (!selector)

@@ -44,6 +44,7 @@ struct SemanticTrace {
     Occurrences occurrences;
     Evaluations evaluations;
     std::map<std::pair<std::size_t, std::size_t>, std::string> type_paths;
+    std::set<std::pair<std::size_t, std::size_t>> lexical_selectors;
     // Result entities have fixed values, even if their source spans were evaluated repeatedly.
     std::set<CompentRef> materialized_values;
     std::set<std::pair<std::size_t, std::size_t>> scoped_compents;
