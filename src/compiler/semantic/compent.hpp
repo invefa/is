@@ -154,6 +154,7 @@ struct InstanceInit {
     CompentRef type;
     EntRef     instance;
     SemTree    program;
+    std::size_t body_step;
 };
 
 struct Union {

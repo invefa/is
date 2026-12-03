@@ -518,6 +518,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
     if (!steps)
         return steps.error();
     bool completes = steps->result != Compctx::never_type;
+    const auto body_step = program.statements.size();
     program.statements.emplace_back(DoStmt{{ctx.add(Scope{std::move(steps).value()}), span}});
     if (completes) {
         if (access == RegionAccess::immutable) {
@@ -528,7 +529,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::StructInit& form
     } else {
         program.result = Compctx::never_type;
     }
-    return ctx.add(InstanceInit{program.result, instance, std::move(program)});
+    return ctx.add(InstanceInit{program.result, instance, std::move(program), body_step});
 }
 
 Result<CompentRef> Elaborator::elaborate_struct_init(const parser::StructInit& form,

@@ -405,6 +405,75 @@ use patt |bool, as OtherAlternative| = |i32, bool|;
 assert_const<concept { OtherAlternative <=> i32 }!>;
 assert_const<concept { |i32, bool| <=> patt sum (bool, i32) }!>;
 
+struct InitializerPoint {
+    x: i32,
+    y: i32 = 22,
+    use horizontal = x;
+};
+
+use Constructor = patt _ { ... };
+use FirstInput = patt InitializerPoint { _.InitializerPoint::x = as First; ... };
+use ExactInput = patt InitializerPoint { _.horizontal = 20; };
+use ExplicitY = patt InitializerPoint { ...; _.InitializerPoint::y = 22; };
+use PositionalInit = InitializerPoint{20};
+use NamedInit = InitializerPoint{horizontal: 20};
+use PrimitiveInit = InitializerPoint{_.InitializerPoint::x = 20;};
+use BothInit = InitializerPoint{20, 22};
+use ReorderedInit = InitializerPoint{y: 22, x: 20};
+use FoldedInit = const InitializerPoint{20};
+use patt FirstInput = NamedInit;
+assert_const<First == 20>;
+assert_const<concept {
+    PositionalInit <=> ExactInput,
+    NamedInit <=> ExactInput,
+    PrimitiveInit <=> ExactInput,
+    BothInit <=> ExplicitY,
+    PositionalInit <=> ::Kinds::Construct,
+    NamedInit <=> Constructor,
+    PrimitiveInit <=> Constructor,
+    PrimitiveInit <=> patt InitializerPoint { ...; },
+}!>;
+assert_const<!concept { PositionalInit <=> ExplicitY }!>;
+assert_const<!concept { ReorderedInit <=> FirstInput }!>;
+assert_const<!concept { FoldedInit <=> Constructor }!>;
+assert_const<!concept { FoldedInit <=> ExactInput }!>;
+assert_const<!concept { InitializerPoint <=> Constructor }!>;
+assert_const<!concept { { 42 } <=> Constructor }!>;
+
+enum InitializerToken { empty, ready(i32) };
+union InitializerBits { word: u32 };
+assert_const<concept {
+    ([20, 22]) <=> Constructor,
+    (20, 22) <=> Constructor,
+    InitializerToken::ready(42) <=> Constructor,
+    InitializerBits{} <=> Constructor,
+    InitializerBits{word: 42u32} <=> Constructor,
+}!>;
+
+let mut initializer_calls = 0;
+fn point_input(): i32 {
+    initializer_calls += 1;
+    20
+}
+use DelayedPoint = InitializerPoint{x: point_input()};
+use patt InitializerPoint { _.x = as CallInput; ... } = DelayedPoint;
+assert(initializer_calls == 0);
+assert(CallInput == 20 && initializer_calls == 1);
+let initialized_point = DelayedPoint;
+assert(initialized_point.x + initialized_point.y == 42 && initializer_calls == 2);
+
+let flag = true;
+use BranchedPoint = InitializerPoint{
+    if flag { _.x = 20; } else { _.x = 0; };
+    _.y = 22;
+};
+assert_const<concept { BranchedPoint <=> ExplicitY }!>;
+assert_const<!concept { BranchedPoint <=> FirstInput }!>;
+use EffectThenWrite = InitializerPoint{point_input(); _.x = 20;};
+assert_const<!concept { EffectThenWrite <=> ExactInput }!>;
+assert_const<concept { EffectThenWrite <=> patt InitializerPoint { ...; _.x = 20; } }!>;
+assert(initializer_calls == 2);
+
 use invocation = positive(20);
 use patt expr ((as Callee)(as Argument, ...)) = invocation;
 assert_const<Argument == 20>;

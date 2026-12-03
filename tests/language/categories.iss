@@ -61,6 +61,7 @@ assert_const<concept {
     RestSignature <=> ::Kinds::FnType,
     PartialProto <=> AnyPrototype,
     Increment <=> AnyFunction,
+    Increment <=> patt fn(_ ...): _ { ... },
     WithoutResult <=> AnyForm,
 }!>;
 assert_const<!concept { WithoutResult <=> patt form<...>: _ }!>;
@@ -70,6 +71,8 @@ assert_const<!concept { EmptySignature <=> patt fn(i32, ...): _ }!>;
 assert_const<!concept { Proto <=> patt fn(_: _ ...): bool }!>;
 assert_const<!concept { PartialProto <=> patt fn((_: ::Kinds::Name): _ ...) }!>;
 assert(match 5 { (AnySignature | AnyFunction) | _ => 42 } == 42);
+form PatternResult<>: patt _ { done patt true; }
+assert_const<concept { true <=> PatternResult<> }!>;
 
 use Delayed = @const { done 42; };
 use Ordinary = { 42 };

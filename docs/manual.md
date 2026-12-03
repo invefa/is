@@ -1120,6 +1120,7 @@ assert(const A == Alias);
 | `{ ... }`、`const { ... }` | 匹配普通 scope 或保留的 constscope，跳过块体 |
 | `patt _` | 匹配模式 compent，外层写 `patt patt _` 构造这个类别模式 |
 | `let: P`、`let mut: P`、`let mut: P = Q` | 检查声明类型、可变性和初值槽。写出 `= Q` 时匹配初值，省略时要求无初值 |
+| `_ { ... }` | 检查复合值构造 compent，完整写作 `patt _ { ... }` |
 | `const _` | 匹配内容已经在编译期确定的类型值 |
 | `(A, B)`、`(A, ...)` | 匹配元组。结尾的 `...` 接受零个或多个剩余分量 |
 | `[A, B]`、`[A, ...]` | 按位置匹配定长数组值。结尾的 `...` 接受零个或多个剩余元素 |
@@ -1253,7 +1254,7 @@ assert(Callable(41) == 42);
 | name、basetype | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Basetype` |
 | tuple、array | `patt ((...): type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
-| expr、construct、Kind | `patt expr _` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
+| expr、construct、Kind | `patt expr _`、`patt _ { ... }` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
 | 匿名和类型 | `patt \|..?\|`，匹配归并后仍有多个备选的匿名和类型 |
 | slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
 | 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
@@ -1284,6 +1285,23 @@ assert_const<concept { alias <=> field }!>;
 
 同一写法适用于 `enum { use number = let mut: i32; ... }` 和 `union { use word = let mut: u32; ... }`，分别检查变体与联合体成员的 region 声明。元组用 `(left: P, ...)` 检查第一个分量的名字与内容，`(0: P,)` 检查指定索引，`((as i): P, ...)` 捕获当前位置的 `i32` 索引。`(as x: C, ...)` 捕获分量本身。需要限定前件为元组类型时写 `patt ((...): type)`。`struct { x: P }` 检查结构体的实例字段集合，`Point { x: P }` 检查实例的字段内容。
 
+
+### 复合值的构造模式
+
+`patt _ { ... }` 检查复合值的构造描述，等价于 `::Kinds::Construct`。结构体、数组、元组、枚举与联合体的构造都可用这个类别检查。求值为 literal 后，就按 literal 匹配。
+
+结构体可进一步匹配显式初始化，按构造的实际执行顺序检查字段写入。位置项、具名项和原语写入在初始化目标与顺序相同时给出同样的结果。`_.Point::x` 和 `_.x` 都可以选定字段，字段别名按原 region 身份解析。
+
+~~~is
+struct Point { x: i32, y: i32 = 22 };
+use XInput = patt Point { _.Point::x = as Input; ... };
+use Pending = Point{x: 20};
+use patt XInput = Pending;
+assert_const<Input == 20>;
+assert_const<concept { Pending <=> patt _ { ... } }!>;
+~~~
+
+捕获交付输入 compent。若输入是函数调用，匹配本身无需执行它。缺省字段由原构造规则在结束时补齐。结构模式只检查显式初始化，`...` 可以跳过其他初始化项和不展开的步骤，例如运行时分支。没有 `...` 时要求列出完整的显式初始化序列。数组、元组、枚举与联合体在这里使用类别检查。
 
 ### 数组类型和表达式解构
 

@@ -3,6 +3,63 @@
 #include <functional>
 
 namespace islang {
+namespace {
+struct StructInitializers {
+    std::vector<std::optional<EntRef>> inputs;
+    std::map<CompentRef, std::optional<std::size_t>> positions;
+
+    void append(CompentRef field, EntRef input) {
+        auto [entry, fresh] = positions.try_emplace(field, inputs.size());
+        if (!fresh)
+            entry->second.reset();
+        inputs.push_back(input);
+    }
+};
+
+std::optional<StructInitializers> struct_initializers(const Compctx& ctx, CompentRef subject,
+                                                      CompentRef type) {
+    if (ctx.is_literal(subject))
+        return {};
+    StructInitializers sequence;
+    if (const auto* initial = std::get_if<StructInit>(&ctx[subject])) {
+        if (initial->type != type)
+            return {};
+        const auto& fields = std::get<Struct>(ctx[type]).fields;
+        for (std::size_t i = 0; i < initial->arguments.size(); ++i)
+            sequence.append(fields[i], initial->arguments[i]);
+        return sequence;
+    }
+    const auto* initial = std::get_if<InstanceInit>(&ctx[subject]);
+    if (!initial || ctx.region_of(initial->instance.id)->type != type)
+        return {};
+    auto append = [&](const Assign* assign) {
+        if (assign && assign->initializing)
+            if (const auto* field = std::get_if<FieldPlace>(&ctx[assign->target.id]);
+                field && field->base == initial->instance.id) {
+                sequence.append(field->field, assign->source);
+                return;
+            }
+        sequence.inputs.push_back(std::nullopt);
+    };
+
+    // The outer program contains storage setup, positional writes, the
+    // constructor body, and completion. Only the positional writes and
+    // the body take part in the explicit initialization sequence.
+    for (const auto& step : std::span{initial->program.statements}.first(initial->body_step))
+        if (!std::holds_alternative<Declare>(step))
+            append(std::get_if<Assign>(&step));
+    const auto& body_step = std::get<DoStmt>(initial->program.statements[initial->body_step]);
+    const auto& body = std::get<Scope>(ctx[body_step.value.id]).body;
+    for (const auto& step : body.statements)
+        append(std::get_if<Assign>(&step));
+    if (body.tail) {
+        const auto* expr = std::get_if<Expr>(&ctx[body.tail->id]);
+        append(expr ? std::get_if<Assign>(&expr->as) : nullptr);
+    }
+    return sequence;
+}
+} // namespace
+
 Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const semantic::Scope& env,
                                                  std::optional<CompentRef> enumeration) {
     PatternNames names;
@@ -145,6 +202,48 @@ Result<CompentRef> Elaborator::elaborate_pattern(parser::ParsentRef ref, const s
             pattern.op = PatternOp::concept_structure;
             pattern.relations = syntax.relations;
             break;
+        case Syntax::construction: {
+            if (!syntax.operand)
+                return ctx.add(Pattern{.op = PatternOp::shape, .shapes = aggregate_shape(Kind::construct)});
+            auto type = elaborate_compent(*syntax.operand, env);
+            if (!type)
+                return type.error();
+            const auto* structure = std::get_if<Struct>(&ctx[*type]);
+            if (!structure)
+                return Diag{DiagId::expected_type, parsent[*syntax.operand].span,
+                            "expected a struct type in an initializer pattern"};
+            const auto fields = structure->fields;
+            pattern.op = PatternOp::construction;
+            pattern.operand = *type;
+            std::set<std::size_t> selected;
+            for (auto target : syntax.initialization_targets) {
+                const auto& selector = parsent[target];
+                auto field = [&]() -> Result<CompentRef> {
+                    if (const auto* name = std::get_if<parser::Name>(&selector.as);
+                        name && !name->builtin) {
+                        if (const auto* member = lookup_member(*type, name->text)) {
+                            record(name->span, member->target, OccurrenceRole::reference, member->declaration);
+                            return interpret(member->target, name->span, Access::normal);
+                        }
+                        if (!env.resolve(name->text))
+                            return missing_member(*type, *name);
+                    }
+                    return elaborate_compent(target, env);
+                }();
+                if (!field)
+                    return field.error();
+                auto found = std::ranges::find(fields, *field);
+                if (found == fields.end())
+                    return Diag{DiagId::invalid_initializer, selector.span,
+                                "constructor pattern target must be a field of its struct type"};
+                auto position = static_cast<std::size_t>(found - fields.begin());
+                if (!selected.insert(position).second)
+                    return Diag{DiagId::duplicate_binding, selector.span,
+                                "constructor pattern names the same field twice"};
+                pattern.fields.push_back({{}, position, selector.span});
+            }
+            break;
+        }
         case Syntax::structure: {
             if (!syntax.operand && syntax.parts.empty() && (!syntax.gaps.empty() || syntax.unordered))
                 return ctx.add(Pattern{PatternOp::shape, {}, {}, {}, aggregate_shape(Kind::structure)});
@@ -1118,6 +1217,25 @@ Result<Elaborator::PatternMatch> Elaborator::match_pattern(CompentRef id, EntRef
                 const auto& args = std::get<StructInit>(ctx[subject.id]).arguments;
                 return position < args.size() ? std::optional{args[position]} : ctx.region_of(field)->initial;
             }, pins);
+        }
+        case PatternOp::construction: {
+            if (runtime)
+                return Diag{DiagId::invalid_operation, span,
+                            "constructor pattern requires a compile-time subject"};
+            const auto type = *pattern.operand;
+            auto sequence = struct_initializers(ctx, subject.id, type);
+            if (!sequence)
+                return unmatched;
+            const auto& fields = std::get<Struct>(ctx[type]).fields;
+            std::vector<Position> pins;
+            for (const auto& field : pattern.fields) {
+                auto position = sequence->positions.find(fields[*field.position]);
+                if (position == sequence->positions.end() || !position->second)
+                    return unmatched;
+                pins.push_back(position->second);
+            }
+            return match_parts(sequence->inputs.size(),
+                [&](std::size_t i) { return sequence->inputs[i]; }, pins);
         }
         case PatternOp::bindings: {
             if (runtime)

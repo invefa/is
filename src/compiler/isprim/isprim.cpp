@@ -1313,14 +1313,18 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         (item.parts.size() == 2 ? " = " + expression(item.parts.back()) : "");
                 case Syntax::structure:
                 case Syntax::bindings:
+                case Syntax::construction:
                 case Syntax::pack:
                 case Syntax::tuple:
                 case Syntax::array: {
                     const bool bindings = item.kind == Syntax::bindings;
+                    const bool construction = item.kind == Syntax::construction;
+                    if (construction && !item.operand)
+                        return "_ { ... }";
                     const bool pack = item.kind == Syntax::pack;
                     const bool tuple = pack || item.kind == Syntax::tuple;
                     const bool array = item.kind == Syntax::array;
-                    const auto separator = bindings ? "; " : ", ";
+                    const auto separator = bindings || construction ? "; " : ", ";
                     std::vector<std::string> entries;
                     for (std::size_t i = 0; i <= item.parts.size(); ++i) {
                         if (std::ranges::binary_search(item.gaps, i))
@@ -1328,7 +1332,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         if (i == item.parts.size())
                             break;
                         auto part = expression(item.parts[i]);
-                        if (!item.fields.empty() && !item.fields[i].text.empty()) {
+                        if (construction) {
+                            part = "_." + expression(item.initialization_targets[i]) + " = " + part;
+                        } else if (!item.fields.empty() && !item.fields[i].text.empty()) {
                             const auto& field = item.fields[i].text;
                             if (bindings) {
                                 auto constraint = item.binding_constraints[i];
@@ -1353,6 +1359,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         entries.emplace_back("..?");
                     auto text = join(entries, separator, [](const auto& part) { return part; });
                     if (bindings && !entries.empty() && entries.back() != "..." && entries.back() != "..?")
+                        text += ";";
+                    if (construction && (item.parts.empty() || entries.back() != "..."))
                         text += ";";
                     if (pack)
                         return (text.starts_with("<") ? "< " : "<") + text + ">";

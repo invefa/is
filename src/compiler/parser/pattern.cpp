@@ -259,6 +259,39 @@ Result<ParsentRef> Parser::pattern_bindings(std::size_t begin, Kind kind, std::s
     return node(begin, std::move(term));
 }
 
+Result<ParsentRef> Parser::pattern_initializers(std::size_t begin, ParsentRef type, bool match_arm) {
+    PatternTerm term{PatternSyntax::construction, {}, type};
+    std::vector<Span> operators;
+    while (token.text != "}") {
+        if (take("...")) {
+            if (term.gaps.empty() || term.gaps.back() != term.parts.size())
+                term.gaps.push_back(term.parts.size());
+            if (take(";"))
+                continue;
+            break;
+        }
+        if (!take("_") || !take("."))
+            return expected("expected '_.field' in a constructor pattern");
+        operators.push_back(previous());
+        auto field = postfix(false);
+        if (!field)
+            return field.error();
+        if (!take("="))
+            return expected("expected '=' after constructor field");
+        operators.push_back(previous());
+        auto input = parse_pattern(match_arm);
+        if (!input)
+            return input.error();
+        term.initialization_targets.push_back(*field);
+        term.parts.push_back(*input);
+        if (!take(";"))
+            break;
+    }
+    if (!take("}"))
+        return expected("expected ';' or '}' after constructor initializer pattern");
+    return node(begin, std::move(term), std::move(operators));
+}
+
 Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm) {
     const auto begin = parsent[base].span.begin;
     std::vector<ParsentRef> bounds;
@@ -490,8 +523,18 @@ Result<ParsentRef> Parser::pattern_concept(std::size_t begin) {
 
 Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
     const auto begin = token.span.begin;
-    if (take("_"))
-        return node(begin, PatternTerm{PatternSyntax::any});
+    if (take("_")) {
+        const bool fn_body = before_fn_body && token.text == "{" &&
+            tokens[index + 1].text == "..." && tokens[index + 2].text == "}";
+        if (fn_body || token.text != "{" || tokens[index + 1].text != "...")
+            return node(begin, PatternTerm{PatternSyntax::any});
+        advance();
+        advance();
+        take(";");
+        if (!take("}"))
+            return expected("expected '}' after constructor category pattern");
+        return node(begin, PatternTerm{PatternSyntax::construction});
+    }
     if (take("|"))
         return pattern_sequence(begin, PatternTerm{PatternSyntax::sum}, match_arm, previous());
     if (is_pattern_keyword(token.text) && tokens[index + 1].text == "_") {
@@ -625,8 +668,12 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
             ref = *applied;
     const bool fn_body = before_fn_body && token.text == "{" &&
         tokens[index + 1].text == "..." && tokens[index + 2].text == "}";
-    if (!fn_body && take("{"))
+    if (!fn_body && take("{")) {
+        if ((token.text == "_" && tokens[index + 1].text == ".") ||
+            (token.text == "..." && tokens[index + 1].text == ";"))
+            return pattern_initializers(begin, *ref, match_arm);
         return pattern_sequence(begin, PatternTerm{PatternSyntax::structure, {}, *ref}, match_arm);
+    }
     if (!take("("))
         return node(begin, PatternTerm{PatternSyntax::exact, {}, *ref});
 

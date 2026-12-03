@@ -47,3 +47,9 @@ assert_const<concept { SampleOrText <=> patt |str, Sample| }!>;
 use reading = first_ready(samples);
 use patt expr ((as Inspect)(as Input, ...)) = reading;
 assert(Inspect(Input) == 20);
+
+// An initializer pattern captures the input to the field, before construction runs.
+use Build = Sample{count: 20};
+use patt Sample { _.Sample::value = as Initial; ... } = Build;
+assert_const<concept { Build <=> ::Kinds::Construct }!>;
+assert_const<Initial == 20>;

@@ -23,7 +23,6 @@ pub use Form = patt form<...>;
 pub use Type = patt (Basetype | Tuple | Array | Struct | Enum | Union |
     _[] | _* | type _ | |..?| | FnType);
 
-pub use Construct = patt (::Primitive::StructInit | ::Primitive::InstanceInit |
-    ::Primitive::ArrayInit | ::Primitive::TupleInit | ::Primitive::EnumInit | ::Primitive::UnionInit);
+pub use Construct = patt _ { ... };
 
 pub use Expr = patt expr _;

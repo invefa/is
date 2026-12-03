@@ -221,7 +221,7 @@ class SyntaxTree {
                     "Binding pattern", "Array type pattern", "Slice type pattern", "Pointer type pattern",
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
-                    "Pattern category",
+                    "Pattern category", "Constructor pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (item.binding_kind)
@@ -230,9 +230,17 @@ class SyntaxTree {
                     node.label = std::string(kind_spelling(*item.signature_kind)) + " signature pattern";
                 if (!item.operation.empty())
                     node.label = "Expression pattern " + item.operation;
-                if (item.fields.empty() && item.tuple_selectors.empty() && !item.name)
-                    node.children = item.parts;
-                node.child(item.operand);
+                if (item.kind == PatternSyntax::construction) {
+                    node.child(item.operand);
+                    for (std::size_t i = 0; i < item.initialization_targets.size(); ++i) {
+                        node.child(item.initialization_targets[i]);
+                        node.child(item.parts[i]);
+                    }
+                } else {
+                    if (item.fields.empty() && item.tuple_selectors.empty() && !item.name)
+                        node.children = item.parts;
+                    node.child(item.operand);
+                }
                 if (item.name && item.name->text != "_")
                     named_child(node, "pattern capture", *item.name, item.parts.front());
                 else if (item.name)

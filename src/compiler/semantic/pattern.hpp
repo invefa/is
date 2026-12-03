@@ -7,7 +7,8 @@
 namespace islang {
 enum class PatternOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
-                       region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure };
+                       region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
+                       construction };
 
 struct Pattern {
     struct Field {

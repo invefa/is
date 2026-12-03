@@ -561,6 +561,22 @@ test("reports the inner keyword of a pattern category", async () => {
     assert.deepEqual(category.operators, [[source.lastIndexOf("patt _"), source.lastIndexOf("patt _") + 4]]);
 });
 
+test("indexes constructor pattern field references and input captures", async () => {
+    const source = [
+        "struct Point { x: i32 };",
+        "use Init = patt Point { _.Point::x = as Input; ... };",
+        "use patt Init = Point{x: 42};",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const pattern = syntax.nodes.find(node => node.label === "Constructor pattern");
+    assert.deepEqual(pattern.operators.map(range => source.slice(...range)), [".", "="]);
+    const target = semantics.occurrences.find(item => item.range[0] === source.indexOf("::x") + 2);
+    assert.equal(source.slice(...target.declaration.range), "x");
+    const input = semantics.bindings.find(item => item.name === "Input");
+    assert.equal(semantics.entities[input.target].valueType, "i32");
+});
+
 test("indexes both delimiters of sum constructions and sum patterns", async () => {
     const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?|;";
     const { diagnostics, syntax } = await report(source);

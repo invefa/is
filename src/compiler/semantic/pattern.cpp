@@ -16,6 +16,9 @@ constexpr auto variant_region = std::uint64_t{1} << (shape_count + 1);
 
 template <class T>
 constexpr std::uint64_t shape = shape_bit<T>(std::make_index_sequence<shape_count>{});
+
+constexpr auto constructor_shapes = shape<StructInit> | shape<InstanceInit> |
+    shape<ArrayInit> | shape<TupleInit> | shape<EnumInit> | shape<UnionInit>;
 } // namespace
 
 std::uint64_t scope_shape(bool comptime) {
@@ -32,8 +35,7 @@ std::uint64_t literal_shape() {
 
 std::uint64_t expr_shape() {
     return literal_shape() | shape<Scope> | shape<Expr> | shape<Fn> | shape<FieldPlace> |
-        shape<ArrayIndex> | shape<UnionMember> | shape<Dereference> | shape<StructInit> |
-        shape<InstanceInit> | shape<ArrayInit> | shape<TupleInit> | shape<EnumInit> | shape<UnionInit>;
+        shape<ArrayIndex> | shape<UnionMember> | shape<Dereference> | constructor_shapes;
 }
 
 std::uint64_t slice_shape() { return shape<Slice>; }
@@ -57,6 +59,7 @@ std::uint64_t aggregate_shape(Kind kind) {
         case Kind::fnproto: return shape<FnProto>;
         case Kind::fn: return shape<Fn>;
         case Kind::form: return shape<Form>;
+        case Kind::construct: return constructor_shapes;
         default: return 0;
     }
 }

@@ -90,6 +90,7 @@ class Parser {
     Result<ParsentRef> pattern_sequence(std::size_t begin, PatternTerm term, bool match_arm,
                                        std::optional<Span> sum_open = {});
     Result<ParsentRef> pattern_bindings(std::size_t begin, Kind kind, std::string_view close);
+    Result<ParsentRef> pattern_initializers(std::size_t begin, ParsentRef type, bool match_arm);
     Result<ParsentRef> parse_control(std::size_t begin, bool is_while);
     Result<ParsentRef> parse_exit(std::size_t begin, ExitKind kind);
 
