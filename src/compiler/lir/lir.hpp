@@ -4,6 +4,7 @@
 #include "base/value.hpp"
 #include "compiler/lexer/location.hpp"
 #include <cstdint>
+#include <optional>
 #include <variant>
 #include <vector>
 
@@ -36,14 +37,6 @@ struct BinOp {
 struct Compare {
     Relation op;
     ValueType type;
-};
-
-struct Jump {
-    std::size_t target;
-};
-
-struct JumpFalse {
-    std::size_t target;
 };
 
 struct Drop {};
@@ -121,12 +114,8 @@ struct UnwindStack {
     bool        keep_value;
 };
 
-struct Return {
-    ValueType type;
-};
-
-using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Jump, JumpFalse, Drop,
-                        Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, Return, MakeArray, MakeProduct, MakeSlice, Length,
+using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Drop,
+                        Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, MakeArray, MakeProduct, MakeSlice, Length,
                         Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
                         ArrayGet, ArraySet>;
 
@@ -135,12 +124,39 @@ struct Lir {
     Span span;
 };
 
-// Jump targets index the operations in this fn.
-struct Fn {
-    std::size_t      slots{};
+enum class BlockId : std::size_t {};
+
+struct Jump {
+    BlockId target;
+};
+
+struct Branch {
+    BlockId consequent, alternative;
+};
+
+struct Return {
+    ValueType type;
+};
+
+struct Unreachable {};
+
+struct Terminator {
+    std::variant<Jump, Branch, Return, Unreachable> op;
+    Span span;
+};
+
+struct Block {
+    BlockId id;
     std::vector<Lir> code;
-    std::size_t      parameters{};
-    std::size_t      captures{};
+    std::optional<Terminator> terminator;
+};
+
+struct Fn {
+    std::size_t        slots{};
+    // Starts with the entry block. Block IDs are local to the function.
+    std::vector<Block> blocks;
+    std::size_t        parameters{};
+    std::size_t        captures{};
 };
 
 struct Module {

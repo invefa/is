@@ -3,6 +3,7 @@
 #include "compiler/project/project.hpp"
 #include "compiler/parser/parser.hpp"
 #include "compiler/source/sources.hpp"
+#include "vm/vm.hpp"
 #include <iostream>
 
 using namespace islang;
@@ -92,23 +93,43 @@ bool project_and_codegen() {
     if (!lir)
         return false;
 
-    const auto& branch = lir->entry.code[1];
-    auto        jump   = std::get_if<lir::JumpFalse>(&branch.op);
-    if (!jump || jump->target >= lir->entry.code.size())
+    const auto& blocks = lir->entry.blocks;
+    if (blocks.size() != 4 || !blocks.front().terminator)
         return false;
-    const auto& otherwise = lir->entry.code[jump->target];
-    if (!std::holds_alternative<lir::Push>(otherwise.op))
-        return false;
-    auto artifact = codegen(*lir);
-    if (!artifact || artifact->entry.instream[1].opcode != Opcode::jump_false ||
-        static_cast<std::size_t>(artifact->entry.instream[1].operand) != jump->target)
+    const auto& terminator = *blocks.front().terminator;
+    const auto* branch = std::get_if<lir::Branch>(&terminator.op);
+    if (!branch || branch->consequent != blocks[1].id || branch->alternative != blocks[2].id)
         return false;
 
-    auto  invalid = *lir;
-    auto& target  = std::get<lir::JumpFalse>(invalid.entry.code[1].op).target;
-    target        = invalid.entry.code.size();
+    auto returns = [](const lir::Module& input, std::int32_t expected) {
+        auto artifact = codegen(input);
+        if (!artifact)
+            return false;
+        auto result = execute(*artifact);
+        const auto* number = std::get_if<std::int32_t>(&result);
+        return number && *number == expected;
+    };
+    if (!returns(*lir, 42))
+        return false;
+
+    // A backend must preserve both destinations even when the true block does not follow the branch.
+    auto reordered = *lir;
+    std::swap(reordered.entry.blocks[1], reordered.entry.blocks[2]);
+    if (!returns(reordered, 42))
+        return false;
+    reordered.entry.blocks.front().code.front().op = lir::Push{false};
+    if (!returns(reordered, 0))
+        return false;
+
+    auto invalid = *lir;
+    auto& target = std::get<lir::Branch>(invalid.entry.blocks.front().terminator->op).alternative;
+    target = lir::BlockId{invalid.entry.blocks.size()};
     auto rejected = codegen(invalid);
-    return !rejected && rejected.error().span.begin == branch.span.begin;
+    if (rejected || rejected.error().span.begin != terminator.span.begin)
+        return false;
+    invalid = *lir;
+    invalid.entry.blocks.back().terminator.reset();
+    return !codegen(invalid);
 }
 
 int main() {

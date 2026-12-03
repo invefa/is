@@ -92,14 +92,6 @@ class Codegen {
         return Instruction{Opcode::compare, (type << 8) | static_cast<std::int64_t>(op.op), span};
     }
 
-    Result<Instruction> encode(const lir::Jump& op, Span span) const {
-        return encode_index(Opcode::jump, op.target, fn.code.size(), span);
-    }
-
-    Result<Instruction> encode(const lir::JumpFalse& op, Span span) const {
-        return encode_index(Opcode::jump_false, op.target, fn.code.size(), span);
-    }
-
     Result<Instruction> encode(const lir::Assert&, Span span) const {
         return Instruction{Opcode::assert_, 0, span};
     }
@@ -245,15 +237,74 @@ public:
 
     Result<VmFn> generate() const {
         VmFn vm_fn{fn.slots, {}, fn.parameters, fn.captures};
-        vm_fn.instream.reserve(fn.code.size());
+        auto& code = vm_fn.instream;
+        if (fn.blocks.empty())
+            return Diag{DiagId::invalid_operation, {}, "LIR function has no entry block"};
+        auto capacity = fn.blocks.size();
+        for (const auto& block : fn.blocks)
+            capacity += block.code.size();
+        code.reserve(capacity);
 
-        // ISVM currently encodes each LIR operation as one instruction.
-        // Therefore target indices can be copied without relocations.
-        for (const auto& lir : fn.code) {
-            auto ins = std::visit([&](const auto& op) { return encode(op, lir.span); }, lir.op);
-            if (!ins)
-                return ins.error();
-            vm_fn.instream.push_back(*ins);
+        struct JumpFixup {
+            std::size_t instruction;
+            lir::BlockId target;
+        };
+        std::vector<std::optional<std::size_t>> offsets(fn.blocks.size());
+        std::vector<JumpFixup> fixups;
+        auto jump = [&](Opcode opcode, lir::BlockId target, Span span) {
+            fixups.push_back({code.size(), target});
+            code.push_back({opcode, 0, span});
+        };
+
+        for (std::size_t i = 0; i < fn.blocks.size(); ++i) {
+            const auto& block = fn.blocks[i];
+            const auto index = static_cast<std::size_t>(block.id);
+            if (!block.terminator)
+                return Diag{DiagId::invalid_operation, block.code.empty() ? Span{} : block.code.back().span,
+                            "LIR block has no terminator"};
+            const auto& terminator = *block.terminator;
+            if (index >= offsets.size() || offsets[index])
+                return Diag{DiagId::invalid_operation, terminator.span, "invalid LIR block ID"};
+            offsets[index] = code.size();
+
+            for (const auto& instruction : block.code) {
+                auto ins = std::visit([&](const auto& op) { return encode(op, instruction.span); },
+                                      instruction.op);
+                if (!ins)
+                    return ins.error();
+                code.push_back(*ins);
+            }
+
+            const auto next = i + 1 < fn.blocks.size() ? std::optional{fn.blocks[i + 1].id}
+                                                       : std::nullopt;
+            const auto span = terminator.span;
+            if (const auto* edge = std::get_if<lir::Jump>(&terminator.op)) {
+                if (edge->target != next)
+                    jump(Opcode::jump, edge->target, span);
+            } else if (const auto* branch = std::get_if<lir::Branch>(&terminator.op)) {
+                jump(Opcode::jump_false, branch->alternative, span);
+                if (branch->consequent != next)
+                    jump(Opcode::jump, branch->consequent, span);
+            } else if (const auto* result = std::get_if<lir::Return>(&terminator.op)) {
+                auto ins = encode(*result, span);
+                if (!ins)
+                    return ins.error();
+                code.push_back(*ins);
+            } else {
+                // Reuse the VM's assertion trap if execution reaches an unreachable block end.
+                code.push_back({Opcode::constant, 0, span});
+                code.push_back({Opcode::assert_, 0, span});
+            }
+        }
+        for (const auto& fixup : fixups) {
+            auto& ins = code[fixup.instruction];
+            const auto target = static_cast<std::size_t>(fixup.target);
+            if (target >= offsets.size() || !offsets[target])
+                return Diag{DiagId::invalid_operation, ins.span, "branch targets an invalid LIR block"};
+            auto encoded = encode_index(ins.opcode, *offsets[target], code.size(), ins.span);
+            if (!encoded)
+                return encoded.error();
+            ins = *encoded;
         }
         return vm_fn;
     }

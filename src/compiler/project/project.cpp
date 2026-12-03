@@ -12,6 +12,36 @@ class Projection {
     const FnCaptures captures;
     lir::Module    module;
     lir::Fn        routine;
+    std::size_t    next_block{};
+
+    lir::BlockId reserve_block() {
+        return lir::BlockId{next_block++};
+    }
+
+    void close_block(Span span) {
+        if (!routine.blocks.empty() && !routine.blocks.back().terminator)
+            routine.blocks.back().terminator = lir::Terminator{lir::Unreachable{}, span};
+    }
+
+    void start_block(lir::BlockId id, Span span) {
+        close_block(span);
+        routine.blocks.push_back({id, {}, {}});
+    }
+
+    lir::Block& open_block(Span span) {
+        // Keep projecting source after a control transfer for diagnostics.
+        if (routine.blocks.back().terminator)
+            start_block(reserve_block(), span);
+        return routine.blocks.back();
+    }
+
+    void emit(lir::Lir instruction) {
+        open_block(instruction.span).code.push_back(std::move(instruction));
+    }
+
+    void terminate(lir::Terminator terminator) {
+        open_block(terminator.span).terminator = terminator;
+    }
 
     // Calls refer to fn indices. Discover callees while projecting each routine.
     std::map<CompentRef, std::size_t> fn_indices;
@@ -31,7 +61,7 @@ class Projection {
     void close_blocks(std::size_t depth, Span span) {
         for (auto i = block_slots.size(); i > depth; --i)
             for (auto slot : block_slots[i - 1])
-                routine.code.push_back({lir::CloseLocal{slot}, span});
+                emit({lir::CloseLocal{slot}, span});
     }
 
     std::size_t local_slot() {
@@ -44,8 +74,8 @@ class Projection {
     struct ExitTarget {
         std::size_t              mark;
         std::size_t              depth;
-        std::size_t              repeat{};
-        std::vector<std::size_t> jumps;
+        std::optional<lir::BlockId> repeat;
+        std::optional<lir::BlockId> destination;
         std::optional<Locals>    incoming;
         std::optional<Locals>    backedges;
     };
@@ -67,14 +97,17 @@ class Projection {
 
     void begin_target(ExitId id, Span span) {
         auto mark = routine.slots++;
-        routine.code.push_back({lir::MarkStack{mark}, span});
+        emit({lir::MarkStack{mark}, span});
         exits.emplace(id, ExitTarget{mark, block_slots.size()});
     }
 
-    void end_target(ExitId id, bool normal_exit) {
+    void end_target(ExitId id, bool normal_exit, Span span) {
         auto target = exits.extract(id);
-        for (auto jump : target.mapped().jumps)
-            std::get<lir::Jump>(routine.code[jump].op).target = routine.code.size();
+        if (auto destination = target.mapped().destination) {
+            if (normal_exit)
+                terminate({lir::Jump{*destination}, span});
+            start_block(*destination, span);
+        }
         if (auto& incoming = target.mapped().incoming) {
             if (normal_exit)
                 merge_locals(locals, *incoming);
@@ -99,24 +132,28 @@ class Projection {
         if (exit.kind != ExitKind::return_)
             close_blocks(target->second.depth, span);
         auto keep = ctx.value_type(exit.value.id) != ValueType::unit;
-        routine.code.push_back({lir::UnwindStack{target->second.mark, keep}, span});
+        emit({lir::UnwindStack{target->second.mark, keep}, span});
         if (exit.kind == ExitKind::return_) {
             emit_return(ctx.value_type(exit.value.id), span);
         } else if (exit.kind == ExitKind::continue_) {
+            if (!target->second.repeat)
+                return invalid(span, "continue requires a loop target");
             auto& backedges = target->second.backedges;
             if (backedges)
                 merge_locals(*backedges, locals);
             else
                 backedges = locals;
-            routine.code.push_back({lir::Jump{target->second.repeat}, span});
+            terminate({lir::Jump{*target->second.repeat}, span});
         } else {
             auto& incoming = target->second.incoming;
             if (incoming)
                 merge_locals(*incoming, locals);
             else
                 incoming = locals;
-            target->second.jumps.push_back(routine.code.size());
-            routine.code.push_back({lir::Jump{}, span});
+            auto& destination = target->second.destination;
+            if (!destination)
+                destination = reserve_block();
+            terminate({lir::Jump{*destination}, span});
         }
         return std::monostate{};
     }
@@ -137,7 +174,7 @@ class Projection {
         if (const auto* region = ctx.region_of(target.id); region && region->is_static) {
             if (!ctx.writable(target.id))
                 return invalid(target.span, "cannot modify immutable region");
-            routine.code.push_back({lir::StStatic{static_slot(target.id)}, target.span});
+            emit({lir::StStatic{static_slot(target.id)}, target.span});
             return std::monostate{};
         }
 
@@ -147,12 +184,12 @@ class Projection {
         if (it->second.components) {
             const auto& structure = std::get<Struct>(ctx[ctx.region_of(target.id)->type]);
             auto temporary = routine.slots++;
-            routine.code.push_back({lir::StV{temporary}, target.span});
+            emit({lir::StV{temporary}, target.span});
             for (std::size_t i = 0; i < structure.fields.size(); ++i) {
                 auto field = ctx.find_field_place(target.id, structure.fields[i]);
-                routine.code.push_back({lir::LdV{temporary}, target.span});
+                emit({lir::LdV{temporary}, target.span});
                 push_index(i, target.span);
-                routine.code.push_back({lir::ArrayGet{}, target.span});
+                emit({lir::ArrayGet{}, target.span});
                 if (auto status = write({*field, target.span}, initializing); !status)
                     return status;
             }
@@ -164,13 +201,13 @@ class Projection {
             if (!ctx.writable(target.id))
                 return invalid(target.span, "cannot modify immutable region");
         }
-        routine.code.push_back({lir::StV{it->second.slot}, target.span});
+        emit({lir::StV{it->second.slot}, target.span});
         it->second.initialized = it->second.possibly_initialized = true;
         return std::monostate{};
     }
 
     void push_index(std::size_t position, Span span) {
-        routine.code.push_back({lir::Push{Number{ValueType::usize, position}}, span});
+        emit({lir::Push{Number{ValueType::usize, position}}, span});
     }
 
     lir::MakeProduct layout(const Tuple& tuple) const {
@@ -189,7 +226,7 @@ class Projection {
 
     Status read(EntRef region) {
         if (ctx.region_of(region.id)->is_static) {
-            routine.code.push_back({lir::LdStatic{static_slot(region.id)}, region.span});
+            emit({lir::LdStatic{static_slot(region.id)}, region.span});
             return std::monostate{};
         }
         auto local = locals.find(region.id);
@@ -200,7 +237,7 @@ class Projection {
             if (auto status = value({field->base, region.span}); !status)
                 return status;
             push_index(ctx.field_position(*field), region.span);
-            routine.code.push_back({lir::ArrayGet{}, region.span});
+            emit({lir::ArrayGet{}, region.span});
             return std::monostate{};
         }
         if (local->second.components) {
@@ -210,12 +247,12 @@ class Projection {
                 if (auto status = read({*place, region.span}); !status)
                     return status;
             }
-            routine.code.push_back({layout(structure), region.span});
+            emit({layout(structure), region.span});
             return std::monostate{};
         }
         if (!local->second.initialized)
             return invalid(region.span, "read of uninitialized region");
-        routine.code.push_back({lir::LdV{local->second.slot}, region.span});
+        emit({lir::LdV{local->second.slot}, region.span});
         return std::monostate{};
     }
 
@@ -223,26 +260,29 @@ class Projection {
         if (auto status = value(branch.condition); !status)
             return status;
 
-        auto entry     = locals;
-        auto otherwise = routine.code.size();
-        routine.code.push_back({lir::JumpFalse{}, branch.condition.span});
+        auto entry = locals;
+        const auto yes = reserve_block();
+        const auto no = reserve_block();
+        const bool then_reaches_join = completes(branch.consequent);
+        const bool else_reaches_join = completes(branch.alternative);
+        const auto join = then_reaches_join || else_reaches_join ? std::optional{reserve_block()}
+                                                              : std::nullopt;
+        terminate({lir::Branch{yes, no}, branch.condition.span});
+        start_block(yes, branch.consequent.span);
         if (auto status = value(branch.consequent); !status)
             return status;
-        auto                       consequent = std::move(locals);
-        std::optional<std::size_t> join;
-        if (completes(branch.consequent)) {
-            join = routine.code.size();
-            routine.code.push_back({lir::Jump{}, branch.consequent.span});
-        }
-        std::get<lir::JumpFalse>(routine.code[otherwise].op).target = routine.code.size();
+        auto consequent = std::move(locals);
+        if (then_reaches_join)
+            terminate({lir::Jump{*join}, branch.consequent.span});
 
+        start_block(no, branch.alternative.span);
         locals = entry;
         if (auto status = value(branch.alternative); !status)
             return status;
+        if (else_reaches_join)
+            terminate({lir::Jump{*join}, branch.alternative.span});
 
         // A branch that transfers control contributes no state to this join.
-        bool then_reaches_join = completes(branch.consequent);
-        bool else_reaches_join = completes(branch.alternative);
         if (then_reaches_join && else_reaches_join)
             merge_locals(locals, consequent);
         else if (then_reaches_join)
@@ -256,7 +296,7 @@ class Projection {
                 ++it;
         }
         if (join)
-            std::get<lir::Jump>(routine.code[*join].op).target = routine.code.size();
+            start_block(*join, branch.alternative.span);
         return std::monostate{};
     }
 
@@ -265,16 +305,20 @@ class Projection {
 
         if (loop.target)
             begin_target(*loop.target, span);
-        auto repeat = routine.code.size();
+        const auto repeat = reserve_block();
+        terminate({lir::Jump{repeat}, span});
+        start_block(repeat, span);
         if (loop.target)
             exits.at(*loop.target).repeat = repeat;
 
-        std::optional<std::size_t> condition_exit;
+        std::optional<lir::BlockId> condition_exit;
         if (loop.condition) {
             if (auto status = value(*loop.condition); !status)
                 return status;
-            condition_exit = routine.code.size();
-            routine.code.push_back({lir::JumpFalse{}, loop.condition->span});
+            const auto body = reserve_block();
+            condition_exit = reserve_block();
+            terminate({lir::Branch{body, *condition_exit}, loop.condition->span});
+            start_block(body, loop.body.span);
         }
         auto after_condition = locals;
 
@@ -284,7 +328,7 @@ class Projection {
         if (loop.target)
             backedges = std::move(exits.at(*loop.target).backedges);
         if (completes(loop.body)) {
-            routine.code.push_back({lir::Jump{repeat}, loop.body.span});
+            terminate({lir::Jump{repeat}, loop.body.span});
             if (backedges)
                 merge_locals(*backedges, locals);
             else
@@ -303,7 +347,6 @@ class Projection {
         }
 
         if (condition_exit) {
-            std::get<lir::JumpFalse>(routine.code[*condition_exit].op).target = routine.code.size();
             // The condition runs on both paths. The body can execute zero times.
             if (backedges) {
                 for (auto& [id, local] : after_condition) {
@@ -315,11 +358,12 @@ class Projection {
         locals = std::move(after_condition);
 
         if (condition_exit) {
+            start_block(*condition_exit, loop.alternative.span);
             if (auto status = value(loop.alternative); !status)
                 return status;
         }
         if (loop.target)
-            end_target(*loop.target, condition_exit && completes(loop.alternative));
+            end_target(*loop.target, condition_exit && completes(loop.alternative), span);
         return std::monostate{};
     }
 
@@ -340,7 +384,7 @@ class Projection {
                 return invalid(operand.span, "capture requires an initialized, directly stored region");
             closure.captures.push_back(local->second.slot);
         }
-        routine.code.push_back({std::move(closure), operand.span});
+        emit({std::move(closure), operand.span});
         return std::monostate{};
     }
 
@@ -357,7 +401,7 @@ class Projection {
         }
         lir::Op op = direct ? lir::Op{lir::FnCall{fn_index(invocation.callee)}} :
                               lir::Op{lir::IndirectCall{invocation.arguments.size()}};
-        routine.code.push_back({op, span});
+        emit({op, span});
         return std::monostate{};
     }
 
@@ -435,13 +479,13 @@ class Projection {
             auto next = pending.back();
             pending.pop_back();
             if (auto instruction = std::get_if<lir::Lir>(&next)) {
-                routine.code.push_back(*instruction);
+                emit(*instruction);
                 continue;
             }
             auto        operand = std::get<EntRef>(next);
             const auto& compent = ctx[operand.id];
             if (auto literal = std::get_if<Literal>(&compent)) {
-                routine.code.push_back({lir::Push{literal->value}, operand.span});
+                emit({lir::Push{literal->value}, operand.span});
             } else if (std::holds_alternative<Fn>(compent)) {
                 if (auto status = fn_value(operand); !status)
                     return status;
@@ -567,7 +611,7 @@ class Projection {
             if (auto status = push_path(place, target.span); !status)
                 return status;
             if (!place.indices.empty())
-                routine.code.push_back({lir::OffsetAddress{place.indices.size()}, target.span});
+                emit({lir::OffsetAddress{place.indices.size()}, target.span});
             return std::monostate{};
         }
         if (auto status = push_path(place, target.span); !status)
@@ -583,7 +627,7 @@ class Projection {
                 return invalid(target.span, "address requires an initialized, directly stored region");
             slot = local->second.slot;
         }
-        routine.code.push_back({lir::Address{slot, place.indices.size(), writable, is_static},
+        emit({lir::Address{slot, place.indices.size(), writable, is_static},
                                 target.span});
         return std::monostate{};
     }
@@ -598,29 +642,29 @@ class Projection {
             return status;
         auto address = routine.slots++;
         auto result = routine.slots++;
-        routine.code.push_back({lir::StV{address}, span});
-        routine.code.push_back({lir::LdV{address}, span});
-        routine.code.push_back({lir::ReadPointer{}, span});
+        emit({lir::StV{address}, span});
+        emit({lir::LdV{address}, span});
+        emit({lir::ReadPointer{}, span});
         if (member)
-            routine.code.push_back({lir::UnionAccess{lir::UnionOp::read, kind}, span});
+            emit({lir::UnionAccess{lir::UnionOp::read, kind}, span});
         if (op.old_value) {
-            routine.code.push_back({lir::StV{result}, span});
-            routine.code.push_back({lir::LdV{result}, span});
+            emit({lir::StV{result}, span});
+            emit({lir::LdV{result}, span});
         }
 
         if (auto status = value(op.operand); !status)
             return status;
-        routine.code.push_back({lir::BinOp{op.op, kind}, span});
+        emit({lir::BinOp{op.op, kind}, span});
         if (!op.old_value) {
-            routine.code.push_back({lir::StV{result}, span});
-            routine.code.push_back({lir::LdV{result}, span});
+            emit({lir::StV{result}, span});
+            emit({lir::LdV{result}, span});
         }
-        routine.code.push_back({lir::LdV{address}, span});
+        emit({lir::LdV{address}, span});
         if (member)
-            routine.code.push_back({lir::UnionAccess{lir::UnionOp::write_pointer, kind}, span});
+            emit({lir::UnionAccess{lir::UnionOp::write_pointer, kind}, span});
         else
-            routine.code.push_back({lir::WritePointer{}, span});
-        routine.code.push_back({lir::LdV{result}, span});
+            emit({lir::WritePointer{}, span});
+        emit({lir::LdV{result}, span});
         return std::monostate{};
     }
 
@@ -632,14 +676,14 @@ class Projection {
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
             if (auto status = pointer_to(member.base, place); !status)
                 return status;
-            routine.code.push_back({lir::UnionAccess{lir::UnionOp::write_pointer, type}, target.span});
+            emit({lir::UnionAccess{lir::UnionOp::write_pointer, type}, target.span});
             return std::monostate{};
         }
         if (auto status = push_path(place, target.span); !status)
             return status;
         if (auto status = read(place.root); !status)
             return status;
-        routine.code.push_back({lir::UnionAccess{lir::UnionOp::write, type, place.indices.size()},
+        emit({lir::UnionAccess{lir::UnionOp::write, type, place.indices.size()},
                                 target.span});
         return write(place.root);
     }
@@ -652,16 +696,16 @@ class Projection {
         if (yields_value && !unit) {
             // Preserve this write's value across location evaluation and the store.
             result = routine.slots++;
-            routine.code.push_back({lir::StV{*result}, op.source.span});
-            routine.code.push_back({lir::LdV{*result}, op.source.span});
+            emit({lir::StV{*result}, op.source.span});
+            emit({lir::LdV{*result}, op.source.span});
         }
         if (unit)
-            routine.code.push_back({lir::Push{false}, op.source.span});
+            emit({lir::Push{false}, op.source.span});
         if (auto status = assign_to(op); !status)
             return status;
         if (result) {
-            routine.code.push_back({lir::LdV{*result}, op.target.span});
-            routine.code.push_back({lir::CloseLocal{*result}, op.target.span});
+            emit({lir::LdV{*result}, op.target.span});
+            emit({lir::CloseLocal{*result}, op.target.span});
         }
         return std::monostate{};
     }
@@ -675,7 +719,7 @@ class Projection {
                 return invalid(op.target.span, "cannot modify immutable region");
             if (auto status = pointer_to(op.target, place); !status)
                 return status;
-            routine.code.push_back({lir::WritePointer{}, op.target.span});
+            emit({lir::WritePointer{}, op.target.span});
             return std::monostate{};
         }
         if (place.indices.empty())
@@ -687,7 +731,7 @@ class Projection {
         // An index expression can update the region. Read it after evaluating the indices.
         if (auto status = read(place.root); !status)
             return status;
-        routine.code.push_back({lir::ArraySet{place.indices.size()}, op.target.span});
+        emit({lir::ArraySet{place.indices.size()}, op.target.span});
         return write(place.root);
     }
 
@@ -704,15 +748,16 @@ class Projection {
         if (!local->second.possibly_initialized)
             return statement(Assign{op.target, op.source, true});
 
-        routine.code.push_back({lir::Initialized{local->second.slot}, op.target.span});
-        auto initialize = routine.code.size();
-        routine.code.push_back({lir::JumpFalse{initialize + 2}, op.target.span});
-        auto skip = routine.code.size();
-        routine.code.push_back({lir::Jump{}, op.target.span});
+        emit({lir::Initialized{local->second.slot}, op.target.span});
+        const auto initialize = reserve_block();
+        const auto join = reserve_block();
+        terminate({lir::Branch{join, initialize}, op.target.span});
+        start_block(initialize, op.target.span);
         local->second.possibly_initialized = false;
         if (auto status = statement(Assign{op.target, op.source, true}); !status)
             return status;
-        std::get<lir::Jump>(routine.code[skip].op).target = routine.code.size();
+        terminate({lir::Jump{join}, op.target.span});
+        start_block(join, op.target.span);
         return std::monostate{};
     }
 
@@ -747,7 +792,7 @@ class Projection {
         forget_components(instance.id);
         auto slot = local_slot();
         locals.emplace(instance.id, Local{slot, true, true});
-        routine.code.push_back({lir::StV{slot}, instance.span});
+        emit({lir::StV{slot}, instance.span});
         return std::monostate{};
     }
 
@@ -755,7 +800,7 @@ class Projection {
         if (auto status = value(op.value); !status)
             return status;
         if (ctx.value_type(op.value.id) != ValueType::unit && completes(op.value))
-            routine.code.push_back({lir::Drop{}, op.value.span});
+            emit({lir::Drop{}, op.value.span});
         return std::monostate{};
     }
 
@@ -784,19 +829,20 @@ class Projection {
             block_slots.pop_back();
         }
         if (scope.done_target)
-            end_target(*scope.done_target, natural);
+            end_target(*scope.done_target, natural, span);
         return std::monostate{};
     }
 
     void emit_return(ValueType type, Span span) {
-        routine.code.push_back({lir::Return{type}, span});
+        terminate({lir::Return{type}, span});
     }
 
     Status project_fn(EntRef ref) {
         const auto& fn = std::get<Fn>(ctx[ref.id]);
         if (fn.builtin == BuiltinFn::assert_) {
-            module.fns.push_back({1, {{lir::LdV{0}, ref.span}, {lir::Assert{}, ref.span},
-                                      {lir::Return{ValueType::unit}, ref.span}}, 1});
+            module.fns.push_back({1, {{lir::BlockId{0},
+                                      {{lir::LdV{0}, ref.span}, {lir::Assert{}, ref.span}},
+                                      lir::Terminator{lir::Return{ValueType::unit}, ref.span}}}, 1});
             return std::monostate{};
         }
         if (!fn.body)
@@ -806,6 +852,8 @@ class Projection {
         // The first slots are initialized by the call, in declaration order.
         locals.clear();
         routine            = {};
+        next_block         = 0;
+        start_block(reserve_block(), fn.body->span);
         routine.parameters = fn.parameters.size();
         for (auto parameter : fn.parameters) {
             auto slot = routine.slots++;
@@ -820,9 +868,10 @@ class Projection {
         if (auto status = value(*fn.body); !status)
             return status;
         if (fn.return_target)
-            end_target(*fn.return_target, false);
+            end_target(*fn.return_target, false, fn.body->span);
         if (completes(*fn.body))
             emit_return(ctx.value_type_of(signature.result), fn.body->span);
+        close_block(fn.body->span);
         module.fns.push_back(std::move(routine));
         return std::monostate{};
     }
@@ -832,11 +881,13 @@ public:
         : ctx(ctx), captures(find_captures(entry, ctx, exports)) {}
 
     Result<lir::Module> run(const SemTree& entry, Span end, std::span<const FnExport> exports) {
+        start_block(reserve_block(), end);
         if (auto status = body(entry, end); !status)
             return status.error();
         auto kind = ctx.value_type_of(entry.result);
         if (kind != ValueType::never)
             emit_return(kind, end);
+        close_block(end);
         module.entry = std::move(routine);
 
         for (const auto& exported : exports) {
