@@ -46,6 +46,48 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     };
     switch (kind) {
         case Syntax::any: break;
+        case Syntax::span: {
+            auto scalar = [&](parser::ParsentRef ref) -> Result<Number> {
+                auto value = runtime_value(ref, env);
+                if (!value)
+                    return value.error();
+                auto folded = eval_constant(*value);
+                if (!folded)
+                    return folded.error();
+                if (const auto* literal = std::get_if<Literal>(&ctx[*folded]))
+                    if (const auto* number = std::get_if<Number>(&literal->value))
+                        return *number;
+                return Diag{DiagId::invalid_operation, value->span,
+                            "span bounds and step must be constant integers or characters"};
+            };
+            auto first = scalar(syntax.parts[0]);
+            if (!first)
+                return first.error();
+            auto last = scalar(syntax.parts[1]);
+            if (!last)
+                return last.error();
+            const bool ascii = first->type == ValueType::character && last->type == ValueType::character &&
+                               first->bits <= 0x7f && last->bits <= 0x7f;
+            if (!ascii && !(is_integer(first->type) && is_integer(last->type)))
+                return Diag{DiagId::invalid_operation, node.span,
+                            "span bounds must both be integers or both be ASCII characters"};
+            std::uint64_t stride = 1;
+            bool descending = false;
+            if (syntax.parts.size() == 3) {
+                auto step = scalar(syntax.parts[2]);
+                if (!step)
+                    return step.error();
+                if (!is_integer(step->type) || step->bits == 0)
+                    return Diag{DiagId::invalid_operation, parsent[syntax.parts[2]].span,
+                                "span step must be a nonzero integer"};
+                auto signed_step = integer_value(*step);
+                descending = signed_step && *signed_step < 0;
+                stride = descending ? 0 - step->bits : step->bits;
+            }
+            pattern.op = PattOp::span;
+            pattern.span = SpanPattern{*first, *last, stride, descending, syntax.operation == "..="};
+            return ctx.add(std::move(pattern));
+        }
         case Syntax::category: {
             const auto category = std::get<parser::KindKeyword>(parsent[*syntax.operand].as).kind;
             auto mask = aggregate_shape(category);

@@ -114,7 +114,8 @@ bool Parser::entity_constructor(std::string_view keyword) {
            keyword == "space" || keyword == "type" || keyword == "fn" || keyword == "concept";
 }
 
-Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body) {
+Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body,
+                                             bool allow_struct_init) {
     const auto begin = keyword.span.begin;
     if (keyword.text == "struct")
         return parse_struct(begin);
@@ -125,7 +126,7 @@ Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body) {
     if (keyword.text == "concept")
         return parse_concept(begin, keyword.span);
     if (keyword.text == "type") {
-        auto underlying = type_operand();
+        auto underlying = expression(1, allow_struct_init, false);
         if (!underlying)
             return underlying.error();
         return node(begin, Type{*underlying}, {keyword.span});
@@ -192,7 +193,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     if ((after.kind == TokenKind::word && after.text != "else" && after.text != "in" &&
          after.text != "as" && after.text != "xor") ||
         after.kind == TokenKind::digits || after.kind == TokenKind::real ||
-        after.kind == TokenKind::string)
+        after.kind == TokenKind::string || after.kind == TokenKind::character)
         return {};
 
     const auto open       = index;
@@ -203,8 +204,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     const auto outer_end  = angle_end;
     angle_end             = close;
     std::vector<ParsentRef> arguments;
-    if (first)
-        arguments.push_back(*first);
+
     advance();
     operators.push_back(previous());
 
@@ -215,7 +215,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
             valid = false;
             break;
         }
-        arguments.push_back(*argument);
+        append_argument(arguments, *argument, first);
         if (take(";")) {
             if (index == close) {
                 valid = false;
@@ -224,6 +224,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
             const auto boundary = previous();
             use_sugar(Sugar::argument_groups, boundary);
             operators.push_back(boundary);
+            prepend_argument(arguments, first);
             callee = node(begin, FormApplication{callee, std::move(arguments)},
                           std::move(operators));
             arguments.clear();
@@ -236,6 +237,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     if (valid && index == close) {
         advance();
         operators.push_back(previous());
+        prepend_argument(arguments, first);
         return node(begin, FormApplication{callee, std::move(arguments)}, std::move(operators));
     }
 

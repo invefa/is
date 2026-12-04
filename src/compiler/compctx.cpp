@@ -10,6 +10,7 @@ std::string_view value_name(ValueType type) {
         case ValueType::i32:         return "i32";
         case ValueType::i64:         return "i64";
         case ValueType::boolean:     return "bool";
+        case ValueType::character:   return "char";
         case ValueType::str:         return "str";
         case ValueType::array:       return "";
         case ValueType::unit:        return "()";
@@ -104,6 +105,7 @@ std::string Compctx::describe_compent(CompentRef id) const {
 }
 
 Compctx::Compctx() {
+    basetypes.emplace(ValueType::character, add(BaseType{ValueType::character}));
     for (auto type : numeric_types)
         if (!basetypes.contains(type))
             basetypes.emplace(type, add(BaseType{type}));

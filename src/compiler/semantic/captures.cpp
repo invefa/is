@@ -46,6 +46,7 @@ class Collect {
     void visit(const Read& item) { add(item.region); }
     void visit(const BinaryExpr& item) { add(item.lhs); add(item.rhs); }
     void visit(const Comparison& item) { add(item.lhs); add(item.rhs); }
+    void visit(const SpanStride& item) { add(item.high); add(item.low); }
     void visit(const Update& item) { add(item.target); add(item.operand); }
     void visit(const AssignmentExpr& item) { visit(item.program); }
     void visit(const Conditional& item) {

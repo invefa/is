@@ -62,12 +62,12 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         advance();
         if (token.text != "<" ||
             (is_patt_keyword(keyword.text) && keyword.span.end != token.span.begin))
-            return parse_constructor(keyword);
+            return parse_constructor(keyword, nullptr, allow_struct_init);
         use_sugar(Sugar::anonymous_constructor_form, keyword.span);
         auto parameters = form_parameters(true);
         if (!parameters)
             return parameters.error();
-        auto body = parse_constructor(keyword);
+        auto body = parse_constructor(keyword, nullptr, allow_struct_init);
         if (!body)
             return body.error();
         return nest_form(begin, std::move(*parameters), {}, *body);
@@ -216,6 +216,11 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         std::string text(token.text);
         advance();
         return node(begin, StringLiteral{std::move(text)});
+    }
+    if (token.kind == TokenKind::character) {
+        std::string text(token.text);
+        advance();
+        return node(begin, CharacterLiteral{std::move(text)});
     }
     bool negative = take("-");
     if (negative || token.kind == TokenKind::digits || token.kind == TokenKind::real) {

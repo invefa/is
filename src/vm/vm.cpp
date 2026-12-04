@@ -60,6 +60,8 @@ std::string_view mnemonic(Opcode op) {
             return "jump.false";
         case Opcode::compare:
             return "compare";
+        case Opcode::span_stride:
+            return "span.stride";
         case Opcode::ret_bool:
             return "ret.bool";
         case Opcode::mark_stack:
@@ -582,11 +584,29 @@ RunResult execute(const Artifact& artifact) {
                 }
                 frame.pc = static_cast<std::size_t>(ins.operand);
                 break;
+            case Opcode::span_stride: {
+                const auto type = static_cast<ValueType>(ins.operand);
+                if (stack.size() < 3 || ins.operand < 0 ||
+                    ins.operand > static_cast<std::int64_t>(ValueType::character) ||
+                    (!is_integer(type) && type != ValueType::character))
+                    return trap(ins.span, "invalid span stride");
+                const auto* high = std::get_if<std::int64_t>(&stack[stack.size() - 3]);
+                const auto* low = std::get_if<std::int64_t>(&stack[stack.size() - 2]);
+                const auto* stride = std::get_if<std::int64_t>(&stack.back());
+                if (!high || !low || !stride || *stride == 0)
+                    return trap(ins.span, "invalid span stride operands");
+                const bool aligned = on_stride({type, std::bit_cast<std::uint64_t>(*high)},
+                                               {type, std::bit_cast<std::uint64_t>(*low)},
+                                               std::bit_cast<std::uint64_t>(*stride));
+                stack.resize(stack.size() - 2);
+                stack.back() = static_cast<std::int64_t>(aligned);
+                break;
+            }
             case Opcode::compare: {
                 auto relation = ins.operand & 0xff;
                 auto kind = ins.operand >> 8;
                 if (stack.size() < 2 || kind < 0 ||
-                    kind > static_cast<std::int64_t>(ValueType::f64) ||
+                    kind > static_cast<std::int64_t>(ValueType::character) ||
                     relation > static_cast<int>(Relation::greater_equal))
                     return trap(ins.span, "invalid comparison");
                 auto lhs = std::get_if<std::int64_t>(&stack[stack.size() - 2]);
@@ -705,8 +725,8 @@ RunResult execute(const Artifact& artifact) {
                 }
                 auto type = static_cast<ValueType>(ins.operand);
                 if (ins.opcode == Opcode::ret_number &&
-                    (ins.operand < 0 || ins.operand > static_cast<std::int64_t>(ValueType::f64) ||
-                     !is_number(type)))
+                    (ins.operand < 0 || ins.operand > static_cast<std::int64_t>(ValueType::character) ||
+                     (!is_number(type) && type != ValueType::character)))
                     return trap(ins.span, "invalid return type");
                 if (frames.size() == 1) {
                     if (!has_result)

@@ -28,7 +28,7 @@ PattKey patt_key(const Patt& pattern, const Compctx& ctx) {
     PattKey key{pattern.op, {}, {}, pattern.capture ? pattern.capture->text : "",
         pattern.shapes, pattern.writable, {}, pattern.binding_kind, pattern.gaps,
         pattern.unordered, {}, pattern.operation, pattern.reference ? pattern.reference->text : "",
-        pattern.signature_kind, pattern.relations, pattern.repeats};
+        pattern.signature_kind, pattern.relations, pattern.repeats, pattern.span};
     for (auto child : pattern.parts)
         key.parts.push_back(std::get<Patt>(ctx[child]).identity);
     for (const auto& child : pattern.tuple_indices)

@@ -182,5 +182,12 @@ check("struct A { static x:i32 = 0 }; struct B { static mut x:i32 = 0 };" 0
 check("use f = fn():i32 => 2; use A = i32[f()];" 1 "fn calls are only allowed at runtime")
 check("use f = fn():i32 => 2; use S = struct { static x:i32 = f(); };" 1 "fn calls are only allowed at runtime")
 check("use f = fn():i32 => 2; use S = struct { x:i32 = f(); };" 1 "fn calls are only allowed at runtime")
+check("use Bad = 0b12;" 1 "invalid digit or suffix in base-2 integer literal")
+check("use Bad = 0o;" 1 "expected digits after radix prefix")
+check("use Bad = 0x_1;" 1 "numeric separator '_' must be between digits of the same radix")
+check("use Bad = 'ab';" 1 "character literal requires exactly one Unicode scalar value")
+check([=[use Bad = '\u{d800}';]=] 1 "invalid Unicode scalar escape in character literal")
+check("use Bad = patt 1..4..0;" 1 "span step must be a nonzero integer")
+check("use Bad = patt 1..'a';" 1 "span bounds must both be integers or both be ASCII characters")
 check("use S = space { pub use F = form<>: ::Kinds::Literal => F<>; }; use X = S::F<>;" 1
   "form application depth limit exceeded")

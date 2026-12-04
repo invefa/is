@@ -29,6 +29,11 @@ struct Comparison {
     bool     boolean_xor{};
 };
 
+struct SpanStride {
+    EntRef        high, low;
+    std::uint64_t stride;
+};
+
 enum class LogicalOperator { none, short_and, short_or, bit_and, bit_or };
 
 constexpr LogicalOperator logical_operator(std::string_view op) {
@@ -88,7 +93,7 @@ struct FnCall {
 };
 
 // constexpr is a property of an Expr under eval. It needs no separate payload.
-using ExprAs = std::variant<Read, BinaryExpr, Update, Assign, AssignmentExpr, Comparison, Conditional,
+using ExprAs = std::variant<Read, BinaryExpr, Update, Assign, AssignmentExpr, Comparison, SpanStride, Conditional,
                             Match, EnumComponent, SliceRange, Length, Address, Assert, While, Exit, FnCall>;
 
 struct Expr {

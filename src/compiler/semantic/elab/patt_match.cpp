@@ -538,6 +538,53 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
     switch (pattern.op) {
         case PattOp::any:
             return PattMatch{};
+        case PattOp::span: {
+            const auto& bounds = *pattern.span;
+            const auto type = ctx.value_basetype(subject.id);
+            const auto normalize = [&](Number bound) -> std::optional<Number> {
+                if (bound.type == type)
+                    return bound;
+                if (is_integer(type) && is_integer(bound.type))
+                    return parse_number(number_text(bound), type);
+                return {};
+            };
+            const auto first = normalize(bounds.first);
+            const auto last = normalize(bounds.last);
+            if (!first || !last)
+                return unmatched;
+            const auto start = bounds.descending ? Relation::less_equal : Relation::greater_equal;
+            const auto end = bounds.descending
+                ? (bounds.inclusive ? Relation::greater_equal : Relation::greater)
+                : (bounds.inclusive ? Relation::less_equal : Relation::less);
+            if (!islang::compare(end, *first, *last))
+                return unmatched;
+            if (const auto* literal = std::get_if<Literal>(&ctx[subject.id])) {
+                const auto* value = std::get_if<Number>(&literal->value);
+                if (!value || !islang::compare(start, *value, *first) ||
+                    !islang::compare(end, *value, *last))
+                    return unmatched;
+                const auto [high, low] = bounds.descending ? std::pair{*first, *value}
+                                                           : std::pair{*value, *first};
+                return on_stride(high, low, bounds.stride) ? PattMatch{} : unmatched;
+            }
+            if (!runtime)
+                return unmatched;
+            const EntRef from{ctx.intern_literal(*first), span};
+            const EntRef to{ctx.intern_literal(*last), span};
+            const auto test = [&](Relation relation, EntRef limit) {
+                return EntRef{ctx.add(Expr{Compctx::bool_type, Comparison{relation, subject, limit}}), span};
+            };
+            const auto no = boolean(false, span);
+            auto check_end = test(end, to);
+            if (bounds.stride != 1) {
+                const auto [high, low] = bounds.descending ? std::pair{from, subject}
+                                                           : std::pair{subject, from};
+                const EntRef aligned{ctx.add(Expr{Compctx::bool_type,
+                    SpanStride{high, low, bounds.stride}}), span};
+                check_end = select(Compctx::bool_type, check_end, aligned, no);
+            }
+            return PattMatch{true, select(Compctx::bool_type, test(start, from), check_end, no), {}};
+        }
         case PattOp::pattern_structure: {
             if (runtime || !std::holds_alternative<Patt>(ctx[subject.id]))
                 return unmatched;

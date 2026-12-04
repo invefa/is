@@ -182,8 +182,9 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
     if (type == Compctx::str_type)
         return "::str";
     const auto& compent = (*ctx)[type];
-    if (auto base = type_if<islang::BaseType>(&compent); base && is_number(base->type))
-        return "::" + std::string(number_name(base->type));
+    if (auto base = type_if<islang::BaseType>(&compent);
+        base && (is_number(base->type) || base->type == ValueType::character))
+        return "::" + ctx->describe_type(type);
     auto decorate = [&](CompentRef element, std::string suffix) {
         auto value = type_spelling(element, depth + 1);
         return value.empty() ? value : "(" + value + ")" + suffix;
@@ -985,7 +986,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                      !retain(Sugar::numeric_suffix_omission))
                 output += suffix;
             return output;
-        } else if constexpr (std::is_same_v<T, StringLiteral>) {
+        } else if constexpr (std::is_same_v<T, StringLiteral> ||
+                             std::is_same_v<T, CharacterLiteral>) {
             return item.spelling;
         } else if constexpr (std::is_same_v<T, Mod>) {
             if (item.string_path)
@@ -1320,6 +1322,13 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             };
             switch (item.kind) {
                 case Syntax::any: return "_";
+                case Syntax::span: {
+                    auto result = expression(item.parts[0]) +
+                        (item.operation == "..=" ? "..=" : "..") + expression(item.parts[1]);
+                    if (item.parts.size() == 3)
+                        result += ".." + expression(item.parts[2]);
+                    return result;
+                }
                 case Syntax::category:
                     return std::string(kind_keyword(std::get<KindKeyword>(parsent[*item.operand].as).kind));
                 case Syntax::pattern_structure:

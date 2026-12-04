@@ -33,6 +33,27 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         use_sugar(Sugar::pattern_capture_omission, token.span);
         parsent.nodes.back().span.end = begin;
     }
+    if (token.text == "..=" || (token.text == ".." && tokens[index + 1].text != "?")) {
+        const auto* lower = std::get_if<PattTerm>(&parsent[*part].as);
+        if (!lower || lower->kind != PattSyntax::exact)
+            return expected("expected a constant lower bound before span separator");
+        PattTerm span{PattSyntax::span, {*lower->operand}};
+        span.operation = token.text;
+        std::vector<Span> operators{token.span};
+        advance();
+        auto upper = postfix(false);
+        if (!upper)
+            return upper.error();
+        span.parts.push_back(*upper);
+        if (take("..")) {
+            operators.push_back(previous());
+            auto step = postfix(false);
+            if (!step)
+                return step.error();
+            span.parts.push_back(*step);
+        }
+        part = node(begin, std::move(span), std::move(operators));
+    }
     if (!implicit && type_suffix) {
         part = pattern_type_suffix(*part, match_arm);
         if (!part)
@@ -101,7 +122,8 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
             const auto text = tokens[i].text;
             if (depth == 0 && text == ")")
                 break;
-            if (depth == 0 && sums == 0 && (text == "," || text == "..." || text == "..")) {
+            if (depth == 0 && sums == 0 && (text == "," || text == "..." ||
+                (text == ".." && tokens[i + 1].text == "?"))) {
                 components = true;
                 break;
             }

@@ -74,6 +74,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_literal(*literal, node.span);
     if (auto literal = std::get_if<parser::StringLiteral>(&node.as))
         return elaborate_string(*literal, node.span);
+    if (auto literal = std::get_if<parser::CharacterLiteral>(&node.as))
+        return elaborate_character(*literal, node.span);
     if (auto keyword = std::get_if<parser::KindKeyword>(&node.as))
         return builtin_kind(ctx, builtins, keyword->kind);
     if (auto name = std::get_if<parser::Name>(&node.as)) {
@@ -174,8 +176,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_tuple(*tuple, env);
     if (auto list = std::get_if<parser::BarList>(&node.as))
         return elaborate_bar_list(ref, *list, env);
-    if (auto nominal = std::get_if<parser::Type>(&node.as))
-        return elaborate_nominal(*nominal, env);
+    if (auto type = std::get_if<parser::Type>(&node.as))
+        return elaborate_type_expression(*type, env);
     if (auto pointer = std::get_if<parser::Pointer>(&node.as))
         return elaborate_pointer(*pointer, env);
     if (auto indirect = std::get_if<parser::Indirect>(&node.as))
@@ -240,6 +242,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
                          std::vector<Diag>* warnings) {
     Module          module;
     semantic::LexicalScope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
+    builtins.bindings.emplace_back("char", module.ctx.basetype(ValueType::character));
     for (auto type : numeric_types)
         builtins.bindings.emplace_back(std::string(number_name(type)), module.ctx.basetype(type));
     static const auto prelude = []() -> Result<std::shared_ptr<const parser::Parsent>> {

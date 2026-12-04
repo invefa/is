@@ -1,5 +1,7 @@
 #include "elaborator.hpp"
+#include "string/utf8.hpp"
 #include <algorithm>
+#include <charconv>
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_literal(const parser::Literal& literal, Span span,
@@ -48,4 +50,40 @@ Result<CompentRef> Elaborator::elaborate_string(const parser::StringLiteral& lit
     }
     return ctx.intern_literal(std::move(text));
 }
+Result<CompentRef> Elaborator::elaborate_character(const parser::CharacterLiteral& literal,
+                                                   Span span) {
+    const auto text = std::string_view(literal.spelling).substr(1, literal.spelling.size() - 2);
+    auto invalid = [&](std::string message) -> Result<CompentRef> {
+        return Diag{DiagId::invalid_literal, span, std::move(message)};
+    };
+    char32_t character{};
+    if (text.starts_with("\\u{") && text.ends_with('}')) {
+        const auto digits = text.substr(3, text.size() - 4);
+        std::uint32_t scalar{};
+        const auto end = digits.data() + digits.size();
+        const auto result = std::from_chars(digits.data(), end, scalar, 16);
+        if (digits.size() > 6 || result.ec != std::errc{} || result.ptr != end ||
+            scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff))
+            return invalid("invalid Unicode scalar escape in character literal");
+        character = scalar;
+    } else if (text.size() == 2 && text.front() == '\\') {
+        switch (text.back()) {
+            case '0': character = U'\0'; break;
+            case 'n': character = U'\n'; break;
+            case 'r': character = U'\r'; break;
+            case 't': character = U'\t'; break;
+            case '\'': character = U'\''; break;
+            case '"': character = U'"'; break;
+            case '\\': character = U'\\'; break;
+            default: return invalid("unknown character escape");
+        }
+    } else {
+        const auto decoded = decode_utf8(text);
+        if (!decoded || decoded->width != text.size())
+            return invalid("character literal requires exactly one Unicode scalar value");
+        character = decoded->value;
+    }
+    return ctx.intern_literal(Number{ValueType::character, character});
+}
+
 } // namespace islang

@@ -13,11 +13,17 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
     return id;
 }
 
-Result<CompentRef> Elaborator::elaborate_nominal(const parser::Type& syntax, const semantic::LexicalScope& env) {
-    auto id = elaborate_type(syntax.type, env);
-    if (!id)
-        return id.error();
-    return ctx.add(Nominal{*id});
+Result<CompentRef> Elaborator::elaborate_type_expression(const parser::Type& syntax, const semantic::LexicalScope& env) {
+    auto operand = resolve_compent(syntax.type, env);
+    if (!operand)
+        return operand.error();
+    if (auto proto = std::get_if<FnProto>(&ctx[operand->id]))
+        return ctx.add(Nominal{proto->signature});
+    if (ctx.is_type(operand->id))
+        return ctx.add(Nominal{operand->id});
+    if (auto type = ctx.type_of_value(operand->id))
+        return *type;
+    return Diag{DiagId::expected_type, operand->span, "type requires a type or typed value"};
 }
 
 } // namespace islang

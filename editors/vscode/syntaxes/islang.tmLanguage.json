@@ -34,6 +34,21 @@
     "strings": {
       "patterns": [
         {
+          "name": "string.quoted.single.islang",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "name": "constant.character.escape.islang",
+              "match": "\\\\(?:[0nrt'\"\\\\]|u\\{[0-9a-fA-F]{1,6}\\})"
+            },
+            {
+              "name": "invalid.illegal.escape.islang",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
           "name": "string.quoted.double.islang",
           "begin": "\"",
           "end": "\"|$",
@@ -84,7 +99,7 @@
         },
         {
           "name": "keyword.control.operator.pattern.islang",
-          "match": "\\.\\.[?]|\\.\\.\\."
+          "match": "\\.\\.[?=.]?"
         },
         {
           "name": "keyword.control.islang",
@@ -100,7 +115,7 @@
         },
         {
           "name": "support.type.primitive.islang",
-          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|isize|usize|f32|f64|bool|str)\\b"
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|isize|usize|f32|f64|bool|char|str)\\b"
         },
         {
           "name": "constant.language.boolean.islang",
@@ -112,7 +127,7 @@
         },
         {
           "name": "constant.numeric.integer.islang",
-          "match": "\\b[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?(?:[iu](?:8|16|32|64|size)|f(?:32|64))?\\b"
+          "match": "\\b(?:0(?:[bB][01](?:_?[01])*|[oO][0-7](?:_?[0-7])*|[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)(?:[iu](?:8|16|32|64|size))?|[0-9]+(?:_[0-9]+)*(?:\\.[0-9]+(?:_[0-9]+)*)?(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?(?:[iu](?:8|16|32|64|size)|f(?:32|64))?)\\b"
         },
         {
           "match": "<=>|=>|:(?!:)|[<>]+=?"

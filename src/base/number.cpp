@@ -52,8 +52,38 @@ T decode(Number value) {
 
 std::optional<Number> parse_number(std::string_view text, ValueType type) {
     return with_number(type, [&](auto value) -> std::optional<Number> {
+        const bool negative = text.starts_with('-');
+        const auto digits = text.substr(negative ? 1 : 0);
+        const auto radix = integer_radix(digits);
+
         auto end = text.data() + text.size();
-        auto status = std::from_chars(text.data(), end, value);
+        std::from_chars_result status;
+        if constexpr (std::is_floating_point_v<decltype(value)>) {
+            if (radix != 10)
+                return {};
+            status = std::from_chars(text.data(), end, value);
+        } else if (radix == 10) {
+            status = std::from_chars(text.data(), end, value);
+        } else {
+            unsigned long long magnitude;
+            status = std::from_chars(digits.data() + 2, end, magnitude, radix);
+            if (status.ptr != end || status.ec != std::errc{})
+                return {};
+            using T = decltype(value);
+            auto limit = static_cast<unsigned long long>(std::numeric_limits<T>::max());
+            if (negative) {
+                if constexpr (std::is_unsigned_v<T>)
+                    return {};
+                if (magnitude > limit + 1)
+                    return {};
+                value = magnitude == limit + 1 ? std::numeric_limits<T>::min()
+                                                : static_cast<T>(-static_cast<long long>(magnitude));
+            } else {
+                if (magnitude > limit)
+                    return {};
+                value = static_cast<T>(magnitude);
+            }
+        }
         if (status.ptr != end || status.ec != std::errc{})
             return {};
         return encode(type, value);
@@ -119,9 +149,27 @@ std::variant<Number, std::string> calculate(BinaryOp op, Number left, Number rig
 }
 
 bool compare(Relation op, Number left, Number right) {
+    if (left.type == ValueType::character)
+        return compare(op, left.bits, right.bits);
     return with_number(left.type, [&](auto value) {
         using T = decltype(value);
         return compare(op, decode<T>(left), decode<T>(right));
+    });
+}
+
+bool on_stride(Number high, Number low, std::uint64_t stride) {
+    // Bounds checks order the pair before subtraction. Unsigned subtraction can
+    // represent the full distance even when it crosses zero or exceeds INT64_MAX.
+    if (high.type == ValueType::character)
+        return (high.bits - low.bits) % stride == 0;
+    return with_number(high.type, [&](auto kind) {
+        using T = decltype(kind);
+        if constexpr (std::is_integral_v<T>) {
+            auto a = static_cast<std::uint64_t>(decode<T>(high));
+            auto b = static_cast<std::uint64_t>(decode<T>(low));
+            return (a - b) % stride == 0;
+        }
+        return false;
     });
 }
 
@@ -139,6 +187,21 @@ std::optional<std::int64_t> integer_value(Number value) {
 }
 
 std::string number_text(Number value) {
+    if (value.type == ValueType::character) {
+        switch (value.bits) {
+            case '\0': return "'\\0'";
+            case '\n': return "'\\n'";
+            case '\r': return "'\\r'";
+            case '\t': return "'\\t'";
+            case '\\': return "'\\\\'";
+            case '\'': return "'\\\''";
+        }
+        if (value.bits >= 0x20 && value.bits <= 0x7e)
+            return std::string("'") + static_cast<char>(value.bits) + "'";
+        char buffer[16];
+        const auto converted = std::to_chars(std::begin(buffer), std::end(buffer), value.bits, 16);
+        return "'\\u{" + std::string(buffer, converted.ptr) + "}'";
+    }
     return with_number(value.type, [&](auto kind) -> std::string {
         char buffer[64];
         using T = decltype(kind);

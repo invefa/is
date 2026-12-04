@@ -461,6 +461,12 @@ class Projection {
                 lir::Compare{comparison->relation, isvm::value_representation(comparison->lhs.id, ctx)}, span});
             pending.emplace_back(comparison->rhs);
             pending.emplace_back(comparison->lhs);
+        } else if (auto stride = std::get_if<SpanStride>(&expr)) {
+            const auto type = isvm::value_representation(stride->high.id, ctx);
+            pending.emplace_back(lir::Lir{lir::SpanStride{type}, span});
+            pending.emplace_back(lir::Lir{lir::Push{Number{ValueType::u64, stride->stride}}, span});
+            pending.emplace_back(stride->low);
+            pending.emplace_back(stride->high);
         } else if (auto binary = std::get_if<BinaryExpr>(&expr)) {
             pending.emplace_back(
                 lir::Lir{lir::BinOp{binary->op, isvm::value_representation(binary->lhs.id, ctx)}, binary->location});

@@ -27,7 +27,8 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
             return rhs.error();
         auto kind     = ctx.value_basetype(lhs->id);
         bool equality = it->second == Relation::equal || it->second == Relation::unequal;
-        if (kind != ctx.value_basetype(rhs->id) || !(is_number(kind) || (is_scalar(kind) && equality)))
+        if (kind != ctx.value_basetype(rhs->id) || !(is_number(kind) || kind == ValueType::character ||
+              (is_scalar(kind) && equality)))
             return Diag{DiagId::invalid_operation, syntax.location,
                         "incompatible comparison operands"};
         return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});

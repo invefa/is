@@ -39,6 +39,10 @@ struct Compare {
     ValueType type;
 };
 
+struct SpanStride {
+    ValueType type;
+};
+
 struct Drop {};
 
 struct MakeArray {
@@ -114,7 +118,7 @@ struct UnwindStack {
     bool        keep_value;
 };
 
-using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, Drop,
+using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, SpanStride, Drop,
                         Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, MakeArray, MakeProduct, MakeSlice, Length,
                         Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
                         ArrayGet, ArraySet>;

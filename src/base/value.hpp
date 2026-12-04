@@ -10,7 +10,7 @@
 namespace islang {
 enum class ValueType {
     i32, i64, boolean, str, array, unit, never, unavailable,
-    i8, i16, u8, u16, u32, u64, isize, usize, f32, f64, product, slice, pointer, union_, fn
+    i8, i16, u8, u16, u32, u64, isize, usize, f32, f64, product, slice, pointer, union_, fn, character
 };
 
 struct Number {
@@ -38,6 +38,17 @@ constexpr std::string_view number_name(ValueType type) {
     return {};
 }
 
+constexpr int integer_radix(std::string_view digits) {
+    if (digits.size() < 2 || digits.front() != '0')
+        return 10;
+    switch (digits[1]) {
+        case 'b': case 'B': return 2;
+        case 'o': case 'O': return 8;
+        case 'x': case 'X': return 16;
+        default: return 10;
+    }
+}
+
 constexpr bool is_float(ValueType type) {
     return type == ValueType::f32 || type == ValueType::f64;
 }
@@ -51,7 +62,8 @@ constexpr bool is_integer(ValueType type) {
 }
 
 constexpr bool is_scalar(ValueType type) {
-    return is_number(type) || type == ValueType::boolean || type == ValueType::str;
+    return is_number(type) || type == ValueType::boolean || type == ValueType::str ||
+           type == ValueType::character;
 }
 
 constexpr unsigned representation_bytes(ValueType type) {
@@ -63,6 +75,7 @@ constexpr unsigned representation_bytes(ValueType type) {
         case ValueType::u16: return 2;
         case ValueType::i32:
         case ValueType::u32:
+        case ValueType::character:
         case ValueType::f32: return 4;
         case ValueType::i64:
         case ValueType::u64:

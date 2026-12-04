@@ -56,7 +56,8 @@ enum class Opcode {
     constant_fn,
     call_indirect,
     ret_fn,
-    make_closure
+    make_closure,
+    span_stride
 };
 
 struct Instruction {

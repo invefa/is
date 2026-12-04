@@ -1,4 +1,5 @@
 #include "compiler/lexer/lexer.hpp"
+#include "base/value.hpp"
 #include "string/identifier.hpp"
 #include "string/utf8.hpp"
 
@@ -44,11 +45,11 @@ class Lexer {
                     "unterminated block comment"};
     }
 
-    Status string_literal() {
+    Status quoted_literal(char32_t quote) {
         auto begin = offset;
         advance();
         while (current && current->value != U'\r' && current->value != U'\n') {
-            if (current->value == U'"') {
+            if (current->value == quote) {
                 advance();
                 return std::monostate{};
             }
@@ -61,7 +62,7 @@ class Lexer {
         }
         if (!current && offset != source.size())
             return invalid_utf8();
-        return Diag{DiagId::invalid_literal, {begin, offset}, "unterminated string literal"};
+        return Diag{DiagId::invalid_literal, {begin, offset}, quote == U'\'' ? "unterminated character literal" : "unterminated string literal"};
     }
 
     void decimal_digits(std::optional<Span>& invalid_separator) {
@@ -76,7 +77,53 @@ class Lexer {
         }
     }
 
+    Result<TokenKind> radix_number(unsigned radix) {
+        const auto begin = offset;
+        advance();
+        advance();
+        auto valid_digit = [radix](char32_t c) {
+            if (digit(c))
+                return c - U'0' < radix;
+            return radix == 16 && ((c >= U'a' && c <= U'f') || (c >= U'A' && c <= U'F'));
+        };
+        const auto digits = offset;
+        std::optional<Span> separator;
+        while (current && (valid_digit(current->value) || current->value == U'_')) {
+            if (current->value == U'_' && !separator &&
+                (offset == digits || offset + 1 >= source.size() ||
+                 !valid_digit(source[offset - 1]) || !valid_digit(source[offset + 1])))
+                separator = Span{offset, offset + 1};
+            advance();
+        }
+        if (current && identifier_continue(current->value)) {
+            auto suffix_end = offset;
+            while (auto c = decode_utf8(source.substr(suffix_end))) {
+                if (!identifier_continue(c->value))
+                    break;
+                suffix_end += c->width;
+            }
+            auto suffix = source.substr(offset, suffix_end - offset);
+            bool integer_suffix = false;
+            for (auto type : numeric_types)
+                integer_suffix |= is_integer(type) && number_name(type) == suffix;
+            if (!integer_suffix) {
+                while (offset < suffix_end)
+                    advance();
+                return Diag{DiagId::invalid_literal, {begin, offset},
+                            "invalid digit or suffix in base-" + std::to_string(radix) + " integer literal"};
+            }
+        }
+        if (offset == digits)
+            return Diag{DiagId::invalid_literal, {begin, offset}, "expected digits after radix prefix"};
+        if (separator)
+            return Diag{DiagId::invalid_literal, *separator,
+                        "numeric separator '_' must be between digits of the same radix"};
+        return TokenKind::digits;
+    }
+
     Result<TokenKind> number(bool after_dot) {
+        if (const auto radix = integer_radix(source.substr(offset)); radix != 10)
+            return radix_number(static_cast<unsigned>(radix));
         std::optional<Span> invalid_separator;
         auto kind = TokenKind::digits;
         decimal_digits(invalid_separator);
@@ -147,14 +194,15 @@ public:
                     advance();
                     kind = TokenKind::punctuation;
                 }
-            } else if (current->value == U'"') {
-                if (auto status = string_literal(); !status) {
+            } else if (current->value == U'"' || current->value == U'\'') {
+                const auto quote = current->value;
+                if (auto status = quoted_literal(quote); !status) {
                     if (!diagnostics)
                         return status.error();
                     emit_invalid(status.error());
                     continue;
                 }
-                kind = TokenKind::string;
+                kind = quote == U'\'' ? TokenKind::character : TokenKind::string;
             } else if (digit(current->value)) {
                 auto numeric = number(!tokens.empty() && tokens.back().text == ".");
                 if (!numeric) {
@@ -188,6 +236,9 @@ public:
                         advance();
                         if ((c == U'.' && next == U'.' && current && current->value == U'.') ||
                             (c == U'<' && next == U'=' && current && current->value == U'>'))
+                            advance();
+                        if (c == U'.' && next == U'.' && offset == start + 2 &&
+                            current && current->value == U'=')
                             advance();
                         if (c == U'<' && next == U'<' && current && current->value == U'=')
                             advance();

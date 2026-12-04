@@ -7,8 +7,6 @@ Result<ParsentRef> Parser::parse_call(ParsentRef callee, std::size_t begin,
                               std::optional<ParsentRef> first,
                               std::vector<Span> operators) {
     std::vector<ParsentRef> arguments;
-    if (first)
-        arguments.push_back(*first);
     if (take("(")) {
         operators.push_back(previous());
         if (token.text != ")") {
@@ -16,11 +14,12 @@ Result<ParsentRef> Parser::parse_call(ParsentRef callee, std::size_t begin,
                 auto arg = expression();
                 if (!arg)
                     return arg.error();
-                arguments.push_back(*arg);
+                append_argument(arguments, *arg, first);
                 if (take(";")) {
                     const auto boundary = previous();
                     use_sugar(Sugar::argument_groups, boundary);
                     operators.push_back(boundary);
+                    prepend_argument(arguments, first);
                     callee = node(begin, Call{callee, std::move(arguments)}, std::move(operators));
                     arguments.clear();
                     operators = {boundary};
@@ -33,7 +32,26 @@ Result<ParsentRef> Parser::parse_call(ParsentRef callee, std::size_t begin,
             return expected("expected ')'");
         operators.push_back(previous());
     }
+    prepend_argument(arguments, first);
     return node(begin, Call{callee, std::move(arguments)}, std::move(operators));
+}
+
+void Parser::append_argument(std::vector<ParsentRef>& arguments, ParsentRef argument,
+                             std::optional<ParsentRef>& first) const {
+    const auto* name = std::get_if<Name>(&parsent[argument].as);
+    if (first && name && !name->builtin && name->text == "_") {
+        arguments.push_back(*first);
+        first.reset();
+    } else {
+        arguments.push_back(argument);
+    }
+}
+
+void Parser::prepend_argument(std::vector<ParsentRef>& arguments, std::optional<ParsentRef>& first) {
+    if (!first)
+        return;
+    arguments.insert(arguments.begin(), *first);
+    first.reset();
 }
 
 Result<ParsentRef> Parser::parse_call_sugar(ParsentRef first, std::size_t begin) {

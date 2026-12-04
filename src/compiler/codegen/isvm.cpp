@@ -87,6 +87,10 @@ class Codegen {
         return Diag{DiagId::invalid_operation, span, "unsupported binary operation"};
     }
 
+    Result<Instruction> encode(const lir::SpanStride& op, Span span) const {
+        return Instruction{Opcode::span_stride, static_cast<std::int64_t>(op.type), span};
+    }
+
     Result<Instruction> encode(const lir::Compare& op, Span span) const {
         auto type = static_cast<std::int64_t>(op.type);
         return Instruction{Opcode::compare, (type << 8) | static_cast<std::int64_t>(op.op), span};
@@ -220,6 +224,8 @@ class Codegen {
                 return Instruction{Opcode::ret_pointer, 0, span};
             case ValueType::unit:
                 return Instruction{Opcode::ret_unit, 0, span};
+            case ValueType::character:
+                return Instruction{Opcode::ret_number, static_cast<std::int64_t>(op.type), span};
             case ValueType::never:
             case ValueType::unavailable:
                 break;

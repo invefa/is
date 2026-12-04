@@ -104,11 +104,12 @@ class Elaborator {
     Result<CompentRef> elaborate_literal(const parser::Literal& literal, Span span,
                                          std::optional<CompentRef> expected = {});
 
+    Result<CompentRef> elaborate_character(const parser::CharacterLiteral& literal, Span span);
     Result<CompentRef> elaborate_string(const parser::StringLiteral& literal, Span span);
     Result<CompentRef> elaborate_bar_list(parser::ParsentRef ref, const parser::BarList& syntax,
                                             const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_or(std::span<const EntRef> operands, Span location);
-    Result<CompentRef> elaborate_nominal(const parser::Type& syntax, const semantic::LexicalScope& env);
+    Result<CompentRef> elaborate_type_expression(const parser::Type& syntax, const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_pointer(const parser::Pointer& syntax, const semantic::LexicalScope& env);
 
     EntRef read_value(EntRef use);

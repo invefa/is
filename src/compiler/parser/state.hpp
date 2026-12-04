@@ -103,7 +103,8 @@ class Parser {
                                                   bool inside_pattern = false);
     Result<ParsentRef> constraint_operand(bool before_form_body = false);
     static bool entity_constructor(std::string_view keyword);
-    Result<ParsentRef> parse_constructor(Token keyword, bool* block_body = nullptr);
+    Result<ParsentRef> parse_constructor(Token keyword, bool* block_body = nullptr,
+                                         bool allow_struct_init = true);
     Result<ParsentRef> parse_fn(std::size_t begin, bool* block_body = nullptr);
     bool fn_has_names(const Fn& signature) const;
     Result<FormGroups> form_parameters(bool default_type = false);
@@ -117,6 +118,9 @@ class Parser {
     Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
                                   std::optional<ParsentRef> first = {},
                                   std::vector<Span> operators = {});
+    void append_argument(std::vector<ParsentRef>& arguments, ParsentRef argument,
+                         std::optional<ParsentRef>& first) const;
+    static void prepend_argument(std::vector<ParsentRef>& arguments, std::optional<ParsentRef>& first);
     Result<ParsentRef> parse_call_sugar(ParsentRef first, std::size_t begin);
 
     Result<TuplePart> tuple_part();

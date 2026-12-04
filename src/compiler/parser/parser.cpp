@@ -65,6 +65,8 @@ std::string Parser::found_token() const {
         return "end of file";
     if (token.kind == TokenKind::string)
         return "a string literal";
+    if (token.kind == TokenKind::character)
+        return "a character literal";
     if (token.text.size() > 32)
         return "a long token";
     return "'" + std::string(token.text) + "'";

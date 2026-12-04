@@ -443,6 +443,16 @@ class Evaluator {
             return Outcome{compare(comparison->relation, std::get<Number>(lhs->value),
                                    std::get<Number>(rhs->value))};
         }
+        if (auto step = std::get_if<SpanStride>(&as)) {
+            auto high = eval(step->high, frame);
+            if (!high || high->target)
+                return high;
+            auto low = eval(step->low, frame);
+            if (!low || low->target)
+                return low;
+            return Outcome{on_stride(std::get<Number>(high->value),
+                                     std::get<Number>(low->value), step->stride)};
+        }
         if (auto access = std::get_if<Read>(&as))
             return read({access->region, span}, frame);
         if (auto expr = std::get_if<BinaryExpr>(&as)) {

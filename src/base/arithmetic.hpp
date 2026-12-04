@@ -92,6 +92,7 @@ template <class Int> std::variant<Int, std::string_view> calculate(
 std::optional<Number> parse_number(std::string_view text, ValueType type);
 std::variant<Number, std::string> calculate(BinaryOp op, Number left, Number right);
 bool compare(Relation op, Number left, Number right);
+bool on_stride(Number high, Number low, std::uint64_t stride);
 std::optional<std::int64_t> integer_value(Number value);
 std::string number_text(Number value);
 } // namespace islang

@@ -53,6 +53,10 @@ struct StringLiteral {
     std::string spelling;
 };
 
+struct CharacterLiteral {
+    std::string spelling;
+};
+
 struct Mod {
     std::vector<Name> path;
     std::optional<std::string> string_path;
@@ -167,7 +171,7 @@ struct Group {
 enum class PattSyntax {
     any, exact, constraint, capture, either, tuple, pack, array, structure, variant, scope, constscope,
     region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding,
-    signature, nominal, sum, concept_structure, pattern, construction, category, pattern_structure
+    signature, nominal, sum, concept_structure, pattern, construction, category, pattern_structure, span
 };
 
 struct PattTerm {
@@ -345,7 +349,7 @@ struct Enum {
 };
 
 using AstNodeAs =
-    std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
+    std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, CharacterLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, BarList, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
                  Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept>;

@@ -189,6 +189,9 @@ class SyntaxTree {
                 node.kind = "literal";
             } else if constexpr (std::is_same_v<T, StringLiteral>) {
                 node.kind = "string";
+            } else if constexpr (std::is_same_v<T, CharacterLiteral>) {
+                node.kind = "literal";
+                node.label = "Character literal";
             } else if constexpr (std::is_same_v<T, Group>) {
                 node.kind = item.inner ? "group" : "unit";
                 node.child(item.inner);
@@ -222,6 +225,7 @@ class SyntaxTree {
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
                     "Pattern category", "Constructor pattern", "Keyword category", "Pattern structure",
+                    "Span pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (trace.sum_patterns.contains(ref))
