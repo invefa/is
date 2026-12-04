@@ -185,10 +185,12 @@ class SyntaxTree {
                 if constexpr (std::is_same_v<T, Binary>)
                     node.label = item.op;
                 node.children = {item.lhs, item.rhs};
-            } else if constexpr (std::is_same_v<T, SumType>) {
-                node.kind = "sum";
-                node.label = "Sum type";
-                node.children = item.alternatives;
+            } else if constexpr (std::is_same_v<T, BarList>) {
+                const bool values = trace.bitwise_lists.contains(ref);
+                const bool keys = trace.array_key_lists.contains(ref);
+                node.kind = keys ? "array keys" : values ? "bitwise list" : "sum";
+                node.label = keys ? "Array initializer keys" : values ? "Bitwise or" : "Sum type";
+                node.children = item.operands;
             } else if constexpr (std::is_same_v<T, Literal>) {
                 node.kind = "literal";
             } else if constexpr (std::is_same_v<T, StringLiteral>) {
@@ -225,6 +227,8 @@ class SyntaxTree {
                     "Pattern category", "Constructor pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
+                if (trace.sum_patterns.contains(ref))
+                    node.label = "Sum type pattern";
                 if (item.binding_kind)
                     node.label = std::string(kind_spelling(*item.binding_kind)) + " binding pattern";
                 if (item.signature_kind)
@@ -356,7 +360,10 @@ class SyntaxTree {
                 node.child(item.index);
             } else if constexpr (std::is_same_v<T, ArrayInit>) {
                 node.kind = "array initializer";
-                node.append(item.elements);
+                for (const auto& entry : item.elements) {
+                    node.child(entry.key);
+                    node.child(entry.value);
+                }
             } else if constexpr (std::is_same_v<T, BracedInit>) {
                 node.kind = "initializer";
                 node.child(item.type);

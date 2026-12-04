@@ -5,23 +5,23 @@
 namespace islang::isvm {
 ValueType type_representation(CompentRef id, const Compctx& ctx) {
     const auto& type = ctx[id];
-    if (std::holds_alternative<FnType>(type))
+    if (has_type<FnType>(type))
         return ValueType::fn;
     if (id == Compctx::unit)
         return ValueType::unit;
-    if (const auto* base = std::get_if<Basetype>(&type))
+    if (const auto* base = type_if<Base>(&type))
         return base->type;
-    if (const auto* array = std::get_if<Array>(&type)) {
+    if (const auto* array = type_if<Array>(&type)) {
         auto element = array->element;
-        while (const auto* nested = std::get_if<Array>(&ctx[element]))
+        while (const auto* nested = type_if<Array>(&ctx[element]))
             element = nested->element;
         return is_stored_value(type_representation(element, ctx)) ? ValueType::array : ValueType::unavailable;
     }
-    if (const auto* slice = std::get_if<Slice>(&type))
+    if (const auto* slice = type_if<Slice>(&type))
         return is_stored_value(type_representation(slice->element, ctx)) ? ValueType::slice : ValueType::unavailable;
-    if (std::holds_alternative<Pointer>(type))
+    if (has_type<Pointer>(type))
         return ValueType::pointer;
-    if (const auto* choice = std::get_if<Union>(&type)) {
+    if (const auto* choice = type_if<Union>(&type)) {
         if (std::ranges::all_of(choice->regions, [&](auto member) {
                 return representation_bytes(type_representation(ctx.region_of(member)->type, ctx)) != 0;
             }))
@@ -33,16 +33,16 @@ ValueType type_representation(CompentRef id, const Compctx& ctx) {
     auto stored_variant = [&](CompentRef alternative) {
         return stored_part(std::get<EnumVariant>(ctx[alternative]).payload);
     };
-    if (const auto* enumeration = std::get_if<Enum>(&type); enumeration &&
+    if (const auto* enumeration = type_if<Enum>(&type); enumeration &&
         std::ranges::all_of(enumeration->variants, stored_variant, &Binding::target))
         return ValueType::product;
-    if (const auto* sum = std::get_if<Sum>(&type); sum &&
+    if (const auto* sum = type_if<Sum>(&type); sum &&
         std::ranges::all_of(sum->variants, stored_variant))
         return ValueType::product;
-    if (const auto* tuple = std::get_if<Tuple>(&type); tuple &&
+    if (const auto* tuple = type_if<Tuple>(&type); tuple &&
         std::ranges::all_of(tuple->parts, stored_part))
         return ValueType::product;
-    if (const auto* structure = std::get_if<Struct>(&type)) {
+    if (const auto* structure = type_if<Struct>(&type)) {
         if (std::ranges::all_of(structure->fields, [&](auto field) {
                 return is_stored_value(type_representation(ctx.region_of(field)->type, ctx));
             }))

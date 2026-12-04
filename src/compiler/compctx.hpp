@@ -28,14 +28,14 @@ struct PlaceProjection {
 
 class Compctx {
     std::vector<Compent> compents{
-        Basetype{ValueType::i32},
-        Unit{},
-        Basetype{ValueType::boolean},
+        Type{Base{ValueType::i32}},
+        Type{Unit{}},
+        Type{Base{ValueType::boolean}},
         Literal{false},
         Literal{true},
-        Basetype{ValueType::i64},
-        Basetype{ValueType::never},
-        Basetype{ValueType::str},
+        Type{Base{ValueType::i64}},
+        Type{Base{ValueType::never}},
+        Type{Base{ValueType::str}},
     };
     std::map<Scalar, CompentRef>                                         literals;
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
@@ -85,6 +85,11 @@ public:
     }
 
     CompentRef add(Compent value);
+
+    template <class Facet> requires std::is_constructible_v<TypeAs, Facet>
+    CompentRef add(Facet facet) {
+        return add(Type{TypeAs{std::move(facet)}});
+    }
 
     CompentRef kind_pattern(Kind kind) const {
         return kind_patterns[static_cast<std::size_t>(kind)];
@@ -160,11 +165,12 @@ public:
 
     template <class T> CompentRef intern_type(T type) {
         for (std::size_t i = 0; i < compents.size(); ++i)
-            if (auto prior = std::get_if<T>(&compents[i]); prior && *prior == type)
+            if (const auto* prior = type_if<T>(&compents[i]); prior && *prior == type)
                 return CompentRef{i};
         return add(std::move(type));
     }
 
+    CompentRef                intern_pack(Pack value);
     CompentRef                intern_struct(Struct value);
     CompentRef                intern_union(Union value);
     CompentRef                intern_enum(const std::vector<CompentRef>& regions, const Bindings& members);

@@ -54,6 +54,9 @@ struct SemanticTrace {
         std::optional<std::int64_t> tuple_position{};
     };
     std::map<parser::ParsentRef, DotSelection> dot_selections;
+    std::set<parser::ParsentRef> bitwise_lists;
+    std::set<parser::ParsentRef> array_key_lists;
+    std::set<parser::ParsentRef> sum_patterns;
     // Result entities have fixed values, even if their source spans were evaluated repeatedly.
     std::set<CompentRef> materialized_values;
     std::set<std::pair<std::size_t, std::size_t>> scoped_compents;

@@ -183,7 +183,7 @@ class Projection {
         if (it == locals.end())
             return invalid(target.span, "assignment requires a local region");
         if (it->second.components) {
-            const auto& structure = std::get<Struct>(ctx[ctx.region_of(target.id)->type]);
+            const auto& structure = type_as<Struct>(ctx[ctx.region_of(target.id)->type]);
             auto temporary = routine.slots++;
             emit({lir::StV{temporary}, target.span});
             for (std::size_t i = 0; i < structure.fields.size(); ++i) {
@@ -242,7 +242,7 @@ class Projection {
             return std::monostate{};
         }
         if (local->second.components) {
-            const auto& structure = std::get<Struct>(ctx[ctx.region_of(region.id)->type]);
+            const auto& structure = type_as<Struct>(ctx[ctx.region_of(region.id)->type]);
             for (auto field : structure.fields) {
                 auto place = ctx.find_field_place(region.id, field);
                 if (auto status = read({*place, region.span}); !status)
@@ -491,7 +491,12 @@ class Projection {
                 if (auto status = fn_value(operand); !status)
                     return status;
             } else if (auto init = std::get_if<ArrayInit>(&compent)) {
-                auto element = std::get<Array>(ctx[init->type]).element;
+                if (init->program) {
+                    if (auto status = body(*init->program, operand.span, true); !status)
+                        return status;
+                    continue;
+                }
+                auto element = type_as<Array>(ctx[init->type]).element;
                 pending.emplace_back(lir::Lir{
                     lir::MakeArray{isvm::type_representation(element, ctx), init->elements.size()}, operand.span});
                 for (auto it = init->elements.rbegin(); it != init->elements.rend(); ++it)
@@ -515,7 +520,7 @@ class Projection {
                     pending.emplace_back(*init->payload);
                 push_index(variant.index, operand.span);
             } else if (auto tuple = std::get_if<TupleInit>(&compent)) {
-                pending.emplace_back(lir::Lir{layout(std::get<Tuple>(ctx[tuple->type])), operand.span});
+                pending.emplace_back(lir::Lir{layout(type_as<Tuple>(ctx[tuple->type])), operand.span});
                 for (auto it = tuple->parts.rbegin(); it != tuple->parts.rend(); ++it) {
                     if (isvm::value_representation(it->id, ctx) == ValueType::unit)
                         pending.emplace_back(lir::Lir{lir::Push{false}, it->span});
@@ -525,7 +530,7 @@ class Projection {
                 if (auto status = body(init->program, operand.span, true); !status)
                     return status;
             } else if (auto init = std::get_if<StructInit>(&compent)) {
-                const auto& structure = std::get<Struct>(ctx[init->type]);
+                const auto& structure = type_as<Struct>(ctx[init->type]);
                 pending.emplace_back(lir::Lir{layout(structure), operand.span});
                 for (auto i = structure.fields.size(); i > 0; --i) {
                     auto position = i - 1;
@@ -553,7 +558,7 @@ class Projection {
             } else if (ctx.region_of(operand.id)) {
                 if (auto status = read(operand); !status)
                     return status;
-            } else if (!std::holds_alternative<Unit>(compent)) {
+            } else if (!has_type<Unit>(compent)) {
                 return invalid(operand.span, "expected runtime value");
             }
         }
@@ -768,7 +773,7 @@ class Projection {
         if (!local.components)
             return local.initialized;
 
-        const auto& structure = std::get<Struct>(ctx[ctx.region_of(id)->type]);
+        const auto& structure = type_as<Struct>(ctx[ctx.region_of(id)->type]);
         for (auto field : structure.fields)
             if (!initialized(*ctx.find_field_place(id, field)))
                 return false;
@@ -777,7 +782,7 @@ class Projection {
 
     void forget_components(CompentRef id) {
         if (locals.at(id).components) {
-            const auto& structure = std::get<Struct>(ctx[ctx.region_of(id)->type]);
+            const auto& structure = type_as<Struct>(ctx[ctx.region_of(id)->type]);
             for (auto field : structure.fields)
                 forget_components(*ctx.find_field_place(id, field));
         }
@@ -849,7 +854,7 @@ class Projection {
         }
         if (!fn.body)
             return invalid(ref.span, "cannot project an incomplete fn");
-        const auto& signature = std::get<FnType>(ctx[fn.signature]);
+        const auto& signature = type_as<FnType>(ctx[fn.signature]);
 
         // The first slots are initialized by the call, in declaration order.
         locals.clear();
@@ -894,7 +899,7 @@ public:
 
         for (const auto& exported : exports) {
             const auto& fn = std::get<Fn>(ctx[exported.target.id]);
-            const auto& signature = std::get<FnType>(ctx[fn.signature]);
+            const auto& signature = type_as<FnType>(ctx[fn.signature]);
             NativeExport link{exported.abi, exported.symbol, fn_index(exported.target),
                               {}, isvm::type_representation(signature.result, ctx)};
             for (auto parameter : signature.parameters)

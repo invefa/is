@@ -46,17 +46,17 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
         return "()";
     if (auto name = value_name(basetype_kind(id)); !name.empty())
         return std::string(name);
-    if (auto name = alias(id); !name.empty() && !std::holds_alternative<FnType>(compent))
+    if (auto name = alias(id); !name.empty() && !has_type<FnType>(compent))
         return std::string(name);
     if (depth >= 6)
         return label("type", id);
-    if (std::holds_alternative<Struct>(compent))
+    if (has_type<Struct>(compent))
         return label("struct", id);
-    if (std::holds_alternative<Enum>(compent))
+    if (has_type<Enum>(compent))
         return label("enum", id);
-    if (std::holds_alternative<Union>(compent))
+    if (has_type<Union>(compent))
         return label("union", id);
-    if (auto sum = std::get_if<Sum>(&compent)) {
+    if (auto sum = type_if<Sum>(&compent)) {
         std::string alternatives;
         for (auto variant : sum->variants) {
             if (!alternatives.empty())
@@ -65,23 +65,24 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
         }
         return '(' + alternatives + ')';
     }
-    if (auto pointer = std::get_if<Pointer>(&compent))
+    if (auto pointer = type_if<Pointer>(&compent))
         return describe(pointer->target) + '*';
-    if (auto slice = std::get_if<Slice>(&compent))
+    if (auto slice = type_if<Slice>(&compent))
         return describe(slice->element) + "[]";
-    if (auto array = std::get_if<Array>(&compent)) {
+    if (auto array = type_if<Array>(&compent)) {
         std::string dimensions;
         auto element = id;
         do {
-            dimensions += '[' + std::to_string(array->extent) + ']';
+            dimensions += '[' + (array->index_enum ? describe(*array->index_enum)
+                                                   : std::to_string(array->extent)) + ']';
             element = array->element;
-            array = std::get_if<Array>(&(*this)[element]);
+            array = type_if<Array>(&(*this)[element]);
         } while (array && alias(element).empty());
         return describe(element) + dimensions;
     }
-    if (auto tuple = std::get_if<Tuple>(&compent))
+    if (auto tuple = type_if<Tuple>(&compent))
         return '(' + list(tuple->parts) + (tuple->parts.size() == 1 ? ",)" : ")");
-    if (auto fn = std::get_if<FnType>(&compent)) {
+    if (auto fn = type_if<FnType>(&compent)) {
         auto parameters = list(fn->parameters);
         if (fn->tail == parser::ParameterTail::repeat)
             parameters += " ...";
@@ -105,7 +106,7 @@ std::string Compctx::describe_compent(CompentRef id) const {
 Compctx::Compctx() {
     for (auto type : numeric_types)
         if (!basetypes.contains(type))
-            basetypes.emplace(type, add(Basetype{type}));
+            basetypes.emplace(type, add(Base{type}));
 }
 
 CompentRef Compctx::add(Compent value) {
@@ -182,7 +183,7 @@ std::optional<CompentRef> Compctx::find_field_place(CompentRef base, CompentRef 
 }
 
 std::size_t Compctx::field_position(const FieldPlace& place) const {
-    const auto& fields = std::get<Struct>((*this)[*type_of_value(place.base)]).fields;
+    const auto& fields = type_as<Struct>((*this)[*type_of_value(place.base)]).fields;
     return std::find(fields.begin(), fields.end(), place.field) - fields.begin();
 }
 
@@ -215,7 +216,7 @@ std::optional<PlaceInfo> Compctx::place_of(CompentRef id) const {
         const auto& entity = (*this)[id];
         if (const auto* index = std::get_if<ArrayIndex>(&entity)) {
             auto type = type_of_value(index->base.id);
-            if (!type || std::holds_alternative<Slice>((*this)[*type]))
+            if (!type || has_type<Slice>((*this)[*type]))
                 return {};
             id = index->base.id;
         } else if (const auto* field = std::get_if<FieldPlace>(&entity)) {
@@ -249,14 +250,7 @@ bool Compctx::writable(CompentRef id) const {
 }
 
 bool Compctx::is_type(CompentRef id) const {
-    const auto& type = (*this)[id];
-    return std::holds_alternative<Basetype>(type) || id == unit ||
-           std::holds_alternative<Enum>(type) || std::holds_alternative<Sum>(type) ||
-           std::holds_alternative<Union>(type) ||
-           std::holds_alternative<Struct>(type) || std::holds_alternative<Tuple>(type) ||
-           std::holds_alternative<Array>(type) || std::holds_alternative<Type>(type) ||
-           std::holds_alternative<Slice>(type) || std::holds_alternative<Pointer>(type) ||
-           std::holds_alternative<FnType>(type);
+    return std::holds_alternative<Type>((*this)[id]);
 }
 
 std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
@@ -269,7 +263,7 @@ std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
 }
 
 ValueType Compctx::basetype_kind(CompentRef id) const {
-    const auto* base = std::get_if<Basetype>(&(*this)[id]);
+    const auto* base = type_if<Base>(&(*this)[id]);
     return base ? base->type : ValueType::unavailable;
 }
 
@@ -310,7 +304,7 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
     }
     if (auto scope = std::get_if<Scope>(&compent))
         return scope->body.result;
-    if (std::holds_alternative<Unit>(compent))
+    if (has_type<Unit>(compent))
         return unit;
     if (auto region = region_of(id); region && region->type != unit)
         return region->type;
@@ -366,11 +360,18 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
     return true;
 }
 
+CompentRef Compctx::intern_pack(Pack value) {
+    for (std::size_t i = 0; i < compents.size(); ++i)
+        if (const auto* prior = std::get_if<Pack>(&compents[i]); prior && *prior == value)
+            return CompentRef{i};
+    return add(std::move(value));
+}
+
 CompentRef Compctx::intern_struct(Struct value) {
     auto regions = value.fields;
     regions.insert(regions.end(), value.static_regions.begin(), value.static_regions.end());
     for (std::size_t i = 0; i < compents.size(); ++i) {
-        auto other = std::get_if<Struct>(&compents[i]);
+        auto other = type_if<Struct>(&compents[i]);
         if (!other || other->fields.size() != value.fields.size() ||
             other->static_regions.size() != value.static_regions.size())
             continue;
@@ -392,7 +393,7 @@ CompentRef Compctx::intern_struct(Struct value) {
 
 CompentRef Compctx::intern_union(Union value) {
     for (std::size_t i = 0; i < compents.size(); ++i) {
-        auto other = std::get_if<Union>(&compents[i]);
+        auto other = type_if<Union>(&compents[i]);
         if (other &&
             equivalent_regions(other->regions, other->members, value.regions, value.members))
             return CompentRef{i};
@@ -408,7 +409,7 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
         return static_cast<std::size_t>(std::ranges::find(regions, region) - regions.begin());
     };
     for (std::size_t i = 0; i < compents.size(); ++i) {
-        const auto* other = std::get_if<Enum>(&compents[i]);
+        const auto* other = type_if<Enum>(&compents[i]);
         if (!other || other->variants.size() != regions.size() ||
             other->members.size() != members.size())
             continue;
@@ -433,14 +434,14 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
         }
         value.members.emplace_back(member.name, value.variants[index].target, member.declaration);
     }
-    std::get<Enum>(compents[static_cast<std::size_t>(owner)]) = std::move(value);
+    type_as<Enum>(compents[static_cast<std::size_t>(owner)]) = std::move(value);
     return owner;
 }
 
 CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
     std::vector<CompentRef> alternatives;
     for (auto type : types) {
-        if (auto sum = std::get_if<Sum>(&(*this)[type])) {
+        if (auto sum = type_if<Sum>(&(*this)[type])) {
             for (auto alternative : sum->variants)
                 alternatives.push_back(std::get<EnumVariant>((*this)[alternative]).payload);
         } else {
@@ -457,14 +458,14 @@ CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
         Sum sum;
         for (auto payload : alternatives)
             sum.variants.push_back(add(EnumVariant{owner, sum.variants.size(), payload}));
-        std::get<Sum>(compents[static_cast<std::size_t>(owner)]) = std::move(sum);
+        type_as<Sum>(compents[static_cast<std::size_t>(owner)]) = std::move(sum);
         entry->second = owner;
     }
     return entry->second;
 }
 
 std::optional<CompentRef> Compctx::sum_variant(CompentRef owner, CompentRef payload) const {
-    if (const auto* sum = std::get_if<Sum>(&(*this)[owner])) {
+    if (const auto* sum = type_if<Sum>(&(*this)[owner])) {
         auto found = std::ranges::find_if(sum->variants, [&](auto ref) {
             return std::get<EnumVariant>((*this)[ref]).payload == payload;
         });

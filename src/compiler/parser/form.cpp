@@ -66,9 +66,9 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
             if (take(":")) {
                 // The parameter list has its own delimiters, so a bar in a
                 // constraint cannot close an enclosing sum type.
-                const auto outer_sum = std::exchange(sum_boundary, std::nullopt);
+                const auto outer_bar = std::exchange(bar_boundary, std::nullopt);
                 auto term = constraint_operand();
-                sum_boundary = outer_sum;
+                bar_boundary = outer_bar;
                 if (!term)
                     return term.error();
                 constraint = *term;

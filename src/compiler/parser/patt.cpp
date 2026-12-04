@@ -38,9 +38,13 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         if (!part)
             return part.error();
     }
-    auto qualify = [&]() -> Status {
+    auto qualify = [&](bool sugar = false) -> Status {
         if (take(":")) {
             auto colon = previous();
+            if (sugar)
+                use_sugar(Sugar::pattern_capture_omission, colon);
+            if (take("_"))
+                return std::monostate{};
             auto category = category_constraint(false, true);
             auto constraint = category ? Result<ParsentRef>{*category} : postfix(false);
             if (!constraint)
@@ -49,7 +53,7 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         }
         return std::monostate{};
     };
-    if (auto status = qualify(); !status)
+    if (auto status = qualify(true); !status)
         return status.error();
     if (!take("as"))
         return part;
@@ -64,10 +68,10 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         capture = std::move(*named);
     }
     if (token.text == ":") {
-        if (!implicit && capture.text != "_")
-            use_sugar(Sugar::pattern_capture_omission, token.span);
         if (auto status = qualify(); !status)
             return status.error();
+    } else {
+        use_sugar(Sugar::pattern_capture_omission, marker);
     }
     return node(begin, PattTerm{PattSyntax::capture, {*part}, {}, std::move(capture)}, {marker});
 }
@@ -128,7 +132,7 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
             break;
         }
         if (take("...")) {
-            if (term.kind == PattSyntax::sum)
+            if (sum_open || term.kind == PattSyntax::sum)
                 return Diag{DiagId::expected_token, previous(),
                             "write '..?' for extra sum alternatives"};
             if (term.gaps.empty() || term.gaps.back() != term.parts.size())
@@ -172,8 +176,20 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
                 auto offset = index + 1;
                 if (tokens[offset].text == "_")
                     ++offset;
-                if (tokens[offset].text == "as" && is_name(tokens[offset + 1]) &&
-                    tokens[offset + 2].text == ")" && tokens[offset + 3].text == ":") {
+                auto end = offset;
+                if (tokens[offset].text == "as" && is_name(tokens[offset + 1])) {
+                    end = offset + 2;
+                    if (tokens[end].text == ":") {
+                        unsigned depth = 1;
+                        for (++end; tokens[end].kind != TokenKind::end; ++end) {
+                            if (tokens[end].text == "(")
+                                ++depth;
+                            else if (tokens[end].text == ")" && --depth == 0)
+                                break;
+                        }
+                    }
+                }
+                if (end != offset && tokens[end].text == ")" && tokens[end + 1].text == ":") {
                     auto capture = pattern_atom(match_arm);
                     if (!capture)
                         return capture.error();
@@ -190,7 +206,7 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
             return node(begin, Group{*item});
         term.parts.push_back(*item);
         if (take("...")) {
-            if (structure || term.kind == PattSyntax::sum)
+            if (structure || sum_open || term.kind == PattSyntax::sum)
                 return expected("repetition requires a positional sequence");
             term.repeats.push_back(term.parts.size() - 1);
         }
@@ -536,7 +552,7 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         return node(begin, PattTerm{PattSyntax::construction});
     }
     if (take("|"))
-        return pattern_sequence(begin, PattTerm{PattSyntax::sum}, match_arm, previous());
+        return pattern_sequence(begin, PattTerm{PattSyntax::either}, match_arm, previous());
     if (is_patt_keyword(token.text) && tokens[index + 1].text == "_") {
         const auto keyword = token.span;
         advance();
@@ -586,23 +602,21 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         advance();
         return pattern_sequence(begin, PattTerm{PattSyntax::sum}, match_arm);
     }
-    if (token.text == "expr" && tokens[index + 1].text == "_") {
-        const auto keyword = token.span;
+    if (token.text == ":" || (token.text == "expr" &&
+        (tokens[index + 1].text == "_" || (tokens[index + 1].text == "(" &&
+         token.span.end != tokens[index + 1].span.begin)))) {
+        const auto marker = token.span;
         advance();
-        advance();
-        return node(begin, PattTerm{PattSyntax::expr}, {keyword});
-    }
-    if (token.text == "expr" && tokens[index + 1].text == "(" &&
-        token.span.end != tokens[index + 1].span.begin) {
-        const auto keyword = token.span;
-        advance();
-        advance();
+        if (take("_"))
+            return node(begin, PattTerm{PattSyntax::expr}, {marker});
+        if (!take("("))
+            return expected("expected '_' or '(' after expression pattern marker");
         auto term = pattern_expr();
         if (!term)
             return term.error();
         if (!take(")"))
             return expected("expected ')' after expression pattern");
-        return node(begin, PattTerm{PattSyntax::expr, {*term}}, {keyword});
+        return node(begin, PattTerm{PattSyntax::expr, {*term}}, {marker});
     }
     if (take("("))
         return pattern_sequence(begin, PattTerm{PattSyntax::tuple}, match_arm);

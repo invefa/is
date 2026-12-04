@@ -189,7 +189,7 @@ class CompentDescriptions {
     }
 
     std::string callable_type(CompentRef ref, const std::vector<std::string>& names) const {
-        const auto& signature = std::get<FnType>(ctx[ref]);
+        const auto& signature = type_as<FnType>(ctx[ref]);
         std::string result = "fn(";
         for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
             if (i)
@@ -309,10 +309,10 @@ public:
         };
         for (std::size_t i = 0; i < ctx.size(); ++i) {
             auto id = CompentRef{i};
-            if (auto structure = std::get_if<Struct>(&ctx[id])) {
+            if (auto structure = type_if<Struct>(&ctx[id])) {
                 set_owner(id, structure->fields);
                 set_owner(id, structure->static_regions);
-            } else if (auto variant = std::get_if<Union>(&ctx[id])) {
+            } else if (auto variant = type_if<Union>(&ctx[id])) {
                 set_owner(id, variant->regions);
             }
         }
@@ -333,8 +333,8 @@ public:
 
     CompentDescription describe(CompentRef id) const {
         const auto& compent = ctx[id];
-        if (std::holds_alternative<Basetype>(compent))
-            return {"basetype", type(id)};
+        if (has_type<Base>(compent))
+            return {"base", type(id)};
         if (auto literal = std::get_if<Literal>(&compent)) {
             std::ostringstream value;
             std::visit([&](const auto& literal) {
@@ -348,7 +348,7 @@ public:
             }, literal->value);
             return {"literal", type(*ctx.type_of_value(id)) + " = " + value.str()};
         }
-        if (std::holds_alternative<Unit>(compent))
+        if (has_type<Unit>(compent))
             return {"unit", "()"};
         if (auto region = ctx.region_of(id)) {
             const auto* field = std::get_if<FieldPlace>(&compent);
@@ -369,7 +369,7 @@ public:
         }
         if (auto expr = std::get_if<Expr>(&compent))
             return expression(*expr);
-        if (auto structure = std::get_if<Struct>(&compent)) {
+        if (auto structure = type_if<Struct>(&compent)) {
             CompentDescription result{"struct", std::to_string(structure->fields.size()) + " fields",
                           structure->members};
             for (std::size_t i = 0; i < structure->fields.size(); ++i) {
@@ -402,7 +402,7 @@ public:
         }
         if (auto init = std::get_if<EnumInit>(&compent)) {
             auto owner = std::get<EnumVariant>(ctx[init->variant]).owner;
-            auto kind = std::holds_alternative<Sum>(ctx[owner]) ? "sum initializer" : "enum initializer";
+            auto kind = has_type<Sum>(ctx[owner]) ? "sum initializer" : "enum initializer";
             CompentDescription result{kind, type(owner), {{"type", owner}, {"variant", init->variant}}};
             if (init->payload)
                 result.links.emplace_back("payload", init->payload->id);
@@ -424,17 +424,17 @@ public:
                     {{"type", dereference->type}, {"pointer", dereference->pointer.id}}};
         if (auto index = std::get_if<ArrayIndex>(&compent)) {
             auto base = ctx.type_of_value(index->base.id);
-            auto kind = base && std::holds_alternative<Tuple>(ctx[*base]) ?
+            auto kind = base && has_type<Tuple>(ctx[*base]) ?
                             "field position" : "array index";
             return {kind, type(index->type),
                     {{"type", index->type}, {"base", index->base.id}, {"index", index->index.id}}};
         }
-        if (auto choice = std::get_if<Union>(&compent))
+        if (auto choice = type_if<Union>(&compent))
             return {"union", std::to_string(choice->regions.size()) + " regions", choice->members};
-        if (auto enumeration = std::get_if<Enum>(&compent))
+        if (auto enumeration = type_if<Enum>(&compent))
             return {"enum", std::to_string(enumeration->variants.size()) + " variants",
                     enumeration->members};
-        if (auto sum = std::get_if<Sum>(&compent)) {
+        if (auto sum = type_if<Sum>(&compent)) {
             CompentDescription result{"sum", type(id, 0, false)};
             for (auto ref : sum->variants) {
                 auto payload = std::get<EnumVariant>(ctx[ref]).payload;
@@ -476,20 +476,24 @@ public:
             append_positions(result, pack->parts, "component");
             return result;
         }
-        if (auto tuple = std::get_if<Tuple>(&compent)) {
+        if (auto tuple = type_if<Tuple>(&compent)) {
             CompentDescription result{"tuple", type(id, 0, false), tuple->members};
             append_positions(result, tuple->parts, "component");
             return result;
         }
-        if (auto array = std::get_if<Array>(&compent))
-            return {"array", type(id, 0, false), {{"element", array->element}}};
-        if (auto pointer = std::get_if<Pointer>(&compent))
+        if (auto array = type_if<Array>(&compent)) {
+            CompentDescription result{"array", type(id, 0, false), {{"element", array->element}}};
+            if (array->index_enum)
+                result.links.emplace_back("index type", *array->index_enum);
+            return result;
+        }
+        if (auto pointer = type_if<Pointer>(&compent))
             return {"pointer", type(id, 0, false), {{"target", pointer->target}}};
-        if (auto slice = std::get_if<Slice>(&compent))
+        if (auto slice = type_if<Slice>(&compent))
             return {"slice", type(id, 0, false), {{"element", slice->element}}};
-        if (auto nominal = std::get_if<Type>(&compent))
+        if (auto nominal = type_if<Nominal>(&compent))
             return {"type", "type " + type(nominal->underlying), {{"underlying", nominal->underlying}}};
-        if (auto fn_type = std::get_if<FnType>(&compent)) {
+        if (auto fn_type = type_if<FnType>(&compent)) {
             CompentDescription result{"fntype", type(id), {{"result", fn_type->result}}};
             append_positions(result, fn_type->parameters, "parameter");
             return result;
@@ -508,6 +512,19 @@ public:
             return {"kind", std::string(kind_spelling(*kind))};
         if (const auto* pattern = std::get_if<Patt>(&compent)) {
             CompentDescription result{"pattern", {}};
+            std::set<std::string_view> captures;
+            auto capture_names = [&](auto&& self, const Patt& part) -> void {
+                if (part.capture)
+                    captures.insert(part.capture->text);
+                for (auto child : part.parts)
+                    self(self, std::get<Patt>(ctx[child]));
+                for (auto child : part.tuple_indices)
+                    if (child)
+                        self(self, std::get<Patt>(ctx[*child]));
+            };
+            capture_names(capture_names, *pattern);
+            for (auto name : captures)
+                result.detail += (result.detail.empty() ? "Captures " : ", ") + std::string(name);
             for (std::size_t i = 0; i < pattern->parts.size(); ++i) {
                 auto name = i < pattern->fields.size() ? pattern->fields[i].name :
                     "part " + std::to_string(i);
@@ -648,7 +665,7 @@ public:
                 owner = ctx.type_of_value(member->base.id);
             else if (auto index = std::get_if<ArrayIndex>(&compent)) {
                 auto base = ctx.type_of_value(index->base.id);
-                if (base && std::holds_alternative<Tuple>(ctx[*base]))
+                if (base && has_type<Tuple>(ctx[*base]))
                     owner = base;
             } else if (auto variant = std::get_if<EnumVariant>(&compent))
                 owner = variant->owner;

@@ -32,12 +32,12 @@ class Products {
             const auto& compent = (*ctx)[id];
             if (auto form = std::get_if<Form>(&compent))
                 return resolve(*form, left - 1);
-            if (std::holds_alternative<Struct>(compent)) return Product{"struct", 0};
-            if (std::holds_alternative<Enum>(compent))   return Product{"enum", 0};
-            if (std::holds_alternative<Union>(compent))  return Product{"union", 0};
-            if (std::holds_alternative<Tuple>(compent))  return Product{"tuple", 0};
-            if (std::holds_alternative<Array>(compent))  return Product{"array", 0};
-            if (std::holds_alternative<Type>(compent))   return Product{"type", 0};
+            if (has_type<Struct>(compent)) return Product{"struct", 0};
+            if (has_type<Enum>(compent))   return Product{"enum", 0};
+            if (has_type<Union>(compent))  return Product{"union", 0};
+            if (has_type<Tuple>(compent))  return Product{"tuple", 0};
+            if (has_type<Array>(compent))  return Product{"array", 0};
+            if (has_type<Nominal>(compent))   return Product{"type", 0};
             if (std::holds_alternative<Fn>(compent))     return Product{"fn", 0};
             auto name = std::get_if<Name>(&compent);
             if (!name || !name->target)

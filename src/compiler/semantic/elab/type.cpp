@@ -17,7 +17,7 @@ Result<CompentRef> Elaborator::elaborate_nominal(const parser::Type& syntax, con
     auto id = elaborate_type(syntax.type, env);
     if (!id)
         return id.error();
-    return ctx.add(Type{*id});
+    return ctx.add(Nominal{*id});
 }
 
 } // namespace islang

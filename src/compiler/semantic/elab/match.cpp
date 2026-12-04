@@ -18,9 +18,9 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
     if (!value)
         return value.error();
     const auto type = *ctx.type_of_value(value->id);
-    const bool enumeration = std::holds_alternative<Enum>(ctx[type]);
-    const bool tagged = enumeration || std::holds_alternative<Sum>(ctx[type]);
-    if (enumeration && std::get<Enum>(ctx[type]).variants.empty())
+    const bool enumeration = has_type<Enum>(ctx[type]);
+    const bool tagged = enumeration || has_type<Sum>(ctx[type]);
+    if (enumeration && type_as<Enum>(ctx[type]).variants.empty())
         return Diag{DiagId::invalid_operation, value->span, "match requires a nonempty enum type"};
 
     SemTree program{};
@@ -32,10 +32,10 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
     };
     std::vector<Arm> arms;
     std::vector<std::optional<CompentRef>> uncovered;
-    if (const auto* enumeration = std::get_if<Enum>(&ctx[type])) {
+    if (const auto* enumeration = type_if<Enum>(&ctx[type])) {
         for (const auto& variant : enumeration->variants)
             uncovered.push_back(variant.target);
-    } else if (const auto* sum = std::get_if<Sum>(&ctx[type])) {
+    } else if (const auto* sum = type_if<Sum>(&ctx[type])) {
         uncovered.assign(sum->variants.begin(), sum->variants.end());
     } else if (type == Compctx::bool_type) {
         uncovered = {Compctx::boolean(false), Compctx::boolean(true)};
@@ -80,7 +80,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
 
         semantic::LexicalScope local{&env};
         SemTree branch{};
-        if (auto status = bind_captures(checked->captures, local, &branch); !status)
+        if (auto status = bind_captures(checked->captures, local, arm_span, &branch); !status)
             return status.error();
         auto body = runtime_value(arm.value, local, expected ? expected : result);
         if (!body)

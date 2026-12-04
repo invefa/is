@@ -38,6 +38,7 @@ function tokenType(entity, role) {
         return "islangConst";
     }
     switch (entity.product?.kind ?? entity.kind) {
+        case "base":
         case "basetype":
         case "type":
         case "array":

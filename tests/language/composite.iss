@@ -149,3 +149,36 @@ assert_const<const MadeSpace::Item == i32>;
 use Nominal = type<T> T;
 use AnonymousNominal = Nominal<i32>;
 assert_const<const AnonymousNominal != i32>;
+// Designated items reserve their slots before positional entries and run in source order.
+enum Slot { first, second(i32), third, fourth, fifth };
+let mut index_order = 0;
+fn array_input(value: i32) {
+    index_order = index_order * 10 + value;
+    value
+}
+let mut table: i32[Slot] = [array_input(1), _ => array_input(2),
+                            second | fourth => array_input(3), first => array_input(4)];
+assert(index_order == 1234);
+assert(table[Slot::first] == 4 && table[Slot::third] == 1 && table[Slot::fifth] == 2);
+assert(table[Slot::second(100)] == 3 && table[Slot::fourth] == 3);
+let mut index_calls = 0;
+fn selected_slot(): Slot {
+    index_calls += 1;
+    Slot::second(42)
+}
+table[selected_slot()] = 42;
+assert(index_calls == 1 && table[Slot::second(0)] == 42);
+let all_explicit: i32[2] = [_ => array_input(5), |0, 1| => array_input(6)];
+assert(index_order == 12346 && all_explicit[0] == 6 && all_explicit[1] == 6);
+let multidomain: i32[2][Slot] = [[_ => 8], [_ => 9]];
+assert(multidomain[1][Slot::first] == 9);
+
+use Indexed = i32[Slot];
+use patt _[as Domain] = Indexed;
+assert_const<concept { Domain <=> Slot, Indexed <=> type }!>;
+assert_const<const Indexed != i32[5]>;
+use FoldedTable = const ({
+    let values: i32[Slot] = [_: 4, |first, second| => 8];
+    values
+});
+assert_const<FoldedTable[Slot::second(4)] == 8 && FoldedTable[Slot::fourth] == 4>;

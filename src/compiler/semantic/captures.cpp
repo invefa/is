@@ -89,13 +89,16 @@ class Collect {
         } else if (const auto* init = std::get_if<InstanceInit>(&compent)) {
             visit(init->program);
         } else if (const auto* init = std::get_if<StructInit>(&compent)) {
-            const auto& fields = std::get<Struct>(ctx[init->type]).fields;
+            const auto& fields = type_as<Struct>(ctx[init->type]).fields;
             for (std::size_t i = 0; i < fields.size(); ++i)
                 add(ctx.field_initializer(fields[i], init->arguments, i, {}));
         } else if (const auto* init = std::get_if<TupleInit>(&compent)) {
             add(init->parts);
         } else if (const auto* init = std::get_if<ArrayInit>(&compent)) {
-            add(init->elements);
+            if (init->program)
+                visit(*init->program);
+            else
+                add(init->elements);
         } else if (const auto* init = std::get_if<UnionInit>(&compent)) {
             add(init->initial);
         } else if (const auto* init = std::get_if<EnumInit>(&compent)) {

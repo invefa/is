@@ -2,7 +2,8 @@
 
 namespace islang {
 Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef target,
-                                     semantic::LexicalScope& env, bool unbind) {
+                                     semantic::LexicalScope& env, bool unbind,
+                                     std::optional<Span> capture_origin, bool implicit_capture) {
     if (auto status = check_constraint(decl.constraint, target, env); !status)
         return status.error();
     if (!decl.label)
@@ -13,13 +14,19 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
     if (previous == env.bindings.end()) {
         env.bindings.push_back(std::move(binding));
     } else {
-        if (!decl.constraint && !unbind && warnings)
-            warnings->push_back({DiagId::duplicate_binding, name.span,
-                                 "replacing binding '" + name.text + "' in this scope (use ':=' to acknowledge)",
-                                 Severity::warning});
+        if (warnings && (implicit_capture || (!decl.constraint && !unbind))) {
+            Diag warning{DiagId::duplicate_binding, name.span, implicit_capture
+                ? "pattern capture replaces binding '" + name.text + "' in this scope"
+                : "replacing binding '" + name.text + "' in this scope (use ':=' to acknowledge)",
+                Severity::warning};
+            if (capture_origin)
+                warning.notes.push_back({*capture_origin, "capture declared here"});
+            warnings->push_back(std::move(warning));
+        }
         *previous = std::move(binding);
     }
-    record(name.span, target, OccurrenceRole::binding);
+    if (!implicit_capture)
+        record(name.span, target, OccurrenceRole::binding);
     return std::monostate{};
 }
 

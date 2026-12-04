@@ -153,10 +153,12 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         if (!pattern.repeats.empty()) {
             if (pattern.unordered)
                 return Diag{DiagId::invalid_operation, span, "unordered pattern cannot contain repetition"};
-            auto gather = [&](auto&& self, CompentRef ref, std::map<std::string, parser::Name>& names) -> void {
+            using CaptureOrigins = std::map<std::string,
+                std::pair<parser::Name, std::shared_ptr<const parser::Parsent>>>;
+            auto gather = [&](auto&& self, CompentRef ref, CaptureOrigins& names) -> void {
                 const auto& child = std::get<Patt>(ctx[ref]);
                 if (child.capture)
-                    names.try_emplace(child.capture->text, *child.capture);
+                    names.try_emplace(child.capture->text, *child.capture, child.capture_source);
                 for (auto part : child.parts)
                     self(self, part, names);
                 for (auto selector : child.tuple_indices)
@@ -165,11 +167,11 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             };
             auto pack_captures = [&](std::size_t item, PattMatch& result,
                                      const std::vector<PattMatch>& occurrences, std::size_t size) -> Status {
-                std::map<std::string, parser::Name> names;
+                CaptureOrigins names;
                 gather(gather, pattern.parts[item], names);
                 if (pattern.tuple_indices.size() > item && pattern.tuple_indices[item])
                     gather(gather, *pattern.tuple_indices[item], names);
-                for (const auto& [name, token] : names) {
+                for (const auto& [name, origin] : names) {
                     std::vector<EntRef> values;
                     for (std::size_t i = 0; i < size; ++i)
                         for (const auto& capture : occurrences[i].captures)
@@ -180,7 +182,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                         Pack pack;
                         for (auto value : values)
                             pack.parts.push_back(value.id);
-                        id = ctx.intern_type(std::move(pack));
+                        id = ctx.intern_pack(std::move(pack));
                     } else if (!values.empty()) {
                         Tuple tuple;
                         for (auto& value : values) {
@@ -193,7 +195,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                         auto type = ctx.intern_type(std::move(tuple));
                         id = ctx.add(TupleInit{type, std::move(values)});
                     }
-                    result.captures.push_back({token, {id, span}});
+                    result.captures.push_back({origin.first, {id, span}, origin.second});
                 }
                 return std::monostate{};
             };
@@ -598,7 +600,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (!result || !result->possible)
                 return result;
             auto matched = std::move(result).value();
-            matched.captures.push_back({*pattern.capture, subject});
+            matched.captures.push_back({*pattern.capture, subject, pattern.capture_source});
             return matched;
         }
         case PattOp::either: {
@@ -653,16 +655,16 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (subject.id == Compctx::unit ||
                 (runtime && ctx.type_of_value(subject.id) == Compctx::unit))
                 return match_parts(0, [](std::size_t) { return std::optional<EntRef>{}; });
-            auto type = pack || std::holds_alternative<Tuple>(ctx[subject.id]) ? std::optional{subject.id}
+            auto type = pack || has_type<Tuple>(ctx[subject.id]) ? std::optional{subject.id}
                 : ctx.type_of_value(subject.id);
-            if (!type || (!pack && !std::holds_alternative<Tuple>(ctx[*type])))
+            if (!type || (!pack && !has_type<Tuple>(ctx[*type])))
                 return unmatched;
             const bool direct_type = subject.id == *type;
             const bool init = std::holds_alternative<TupleInit>(ctx[subject.id]);
             if (!direct_type && !init && !runtime)
                 return unmatched;
             std::vector<Position> pins;
-            const auto parts = pack ? std::get<Pack>(ctx[*type]).parts : std::get<Tuple>(ctx[*type]).parts;
+            const auto parts = pack ? std::get<Pack>(ctx[*type]).parts : type_as<Tuple>(ctx[*type]).parts;
             const auto count = parts.size();
             for (std::size_t i = 0; i < pattern.fields.size(); ++i) {
                 const auto& field = pattern.fields[i];
@@ -703,7 +705,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 });
             }
             auto type = ctx.type_of_value(subject.id);
-            auto array = runtime && type ? std::get_if<Array>(&ctx[*type]) : nullptr;
+            auto array = runtime && type ? type_if<Array>(&ctx[*type]) : nullptr;
             if (!array)
                 return unmatched;
             const auto element = array->element;
@@ -715,7 +717,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             auto type = pattern.operand.value_or(subject.id);
             if (pattern.operand && ctx.type_of_value(subject.id) != type)
                 return unmatched;
-            const auto* structure = std::get_if<Struct>(&ctx[type]);
+            const auto* structure = type_if<Struct>(&ctx[type]);
             if (!structure)
                 return unmatched;
             const auto count = structure->fields.size();
@@ -730,7 +732,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 auto position = field.position;
                 if (!position && !field.name.empty()) {
                     const auto* member = lookup_member(type, field.name);
-                    const auto& fields = std::get<Struct>(ctx[type]).fields;
+                    const auto& fields = type_as<Struct>(ctx[type]).fields;
                     auto found = member ? std::ranges::find(fields, member->target) : fields.end();
                     if (found != fields.end()) {
                         position = static_cast<std::size_t>(found - fields.begin());
@@ -764,7 +766,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 }
             }
             return match_parts(count, [&](std::size_t position) -> std::optional<EntRef> {
-                const auto field = std::get<Struct>(ctx[type]).fields[position];
+                const auto field = type_as<Struct>(ctx[type]).fields[position];
                 if (!pattern.operand)
                     return EntRef{field, span};
                 if (compact) {
@@ -842,7 +844,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             if (count == 0 && !pattern.gaps.empty())
                 return PattMatch{};
-            auto sequence = select_initializers(initial->explicit_initializers, std::get<Struct>(ctx[type]), pattern);
+            auto sequence = select_initializers(initial->explicit_initializers, type_as<Struct>(ctx[type]), pattern);
             if (!sequence)
                 return unmatched;
             return match_inputs(sequence->extent, [&](std::size_t i) { return *sequence->inputs[i]; });
@@ -859,13 +861,13 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                         if (const auto* item = std::get_if<Space>(&type)) return &item->exports;
                         break;
                     case Kind::structure:
-                        if (const auto* item = std::get_if<Struct>(&type)) return &item->members;
+                        if (const auto* item = type_if<Struct>(&type)) return &item->members;
                         break;
                     case Kind::enumeration:
-                        if (const auto* item = std::get_if<Enum>(&type)) return &item->members;
+                        if (const auto* item = type_if<Enum>(&type)) return &item->members;
                         break;
                     case Kind::union_:
-                        if (const auto* item = std::get_if<Union>(&type)) return &item->members;
+                        if (const auto* item = type_if<Union>(&type)) return &item->members;
                         break;
                     default: break;
                 }
@@ -903,20 +905,24 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         case PattOp::slice_type: {
             if (runtime)
                 return unmatched;
-            const auto* array = std::get_if<Array>(&ctx[subject.id]);
-            const auto* slice = std::get_if<Slice>(&ctx[subject.id]);
+            const auto* array = type_if<Array>(&ctx[subject.id]);
+            const auto* slice = type_if<Slice>(&ctx[subject.id]);
             if ((pattern.op == PattOp::array_type && !array) ||
                 (pattern.op == PattOp::slice_type && !slice))
                 return unmatched;
             const auto element = array ? array->element : slice->element;
             const auto extent = array ? array->extent : 0;
+            const auto index_enum = array ? array->index_enum : std::nullopt;
             return match_parts(pattern.parts.size(), [&](std::size_t i) {
-                return EntRef{i == 0 ? element :
-                    ctx.intern_literal(Number{ValueType::usize, static_cast<std::uint64_t>(extent)}), span};
+                if (i == 0)
+                    return EntRef{element, span};
+                if (index_enum)
+                    return EntRef{*index_enum, span};
+                return EntRef{ctx.intern_literal(Number{ValueType::usize, static_cast<std::uint64_t>(extent)}), span};
             });
         }
         case PattOp::pointer_type: {
-            const auto* pointer = std::get_if<Pointer>(&ctx[subject.id]);
+            const auto* pointer = type_if<Pointer>(&ctx[subject.id]);
             if (runtime || !pointer)
                 return unmatched;
             return match_patt(pattern.parts.front(), {pointer->target, span}, false, {}, captures);
@@ -962,7 +968,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     type = fn->signature;
                     labels = fn->names;
                 }
-                const auto* signature = std::get_if<FnType>(&ctx[type]);
+                const auto* signature = type_if<FnType>(&ctx[type]);
                 if (!signature)
                     return unmatched;
                 parameters = signature->parameters;
@@ -1002,13 +1008,13 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             return combined;
         }
         case PattOp::nominal: {
-            const auto* type = std::get_if<Type>(&ctx[subject.id]);
+            const auto* type = type_if<Nominal>(&ctx[subject.id]);
             if (runtime || !type)
                 return unmatched;
             return match_patt(pattern.parts.front(), {type->underlying, span}, false, {}, captures);
         }
         case PattOp::sum: {
-            const auto* sum = std::get_if<Sum>(&ctx[subject.id]);
+            const auto* sum = type_if<Sum>(&ctx[subject.id]);
             if (runtime || !sum || (!pattern.unordered && sum->variants.size() != pattern.parts.size()))
                 return unmatched;
             const auto variants = sum->variants;

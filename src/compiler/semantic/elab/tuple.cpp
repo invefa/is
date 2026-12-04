@@ -41,12 +41,12 @@ Result<std::optional<Elaborator::TupleExpansion>> Elaborator::expand_tuple(
         stage_value({*operand, span}, program);
         return expanded({}, *operand == Compctx::unit ? std::nullopt : type);
     }
-    const bool type_operand = allow_type && std::holds_alternative<Tuple>(ctx[*operand]);
+    const bool type_operand = allow_type && has_type<Tuple>(ctx[*operand]);
     if (type_operand)
         type = *operand;
     if (!type)
         return std::optional<TupleExpansion>{};
-    const auto* tuple = std::get_if<Tuple>(&ctx[*type]);
+    const auto* tuple = type_if<Tuple>(&ctx[*type]);
     if (!tuple)
         return std::optional<TupleExpansion>{};
     const auto shape = *tuple;
@@ -110,11 +110,11 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& syntax,
             }
             pack.parts.push_back(value->id);
         }
-        return ctx.intern_type(std::move(pack));
+        return ctx.intern_pack(std::move(pack));
     }
     std::optional<Tuple> shape;
     if (expected) {
-        if (auto expected_tuple = std::get_if<Tuple>(&ctx[*expected]))
+        if (auto expected_tuple = type_if<Tuple>(&ctx[*expected]))
             shape = *expected_tuple;
     }
     SemTree program;

@@ -238,7 +238,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     if (arguments.size() != fixed)
         return Diag{DiagId::invalid_operation, span, "wrong form argument count"};
     if (form.tail == ParameterTail::repeat)
-        arguments.push_back({ctx.intern_type(std::move(repeated)), span});
+        arguments.push_back({ctx.intern_pack(std::move(repeated)), span});
 
     auto result = invoke_form(form, arguments, span, &evidence);
     if (!result)

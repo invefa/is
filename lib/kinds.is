@@ -8,9 +8,10 @@ pub use Concept = patt concept { ... };
 pub use Kind = Pattern;
 pub use Name = patt use _ = _;
 pub use Space = patt space { ... };
-pub use Basetype = ::Primitive::Basetype;
+pub use Base = ::Primitive::Base;
+pub use Basetype = Base;
 pub use Struct = patt struct { ... };
-pub use Tuple = patt ((...): type);
+pub use Tuple = patt ((...) as: type);
 pub use Pack = patt <...>;
 pub use Array = patt _[_];
 pub use Enum = patt enum { ... };
@@ -20,9 +21,8 @@ pub use FnProto = patt fn(_: _ ...);
 pub use Fn = patt fn(...) { ... };
 pub use Form = patt form<...>;
 
-pub use Type = patt (Basetype | Tuple | Array | Struct | Enum | Union |
-    _[] | _* | type _ | |..?| | FnType);
+pub use Type = ::Primitive::Type;
 
 pub use Construct = patt _ { ... };
 
-pub use Expr = patt expr _;
+pub use Expr = patt: _;

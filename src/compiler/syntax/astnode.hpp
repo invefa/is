@@ -94,7 +94,12 @@ struct Subscript {
 };
 
 struct ArrayInit {
-    std::vector<ParsentRef> elements;
+    struct Entry {
+        ParsentRef value;
+        std::optional<ParsentRef> key;
+        bool colon{};
+    };
+    std::vector<Entry> elements;
 };
 
 enum class ParameterTail { none, repeat, rest };
@@ -129,8 +134,8 @@ struct Type {
     ParsentRef type;
 };
 
-struct SumType {
-    std::vector<ParsentRef> alternatives;
+struct BarList {
+    std::vector<ParsentRef> operands;
 };
 
 struct Unary {
@@ -343,7 +348,7 @@ struct Enum {
 
 using AstNodeAs =
     std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
-                 Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, SumType, Fn,
+                 Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, BarList, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
                  Retain, ConstScope, Form, Mod, PattTerm, PattExpression, Concept>;
 

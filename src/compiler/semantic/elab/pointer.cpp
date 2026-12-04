@@ -25,7 +25,7 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
     if (!operand)
         return operand.error();
     auto type = ctx.type_of_value(operand->id);
-    auto pointer = type ? std::get_if<Pointer>(&ctx[*type]) : nullptr;
+    auto pointer = type ? type_if<Pointer>(&ctx[*type]) : nullptr;
     if (!pointer)
         return Diag{DiagId::invalid_operation, span, "dereference requires a pointer"};
     return ctx.add(Dereference{pointer->target, *operand});

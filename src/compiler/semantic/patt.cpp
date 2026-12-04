@@ -4,18 +4,21 @@
 
 namespace islang {
 namespace {
-template <class T, std::size_t... I>
-constexpr std::uint64_t shape_bit(std::index_sequence<I...>) {
-    return ((std::is_same_v<T, std::variant_alternative_t<I, Compent>> ?
-        std::uint64_t{1} << I : 0) | ...);
+template <class T, class Variant, std::size_t... I>
+constexpr std::uint64_t shape_bit(std::index_sequence<I...>, std::size_t offset) {
+    return ((std::is_same_v<T, std::variant_alternative_t<I, Variant>> ?
+        std::uint64_t{1} << (offset + I) : 0) | ...);
 }
 
 constexpr auto shape_count = std::variant_size_v<Compent>;
-static_assert(shape_count + 1 < 64);
-constexpr auto variant_region = std::uint64_t{1} << (shape_count + 1);
+constexpr auto type_shape_count = std::variant_size_v<TypeAs>;
+constexpr auto special_shapes = shape_count + type_shape_count;
+static_assert(special_shapes + 1 < 64);
+constexpr auto variant_region = std::uint64_t{1} << (special_shapes + 1);
 
 template <class T>
-constexpr std::uint64_t shape = shape_bit<T>(std::make_index_sequence<shape_count>{});
+constexpr std::uint64_t shape = shape_bit<T, Compent>(std::make_index_sequence<shape_count>{}, 0) |
+    shape_bit<T, TypeAs>(std::make_index_sequence<type_shape_count>{}, shape_count);
 
 constexpr auto constructor_shapes = shape<StructInit> | shape<InstanceInit> |
     shape<ArrayInit> | shape<TupleInit> | shape<EnumInit> | shape<UnionInit>;
@@ -30,7 +33,7 @@ std::uint64_t region_shape() {
 }
 
 std::uint64_t literal_shape() {
-    return std::uint64_t{1} << shape_count;
+    return std::uint64_t{1} << special_shapes;
 }
 
 std::uint64_t expr_shape() {
@@ -40,7 +43,7 @@ std::uint64_t expr_shape() {
 
 std::uint64_t slice_shape() { return shape<Slice>; }
 std::uint64_t pointer_shape() { return shape<Pointer>; }
-std::uint64_t nominal_shape() { return shape<Type>; }
+std::uint64_t nominal_shape() { return shape<Nominal>; }
 std::uint64_t sum_shape() { return shape<Sum>; }
 
 std::uint64_t aggregate_shape(Kind kind) {
@@ -66,10 +69,12 @@ std::uint64_t aggregate_shape(Kind kind) {
 
 std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {
     if (id == Compctx::unit)
-        return shape<Unit> | literal_shape();
+        return shape<Type> | shape<Unit> | literal_shape();
     if (ctx.is_literal(id))
         return literal_shape();
     const auto exact = std::uint64_t{1} << ctx[id].index();
+    if (const auto* type = std::get_if<Type>(&ctx[id]))
+        return exact | (std::uint64_t{1} << (shape_count + type->as.index()));
     if (const auto* variant = std::get_if<EnumVariant>(&ctx[id]); variant && variant->region)
         return exact | variant_region;
     return exact;
@@ -78,11 +83,11 @@ std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {
 void bind_primitive_patterns(Compctx& ctx, semantic::LexicalScope& builtins) {
     Space primitives;
     const std::pair<std::string_view, std::uint64_t> shapes[]{
-        {"Basetype", shape<Basetype>}, {"Unit", shape<Unit>}, {"Name", shape<Name>},
+        {"Base", shape<Base>}, {"Basetype", shape<Base>}, {"Unit", shape<Unit>}, {"Name", shape<Name>},
         {"Space", shape<Space>}, {"Struct", shape<Struct>}, {"Tuple", shape<Tuple>},
         {"Pack", shape<Pack>}, {"Array", shape<Array>}, {"Slice", shape<Slice>}, {"Pointer", pointer_shape()},
         {"Sum", shape<Sum>},
-        {"Enum", shape<Enum>}, {"EnumVariant", shape<EnumVariant>}, {"Union", shape<Union>}, {"Nominal", shape<Type>},
+        {"Enum", shape<Enum>}, {"EnumVariant", shape<EnumVariant>}, {"Union", shape<Union>}, {"Nominal", shape<Nominal>},
         {"FnType", shape<FnType>}, {"FnProto", shape<FnProto>}, {"Fn", shape<Fn>},
         {"Form", shape<Form>}, {"Pattern", shape<Patt>}, {"Concept", shape<Concept>}, {"Computation", shape<Expr>},
         {"Region", shape<Region>}, {"FieldPlace", shape<FieldPlace>}, {"ArrayIndex", shape<ArrayIndex>},
@@ -91,6 +96,8 @@ void bind_primitive_patterns(Compctx& ctx, semantic::LexicalScope& builtins) {
         {"TupleInit", shape<TupleInit>}, {"ArrayInit", shape<ArrayInit>},
         {"EnumInit", shape<EnumInit>}, {"UnionInit", shape<UnionInit>},
     };
+    primitives.exports.emplace_back("Type",
+        ctx.register_kind(Kind::type, Patt{PattOp::shape, {}, {}, {}, shape<Type>}));
     for (const auto& [name, mask] : shapes)
         primitives.exports.emplace_back(std::string(name), ctx.add(
             Patt{PattOp::shape, {}, {}, {}, mask}));

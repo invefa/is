@@ -57,11 +57,11 @@ std::optional<Diag> inspect(const Sources& sources, std::ostream& output,
         const auto& name = binding.name;
         const auto  id   = binding.target;
         output << name << " = #" << static_cast<std::size_t>(id);
-        if (auto structure = std::get_if<Struct>(&module.ctx[id]))
+        if (auto structure = type_if<Struct>(&module.ctx[id]))
             output << " struct fields=" << structure->fields.size();
-        else if (auto union_type = std::get_if<Union>(&module.ctx[id]))
+        else if (auto union_type = type_if<Union>(&module.ctx[id]))
             output << " union regions=" << union_type->regions.size();
-        else if (auto enum_type = std::get_if<Enum>(&module.ctx[id]))
+        else if (auto enum_type = type_if<Enum>(&module.ctx[id]))
             output << " enum variants=" << enum_type->variants.size();
         output << '\n';
     }

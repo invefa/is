@@ -5,7 +5,7 @@
 namespace islang {
 namespace {
 bool c_abi_scalar(CompentRef type, const Compctx& ctx) {
-    const auto* base = std::get_if<Basetype>(&ctx[type]);
+    const auto* base = type_if<Base>(&ctx[type]);
     if (!base)
         return false;
     const auto kind = base->type;
@@ -32,7 +32,7 @@ Result<FnExport> Elaborator::elaborate_export(const parser::Export& control,
         return Diag{DiagId::invalid_operation, target->span,
                     "export target must be a defined user fn"};
 
-    const auto& signature = std::get<FnType>(ctx[fn.signature]);
+    const auto& signature = type_as<FnType>(ctx[fn.signature]);
     if (signature.tail != parser::ParameterTail::none ||
         (signature.result != Compctx::unit && !c_abi_scalar(signature.result, ctx)) ||
         std::ranges::any_of(signature.parameters, [&](CompentRef type) {

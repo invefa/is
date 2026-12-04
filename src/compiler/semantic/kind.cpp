@@ -12,7 +12,7 @@ struct KindName {
 
 constexpr KindName kind_names[]{
     {"type", "Type", Kind::type, "type"},
-    {"basetype", "Basetype", Kind::basetype},
+    {"base", "Base", Kind::base},
     {"literal", "Literal", Kind::literal, "const"},
     {"construct", "Construct", Kind::construct},
     {"expr", "Expr", Kind::expr},
@@ -72,7 +72,7 @@ std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
         Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
         Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
-        Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::pack, Kind::basetype, Kind::type,
+        Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::pack, Kind::base, Kind::type,
         Kind::expr,
     };
     for (auto kind : selectors)
@@ -119,8 +119,10 @@ Status bind_kinds(Compctx& ctx, semantic::LexicalScope& builtins, CompentRef def
         const auto* pattern = std::get_if<Patt>(&ctx[member->target]);
         const auto mask = pattern ? pattern->category_mask() : 0;
         if (!mask)
-            return Diag{DiagId::invalid_operation, {}, "prelude kind requires a shape pattern"};
-        member->target = ctx.register_kind(item.kind, Patt{.op = PattOp::shape, .shapes = mask});
+            return Diag{DiagId::invalid_operation, {},
+                        "prelude kind " + std::string(item.member) + " requires a shape pattern"};
+        if (pattern->category != item.kind)
+            member->target = ctx.register_kind(item.kind, Patt{.op = PattOp::shape, .shapes = mask});
         member->declaration.reset();
         member->retained_name.reset();
     }

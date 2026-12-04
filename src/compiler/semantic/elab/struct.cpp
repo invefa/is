@@ -15,7 +15,7 @@ Result<CompentRef> Elaborator::elaborate_struct(const parser::Struct& syntax,
 
 Result<CompentRef> Elaborator::elaborate_struct_init(const parser::BracedInit& syntax,
                                                       const semantic::LexicalScope& env, CompentRef type) {
-    const auto* structure = std::get_if<Struct>(&ctx[type]);
+    const auto* structure = type_if<Struct>(&ctx[type]);
     if (!structure)
         return Diag{DiagId::expected_type, parsent[syntax.type].span, "expected struct type"};
     if (syntax.arguments.size() > structure->fields.size())

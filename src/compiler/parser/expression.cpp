@@ -8,7 +8,7 @@ namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
     if (take("|"))
-        return sum_type(previous());
+        return bar_list(previous());
     if (take(".")) {
         auto op = previous();
         use_sugar(Sugar::implicit_subject, op);
@@ -187,10 +187,22 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         auto open = previous();
         ArrayInit init;
         while (token.text != "]") {
+            const auto saved = std::exchange(requirement_boundary, boundary());
             auto element = expression();
+            requirement_boundary = saved;
             if (!element)
                 return element.error();
-            init.elements.push_back(*element);
+            const bool colon = take(":");
+            if (colon || take("=>")) {
+                if (colon)
+                    use_sugar(Sugar::array_initializer_colon, previous());
+                auto value = function_operand();
+                if (!value)
+                    return value.error();
+                init.elements.push_back({*value, *element, colon});
+            } else {
+                init.elements.push_back({*element, {}});
+            }
             if (!take(","))
                 break;
         }
@@ -234,21 +246,21 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     return path(builtin);
 }
 
-Result<ParsentRef> Parser::sum_type(Span open) {
-    SumType sum;
+Result<ParsentRef> Parser::bar_list(Span open) {
+    BarList list;
     do {
-        const auto outer = std::exchange(sum_boundary, boundary());
+        const auto outer = std::exchange(bar_boundary, boundary());
         const auto requirement = std::exchange(requirement_boundary, std::nullopt);
         auto item = expression(1, true, false);
         requirement_boundary = requirement;
-        sum_boundary = outer;
+        bar_boundary = outer;
         if (!item)
             return item.error();
-        sum.alternatives.push_back(*item);
+        list.operands.push_back(*item);
     } while (take(","));
     if (!take("|"))
-        return expected("expected ',' or '|' after sum alternative");
-    return node(open.begin, std::move(sum), {open, previous()});
+        return expected("expected ',' or '|' after list operand");
+    return node(open.begin, std::move(list), {open, previous()});
 }
 
 std::optional<ParsentRef> Parser::category_constraint(bool before_form_body, bool inside_pattern) {
@@ -297,7 +309,7 @@ Result<ParsentRef> Parser::constraint_operand(bool before_form_body) {
 Result<ParsentRef> Parser::type_operand() {
     const auto begin = token.span.begin;
     auto type = postfix(false);
-    while (type && !closes_sum() && take("|")) {
+    while (type && !closes_bar_list() && take("|")) {
         auto separator = previous();
         auto next = postfix(false);
         if (!next)
@@ -378,7 +390,7 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
     auto lhs   = postfix(allow_struct_init);
     if (!lhs)
         return lhs.error();
-    while (index != angle_end && !closes_sum()) {
+    while (index != angle_end && !closes_bar_list()) {
         auto op = statement_operator();
         bool greater_equal = op.text == ">" && tokens[index + 1].text == "=" &&
                              op.span.end == tokens[index + 1].span.begin;

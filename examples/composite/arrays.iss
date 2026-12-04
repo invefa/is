@@ -20,3 +20,21 @@ assert_const<coefficients[1] == 2.5f32>;
 let empty: u8[0] = [];
 assert(empty.len == 0usize);
 assert_const<const u8[0] == u8[0usize]>;
+
+// Numeric keys select individual positions. Parentheses evaluate the bitwise OR as one key.
+let keyed: i32[5] = [0 => 4, 3: 2, (0 | 1) => 3, 4 => 1, 2 => 0];
+assert(keyed[0] == 4 && keyed[1] == 3 && keyed[3] == 2);
+
+enum Event { idle, reading(i32), paused, failed, complete };
+
+// Values with the same enum variant share one position regardless of payload.
+let mut cost: i32[Event] = [
+    _ => 0,
+    |failed, complete| => 4,
+    reading: 2,
+    1,
+];
+assert(cost[Event::idle] == 1 && cost[Event::paused] == 0);
+assert(cost[Event::reading(5)] == cost[Event::reading(9)]);
+cost[Event::reading(99)] = 22;
+assert(cost[Event::reading(0)] == 22 && cost[Event::complete] == 4);

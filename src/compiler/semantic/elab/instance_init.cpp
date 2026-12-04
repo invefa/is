@@ -25,7 +25,7 @@ void record_initializers(const Compctx& ctx, const SemTree& body, CompentRef ins
 
 void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<EntRef> initial) {
     auto type = ctx.region_of(place.id)->type;
-    if (auto structure = std::get_if<Struct>(&ctx[type])) {
+    if (auto structure = type_if<Struct>(&ctx[type])) {
         auto fields = structure->fields;
         std::vector<EntRef> parts;
         if (initial) {
@@ -45,10 +45,10 @@ void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<Ent
 Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& syntax,
                                                    const semantic::LexicalScope& env, CompentRef type) {
     auto span = parsent[syntax.type].span;
-    const auto is_struct = std::holds_alternative<Struct>(ctx[type]);
+    const auto is_struct = has_type<Struct>(ctx[type]);
     if (!is_struct && isvm::type_representation(type, ctx) != ValueType::union_)
         return Diag{DiagId::expected_type, span, "expected a struct or storable union type"};
-    auto fields = is_struct ? std::get<Struct>(ctx[type]).fields : std::vector<CompentRef>{};
+    auto fields = is_struct ? type_as<Struct>(ctx[type]).fields : std::vector<CompentRef>{};
     if (syntax.arguments.size() > fields.size())
         return Diag{DiagId::invalid_initializer, parsent[syntax.arguments[fields.size()]].span,
                     "too many positional initializers"};
@@ -132,7 +132,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
         for (const auto& write : explicit_initializers.writes)
             explicit_fields.insert(write.field);
 
-        const auto members = std::get<Struct>(ctx[type]).members;
+        const auto members = type_as<Struct>(ctx[type]).members;
         const auto& spread = *first_spread;
         SemanticTrace::FieldExpansion plan{spread.type_path, {}};
         bool spellable = !plan.type.empty();
@@ -206,11 +206,11 @@ Result<CompentRef> Elaborator::elaborate_braced_init(const parser::BracedInit& s
     }
     if (!ctx.is_type(*type))
         return Diag{DiagId::expected_type, parsent[syntax.type].span, "expected type"};
-    if (std::holds_alternative<Enum>(ctx[*type]))
+    if (has_type<Enum>(ctx[*type]))
         return elaborate_enum_init(syntax, env, *type);
     if (syntax.body)
         return elaborate_instance(syntax, env, *type);
-    if (std::holds_alternative<Union>(ctx[*type]))
+    if (has_type<Union>(ctx[*type]))
         return elaborate_union_init(syntax, *type);
     return elaborate_struct_init(syntax, env, *type);
 }

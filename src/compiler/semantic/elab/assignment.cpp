@@ -34,7 +34,7 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
     if (!rhs)
         return rhs.error();
     auto initializing = receiver && root == receiver &&
-        std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]);
+        has_type<Struct>(ctx[*ctx.type_of_value(*receiver)]);
     const Span span{lhs->span.begin, rhs->span.end};
     if (op) {
         if (initializing)

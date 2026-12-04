@@ -1,5 +1,4 @@
 #include "elaborator.hpp"
-#include "compiler/isvm/representation.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
@@ -42,30 +41,14 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
     if (!rhs)
         return rhs.error();
     if (may_construct_sum) {
-        auto left = lhs->id;
-        auto right = rhs->id;
-        if (auto proto = std::get_if<FnProto>(&ctx[left]))
-            left = proto->signature;
-        if (auto proto = std::get_if<FnProto>(&ctx[right]))
-            right = proto->signature;
-        if (ctx.is_type(left) && ctx.is_type(right)) {
-            const CompentRef alternatives[]{left, right};
-            return ctx.intern_sum(alternatives);
-        }
-        if (ctx.is_type(left) || ctx.is_type(right))
-            return Diag{DiagId::invalid_operation, syntax.location,
-                        "'|' requires two types to construct a sum"};
-        if (isvm::value_representation(lhs->id, ctx) == ValueType::unavailable ||
-            isvm::value_representation(rhs->id, ctx) == ValueType::unavailable)
-            return Diag{DiagId::invalid_operation, syntax.location, "expected runtime value"};
-        lhs = read_value(*lhs);
-        rhs = read_value(*rhs);
+        const EntRef operands[]{*lhs, *rhs};
+        return elaborate_or(operands, syntax.location);
     }
     auto kind = ctx.value_basetype(lhs->id);
     auto rhs_kind = ctx.value_basetype(rhs->id);
     bool logical = syntax.op == "&&" || syntax.op == "||";
     if (logical || (kind == ValueType::boolean &&
-                    (syntax.op == "&" || syntax.op == "|" || syntax.op == "xor"))) {
+                    (syntax.op == "&" || syntax.op == "xor"))) {
         if (kind != ValueType::boolean || rhs_kind != ValueType::boolean)
             return Diag{DiagId::invalid_operation, syntax.location, "logical operation requires bool"};
         if (syntax.op == "xor")
@@ -88,6 +71,69 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
         return Diag{DiagId::invalid_operation, rhs->span, "arithmetic operand types differ"};
 
     return ctx.add(Expr{*ctx.type_of_value(lhs->id), BinaryExpr{*op, syntax.location, *lhs, *rhs}});
+}
+
+Result<CompentRef> Elaborator::elaborate_bar_list(parser::ParsentRef ref,
+                                                  const parser::BarList& syntax,
+                                                  const semantic::LexicalScope& env) {
+    std::vector<EntRef> operands;
+    operands.reserve(syntax.operands.size());
+    for (auto term : syntax.operands) {
+        auto value = resolve_compent(term, env);
+        if (!value)
+            return value.error();
+        operands.push_back(*value);
+    }
+    const auto& node = parsent[ref];
+    auto result = elaborate_or(operands, node.operators.front());
+    if (trace && result && !ctx.is_type(*result))
+        trace->bitwise_lists.insert(ref);
+    return result;
+}
+
+Result<CompentRef> Elaborator::elaborate_or(std::span<const EntRef> operands, Span location) {
+    std::vector<CompentRef> types;
+    for (auto operand : operands) {
+        auto id = operand.id;
+        if (const auto* proto = std::get_if<FnProto>(&ctx[id]))
+            id = proto->signature;
+        if (ctx.is_type(id))
+            types.push_back(id);
+    }
+    if (!types.empty()) {
+        if (types.size() != operands.size())
+            return Diag{DiagId::invalid_operation, location, "'|' requires two types to construct a sum"};
+        return ctx.intern_sum(types);
+    }
+    const auto first = operands.front();
+    const auto kind = ctx.value_basetype(first.id);
+    auto value = read_value(first);
+    for (auto operand : operands) {
+        if (!ctx.type_of_value(operand.id))
+            return Diag{DiagId::invalid_operation, location, "expected runtime value"};
+    }
+    if (kind != ValueType::boolean && !is_integer(kind))
+        return Diag{DiagId::invalid_operation, location, "bit operation requires integers"};
+    for (auto operand : operands.subspan(1)) {
+        auto rhs = read_value(operand);
+        const auto rhs_kind = ctx.value_basetype(operand.id);
+        if (kind == ValueType::boolean) {
+            if (rhs_kind != ValueType::boolean)
+                return Diag{DiagId::invalid_operation, location, "logical operation requires bool"};
+            EntRef truth{Compctx::boolean(true), location};
+            value.id = ctx.add(Expr{Compctx::bool_type, Conditional{
+                value, truth, rhs, LogicalOperator::bit_or}});
+        } else {
+            if (!is_integer(rhs_kind))
+                return Diag{DiagId::invalid_operation, location, "bit operation requires integers"};
+            if (rhs_kind != kind)
+                return Diag{DiagId::invalid_operation, rhs.span, "arithmetic operand types differ"};
+            value.id = ctx.add(Expr{ctx.basetype(kind),
+                                    BinaryExpr{BinaryOp::bit_or, location, value, rhs}});
+        }
+        value.span.end = rhs.span.end;
+    }
+    return value.id;
 }
 
 Result<CompentRef> Elaborator::unary_expression(const parser::Unary& syntax,
@@ -139,7 +185,7 @@ Result<CompentRef> Elaborator::elaborate_update(const parser::Update& syntax,
     if (auto receiver = env.construction_subject()) {
         const auto place = ctx.place_of(target->id);
         if (place && place->root == receiver &&
-            std::holds_alternative<Struct>(ctx[*ctx.type_of_value(*receiver)]))
+            has_type<Struct>(ctx[*ctx.type_of_value(*receiver)]))
             return Diag{DiagId::invalid_operation, target->span,
                         "increment or decrement requires a writable, initialized region"};
     }

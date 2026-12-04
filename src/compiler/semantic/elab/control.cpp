@@ -24,7 +24,7 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& syntax,
             return value.error();
         alternative = *value;
     }
-    if (!syntax.alternative && expected && std::holds_alternative<Sum>(ctx[*expected])) {
+    if (!syntax.alternative && expected && has_type<Sum>(ctx[*expected])) {
         auto value = inject_sum(alternative, *expected);
         if (!value)
             return value.error();
@@ -144,7 +144,7 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& syntax, const 
             return value.error();
         result = *value;
     } else if (syntax.kind != ExitKind::continue_ && expected &&
-               std::holds_alternative<Sum>(ctx[*expected])) {
+               has_type<Sum>(ctx[*expected])) {
         auto value = inject_sum(result, *expected);
         if (!value)
             return value.error();

@@ -36,7 +36,7 @@ bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit& i
         if (!value)
             return false;
         if (auto nested = std::get_if<StructInit>(&ctx[value->id]);
-            nested && !complete_struct(ctx, std::get<Struct>(ctx[nested->type]), *nested, value->span))
+            nested && !complete_struct(ctx, type_as<Struct>(ctx[nested->type]), *nested, value->span))
             return false;
     }
     return true;
@@ -56,7 +56,7 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
     const auto* region = ctx.region_of(place.id);
     if (!initial && use_defaults)
         initial = ctx.implicit_initializer(region->type, place.span);
-    if (auto structure = std::get_if<Struct>(&ctx[region->type]);
+    if (auto structure = type_if<Struct>(&ctx[region->type]);
         structure && (!initial || std::holds_alternative<StructInit>(ctx[initial->id]))) {
         const auto* init = initial ? std::get_if<StructInit>(&ctx[initial->id]) : nullptr;
         if (use_defaults && init && complete_struct(ctx, *structure, *init, initial->span)) {
@@ -100,7 +100,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, con
                 term = &parsent[*group->inner];
             }
             direct_construction = std::holds_alternative<parser::BracedInit>(term->as);
-            if (type && std::holds_alternative<Sum>(ctx[*type]))
+            if (type && has_type<Sum>(ctx[*type]))
                 return runtime_value(*declaration_syntax.initial, env, type);
             if (auto init = std::get_if<parser::BracedInit>(&syntax.as)) {
                 auto id = elaborate_braced_init(*init, env, type);
@@ -144,7 +144,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, con
     auto access = declaration_syntax.mut ? RegionAccess::writable : RegionAccess::immutable;
     if (initializer && direct_construction) {
         if (auto init = std::get_if<InstanceInit>(&ctx[initializer->id]);
-            init && std::holds_alternative<Struct>(ctx[init->type])) {
+            init && has_type<Struct>(ctx[init->type])) {
             auto instance = init->instance.id;
             ctx.set_region_access(instance, access);
             ctx.set_region_initial(instance, *initializer);
@@ -215,7 +215,7 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
         if (decl->expand_members) {
             const auto location = decl->label->span;
             const auto type = ctx.region_of(id)->type;
-            const auto* structure = std::get_if<Struct>(&ctx[type]);
+            const auto* structure = type_if<Struct>(&ctx[type]);
             if (union_type || !structure)
                 return Diag{DiagId::invalid_operation, location, "member expansion requires a struct field of struct type"};
             const auto fields = structure->fields;

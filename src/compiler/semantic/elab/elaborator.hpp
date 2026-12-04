@@ -102,7 +102,9 @@ class Elaborator {
                                          std::optional<CompentRef> expected = {});
 
     Result<CompentRef> elaborate_string(const parser::StringLiteral& literal, Span span);
-    Result<CompentRef> elaborate_sum(const parser::SumType& syntax, const semantic::LexicalScope& env);
+    Result<CompentRef> elaborate_bar_list(parser::ParsentRef ref, const parser::BarList& syntax,
+                                            const semantic::LexicalScope& env);
+    Result<CompentRef> elaborate_or(std::span<const EntRef> operands, Span location);
     Result<CompentRef> elaborate_nominal(const parser::Type& syntax, const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_pointer(const parser::Pointer& syntax, const semantic::LexicalScope& env);
 
@@ -157,6 +159,7 @@ class Elaborator {
     struct PattCapture {
         parser::Name name;
         EntRef       value;
+        std::shared_ptr<const parser::Parsent> source;
     };
     struct PattMatch {
         bool possible = true;
@@ -167,14 +170,15 @@ class Elaborator {
     Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                           std::optional<CompentRef> enumeration = {});
     Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
-                                          std::optional<CompentRef> enumeration, PattNames& names);
+                                          std::optional<CompentRef> enumeration, PattNames& names,
+                                          bool sum_structure = false);
     Status validate_patt(CompentRef pattern, Span span) const;
     Result<PattMatch> match_patt(CompentRef pattern, EntRef subject, bool runtime = false,
                                        std::optional<CompentRef> variant = {},
                                        std::span<const PattCapture> captures = {});
     Status destructure(const parser::Destructure& syntax, semantic::LexicalScope& env, SemTree* program);
     Status bind_captures(const std::vector<PattCapture>& captures, semantic::LexicalScope& env,
-                         SemTree* program = nullptr, bool mut = false);
+                         Span site, SemTree* program = nullptr, bool mut = false);
     std::optional<CompentRef> infer_form_result(const parser::Form& syntax, const Form& form,
                                                parser::ParsentRef result) const;
 
@@ -305,7 +309,8 @@ class Elaborator {
     Status check_constraint(const std::optional<parser::BindingConstraint>& constraint,
                             CompentRef target, const semantic::LexicalScope& env);
     Status establish_binding(const parser::Declaration& decl, CompentRef target,
-                             semantic::LexicalScope& env, bool unbind = false);
+                             semantic::LexicalScope& env, bool unbind = false,
+                             std::optional<Span> capture_origin = {}, bool implicit_capture = false);
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::LexicalScope& env,
                                               Admission admission = Admission::unowned);
 

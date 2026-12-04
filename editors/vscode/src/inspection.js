@@ -196,7 +196,13 @@ function appendExpressionPreview(markdown, entity, document, state, type) {
 function describe(entity, id, spelling, definition, context, definitionHere, expression) {
     const { document, state, config, detailed } = context;
     const result = new vscode.MarkdownString();
-    section(result, detailed ? entity.kind + " #" + id : entity.kind);
+    const typeLabels = {
+        base: "base type", basetype: "base type", unit: "unit type", type: "nominal type", struct: "struct type",
+        enum: "enum type", union: "union type", sum: "sum type", tuple: "tuple type",
+        array: "array type", slice: "slice type", pointer: "pointer type", fntype: "function type",
+    };
+    const label = typeLabels[entity.kind] ?? entity.kind;
+    section(result, detailed ? label + " #" + id : label);
     if (entity.product) {
         const { kind, order } = entity.product;
         result.appendText(" · " + kind + (order === 1 ? " form" : " " + order + "-form"));
@@ -213,8 +219,10 @@ function describe(entity, id, spelling, definition, context, definitionHere, exp
         const composite = ["struct", "enum", "union", "space"].includes(entity.kind) && spelling &&
             /^\d+\s/.test(entity.detail ?? "");
         if (composite) result.appendText(" · " + entity.detail);
+        const captures = entity.kind === "pattern" && entity.detail?.startsWith("Captures ")
+            ? entity.detail.slice("Captures ".length) : undefined;
         const primary = composite ? entity.kind + " " + spelling :
-            type ? annotated(spelling, type, expression) : (entity.detail || spelling);
+            type ? annotated(spelling, type, expression) : (captures ? spelling : entity.detail || spelling);
         const namedPreview = !expression && spelling && showDefinition && entity.expressionPreview;
         if (namedPreview) {
             sourceCode(result, primary);
@@ -223,6 +231,10 @@ function describe(entity, id, spelling, definition, context, definitionHere, exp
         const shown = showDefinition && appendExpressionPreview(result, entity, document, state,
             namedPreview ? undefined : type);
         if (!shown && !namedPreview) sourceCode(result, primary);
+        if (captures) {
+            section(result, "Captures");
+            sourceCode(result, captures);
+        }
         if (!expression || spelling.trim() !== entity.constant)
             appendConstant(result, entity);
         if (!shown && (!definitionHere || entity.kind === "pattern"))

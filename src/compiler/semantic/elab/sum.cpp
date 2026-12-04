@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include <algorithm>
 
 namespace islang {
 
@@ -26,7 +27,7 @@ Result<EntRef> Elaborator::inject_sum(EntRef value, CompentRef sum) {
             return EntRef{ctx.add(EnumInit{*variant, value}), value.span};
     }
 
-    const auto* source = type ? std::get_if<Sum>(&ctx[*type]) : nullptr;
+    const auto* source = type ? type_if<Sum>(&ctx[*type]) : nullptr;
     const Diag mismatch{DiagId::invalid_operation, value.span,
                         "value type is not an alternative of the sum"};
     if (!source)
@@ -79,17 +80,18 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
                 return is_number(type) && (!literal->real || is_float(type));
             }
             if (array) {
-                const auto* shape = std::get_if<Array>(&ctx[payload]);
-                return shape && static_cast<std::uint64_t>(shape->extent) == array->elements.size();
+                const auto* shape = type_if<Array>(&ctx[payload]);
+                return shape && (static_cast<std::uint64_t>(shape->extent) == array->elements.size() ||
+                    std::ranges::any_of(array->elements, [](const auto& entry) { return entry.key.has_value(); }));
             }
             if (tuple) {
-                const auto* shape = std::get_if<Tuple>(&ctx[payload]);
+                const auto* shape = type_if<Tuple>(&ctx[payload]);
                 return shape && shape->parts.size() == tuple->parts.size();
             }
-            return std::holds_alternative<Struct>(ctx[payload]) ||
-                   std::holds_alternative<Union>(ctx[payload]);
+            return has_type<Struct>(ctx[payload]) ||
+                   has_type<Union>(ctx[payload]);
         };
-        for (auto variant : std::get<Sum>(ctx[sum]).variants) {
+        for (auto variant : type_as<Sum>(ctx[sum]).variants) {
             const auto payload = std::get<EnumVariant>(ctx[variant]).payload;
             if (!provides_context(payload))
                 continue;
@@ -108,18 +110,6 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
     if (!value)
         return value.error();
     return inject_sum(*value, sum);
-}
-
-Result<CompentRef> Elaborator::elaborate_sum(const parser::SumType& syntax, const semantic::LexicalScope& env) {
-    std::vector<CompentRef> types;
-    types.reserve(syntax.alternatives.size());
-    for (auto alternative : syntax.alternatives) {
-        auto type = elaborate_type(alternative, env);
-        if (!type)
-            return type.error();
-        types.push_back(*type);
-    }
-    return ctx.intern_sum(types);
 }
 
 } // namespace islang

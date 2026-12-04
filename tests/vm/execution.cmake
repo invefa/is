@@ -639,8 +639,18 @@ check(--run "let x:(i32 | str) = 42; match x { i32(as n) => n }" 1 "non-exhausti
 check(--run "let x:(i32 | str) = 42; match x { bool(_) => 0, _ => 42 }" 1
   "match pattern cannot match the subject type")
 check(--run "use X = i32 | 42;" 1 "requires two types to construct a sum")
-check(--run "use X = |i32, 42|;" 1 "expected type")
+check(--run "use X = |i32, 42|;" 1 "requires two types to construct a sum")
 check(--run "use X = |i32, str;" 1 "expected ',' or '|' after sum alternative")
+check(--run "let x: i32[2] = [0 => 1, 0: 2];" 1 "duplicate array initializer index")
+check(--run "let x: i32[2] = [2 => 1, _ => 0];" 1 "array initializer index out of bounds")
+check(--run "let x: i32[2] = [0 => 1];" 1 "array initializer leaves positions uninitialized")
+check(--run "let x: i32[2] = [_ => 1, _ => 2];" 1 "duplicate array default")
+check(--run "enum E { a }; enum F { z }; let x: i32[E] = [F::z => 1];" 1
+  "array initializer key requires a variant of enum")
+check(--run "enum E { a }; enum F { z }; let x: i32[E] = [a => 1]; x[F::z()]" 1
+  "array index requires a variant or value of enum")
+check(--run "enum E { a }; let x: i32[E] = [a => 1]; x[0]" 1
+  "array index requires a variant or value of enum")
 check(--run "use P = patt |i32, ...|;" 1 "for extra sum alternatives")
 check(--run "struct S { x: i32, use alias = x; }; use P = patt S { _.x = _; _.S::alias = _; };" 1 "constructor pattern names the same field twice")
 check(--run "struct S { x: i32 }; struct T { y: i32 }; use P = patt S { _.T::y = _; };" 1 "constructor pattern target must be a field of its struct type")

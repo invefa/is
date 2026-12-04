@@ -64,15 +64,15 @@ const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view nam
             if (const auto* binding = env->guaranteed_member(parent, name))
                 return binding;
         const auto& compent = ctx[parent];
-        if (auto structure = std::get_if<Struct>(&compent))
+        if (auto structure = type_if<Struct>(&compent))
             return find_binding(structure->members, name);
-        if (auto union_type = std::get_if<Union>(&compent))
+        if (auto union_type = type_if<Union>(&compent))
             return find_binding(union_type->members, name);
-        if (auto enum_type = std::get_if<Enum>(&compent))
+        if (auto enum_type = type_if<Enum>(&compent))
             return find_binding(enum_type->members, name);
         if (auto pack = std::get_if<Pack>(&compent))
             return find_binding(pack->members, name);
-        if (auto tuple = std::get_if<Tuple>(&compent))
+        if (auto tuple = type_if<Tuple>(&compent))
             return find_binding(tuple->members, name);
         if (auto space = std::get_if<Space>(&compent))
             return find_binding(space->exports, name);

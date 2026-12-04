@@ -102,7 +102,7 @@ if(NOT status EQUAL 0 OR NOT error MATCHES "warning: bare variant payload captur
   message(FATAL_ERROR "expected a migration warning for legacy capture: ${error}")
 endif()
 file(READ "${case_dir}/legacy_capture.isp" legacy_capture)
-if(NOT legacy_capture MATCHES "payload[(]_ as n[)]")
+if(NOT legacy_capture MATCHES "payload[(](_ )?as n(: _)?[)]")
   message(FATAL_ERROR "isprim did not expand the legacy variant capture")
 endif()
 execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/legacy_capture.isp"
@@ -170,9 +170,9 @@ if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use in
 endif()
 
 file(READ "${case_dir}/tests/language/patterns.isp" patterns)
-if(NOT patterns MATCHES "patt [(]_: i32 as a, _: i32 as b[)]" OR
-   NOT patterns MATCHES "R.*got[(][(]_ as n, true[)][)]" OR
-   NOT patterns MATCHES "[(]_: i32[)]: const as twice_checked")
+if(NOT patterns MATCHES "patt [(]_ as a: i32, _ as b: i32[)]" OR
+   NOT patterns MATCHES "R.*got[(][(]_ as n: _, true[)][)]" OR
+   NOT patterns MATCHES "[(]_ as _: i32[)] as twice_checked: const")
   message(FATAL_ERROR "isprim must expand constrained captures and enum payload patterns")
 endif()
 

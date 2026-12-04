@@ -3,8 +3,10 @@
 #include "kind.hpp"
 #include "compiler/syntax/astnode.hpp"
 #include <cstdint>
+#include <memory>
 
 namespace islang {
+namespace parser { struct Parsent; }
 enum class PattOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
                        region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
@@ -37,6 +39,7 @@ struct Patt {
     std::optional<Kind> signature_kind{};
     std::vector<bool> relations{};
     std::vector<std::size_t> repeats{};
+    std::shared_ptr<const parser::Parsent> capture_source{};
 
     std::uint64_t category_mask() const {
         return !writable && parts.empty() ? shapes : 0;

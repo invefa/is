@@ -38,7 +38,7 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
     }
     auto result = ctx.intern_enum(regions, local.bindings);
     if (trace) {
-        const auto& enumeration = std::get<Enum>(ctx[result]);
+        const auto& enumeration = type_as<Enum>(ctx[result]);
         for (auto i = first_occurrence; i < trace->occurrences.size(); ++i) {
             auto& occurrence = trace->occurrences[i];
             if (occurrence.role != OccurrenceRole::reference)
@@ -129,8 +129,8 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
     // A positional constructor can supply the fields of a compound payload directly.
     std::vector<CompentRef> parts;
     const auto& payload = ctx[variant.payload];
-    const auto* tuple = std::get_if<Tuple>(&payload);
-    const auto* structure = std::get_if<Struct>(&payload);
+    const auto* tuple = type_if<Tuple>(&payload);
+    const auto* structure = type_if<Struct>(&payload);
     if (tuple) {
         parts = tuple->parts;
     } else if (structure) {

@@ -18,7 +18,7 @@ class Parser {
     std::vector<std::optional<std::size_t>> angle_closes;
     std::vector<std::size_t>               group_depths;
     std::optional<std::size_t>            angle_end;
-    std::optional<Boundary>               sum_boundary;
+    std::optional<Boundary>               bar_boundary;
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
     std::optional<Boundary>              requirement_boundary;
@@ -45,9 +45,9 @@ class Parser {
     void recover_statement(std::size_t start);
 
     Result<ParsentRef> primary(bool allow_struct_init = true);
-    Result<ParsentRef> sum_type(Span open);
+    Result<ParsentRef> bar_list(Span open);
     Boundary boundary() const { return {group_depths[index], angle_end}; }
-    bool closes_sum() const { return token.text == "|" && sum_boundary == boundary(); }
+    bool closes_bar_list() const { return token.text == "|" && bar_boundary == boundary(); }
     Result<ParsentRef> postfix(bool allow_struct_init = true);
     Result<ParsentRef> expression(int minimum = 1, bool allow_struct_init = true,
                                   bool allow_assignment = true);

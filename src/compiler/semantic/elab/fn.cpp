@@ -88,7 +88,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
 Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition definition,
                                              const semantic::LexicalScope& env, Span span) {
     const auto description = proto;
-    const auto signature = std::get<FnType>(ctx[description.signature]);
+    const auto signature = type_as<FnType>(ctx[description.signature]);
     semantic::LexicalScope local{&env};
     std::vector<CompentRef> parameters;
     for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
@@ -134,7 +134,7 @@ Status Elaborator::complete_fn(CompentRef id) {
 }
 
 Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
-    auto signature = std::get<FnType>(ctx[std::get<Fn>(ctx[id]).signature]);
+    auto signature = type_as<FnType>(ctx[std::get<Fn>(ctx[id]).signature]);
     auto expected = description.infer_result ? std::nullopt : std::optional{signature.result};
     semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};
     auto                 env = description.environment;
@@ -146,7 +146,7 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
         if (!scope)
             return scope.error();
         auto result = ctx.add(Scope{std::move(scope).value()});
-        if (expected && std::holds_alternative<Sum>(ctx[*expected]))
+        if (expected && has_type<Sum>(ctx[*expected]))
             return inject_sum({result, description.location}, *expected);
         return EntRef{result, description.location};
     };
@@ -189,7 +189,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
     if (!callee)
         return callee.error();
     const auto& target = ctx[callee->id];
-    if (auto signature = std::get_if<FnType>(&target)) {
+    if (auto signature = type_if<FnType>(&target)) {
         if (signature->parameters.size() != syntax.arguments.size())
             return Diag{DiagId::invalid_operation, span, "wrong number of fnproto parameter names: expected " +
                         std::to_string(signature->parameters.size()) + ", found " +
@@ -230,7 +230,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
         return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
     auto fn = std::get_if<Fn>(&target);
     auto type = ctx.type_of_value(callee->id);
-    auto callable = type ? std::get_if<FnType>(&ctx[*type]) : nullptr;
+    auto callable = type ? type_if<FnType>(&ctx[*type]) : nullptr;
     if (!callable)
         return Diag{DiagId::invalid_operation, callee->span,
                     "expected callable fn, found " + ctx.describe_compent(callee->id)};

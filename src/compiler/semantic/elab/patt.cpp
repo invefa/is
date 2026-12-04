@@ -11,12 +11,19 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
 
 Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                  std::optional<CompentRef> enumeration,
-                                                 PattNames& names) {
+                                                 PattNames& names, bool sum_structure) {
     const auto& node = parsent[ref];
     if (auto group = std::get_if<parser::Group>(&node.as))
-        return elaborate_patt(*group->inner, env, enumeration, names);
+        return elaborate_patt(*group->inner, env, enumeration, names, sum_structure);
     const auto& syntax = std::get<parser::PattTerm>(node.as);
     using Syntax = parser::PattSyntax;
+    const auto kind = sum_structure && syntax.kind == Syntax::either ? Syntax::sum : syntax.kind;
+    if (trace && kind == Syntax::sum)
+        trace->sum_patterns.insert(ref);
+    if (kind == Syntax::either && syntax.unordered)
+        return Diag{DiagId::invalid_operation, node.span,
+                    "sum alternative rest requires ': type' on the whole pattern"};
+    bool sum_child = false;
     Patt pattern{PattOp::any};
     pattern.gaps = syntax.gaps;
     pattern.unordered = syntax.unordered;
@@ -37,11 +44,11 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         pattern.depends_on_capture = true;
         return true;
     };
-    switch (syntax.kind) {
+    switch (kind) {
         case Syntax::any: break;
         case Syntax::exact:
         case Syntax::variant: {
-            if (syntax.kind == Syntax::exact && capture_reference(*syntax.operand)) {
+            if (kind == Syntax::exact && capture_reference(*syntax.operand)) {
                 pattern.op = PattOp::reference;
                 break;
             }
@@ -59,7 +66,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             }();
             if (!value)
                 return value.error();
-            if (syntax.kind == Syntax::exact && std::holds_alternative<Patt>(ctx[*value]) &&
+            if (kind == Syntax::exact && std::holds_alternative<Patt>(ctx[*value]) &&
                 !std::holds_alternative<parser::KindKeyword>(parsent[*syntax.operand].as)) {
                 auto collect = [&](auto&& self, CompentRef ref) -> void {
                     const auto& child = std::get<Patt>(ctx[ref]);
@@ -75,14 +82,14 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                 return *value;
             }
             auto variant = std::get_if<EnumVariant>(&ctx[*value]);
-            if (syntax.kind == Syntax::variant && ctx.is_type(*value)) {
+            if (kind == Syntax::variant && ctx.is_type(*value)) {
                 if (*value == Compctx::unit && !syntax.parts.empty())
                     return Diag{DiagId::invalid_operation, node.span, "unit alternative has no payload"};
                 pattern.op = PattOp::sum_variant;
                 pattern.operand = *value;
                 break;
             }
-            if (syntax.kind == Syntax::variant && !variant)
+            if (kind == Syntax::variant && !variant)
                 return Diag{DiagId::invalid_operation, node.span,
                             "expected an enum variant or sum alternative type"};
             if (variant && enumeration && variant->owner != *enumeration)
@@ -94,21 +101,21 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             break;
         }
         case Syntax::constraint: {
-            // The general tuple type pattern can bootstrap without looking up Type,
-            // whose library definition contains Tuple.
-            auto inner = syntax.parts.front();
-            while (const auto* group = std::get_if<parser::Group>(&parsent[inner].as))
-                inner = *group->inner;
-            const auto* tuple = std::get_if<parser::PattTerm>(&parsent[inner].as);
-            if (kind_reference(parsent, *syntax.operand) == Kind::type && tuple &&
-                tuple->kind == Syntax::tuple && tuple->parts.empty() && !tuple->gaps.empty())
-                return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::tuple)});
             pattern.op = PattOp::constraint;
             if (!capture_reference(*syntax.operand)) {
                 auto constraint = elaborate_constraint(*syntax.operand, env);
                 if (!constraint)
                     return constraint.error();
                 pattern.operand = *constraint;
+                auto subject = syntax.parts.front();
+                while (const auto* group = std::get_if<parser::Group>(&parsent[subject].as))
+                    subject = *group->inner;
+                const auto* term = std::get_if<parser::PattTerm>(&parsent[subject].as);
+                if (term && constraint_kind(*constraint, ctx) == Kind::type) {
+                    sum_child = term->kind == Syntax::either;
+                    if (term->kind == Syntax::tuple && term->parts.empty() && !term->gaps.empty())
+                        return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::tuple)});
+                }
             }
             break;
         }
@@ -118,13 +125,15 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                     "bare variant payload capture is deprecated; write 'as " + syntax.name->text + "'",
                     Severity::warning});
             pattern.op = PattOp::capture;
-            if (syntax.name->text != "_")
+            if (syntax.name->text != "_") {
                 pattern.capture = syntax.name;
+                pattern.capture_source = source;
+            }
             break;
         case Syntax::either: pattern.op = PattOp::either; break;
         case Syntax::pack:
         case Syntax::tuple:
-            pattern.op = syntax.kind == Syntax::pack ? PattOp::pack : PattOp::tuple;
+            pattern.op = kind == Syntax::pack ? PattOp::pack : PattOp::tuple;
             for (const auto& selector : syntax.tuple_selectors)
                 pattern.fields.push_back(selector.name
                     ? Patt::Field{selector.name->text, {}, selector.name->span} : Patt::Field{});
@@ -151,7 +160,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             auto type = elaborate_compent(*syntax.operand, env);
             if (!type)
                 return type.error();
-            const auto* structure = std::get_if<Struct>(&ctx[*type]);
+            const auto* structure = type_if<Struct>(&ctx[*type]);
             if (!structure)
                 return Diag{DiagId::expected_type, parsent[*syntax.operand].span,
                             "expected a struct type in an initializer pattern"};
@@ -195,7 +204,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                 auto type = elaborate_compent(*syntax.operand, env);
                 if (!type)
                     return type.error();
-                if (!std::holds_alternative<Struct>(ctx[*type]))
+                if (!has_type<Struct>(ctx[*type]))
                     return Diag{DiagId::expected_type, parsent[*syntax.operand].span,
                                 "expected a struct type in value pattern"};
                 pattern.operand = *type;
@@ -214,7 +223,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                     pattern.fields.push_back({field.text, {}, field.span});
                     continue;
                 }
-                const auto& fields = std::get<Struct>(ctx[*pattern.operand]).fields;
+                const auto& fields = type_as<Struct>(ctx[*pattern.operand]).fields;
                 const auto* member = lookup_member(*pattern.operand, field.text);
                 auto found = member ? std::ranges::find(fields, member->target) : fields.end();
                 if (found == fields.end())
@@ -250,7 +259,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         case Syntax::scope:
         case Syntax::constscope:
             pattern.op = PattOp::shape;
-            pattern.shapes = scope_shape(syntax.kind == Syntax::constscope);
+            pattern.shapes = scope_shape(kind == Syntax::constscope);
             break;
         case Syntax::region:
             if (syntax.parts.empty() && !syntax.writable) {
@@ -286,10 +295,10 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     }
 
     pattern.repeats = syntax.repeats;
-    const auto prior = syntax.kind == Syntax::either ? names : PattNames{};
+    const auto prior = kind == Syntax::either ? names : PattNames{};
     for (std::size_t i = 0; i < syntax.parts.size(); ++i) {
         auto branch_names = prior;
-        auto& captures = syntax.kind == Syntax::either ? branch_names : names;
+        auto& captures = kind == Syntax::either ? branch_names : names;
         if (!syntax.tuple_selectors.empty()) {
             std::optional<CompentRef> index;
             if (auto selector = syntax.tuple_selectors[i].pattern) {
@@ -301,14 +310,14 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             }
             pattern.tuple_indices.push_back(index);
         }
-        auto child = elaborate_patt(syntax.parts[i], env, syntax.kind == Syntax::either ||
-            syntax.kind == Syntax::capture || syntax.kind == Syntax::constraint ? enumeration :
-            std::nullopt, captures);
-        if (syntax.kind == Syntax::either && i == 0)
+        auto child = elaborate_patt(syntax.parts[i], env, kind == Syntax::either ||
+            kind == Syntax::capture || kind == Syntax::constraint ? enumeration :
+            std::nullopt, captures, sum_child);
+        if (kind == Syntax::either && i == 0)
             names = std::move(branch_names);
         if (!child)
             return child.error();
-        if (syntax.kind == Syntax::bindings && syntax.binding_constraints[i]) {
+        if (kind == Syntax::bindings && syntax.binding_constraints[i]) {
             auto constraint = elaborate_constraint(*syntax.binding_constraints[i], env);
             if (!constraint)
                 return constraint.error();
@@ -317,6 +326,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         pattern.parts.push_back(*child);
         pattern.depends_on_capture |= std::get<Patt>(ctx[*child]).depends_on_capture;
     }
+    if (sum_child)
+        return pattern.parts.front();
     if (pattern.op == PattOp::capture && !pattern.capture)
         return pattern.parts.front();
     if (pattern.capture)
@@ -446,13 +457,20 @@ Status Elaborator::validate_patt(CompentRef id, Span span) const {
 }
 
 Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, semantic::LexicalScope& env,
-                                 SemTree* program, bool mut) {
+                                 Span site, SemTree* program, bool mut) {
+    const auto direct = [&](const PattCapture& capture) {
+        return capture.source == source && site.begin <= capture.name.span.begin &&
+               capture.name.span.end <= site.end;
+    };
     if (program)
         for (const auto& capture : captures)
             if (!ctx.type_of_value(capture.value.id))
-                return Diag{DiagId::expected_type, capture.name.span, "capture has no value type"};
+                return Diag{DiagId::expected_type, direct(capture) ? capture.name.span : site,
+                            "capture has no value type"};
 
     for (const auto& capture : captures) {
+        const auto local_capture = direct(capture);
+        const auto name_span = local_capture ? capture.name.span : site;
         auto target = capture.value.id;
         if (program) {
             auto value = read_value(capture.value);
@@ -462,12 +480,15 @@ Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, seman
             } else {
                 target = ctx.add(Region{type, mut ? RegionAccess::writable : RegionAccess::immutable, value});
                 adopt_region(target);
-                declare_region(*program, {target, capture.name.span}, value);
+                declare_region(*program, {target, name_span}, value);
             }
         }
         parser::Declaration decl{capture.name, {}, false, false, {},
                                  program ? std::optional{parser::BindingConstraint{}} : std::nullopt};
-        if (auto status = establish_binding(decl, target, env); !status)
+        decl.label->span = name_span;
+        const auto origin = !local_capture && capture.source == source
+            ? std::optional{capture.name.span} : std::nullopt;
+        if (auto status = establish_binding(decl, target, env, false, origin, !local_capture); !status)
             return status;
     }
     return std::monostate{};
@@ -495,21 +516,22 @@ Status Elaborator::destructure(const parser::Destructure& syntax, semantic::Lexi
         if (!result->possible || result->condition)
             return Diag{DiagId::invalid_operation, span, "let pattern must match every value of the type"};
         program->statements.insert(program->statements.end(), staging.statements.begin(), staging.statements.end());
-        return bind_captures(result->captures, env, program, syntax.mut);
+        return bind_captures(result->captures, env, span, program, syntax.mut);
     }
     auto result = match_patt(*pattern, *subject);
     if (!result)
         return result.error();
     if (!result->possible)
         return Diag{DiagId::invalid_operation, span, "use destructuring pattern did not match"};
-    if (auto status = bind_captures(result->captures, env); !status)
+    if (auto status = bind_captures(result->captures, env, span); !status)
         return status;
     if (program) {
         for (const auto& capture : result->captures) {
             auto* region = std::get_if<Region>(&ctx[capture.value.id]);
             if (region && !region->is_static && adopt_region(capture.value.id)) {
                 const auto initial = region->initial;
-                declare_region(*program, {capture.value.id, capture.name.span}, initial);
+                declare_region(*program, {capture.value.id, capture.source == source ? capture.name.span : span},
+                               initial);
             }
         }
     }

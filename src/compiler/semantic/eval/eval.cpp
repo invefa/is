@@ -95,7 +95,7 @@ class Evaluator {
         if (frame.split(region.id)) {
             auto type = ctx.region_of(region.id)->type;
             ConstantElements result{type, {}};
-            const auto& structure = std::get<Struct>(ctx[type]);
+            const auto& structure = type_as<Struct>(ctx[type]);
             for (auto field : structure.fields) {
                 auto item = read({*ctx.find_field_place(region.id, field), region.span}, frame);
                 if (!item)
@@ -125,7 +125,7 @@ class Evaluator {
     EvaluationResult<std::monostate> store_region(EntRef region, const Constant& value, Frame& frame,
                         bool initializing = false) {
         if (frame.split(region.id)) {
-            const auto& structure = std::get<Struct>(ctx[ctx.region_of(region.id)->type]);
+            const auto& structure = type_as<Struct>(ctx[ctx.region_of(region.id)->type]);
             const auto& fields = (*std::get_if<std::shared_ptr<const ConstantElements>>(&value))->elements;
             for (std::size_t i = 0; i < fields.size(); ++i) {
                 auto field = ctx.find_field_place(region.id, structure.fields[i]);
@@ -473,7 +473,7 @@ public:
         const auto& compent = ctx[use.id];
         if (auto literal = std::get_if<Literal>(&compent))
             return std::visit([](auto value) { return Outcome{Constant{value}}; }, literal->value);
-        if (std::holds_alternative<Unit>(compent))
+        if (has_type<Unit>(compent))
             return Outcome{};
         auto outcome = [&]() -> EvaluationResult<Outcome> {
             auto collect = [&](ConstantElements result, std::span<const EntRef> parts) -> EvaluationResult<Outcome> {
@@ -487,13 +487,14 @@ public:
                 return Outcome{std::make_shared<const ConstantElements>(std::move(result))};
             };
             if (auto init = std::get_if<ArrayInit>(&compent))
-                return collect({init->type, {}}, init->elements);
+                return init->program ? block(*init->program, frame)
+                                     : collect({init->type, {}}, init->elements);
             if (auto init = std::get_if<TupleInit>(&compent))
                 return collect({init->type, {}}, init->parts);
             if (auto init = std::get_if<InstanceInit>(&compent))
                 return block(init->program, frame);
             if (auto init = std::get_if<StructInit>(&compent)) {
-                const auto& fields = std::get<Struct>(ctx[init->type]).fields;
+                const auto& fields = type_as<Struct>(ctx[init->type]).fields;
                 std::vector<EntRef> arguments;
                 arguments.reserve(fields.size());
                 for (std::size_t i = 0; i < fields.size(); ++i) {
@@ -590,11 +591,11 @@ CompentRef materialize(const Constant& value, Span span, Compctx& ctx) {
                 if (item->variant)
                     return EnumInit{*item->variant, elements.empty() ? std::nullopt :
                                                                      std::optional{elements.front()}};
-                if (std::holds_alternative<Tuple>(ctx[item->type]))
+                if (has_type<Tuple>(ctx[item->type]))
                     return TupleInit{item->type, std::move(elements)};
-                if (std::holds_alternative<Struct>(ctx[item->type]))
+                if (has_type<Struct>(ctx[item->type]))
                     return StructInit{item->type, std::move(elements)};
-                if (auto view = std::get_if<Slice>(&ctx[item->type])) {
+                if (auto view = type_if<Slice>(&ctx[item->type])) {
                     auto base_type = ctx.intern_type(Array{view->element,
                                                         static_cast<std::int64_t>(elements.size())});
                     auto id = ctx.intern_constant(base_type, parts, ArrayInit{base_type, std::move(elements)});

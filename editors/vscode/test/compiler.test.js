@@ -578,13 +578,36 @@ test("indexes constructor pattern field references and input captures", async ()
 });
 
 test("indexes both delimiters of sum constructions and sum patterns", async () => {
-    const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?|;";
+    const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?| as: type;";
     const { diagnostics, syntax } = await report(source);
     assert.deepEqual(diagnostics, []);
     const sum = syntax.nodes.find(node => node.kind === "sum");
     const pattern = syntax.nodes.find(node => node.label === "Sum type pattern");
     assert.deepEqual(sum.operators.map(range => source.slice(...range)), ["|", "|"]);
     assert.deepEqual(pattern.operators.map(range => source.slice(...range)), ["|", "|"]);
+});
+
+test("distinguishes array key lists, bitwise lists and captures from named patterns", async () => {
+    const source = [
+        "enum E { first, second, third };",
+        "let values: i32[E] = [|first, second|: 2, _ => 3];",
+        "use Flag = |1, 2|;",
+        "use N = patt (as captured, _);",
+        "use captured = 0;",
+        "use patt N = (20, 22);",
+        "captured",
+    ].join("\n");
+    const { diagnostics, syntax, semantics } = await report(source);
+    assert.equal(diagnostics.length, 1);
+    assert.match(diagnostics[0].message, /pattern capture replaces binding 'captured'/);
+    assert.equal(source.slice(...diagnostics[0].range), "N");
+    assert.equal(source.slice(...diagnostics[0].notes[0].range), "captured");
+    for (const kind of ["array keys", "bitwise list"]) {
+        const node = syntax.nodes.find(item => item.kind === kind);
+        assert.deepEqual(node.operators.map(range => source.slice(...range)), ["|", "|"]);
+    }
+    const pattern = semantics.bindings.find(binding => binding.name === "N");
+    assert.equal(semantics.entities[pattern.target].detail, "Captures captured");
 });
 
 test("indexes declarations in files with pattern captures and space selection aliases", async () => {

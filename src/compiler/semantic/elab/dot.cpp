@@ -8,9 +8,9 @@ namespace {
 const Bindings* type_members(const Compent& compent) {
     if (const auto* space = std::get_if<Space>(&compent))
         return &space->exports;
-    if (const auto* structure = std::get_if<Struct>(&compent))
+    if (const auto* structure = type_if<Struct>(&compent))
         return &structure->members;
-    if (const auto* choice = std::get_if<Union>(&compent))
+    if (const auto* choice = type_if<Union>(&compent))
         return &choice->members;
     return nullptr;
 }
@@ -77,7 +77,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
     if (!type)
         return Diag{DiagId::invalid_operation, lhs->span, "dot requires a type or typed operand"};
 
-    if (auto pointer = std::get_if<Pointer>(&ctx[*type]); pointer && lhs->id != *type) {
+    if (auto pointer = type_if<Pointer>(&ctx[*type]); pointer && lhs->id != *type) {
         type = pointer->target;
         lhs = EntRef{ctx.add(Dereference{*type, read_value(*lhs)}), lhs->span};
     }
@@ -86,9 +86,9 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
     if (auto name = std::get_if<parser::Name>(&rhs.as); name && name->text.empty())
         return Diag{DiagId::expected_name, rhs.span, "missing member name"};
     if (auto name = std::get_if<parser::Name>(&rhs.as); name && name->text == "len" &&
-        (std::holds_alternative<Array>(ctx[*type]) || std::holds_alternative<Slice>(ctx[*type]))) {
+        (has_type<Array>(ctx[*type]) || has_type<Slice>(ctx[*type]))) {
         if (lhs->id == *type) {
-            if (auto array = std::get_if<Array>(&ctx[*type]))
+            if (auto array = type_if<Array>(&ctx[*type]))
                 return ctx.intern_literal(Number{ValueType::usize,
                                                  static_cast<std::uint64_t>(array->extent)});
         } else {
@@ -136,7 +136,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
 
     auto applied = [&](CompentRef result, std::optional<std::int64_t> position = {}) {
         if ((declaration || !std::holds_alternative<parser::Name>(rhs.as)) &&
-            (std::holds_alternative<Struct>(ctx[*type]) || std::holds_alternative<Union>(ctx[*type])))
+            (has_type<Struct>(ctx[*type]) || has_type<Union>(ctx[*type])))
             record_type_path(rhs.span, *type, env);
         if (std::holds_alternative<parser::Name>(rhs.as))
             record(rhs.span, result, OccurrenceRole::reference, declaration);
@@ -145,7 +145,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
         return result;
     };
 
-    if (pack || std::holds_alternative<Tuple>(ctx[*type]) || *type == Compctx::unit) {
+    if (pack || has_type<Tuple>(ctx[*type]) || *type == Compctx::unit) {
         auto constant = eval_constant({*selector, rhs.span});
         if (!constant)
             return constant.error();
@@ -153,7 +153,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
         if (!position)
             return Diag{DiagId::invalid_operation, rhs.span,
                         "tuple position requires a compile-time integer"};
-        const auto* tuple = std::get_if<Tuple>(&ctx[*type]);
+        const auto* tuple = type_if<Tuple>(&ctx[*type]);
         const auto* parts = pack ? &std::get<Pack>(ctx[*type]).parts : tuple ? &tuple->parts : nullptr;
         if (!parts || *position < 0 || static_cast<std::uint64_t>(*position) >= parts->size())
             return unavailable_member({DiagId::unknown_member, rhs.span, "tuple position is out of range"}, env);
@@ -163,7 +163,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
         return applied(ctx.add(ArrayIndex{part, *lhs, {*constant, rhs.span}}), *position);
     }
 
-    if (auto choice = std::get_if<Union>(&ctx[*type])) {
+    if (auto choice = type_if<Union>(&ctx[*type])) {
         if (lhs->id == *type)
             return Diag{DiagId::invalid_operation, lhs->span, "union member selection requires a value"};
         if (isvm::type_representation(*type, ctx) != ValueType::union_)
@@ -173,7 +173,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
         return applied(ctx.add(UnionMember{*lhs, *selector}));
     }
 
-    if (auto structure = std::get_if<Struct>(&ctx[*type])) {
+    if (auto structure = type_if<Struct>(&ctx[*type])) {
         const auto& statics = structure->static_regions;
         if (std::find(statics.begin(), statics.end(), *selector) != statics.end())
             return applied(*selector);

@@ -8,6 +8,16 @@ use Marked = type i32 | str;
 assert_const<const Marked != Answer>;
 assert_const<!concept { Marked <=> ::Primitive::Sum }!>;
 assert((40 | 2) == 42);
+assert_const<(const |32u32, 8u32, 2u32|) == 42u32>;
+assert(|(32 | 8), 2| == 42);
+let mut evaluation_order = 0;
+fn bit(value: i32, step: i32): i32 {
+    evaluation_order = evaluation_order * 10 + step;
+    value
+}
+assert(|bit(32, 1), bit(8, 2), bit(2, 3)| == 42 && evaluation_order == 123);
+assert(|true, bit(0, 4) != 0| && evaluation_order == 123);
+assert((true | (bit(0, 4) != 0)) && evaluation_order == 123);
 
 use Listed = |i32, str|;
 use Grouped = (|i32, str|);
@@ -29,7 +39,7 @@ assert_const<const |SelectType<bool | str>, i32| == Expanded>;
 use Scoped = |use Local = form<X: i32 | str> => X in bool, i32|;
 assert_const<const Scoped == |i32, bool|>;
 use FromNominal = |type i32, str|;
-use patt |type i32, str| = FromNominal;
+use patt |type i32, str| as: type = FromNominal;
 
 fn choose(flag: bool): i32 | str {
     if flag { 42 } else { "forty-two" }

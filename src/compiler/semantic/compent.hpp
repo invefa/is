@@ -15,7 +15,7 @@
 #include <vector>
 
 namespace islang {
-struct Basetype {
+struct Base {
     ValueType type;
 };
 
@@ -77,6 +77,7 @@ struct Pack {
 struct Array {
     CompentRef    element;
     std::int64_t  extent;
+    std::optional<CompentRef> index_enum{};
     bool                      operator==(const Array&) const = default;
 };
 
@@ -98,6 +99,7 @@ struct Dereference {
 struct ArrayInit {
     CompentRef          type;
     std::vector<EntRef> elements;
+    std::optional<SemTree> program{};
 };
 
 struct TupleInit {
@@ -135,7 +137,7 @@ struct Fn {
     std::vector<std::string> names{};
 };
 
-struct Type {
+struct Nominal {
     CompentRef underlying;
 };
 
@@ -214,8 +216,36 @@ struct ParameterReference {
     std::string name;
 };
 
-using Compent = std::variant<Basetype, Literal, Unit, Region, FieldPlace, Expr, Struct, StructInit, InstanceInit,
-                             Union, UnionInit, UnionMember, Enum, EnumVariant, EnumInit, Scope, Name, ConstScope, Space, Tuple, Array, Slice, Pointer, Dereference,
-                             ArrayInit, TupleInit, ArrayIndex,
-                             Type, FnType, FnProto, Fn, Form, Patt, Sum, Concept, Pack, ParameterReference>;
+using TypeAs = std::variant<Base, Unit, Struct, Tuple, Array, Slice, Pointer, Enum, Union, Sum, FnType, Nominal>;
+
+struct Type {
+    TypeAs as;
+};
+
+// Each type has one entity reference, shared by aliases and equal structural constructions.
+using Compent = std::variant<Type, Literal, Region, FieldPlace, Expr, StructInit, InstanceInit,
+                             UnionInit, UnionMember, EnumVariant, EnumInit, Scope, Name, ConstScope, Space,
+                             Dereference, ArrayInit, TupleInit, ArrayIndex,
+                             FnProto, Fn, Form, Patt, Concept, Pack, ParameterReference>;
+
+template <class Facet>
+const Facet* type_if(const Compent* compent) {
+    const auto* type = std::get_if<Type>(compent);
+    return type ? std::get_if<Facet>(&type->as) : nullptr;
+}
+
+template <class Facet>
+bool has_type(const Compent& compent) {
+    return type_if<Facet>(&compent) != nullptr;
+}
+
+template <class Facet>
+const Facet& type_as(const Compent& compent) {
+    return std::get<Facet>(std::get<Type>(compent).as);
+}
+
+template <class Facet>
+Facet& type_as(Compent& compent) {
+    return std::get<Facet>(std::get<Type>(compent).as);
+}
 } // namespace islang

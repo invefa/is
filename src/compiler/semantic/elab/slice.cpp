@@ -13,8 +13,8 @@ Result<CompentRef> Elaborator::elaborate_slice(const parser::Slice& syntax,
     }
 
     auto type = ctx.type_of_value(base->id);
-    auto array = type ? std::get_if<Array>(&ctx[*type]) : nullptr;
-    auto slice = type ? std::get_if<Slice>(&ctx[*type]) : nullptr;
+    auto array = type ? type_if<Array>(&ctx[*type]) : nullptr;
+    auto slice = type ? type_if<Slice>(&ctx[*type]) : nullptr;
     if (!array && !slice)
         return Diag{DiagId::invalid_operation, span, "slice requires an array or slice value"};
     auto element = array ? array->element : slice->element;

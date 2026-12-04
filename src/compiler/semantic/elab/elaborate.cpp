@@ -170,8 +170,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_form(ref, env);
     if (auto tuple = std::get_if<parser::Tuple>(&node.as))
         return elaborate_tuple(*tuple, env);
-    if (auto sum = std::get_if<parser::SumType>(&node.as))
-        return elaborate_sum(*sum, env);
+    if (auto list = std::get_if<parser::BarList>(&node.as))
+        return elaborate_bar_list(ref, *list, env);
     if (auto nominal = std::get_if<parser::Type>(&node.as))
         return elaborate_nominal(*nominal, env);
     if (auto pointer = std::get_if<parser::Pointer>(&node.as))
@@ -293,7 +293,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
                 "running a module requires a parameterless fn main"};
         } else {
             auto span = entry->declaration.value_or(Span{end, end});
-            auto result = std::get<FnType>(module.ctx[fn->signature]).result;
+            auto result = type_as<FnType>(module.ctx[fn->signature]).result;
             auto call = module.ctx.add(Expr{result, FnCall{EntRef{entry->target, span}, {}}});
             module.entry.tail = EntRef{call, span};
             module.entry.result = result;
