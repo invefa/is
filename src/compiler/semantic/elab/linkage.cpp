@@ -5,7 +5,7 @@
 namespace islang {
 namespace {
 bool c_abi_scalar(CompentRef type, const Compctx& ctx) {
-    const auto* base = type_if<Base>(&ctx[type]);
+    const auto* base = type_if<BaseType>(&ctx[type]);
     if (!base)
         return false;
     const auto kind = base->type;

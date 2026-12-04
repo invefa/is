@@ -518,6 +518,8 @@ assert((21->double()) == 42);
 
 space 的成员可以引用同一 space 中稍后定义的成员。函数可以通过该机制直接递归、互递归，或通过同一函数的成员别名递归。相互依赖且无法完成的普通绑定会报循环。
 
+构造 space 时，新建 region 沿外层 space 向外寻找存储归属。最近的运行时 scope 接纳这些 region，并在构造处初始化。遇到 constscope 时，存储接纳推迟到空间交付给外部运行时作用域。同一个 region 通过别名或多次导入共享既有存储。`let=Space` 则读取各公开绑定的值，按原名构造新的 region 和 space。
+
 ~~~is
 use Math = space {
     pub use sum = impl;
@@ -556,7 +558,7 @@ assert(double(21) == 42);
 
 `use` 后接具名引用时，引入最后一段的名称。接无名 space 时，引入该 space 的公开内容。若要公开引入的目标，可写 `pub use mod calc;`、`pub use calc::double;` 或 `pub use calc::*;`。
 
-模块从内置名称建立词法环境，公开声明对外可见。加载器按实际文件路径复用模块，多处引用同一文件时共用名义类型和静态存储。依赖闭环会报错。模块顶层构造的 region 对应静态存储，初值需要在编译期归约成标量。
+模块从内置名称建立词法环境，公开声明对外可见。加载器按实际文件路径复用模块，依赖闭环会报错。到达模块根的 region 归属 artifact 的全局存储。同一 artifact 中，能访问该 region 的模块共享一份存储，写入遵守 region 的可变性。当前全局初值须在编译期归约为标量。
 
 ## 编译期求值
 
@@ -631,7 +633,7 @@ assert(input * 7 == 42);
 
 ### constscope 和实体结果
 
-`const { ... }` 将 `const` 的编译期执行与 `{ ... }` 的局部名称环境和退出规则联动，构造编译期作用域 constscope。`const expr` 对一个 constexpr 请求求值，`: const` 检查内容已经确定的 typed value。constscope 可以执行多条语句，并由自身规则决定交付什么实体。尾置实体或 `done` 提供结果，可交付类型、region、space、函数或表达式等实体。`done` 结束当前构造，之后的语句不再处理。省略结果时交付 unit。
+`const { ... }` 将 `const` 的编译期执行与 `{ ... }` 的局部名称环境和退出规则联动，构造编译期作用域 constscope。`const expr` 对一个 constexpr 请求求值，`: const` 检查内容已经确定的 typed value。constscope 可以执行多条语句，并由自身规则决定交付什么实体。尾置实体或 `done` 提供结果，可交付类型、region、space、函数或表达式等实体。`done` 结束当前构造，之后的语句不再处理。自然结束和裸 `done;` 都交付空 pack `<>`。显式 `done ();` 交付 unit。
 
 constscope 内的 `use` 按普通绑定位解释右侧。比如 `use sum = 20 + 22;` 绑定算术表达式，`use sum = const 20 + 22;` 绑定已经求出的 `42`。构造中直接出现的 `if` 要求条件能在编译期求得 bool，只构造选中的分支。分支的花括号继承当前构造阶段，分支中的 `done` 可以结束整个 constscope。
 
@@ -1237,7 +1239,7 @@ assert_const<!CanMake<Empty>!>;
 
 ### 类别指称与 Kinds
 
-`::Kinds` 是预导入的 space，成员是可以赋名和复用的类别模式。实际定义见[类别库](../lib/kinds.is)。同一个 compent 可以满足多个类别，例如 literal 同时属于 Expr，fntype 同时属于 Type。`::Primitive` 提供更底层的形态模式，例如 `Basetype`。`Construct` 由 `patt _ { ... }` 定义。
+`::Kinds` 是预导入的 space，成员是可以赋名和复用的类别模式。实际定义见[类别库](../lib/kinds.is)。同一个 compent 可以满足多个类别，例如 literal 同时属于 Expr，fntype 同时属于 Type。`::Primitive` 提供更底层的形态模式，例如 `BaseType`。`Construct` 由 `patt _ { ... }` 定义。
 
 指称位根据右侧决定检查对象的类别、结构或值类型。`F: fn` 检查函数 compent，`F: fn(i32): i32` 检查 `F` 在值位是否适合这个签名，`S: patt fn(...)` 检查函数类型 compent。通过指称的绑定保留原对象的身份。
 
@@ -1261,28 +1263,44 @@ assert(Callable(41) == 42);
 | --- | --- | --- |
 | `let` | region 声明或枚举变体 region | `::Kinds::Region`、`patt let` |
 | `const` | literal，包括已算出的复合值与 unit | `::Kinds::Literal`、`patt const _` |
-| `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `::Kinds::Type` |
-| `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `::Kinds::Struct`、`::Kinds::Enum`、`::Kinds::Union` |
-| `space` | 命名空间，包括模块 | `::Kinds::Space` |
-| `fn`、`form` | 函数、泛式 | `patt fn(...) { ... }`、`patt form<...>` |
-| `patt`、`concept` | 模式、已经构造的 concept | `patt patt _`、`patt concept { ... }` |
+| `type` | 数据类型，包括基础类型、复合类型、名义类型和 fntype | `patt type` |
+| `struct`、`enum`、`union` | 结构体、枚举、联合体类型 | `patt struct`、`patt enum`、`patt union` |
+| `space` | 命名空间，包括模块 | `patt space` |
+| `fn`、`form` | 函数、泛式 | `patt fn`、`patt form` |
+| `patt`、`concept` | 模式、已经构造的 concept | `patt patt`、`patt concept` |
 
 `T: type` 指称类型实体。`f: fn` 指称函数实体。带参数的完整签名 `f: fn(i32): i32` 检查值与该签名是否适合。`struct<T> { ... }` 满足 `form`，应用这个泛式才得到满足 `struct` 的类型。泛化的 `concept` 同理。
 
 | 其他类别 | 可直接使用的模式 |
 | --- | --- |
 | 普通 scope、constscope | `patt { ... }`、`patt const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
-| name、base | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Base` |
+| name、basetype | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::BaseType` |
 | tuple、array | `patt ((...) as: type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
 | expr、construct、Kind | `patt: _`、`patt _ { ... }` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
-| 匿名和类型 | `patt \|..?\| as: type`，匹配归并后仍有多个备选的匿名和类型 |
+| sumtype | `::Kinds::SumType` 或 `patt \|..?\| as: type`，匹配归并后仍有多个备选的匿名和类型 |
 | slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
 | 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
 | 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
 | 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |
 
-isprim 对有对应关键词的类别指称优先输出关键词。严格输出补全 `P as name: C` 的三个槽。`P: C as name: D` 保留两次指称检查，展开为 `(P as _: C) as name: D`。
+isprim 将关键词指称写成显式类别模式，例如 `S: patt struct`。类型指称可直接写成 `x: i32`。严格输出补全 `P as name: C` 的三个槽。`P: C as name: D` 保留两次指称检查，展开为 `(P as _: C) as name: D`。
+
+### 模式应用与模式解构
+
+`patt P = subject` 交付一个 space，每个捕获成为公开绑定。`use patt P = subject` 导入该 space。`let patt P = subject` 等价于 `use let=(patt P = subject)`，以捕获值初始化新 region。用于 `let` 的运行时前件求值一次，模式必须对前件类型保证成功。
+
+~~~is
+use Value = 42;
+use MatchValue = patt Value as: i32;
+use patt (patt _) as Whole = MatchValue;
+use patt patt Value as: (as T) = Whole;
+use patt patt (as E) as: i32 = Whole;
+assert_const<const T == i32>;
+assert_const<E == 42>;
+~~~
+
+对整个模式的捕获取得原引用。模式内部的 `as` 结构可以检查描述和指称，括号中的捕获属于外层。可用 `const P == Q` 比较模式结构，比较保留捕获名、已解析的实体引用和择一顺序。
 
 ### 复合类型的成员绑定模式
 
@@ -1310,6 +1328,8 @@ assert_const<concept { alias <=> field }!>;
 
 
 ### 复合值的构造模式
+
+`patt _ { P; ... }` 检查构造 compent，并按求值顺序匹配显式初始化输入。定向数组的一组键共用一个输入，未使用的默认项没有输入。省略项可以跳过构造中的其他步骤。折叠后的值仍使用数组、元组、结构体等值模式。
 
 `patt _ { ... }` 检查复合值的构造描述，等价于 `::Kinds::Construct`。结构体、数组、元组、枚举与联合体的构造都可用这个类别检查。求值为 literal 后，就按 literal 匹配。
 
@@ -1436,7 +1456,7 @@ assert_const<Bump<41> == 42>;
 
 可用 `patt (_: struct | _: enum)` 组合类别，也可用 `patt let: i32` 在类别上加结构要求。检查 constscope 本身时，用 `@const { ... }` 保留构造，或用 `@:Plan` 取得直接绑定。普通引用 `Plan` 会取得构造结果。
 
-实参按实体解释。普通算术写法提供一个表达式，如果形参要求 `literal`，可以通过 `F<const 20 + 22>` 显式求出字面量。块式泛式可以用尾置实体或直接 `done` 交付结果。编译器检查实参数量，并按各自的指称检查实参与结果的类别或值类型。编译期可以传入或构造一个运行时调用表达式，等到把它放在运行时值位才执行。
+实参按实体解释。普通算术写法提供一个表达式，如果形参要求 `literal`，可以通过 `F<const 20 + 22>` 显式求出字面量。块式泛式可以用尾置实体或直接 `done` 交付结果。未交付实体时得到空 pack `<>`，空结果指称可以写 `: <>`，展开为 `: patt <>`。编译器检查实参数量，并按各自的指称检查实参与结果的类别或值类型。编译期可以传入或构造一个运行时调用表达式，等到把它放在运行时值位才执行。
 
 ### 应用、词法环境和身份
 

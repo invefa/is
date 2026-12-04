@@ -12,6 +12,8 @@ Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, cons
     const auto& value = ctx[compent->id];
     if (auto prototype = std::get_if<FnProto>(&value))
         return prototype->signature;
+    if (const auto* pack = std::get_if<Pack>(&value); pack && pack->parts.empty())
+        return ctx.add(Patt{PattOp::pack});
     if (std::holds_alternative<Patt>(value) ||
         ctx.is_type(compent->id))
         return compent->id;

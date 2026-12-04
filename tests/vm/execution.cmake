@@ -668,6 +668,7 @@ check(--run "fn addr():i32* { let local = 42; &local } *addr()" 1
   "pointer refers to a region outside its lifetime")
 
 check(--run "use pattern = 42; pattern" 0 "42")
+check(--run "space S { pub form F<> {}; }; use let=S;" 1 "space member 'F' cannot initialize a region")
 check(--run "use P = pattern _;" 1 "expected")
 check(--run "#[legacy_pattern = true]\nuse P = pattern _; assert_const<concept { 42 <=> P }!>; 42" 0 "42")
 check(--run "let mut r: i32 = 42; assert_const<concept { r <=> patt let mut: i32 = 42 }!>; assert_const<!concept { r <=> patt let mut: i32 }!>; r" 0 "42")

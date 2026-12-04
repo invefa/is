@@ -133,3 +133,24 @@ file(WRITE "${case_dir}/conflicting_selection.iss" [=[
 use mod lib::core::{increment as item, state as item};
 ]=])
 check(conflicting_selection.iss 1 "conflicting selection 'item'")
+
+file(WRITE "${case_dir}/artifact_state.is" [=[
+pub space Shared {
+    pub space Inner {
+        pub let mut counter = 40;
+    };
+};
+]=])
+file(WRITE "${case_dir}/artifact_writer.is" [=[
+use mod "artifact_state";
+pub fn bump() { artifact_state::Shared::Inner::counter += 2; }
+]=])
+file(WRITE "${case_dir}/artifact_entry.is" [=[
+use mod "artifact_state";
+use mod "artifact_writer";
+fn main() {
+    artifact_writer::bump();
+    artifact_state::Shared::Inner::counter
+}
+]=])
+check(artifact_entry.is 0 "^42\n$")

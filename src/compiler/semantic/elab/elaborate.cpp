@@ -162,6 +162,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return status.error();
         return *result;
     }
+    if (auto application = std::get_if<parser::PattApplication>(&node.as))
+        return apply_patt(*application, env);
     if (std::holds_alternative<parser::Concept>(node.as))
         return ctx.add(Concept{ref, env.capture()});
     if (auto application = std::get_if<parser::FormApplication>(&node.as))

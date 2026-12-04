@@ -133,12 +133,6 @@ class SyntaxTree {
                 } else if constexpr (std::is_same_v<T, Export>) {
                     parent.child(add({statement.span, "control", "export", {},
                                       {statement.target, statement.symbol}}));
-                } else if constexpr (std::is_same_v<T, Destructure>) {
-                    Node pattern{{statement.keyword.begin, parsent[statement.pattern].span.end},
-                        "pattern", "Destructuring pattern", {}, {statement.pattern}};
-                    pattern.operators.push_back(statement.keyword);
-                    parent.child(add(std::move(pattern)));
-                    parent.child(statement.subject);
                 } else {
                     parent.child(statement.value);
                 }
@@ -215,6 +209,9 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, PattExpression>) {
                 node.kind = "pattern";
                 node.child(item.term);
+            } else if constexpr (std::is_same_v<T, PattApplication>) {
+                node.kind = "pattern application";
+                node.children = {item.pattern, item.subject};
             } else if constexpr (std::is_same_v<T, PattTerm>) {
                 node.kind = "pattern";
                 static constexpr std::string_view patterns[] = {
@@ -224,7 +221,7 @@ class SyntaxTree {
                     "Binding pattern", "Array type pattern", "Slice type pattern", "Pointer type pattern",
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
-                    "Pattern category", "Constructor pattern",
+                    "Pattern category", "Constructor pattern", "Keyword category", "Pattern structure",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (trace.sum_patterns.contains(ref))
@@ -233,7 +230,7 @@ class SyntaxTree {
                     node.label = std::string(kind_spelling(*item.binding_kind)) + " binding pattern";
                 if (item.signature_kind)
                     node.label = std::string(kind_spelling(*item.signature_kind)) + " signature pattern";
-                if (!item.operation.empty())
+                if (!item.operation.empty() && item.kind != PattSyntax::pattern_structure)
                     node.label = "Expression pattern " + item.operation;
                 if (item.kind == PattSyntax::construction) {
                     node.child(item.operand);

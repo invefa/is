@@ -131,12 +131,12 @@ if(NOT SUGAR STREQUAL "strict")
 endif()
 
 file(READ "${case_dir}/examples/basics/bindings.isp" bindings)
-if(NOT bindings MATCHES "use value: let = let:i32 = 42i32;")
+if(NOT bindings MATCHES "use value: patt let = let:i32 = 42i32;")
   message(FATAL_ERROR "named let did not emit the region constraint")
 endif()
 
 file(READ "${case_dir}/tests/language/bindings.isp" constrained)
-if(NOT constrained MATCHES "use alias: let = number;" OR
+if(NOT constrained MATCHES "use alias: patt let = number;" OR
    NOT constrained MATCHES "use alias:i64 = alias;")
   message(FATAL_ERROR "binding constraints must emit the term directly after ':'")
 endif()
@@ -155,7 +155,7 @@ foreach(expected IN ITEMS "_.Point::horizontal" ".Point::x" "imported.Types::Rem
 endforeach()
 
 file(READ "${case_dir}/tests/language/staging.isp" staging)
-foreach(expected IN ITEMS "use Scaled = const {" "use Folded: const = const {"
+foreach(expected IN ITEMS "use Scaled = const {" "use Folded: patt const _ = const {"
                           "use first = 20i32;" "use second = first + 22i32;"
                           "use left = 20i32;" "use right = left + 22i32;" "done x = x + 22i32")
   string(FIND "${staging}" "${expected}" position)
@@ -172,20 +172,20 @@ endif()
 file(READ "${case_dir}/tests/language/patterns.isp" patterns)
 if(NOT patterns MATCHES "patt [(]_ as a: i32, _ as b: i32[)]" OR
    NOT patterns MATCHES "R.*got[(][(]_ as n: _, true[)][)]" OR
-   NOT patterns MATCHES "[(]_ as _: i32[)] as twice_checked: const")
+   NOT patterns MATCHES "[(]_ as _: i32[)] as twice_checked: [(]patt const _[)]")
   message(FATAL_ERROR "isprim must expand constrained captures and enum payload patterns")
 endif()
 
 file(READ "${case_dir}/tests/language/calls.isp" calls)
 if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
    NOT calls MATCHES "CombineValues<4i32><2i32>" OR
-   NOT calls MATCHES "form [{][ \n]+form<B: const>")
+   NOT calls MATCHES "form[ )]*[{][ \n]+done form<B: patt const _>")
   message(FATAL_ERROR "grouped declarations and calls must emit nested fn and form primitives")
 endif()
 
 file(READ "${case_dir}/tests/language/categories.isp" categories)
-foreach(expected IN ITEMS "use Cell: let =" "use Computed: const =" "<=> struct"
-                          "form<T: struct>: concept" "use Signature: ::Kinds::FnType")
+foreach(expected IN ITEMS "use Cell: patt let =" "use Computed: patt const _ =" "<=> patt struct"
+                          "form<T: patt struct>:(patt concept)" "use Signature: ::Kinds::FnType")
   string(FIND "${categories}" "${expected}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "missing expected category in isprim: ${expected}")
@@ -194,7 +194,7 @@ endforeach()
 
 
 file(READ "${case_dir}/tests/language/enum_regions.isp" enum_regions)
-foreach(expected IN ITEMS "use empty: let = let:();" "Local{ _.count = 42i32 }"
+foreach(expected IN ITEMS "use empty: patt let = let:();" "Local{ _.count = 42i32 }"
                           "Local{ _.empty = () }" "Reading{ _.pair = (42i32, true) }")
   string(FIND "${enum_regions}" "${expected}" position)
   if(position EQUAL -1)

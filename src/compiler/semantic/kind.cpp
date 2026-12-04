@@ -12,7 +12,7 @@ struct KindName {
 
 constexpr KindName kind_names[]{
     {"type", "Type", Kind::type, "type"},
-    {"base", "Base", Kind::base},
+    {"basetype", "BaseType", Kind::basetype},
     {"literal", "Literal", Kind::literal, "const"},
     {"construct", "Construct", Kind::construct},
     {"expr", "Expr", Kind::expr},
@@ -27,6 +27,7 @@ constexpr KindName kind_names[]{
     {"array", "Array", Kind::array},
     {"enum", "Enum", Kind::enumeration, "enum"},
     {"union", "Union", Kind::union_, "union"},
+    {"sumtype", "SumType", Kind::sumtype},
     {"fntype", "FnType", Kind::fntype},
     {"fnproto", "FnProto", Kind::fnproto},
     {"fn", "Fn", Kind::fn, "fn"},
@@ -72,7 +73,8 @@ std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
         Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
         Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
-        Kind::enumeration, Kind::union_, Kind::array, Kind::tuple, Kind::pack, Kind::base, Kind::type,
+        Kind::enumeration, Kind::union_, Kind::sumtype, Kind::array, Kind::tuple, Kind::pack,
+        Kind::basetype, Kind::type,
         Kind::expr,
     };
     for (auto kind : selectors)
@@ -121,7 +123,7 @@ Status bind_kinds(Compctx& ctx, semantic::LexicalScope& builtins, CompentRef def
         if (!mask)
             return Diag{DiagId::invalid_operation, {},
                         "prelude kind " + std::string(item.member) + " requires a shape pattern"};
-        if (pattern->category != item.kind)
+        if (ctx.kind_pattern(item.kind) != member->target)
             member->target = ctx.register_kind(item.kind, Patt{.op = PattOp::shape, .shapes = mask});
         member->declaration.reset();
         member->retained_name.reset();

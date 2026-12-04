@@ -303,7 +303,11 @@ std::optional<ParsentRef> Parser::category_constraint(bool before_form_body, boo
 Result<ParsentRef> Parser::constraint_operand(bool before_form_body) {
     if (auto category = category_constraint(before_form_body))
         return *category;
-    return type_operand();
+    const auto prior = std::exchange(pattern_form_result,
+        before_form_body ? std::optional{boundary()} : std::nullopt);
+    auto result = type_operand();
+    pattern_form_result = prior;
+    return result;
 }
 
 Result<ParsentRef> Parser::type_operand() {
@@ -409,6 +413,16 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
         lhs = node(begin, Binary{std::string(op.text), op.span, *lhs, *rhs}, {op.span});
     }
     auto op = statement_operator();
+    if (minimum == 1 && index != angle_end && op.text == "=")
+        if (const auto* pattern = std::get_if<PattExpression>(&parsent[*lhs].as)) {
+            const auto term = pattern->term;
+            const auto marker = parsent[*lhs].operators.front();
+            advance();
+            auto subject = expression(1, allow_struct_init);
+            if (!subject)
+                return subject.error();
+            return node(begin, PattApplication{term, *subject}, {marker, op.span});
+        }
     if (minimum == 1 && index != angle_end && allow_assignment && assignment(op.text)) {
         auto assign = parse_assignment(*lhs, op, allow_struct_init);
         if (!assign)

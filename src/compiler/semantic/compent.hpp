@@ -15,7 +15,7 @@
 #include <vector>
 
 namespace islang {
-struct Base {
+struct BaseType {
     ValueType type;
 };
 
@@ -57,9 +57,14 @@ struct Concept {
     Bindings           captures;
 };
 
+using SpaceSetup = std::shared_ptr<const std::vector<SemNode>>;
+using SpaceStep = std::variant<EntRef, SpaceSetup>;
+
 struct Space {
     Bindings exports;
     std::map<std::string, Span, std::less<>> private_members{};
+    std::vector<SpaceStep> initialization{};
+    std::optional<Span> pattern_site{};
 };
 
 struct Tuple {
@@ -100,6 +105,7 @@ struct ArrayInit {
     CompentRef          type;
     std::vector<EntRef> elements;
     std::optional<SemTree> program{};
+    std::optional<std::vector<EntRef>> inputs{};
 };
 
 struct TupleInit {
@@ -203,7 +209,7 @@ struct Enum {
     Bindings members;
 };
 
-struct Sum {
+struct SumType {
     std::vector<CompentRef> variants;
 };
 
@@ -216,7 +222,7 @@ struct ParameterReference {
     std::string name;
 };
 
-using TypeAs = std::variant<Base, Unit, Struct, Tuple, Array, Slice, Pointer, Enum, Union, Sum, FnType, Nominal>;
+using TypeAs = std::variant<BaseType, Unit, Struct, Tuple, Array, Slice, Pointer, Enum, Union, SumType, FnType, Nominal>;
 
 struct Type {
     TypeAs as;

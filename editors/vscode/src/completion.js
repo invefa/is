@@ -184,7 +184,7 @@ function completions(document, position, state) {
         const bound = entity?.valueTypeRef !== undefined ? entities[entity.valueTypeRef] : undefined;
         const signature = signatureInfo(entity) ?? signatureInfo(bound);
         result.detail = signature ? signatureText(signature, item.name) : entity?.valueType ?? entity?.detail;
-        const kindMatch = annotation && ["kind", "type", "basetype", "fntype", "fnproto", "struct", "enum",
+        const kindMatch = annotation && ["kind", "type", "basetype", "sumtype", "fntype", "fnproto", "struct", "enum",
             "union", "tuple", "array", "slice", "pointer"].includes(entity?.kind);
         const expectedMatch = expected && (entity?.valueType === expected || entity?.kind === expected);
         const relevance = kindMatch || expectedMatch ? "0" : item.keyword ? "4" :

@@ -50,7 +50,7 @@ class Isprim {
     std::string constraint_spelling(ParsentRef ref) const;
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
-    enum class Tail { normal, compent, grouped };
+    enum class Tail { normal, compent, grouped, construction };
     std::string block(const Scope& scope, bool arm = false, Tail tail = Tail::normal) const;
     std::string scoped_regions(const Scope& scope, Span range) const;
     bool contains_exit(Span range) const;

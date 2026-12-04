@@ -482,7 +482,7 @@ test("reports pattern captures and keeps failed destructuring atomic", async () 
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
     assert.ok(syntax.nodes.some(node => node.kind === "pattern"));
-    const keywords = syntax.nodes.filter(node => node.kind === "pattern")
+    const keywords = syntax.nodes.filter(node => ["pattern", "pattern application"].includes(node.kind))
         .flatMap(node => node.operators ?? [])
         .filter(([begin, end]) => source.slice(begin, end) === "patt");
     assert.equal(keywords.length, 3);
@@ -641,7 +641,7 @@ test("reports anonymous sum alternatives and the narrowed payload type", async (
     assert.deepEqual(diagnostics, []);
     const binding = semantics.bindings.find(item => item.name === "Choice");
     const sum = semantics.entities[binding.target];
-    assert.equal(sum.kind, "sum");
+    assert.equal(sum.kind, "sumtype");
     assert.deepEqual(sum.links.map(item => item.name).sort(), ["alternative i32", "alternative str"]);
     const captured = semantics.occurrences.find(item =>
         item.role === "reference" && source.slice(...item.range) === "n");

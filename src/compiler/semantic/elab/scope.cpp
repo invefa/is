@@ -25,25 +25,20 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
             if (!effect)
                 return effect.error();
             if (*effect && falls_through) {
-                if (in_prefix && block.demand_regions)
+                if (const auto* value = std::get_if<Space>(&ctx[(**effect).id]))
+                    admit_space(*value, scope);
+                else if (in_prefix && block.demand_regions)
                     deferred.emplace_back(**effect, decl);
                 else
                     declare_region(scope, **effect, ctx.region_of((**effect).id)->initial);
             }
         } else if (auto include = std::get_if<parser::Import>(&item)) {
-            std::optional<EntRef> effect;
-            if (auto status = import(*include, env, nullptr, &effect); !status)
-                return status.error();
-            if (effect && falls_through)
-                declare_region(scope, *effect, ctx.region_of(effect->id)->initial);
+            return import(*include, env, nullptr, falls_through ? &scope : nullptr);
         } else if (auto control = std::get_if<parser::Export>(&item)) {
             auto exported = elaborate_export(*control, env);
             if (!exported)
                 return exported.error();
             native_exports.push_back(std::move(*exported));
-        } else if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
-            SemTree discarded{};
-            return destructure(*destructuring, env, falls_through ? &scope : &discarded);
         } else if (auto assign = std::get_if<parser::Assignment>(&item)) {
             SemTree discarded;
             return elaborate_assignment(*assign, env, falls_through ? scope : discarded, true);
@@ -54,12 +49,27 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
                 SemTree discarded;
                 return expand(ref, env, falls_through ? scope : discarded);
             }
-            const auto* scoped = std::get_if<parser::Scope>(&parsent[ref].as);
-            auto operand = scoped && scoped->in_bindings ? resolve_compent(ref, env) : runtime_value(ref, env);
+            const auto& syntax = parsent[ref].as;
+            const auto* scoped = std::get_if<parser::Scope>(&syntax);
+            const bool compent_statement = (scoped && scoped->in_bindings) ||
+                std::holds_alternative<parser::ConstScope>(syntax) ||
+                std::holds_alternative<parser::Space>(syntax) ||
+                std::holds_alternative<parser::PattApplication>(syntax) ||
+                std::holds_alternative<parser::FormApplication>(syntax);
+            auto operand = compent_statement ? resolve_compent(ref, env) : runtime_value(ref, env);
             if (!operand)
                 return operand.error();
+            if (const auto* value = std::get_if<Space>(&ctx[operand->id])) {
+                if (falls_through)
+                    admit_space(*value, scope);
+                return std::monostate{};
+            }
             if (scoped && scoped->in_bindings && !ctx.type_of_value(operand->id))
                 return std::monostate{};
+            if (const auto* pack = std::get_if<Pack>(&ctx[operand->id]); pack && pack->parts.empty())
+                return std::monostate{};
+            if (!ctx.type_of_value(operand->id))
+                return Diag{DiagId::invalid_operation, operand->span, "statement requires a runtime value or empty pack"};
             if (falls_through)
                 scope.statements.emplace_back(DoStmt{read_value(*operand)});
             falls_through &= ctx.type_of_value(operand->id) != Compctx::never_type;
@@ -71,6 +81,12 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
         auto tail = hint ? runtime_value(*block.tail, env, hint) : resolve_compent(*block.tail, env);
         if (!tail)
             return tail.error();
+        if (!scoped_compent && !hint)
+            if (const auto* value = std::get_if<Space>(&ctx[tail->id])) {
+                if (falls_through)
+                    admit_space(*value, scope);
+                return std::monostate{};
+            }
         const auto type = ctx.type_of_value(tail->id);
         if (scoped_compent && falls_through && scope.statements.empty() && type != Compctx::never_type) {
             *scoped_compent = tail->id;

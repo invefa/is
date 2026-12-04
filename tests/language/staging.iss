@@ -138,3 +138,26 @@ use SameRegion = ReturnedRegion;
 assert_const<concept { SameRegion <=> ReturnedRegion }!>;
 SameRegion += 22;
 assert(ReturnedRegion == 42 && initializer_order == 12345);
+let mut space_calls = 0;
+fn space_initial() { space_calls += 1; 20 }
+const {
+    space Discarded { let item = space_initial(); };
+};
+assert(space_calls == 0);
+use Escaped = const {
+    space Outer {
+        pub space Inner { pub let mut item = space_initial(); };
+        pub let extra = 22;
+    };
+    done Outer;
+};
+assert(Escaped::Inner::item + Escaped::extra == 42 && space_calls == 1);
+use Escaped::Inner;
+use Inner;
+item += 2;
+assert(Escaped::Inner::item == 22 && space_calls == 1);
+{
+    use let mut=Inner;
+    item = 0;
+    assert(Inner::item == 22);
+};

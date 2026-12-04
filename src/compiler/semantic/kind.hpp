@@ -15,8 +15,8 @@ struct LexicalScope;
 }
 
 enum class Kind {
-    type, base, literal, construct, expr, region, name, scope, constscope, space, structure,
-    tuple, pack, array, enumeration, union_, fntype, fnproto, fn, form, kind, pattern, concept_, count,
+    type, basetype, literal, construct, expr, region, name, scope, constscope, space, structure,
+    tuple, pack, array, enumeration, union_, sumtype, fntype, fnproto, fn, form, kind, pattern, concept_, count,
 };
 
 class Compctx;

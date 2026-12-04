@@ -46,6 +46,13 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     };
     switch (kind) {
         case Syntax::any: break;
+        case Syntax::category: {
+            const auto category = std::get<parser::KindKeyword>(parsent[*syntax.operand].as).kind;
+            auto mask = aggregate_shape(category);
+            if (category == Kind::region)
+                mask = region_shape();
+            return ctx.add(Patt{.op = PattOp::shape, .shapes = mask, .category = category});
+        }
         case Syntax::exact:
         case Syntax::variant: {
             if (kind == Syntax::exact && capture_reference(*syntax.operand)) {
@@ -131,6 +138,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             }
             break;
         case Syntax::either: pattern.op = PattOp::either; break;
+        case Syntax::pattern_structure: pattern.op = PattOp::pattern_structure; break;
         case Syntax::pack:
         case Syntax::tuple:
             pattern.op = kind == Syntax::pack ? PattOp::pack : PattOp::tuple;
@@ -155,8 +163,12 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             pattern.relations = syntax.relations;
             break;
         case Syntax::construction: {
-            if (!syntax.operand)
-                return ctx.add(Patt{.op = PattOp::shape, .shapes = aggregate_shape(Kind::construct)});
+            if (!syntax.operand) {
+                if (pattern.gaps.size() == 1 && syntax.parts.empty())
+                    return ctx.add(Patt{.op = PattOp::shape, .shapes = aggregate_shape(Kind::construct)});
+                pattern.op = PattOp::construction;
+                break;
+            }
             auto type = elaborate_compent(*syntax.operand, env);
             if (!type)
                 return type.error();
@@ -494,47 +506,37 @@ Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, seman
     return std::monostate{};
 }
 
-Status Elaborator::destructure(const parser::Destructure& syntax, semantic::LexicalScope& env,
-                               SemTree* program) {
+Result<CompentRef> Elaborator::apply_patt(const parser::PattApplication& syntax,
+                                        const semantic::LexicalScope& env, bool runtime) {
     const auto span = parsent[syntax.pattern].span;
-    if (syntax.region && !program)
-        return Diag{DiagId::invalid_operation, span, "let destructuring requires a value scope"};
     auto pattern = elaborate_patt(syntax.pattern, env);
     if (!pattern)
         return pattern.error();
     if (auto status = validate_patt(*pattern, span); !status)
-        return status;
-    auto subject = syntax.region ? runtime_value(syntax.subject, env) : resolve_compent(syntax.subject, env);
+        return status.error();
+    auto subject = runtime ? runtime_value(syntax.subject, env) : resolve_compent(syntax.subject, env);
     if (!subject)
         return subject.error();
-    if (syntax.region) {
-        SemTree staging{};
-        auto saved = stage_pattern_subject(*subject, *ctx.type_of_value(subject->id), staging);
-        auto result = match_patt(*pattern, saved, true);
-        if (!result)
-            return result.error();
-        if (!result->possible || result->condition)
-            return Diag{DiagId::invalid_operation, span, "let pattern must match every value of the type"};
-        program->statements.insert(program->statements.end(), staging.statements.begin(), staging.statements.end());
-        return bind_captures(result->captures, env, span, program, syntax.mut);
-    }
-    auto result = match_patt(*pattern, *subject);
+    SemTree staging{};
+    const auto matched_subject = runtime
+        ? stage_pattern_subject(*subject, *ctx.type_of_value(subject->id), staging) : *subject;
+    auto result = match_patt(*pattern, matched_subject, runtime);
     if (!result)
         return result.error();
-    if (!result->possible)
-        return Diag{DiagId::invalid_operation, span, "use destructuring pattern did not match"};
-    if (auto status = bind_captures(result->captures, env, span); !status)
-        return status;
-    if (program) {
-        for (const auto& capture : result->captures) {
-            auto* region = std::get_if<Region>(&ctx[capture.value.id]);
-            if (region && !region->is_static && adopt_region(capture.value.id)) {
-                const auto initial = region->initial;
-                declare_region(*program, {capture.value.id, capture.source == source ? capture.name.span : span},
-                               initial);
-            }
-        }
+    if (!result->possible || result->condition)
+        return Diag{DiagId::invalid_operation, span, runtime
+            ? "let pattern must match every value of the type" : "use destructuring pattern did not match"};
+    Space bindings;
+    bindings.pattern_site = span;
+    if (!staging.statements.empty())
+        bindings.initialization.emplace_back(std::make_shared<const std::vector<SemNode>>(
+            std::move(staging.statements)));
+    for (const auto& capture : result->captures) {
+        const auto origin = capture.source == source ? std::optional{capture.name.span} : std::nullopt;
+        bindings.exports.emplace_back(capture.name.text, capture.value.id, origin);
+        if (std::holds_alternative<Region>(ctx[capture.value.id]))
+            bindings.initialization.emplace_back(EntRef{capture.value.id, origin.value_or(span)});
     }
-    return std::monostate{};
+    return ctx.add(std::move(bindings));
 }
 } // namespace islang

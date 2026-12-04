@@ -17,6 +17,8 @@ class Elaborator {
     std::vector<FnExport>&                 native_exports;
     std::map<std::size_t, Result<CompentRef>> modules;
     std::set<CompentRef>                   adopted_regions;
+    std::set<CompentRef>                   space_owned_regions;
+    std::set<SpaceSetup>                   admitted_space_setups;
     std::set<CompentRef>                   deferred_expressions;
     std::set<parser::ParsentRef>           warned_legacy_captures;
 
@@ -31,6 +33,7 @@ class Elaborator {
         bool                   file_scope{};
         std::optional<parser::BindingConstraint> constraint;
         const parser::Name* unbinding{};
+        std::vector<EntRef>* regions{};
     };
 
     std::map<CompentRef, Pending> pending;
@@ -176,7 +179,8 @@ class Elaborator {
     Result<PattMatch> match_patt(CompentRef pattern, EntRef subject, bool runtime = false,
                                        std::optional<CompentRef> variant = {},
                                        std::span<const PattCapture> captures = {});
-    Status destructure(const parser::Destructure& syntax, semantic::LexicalScope& env, SemTree* program);
+    Result<CompentRef> apply_patt(const parser::PattApplication& syntax, const semantic::LexicalScope& env,
+                                bool runtime = false);
     Status bind_captures(const std::vector<PattCapture>& captures, semantic::LexicalScope& env,
                          Span site, SemTree* program = nullptr, bool mut = false);
     std::optional<CompentRef> infer_form_result(const parser::Form& syntax, const Form& form,
@@ -275,7 +279,9 @@ class Elaborator {
     Result<CompentRef> select_members(CompentRef base, std::span<const parser::Name> names,
                                      const semantic::LexicalScope& env, bool direct = true);
     Status import(const parser::Import& item, semantic::LexicalScope& local, Space* exports = nullptr,
-                  std::optional<EntRef>* effect = nullptr);
+                  SemTree* program = nullptr);
+    void admit_space(const Space& value, SemTree& program);
+    Status admit_artifact_region(EntRef region);
     bool adopt_region(CompentRef id);
     bool region_adopted(CompentRef id) const;
     void release_region(CompentRef id);

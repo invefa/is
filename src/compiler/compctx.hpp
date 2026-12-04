@@ -28,20 +28,21 @@ struct PlaceProjection {
 
 class Compctx {
     std::vector<Compent> compents{
-        Type{Base{ValueType::i32}},
+        Type{BaseType{ValueType::i32}},
         Type{Unit{}},
-        Type{Base{ValueType::boolean}},
+        Type{BaseType{ValueType::boolean}},
         Literal{false},
         Literal{true},
-        Type{Base{ValueType::i64}},
-        Type{Base{ValueType::never}},
-        Type{Base{ValueType::str}},
+        Type{BaseType{ValueType::i64}},
+        Type{BaseType{ValueType::never}},
+        Type{BaseType{ValueType::str}},
     };
     std::map<Scalar, CompentRef>                                         literals;
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
     std::map<CompentRef, CompentRef> implicit_initializers;
     std::set<CompentRef> composite_literals;
     std::array<CompentRef, static_cast<std::size_t>(Kind::count)> kind_patterns{};
+    std::map<PattKey, std::size_t>                                     patterns;
     std::map<std::pair<std::string, std::optional<CompentRef>>, CompentRef> retained_names;
     std::map<ValueType, CompentRef> basetypes{{ValueType::i32, CompentRef{0}},
                                               {ValueType::i64, CompentRef{5}},

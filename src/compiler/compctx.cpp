@@ -56,7 +56,7 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
         return label("enum", id);
     if (has_type<Union>(compent))
         return label("union", id);
-    if (auto sum = type_if<Sum>(&compent)) {
+    if (auto sum = type_if<SumType>(&compent)) {
         std::string alternatives;
         for (auto variant : sum->variants) {
             if (!alternatives.empty())
@@ -106,11 +106,13 @@ std::string Compctx::describe_compent(CompentRef id) const {
 Compctx::Compctx() {
     for (auto type : numeric_types)
         if (!basetypes.contains(type))
-            basetypes.emplace(type, add(Base{type}));
+            basetypes.emplace(type, add(BaseType{type}));
 }
 
 CompentRef Compctx::add(Compent value) {
     auto id = CompentRef{compents.size()};
+    if (auto* pattern = std::get_if<Patt>(&value))
+        pattern->identity = patterns.try_emplace(patt_key(*pattern, *this), patterns.size()).first->second;
     if (region_observers && std::holds_alternative<Region>(value))
         created_regions.push_back(id);
     compents.push_back(std::move(value));
@@ -263,7 +265,7 @@ std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
 }
 
 ValueType Compctx::basetype_kind(CompentRef id) const {
-    const auto* base = type_if<Base>(&(*this)[id]);
+    const auto* base = type_if<BaseType>(&(*this)[id]);
     return base ? base->type : ValueType::unavailable;
 }
 
@@ -441,7 +443,7 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
 CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
     std::vector<CompentRef> alternatives;
     for (auto type : types) {
-        if (auto sum = type_if<Sum>(&(*this)[type])) {
+        if (auto sum = type_if<SumType>(&(*this)[type])) {
             for (auto alternative : sum->variants)
                 alternatives.push_back(std::get<EnumVariant>((*this)[alternative]).payload);
         } else {
@@ -454,18 +456,18 @@ CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
         return alternatives.front();
     auto [entry, fresh] = sum_types.try_emplace(alternatives);
     if (fresh) {
-        auto owner = add(Sum{});
-        Sum sum;
+        auto owner = add(SumType{});
+        SumType sum;
         for (auto payload : alternatives)
             sum.variants.push_back(add(EnumVariant{owner, sum.variants.size(), payload}));
-        type_as<Sum>(compents[static_cast<std::size_t>(owner)]) = std::move(sum);
+        type_as<SumType>(compents[static_cast<std::size_t>(owner)]) = std::move(sum);
         entry->second = owner;
     }
     return entry->second;
 }
 
 std::optional<CompentRef> Compctx::sum_variant(CompentRef owner, CompentRef payload) const {
-    if (const auto* sum = type_if<Sum>(&(*this)[owner])) {
+    if (const auto* sum = type_if<SumType>(&(*this)[owner])) {
         auto found = std::ranges::find_if(sum->variants, [&](auto ref) {
             return std::get<EnumVariant>((*this)[ref]).payload == payload;
         });

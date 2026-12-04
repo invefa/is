@@ -47,6 +47,8 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
     // an unowned region returned by a compile-time scope.
     if ((constructed_region || admission == Admission::unowned) && adopt_region(id))
         return std::optional{EntRef{id, parsent[decl.target].span}};
+    if (admission == Admission::unowned && std::holds_alternative<Space>(ctx[id]))
+        return std::optional{EntRef{id, parsent[decl.target].span}};
     return std::optional<EntRef>{};
 }
 } // namespace islang

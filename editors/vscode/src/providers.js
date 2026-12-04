@@ -45,6 +45,7 @@ function tokenType(entity, role) {
         case "tuple":
         case "union":
         case "sum":
+        case "sumtype":
         case "slice":
         case "pointer":
         case "fntype":
@@ -169,7 +170,8 @@ function collectTokens(document, state) {
             node.label?.startsWith("Expression pattern");
         const angleOperator = angleOperators.has(spelling) &&
             (node.kind === "binary" || node.kind === "assignment" || expressionPattern);
-        const patternKeyword = node.kind === "pattern" && (spelling === "patt" || spelling === "pattern");
+        const patternKeyword = (node.kind === "pattern" || node.kind === "pattern application") &&
+            (spelling === "patt" || spelling === "pattern");
         const type = patternKeyword || (expressionPattern && spelling === "expr")
             ? "keyword" : "islangBuiltinOperator";
         if ((type === "keyword" || builtinSpellings.has(spelling) || angleOperator) &&

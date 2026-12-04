@@ -333,8 +333,8 @@ public:
 
     CompentDescription describe(CompentRef id) const {
         const auto& compent = ctx[id];
-        if (has_type<Base>(compent))
-            return {"base", type(id)};
+        if (has_type<BaseType>(compent))
+            return {"basetype", type(id)};
         if (auto literal = std::get_if<Literal>(&compent)) {
             std::ostringstream value;
             std::visit([&](const auto& literal) {
@@ -402,7 +402,7 @@ public:
         }
         if (auto init = std::get_if<EnumInit>(&compent)) {
             auto owner = std::get<EnumVariant>(ctx[init->variant]).owner;
-            auto kind = has_type<Sum>(ctx[owner]) ? "sum initializer" : "enum initializer";
+            auto kind = has_type<SumType>(ctx[owner]) ? "sum initializer" : "enum initializer";
             CompentDescription result{kind, type(owner), {{"type", owner}, {"variant", init->variant}}};
             if (init->payload)
                 result.links.emplace_back("payload", init->payload->id);
@@ -434,8 +434,8 @@ public:
         if (auto enumeration = type_if<Enum>(&compent))
             return {"enum", std::to_string(enumeration->variants.size()) + " variants",
                     enumeration->members};
-        if (auto sum = type_if<Sum>(&compent)) {
-            CompentDescription result{"sum", type(id, 0, false)};
+        if (auto sum = type_if<SumType>(&compent)) {
+            CompentDescription result{"sumtype", type(id, 0, false)};
             for (auto ref : sum->variants) {
                 auto payload = std::get<EnumVariant>(ctx[ref]).payload;
                 result.links.emplace_back("alternative " + type(payload), payload);

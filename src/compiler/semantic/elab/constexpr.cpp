@@ -32,6 +32,9 @@ Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary
                     std::holds_alternative<Name>(ctx[rhs->id]);
     if (types || places || names)
         return Compctx::boolean((lhs->id == rhs->id) == equality);
+    if (const auto* left = std::get_if<Patt>(&ctx[lhs->id]))
+        if (const auto* right = std::get_if<Patt>(&ctx[rhs->id]))
+            return Compctx::boolean((left->identity == right->identity) == equality);
 
     auto kind = ctx.value_basetype(lhs->id);
     if (!is_scalar(kind) || kind != ctx.value_basetype(rhs->id))

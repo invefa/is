@@ -22,6 +22,7 @@ class Parser {
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
     std::optional<Boundary>              requirement_boundary;
+    std::optional<Boundary>              pattern_form_result;
     std::vector<Diag>*                    analysis_errors{};
     FileControls                          controls;
     std::optional<ParsentRef>             root_label;

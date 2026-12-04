@@ -54,18 +54,13 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
         return value.error();
     if (auto status = check_constraint(item->second.constraint, *value, env); !status)
         return status.error();
-    if (item->second.file_scope && constructed_region && std::holds_alternative<Region>(ctx[*value])) {
-        auto initial = std::get<Region>(ctx[*value]).initial;
-        if (!initial || !is_scalar(ctx.value_basetype(initial->id)))
-            return Diag{DiagId::invalid_initializer, node->span,
-                        "module region requires a scalar constant initializer"};
-        auto constant = eval_constant(*initial);
-        if (!constant)
-            return constant.error();
-        ctx.set_region_initial(*value, EntRef{*constant, initial->span});
-        ctx.set_static(*value);
-        adopt_region(*value);
+    if (item->second.regions && constructed_region && std::holds_alternative<Region>(ctx[*value])) {
+        item->second.regions->push_back({*value, node->span});
+        space_owned_regions.insert(*value);
     }
+    if (item->second.file_scope && constructed_region)
+        if (auto status = admit_artifact_region({*value, node->span}); !status)
+            return status.error();
     if (*value != slot)
         ctx.bind_name(slot, *value);
     pending.erase(item);

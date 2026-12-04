@@ -198,10 +198,22 @@ function describe(entity, id, spelling, definition, context, definitionHere, exp
     const result = new vscode.MarkdownString();
     const typeLabels = {
         base: "base type", basetype: "base type", unit: "unit type", type: "nominal type", struct: "struct type",
-        enum: "enum type", union: "union type", sum: "sum type", tuple: "tuple type",
-        array: "array type", slice: "slice type", pointer: "pointer type", fntype: "function type",
+        enum: "enum type", union: "union type", sum: "sum type", sumtype: "sum type", tuple: "tuple type",
+        array: "array type", slice: "slice type", pointer: "pointer type", fntype: "fn type",
     };
-    const label = typeLabels[entity.kind] ?? entity.kind;
+    let label = typeLabels[entity.kind] ?? entity.kind;
+    if (entity.kind === "type") {
+        let underlying = entity;
+        const visited = new Set();
+        while (underlying?.kind === "type") {
+            const next = underlying.links?.find(link => link.name === "underlying")?.target;
+            if (next === undefined || visited.has(next)) break;
+            visited.add(next);
+            underlying = state.report.semantics?.entities?.[next];
+        }
+        const base = typeLabels[underlying?.kind];
+        if (underlying?.kind !== "type" && base) label = "nominal " + base;
+    }
     section(result, detailed ? label + " #" + id : label);
     if (entity.product) {
         const { kind, order } = entity.product;
@@ -299,7 +311,7 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
             appendExpressionPreview(result, entity, document, state, type);
         if (!shown)
             sourceCode(result, annotated(source, type, true));
-    } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "sum", "fn", "fnproto", "fntype", "form"]
+    } else if (entity && ["array", "tuple", "slice", "pointer", "type", "basetype", "sum", "sumtype", "fn", "fnproto", "fntype", "form"]
         .includes(entity.kind)) {
         sourceCode(result, entity.detail);
     }

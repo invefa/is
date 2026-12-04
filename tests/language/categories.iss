@@ -137,3 +137,23 @@ assert(Field == 42);
     use NumberType: type = i32;
     assert_const<concept { Number <=> const, NumberType <=> type }!>;
 };
+
+assert_const<concept {
+    i32 <=> patt type,
+    i32 <=> ::Kinds::BaseType,
+    Record <=> patt struct,
+    Choice <=> patt enum,
+    (i32 | str) <=> ::Kinds::SumType,
+    (<>) <=> patt <>,
+}!>;
+assert_const<!concept { (i32 | i32) <=> ::Kinds::SumType }!>;
+form EmptyForm<> {}
+form EmptyExit<>: <> { done; }
+form ExplicitUnit<> { done (); }
+use EmptyScope = const {};
+assert_const<concept {
+    EmptyForm<> <=> patt <>,
+    EmptyExit<> <=> patt <>,
+    ExplicitUnit<> <=> (),
+    EmptyScope <=> patt <>,
+}!>;

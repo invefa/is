@@ -167,7 +167,7 @@ struct Group {
 enum class PattSyntax {
     any, exact, constraint, capture, either, tuple, pack, array, structure, variant, scope, constscope,
     region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding,
-    signature, nominal, sum, concept_structure, pattern, construction
+    signature, nominal, sum, concept_structure, pattern, construction, category, pattern_structure
 };
 
 struct PattTerm {
@@ -197,6 +197,10 @@ struct PattTerm {
 
 struct PattExpression {
     ParsentRef term;
+};
+
+struct PattApplication {
+    ParsentRef pattern, subject;
 };
 
 struct Concept {
@@ -270,12 +274,6 @@ struct Import {
     std::optional<Name> fallback_name{};
 };
 
-struct Destructure {
-    ParsentRef pattern, subject;
-    bool region, mut;
-    Span keyword;
-};
-
 struct Assignment {
     ParsentRef lhs, rhs;
     Span       location;
@@ -295,7 +293,7 @@ struct Export {
     bool       shorthand{};
 };
 
-using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export, Destructure>;
+using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export>;
 
 struct Scope {
     std::vector<Statement>    statements;
@@ -350,7 +348,7 @@ using AstNodeAs =
     std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, BarList, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
-                 Retain, ConstScope, Form, Mod, PattTerm, PattExpression, Concept>;
+                 Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept>;
 
 struct AstNode {
     Span      span;

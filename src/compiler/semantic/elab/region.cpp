@@ -99,8 +99,15 @@ Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, con
                     break;
                 term = &parsent[*group->inner];
             }
+            if (!type)
+                if (auto application = std::get_if<parser::PattApplication>(&term->as)) {
+                    auto result = apply_patt(*application, env, true);
+                    if (!result)
+                        return result.error();
+                    return EntRef{*result, syntax.span};
+                }
             direct_construction = std::holds_alternative<parser::BracedInit>(term->as);
-            if (type && has_type<Sum>(ctx[*type]))
+            if (type && has_type<SumType>(ctx[*type]))
                 return runtime_value(*declaration_syntax.initial, env, type);
             if (auto init = std::get_if<parser::BracedInit>(&syntax.as)) {
                 auto id = elaborate_braced_init(*init, env, type);
@@ -121,6 +128,35 @@ Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, con
         }();
         if (!initial)
             return initial.error();
+
+        if (!type)
+            if (const auto* source = std::get_if<Space>(&ctx[initial->id])) {
+                auto result = *source;
+                const auto access = declaration_syntax.mut ? RegionAccess::writable : RegionAccess::immutable;
+                for (auto& binding : result.exports) {
+                    const auto location = binding.declaration.value_or(initial->span);
+                    auto value_type = ctx.type_of_value(binding.target);
+                    if (value_type == Compctx::unit) {
+                        const auto value = read_value({binding.target, location});
+                        if (value.id != Compctx::unit)
+                            result.initialization.emplace_back(
+                                std::make_shared<const std::vector<SemNode>>(std::vector<SemNode>{DoStmt{value}}));
+                        binding.target = Compctx::unit;
+                        binding.retained_name.reset();
+                        continue;
+                    }
+                    if (!value_type || !is_stored_value(isvm::value_representation(binding.target, ctx)))
+                        return Diag{DiagId::invalid_initializer, location,
+                                    "space member '" + binding.name + "' cannot initialize a region"};
+                    auto value = read_value({binding.target, location});
+                    binding.target = ctx.add(Region{*value_type, access, value});
+                    binding.retained_name.reset();
+                    space_owned_regions.insert(binding.target);
+                    result.initialization.emplace_back(EntRef{binding.target, location});
+                }
+                result.private_members.clear();
+                return ctx.add(std::move(result));
+            }
 
         if (auto init = std::get_if<StructInit>(&ctx[initial->id])) {
             if (type && *type != init->type)

@@ -542,22 +542,66 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
     if (take("_")) {
         const bool fn_body = before_fn_body && token.text == "{" &&
             tokens[index + 1].text == "..." && tokens[index + 2].text == "}";
-        if (fn_body || token.text != "{" || tokens[index + 1].text != "...")
+        if (fn_body || pattern_form_result == boundary() || !take("{"))
             return node(begin, PattTerm{PattSyntax::any});
-        advance();
-        advance();
-        take(";");
+        PattTerm inputs{PattSyntax::construction};
+        while (token.text != "}") {
+            if (take("...")) {
+                if (inputs.gaps.empty() || inputs.gaps.back() != inputs.parts.size())
+                    inputs.gaps.push_back(inputs.parts.size());
+            } else {
+                auto input = parse_patt(match_arm);
+                if (!input)
+                    return input.error();
+                inputs.parts.push_back(*input);
+            }
+            if (!take(";"))
+                break;
+        }
         if (!take("}"))
-            return expected("expected '}' after constructor category pattern");
-        return node(begin, PattTerm{PattSyntax::construction});
+            return expected("expected ';' or '}' after constructor input pattern");
+        return node(begin, std::move(inputs));
     }
     if (take("|"))
         return pattern_sequence(begin, PattTerm{PattSyntax::either}, match_arm, previous());
-    if (is_patt_keyword(token.text) && tokens[index + 1].text == "_") {
+    if (is_patt_keyword(token.text) && tokens[index + 1].text == "_" &&
+        tokens[index + 2].text != "as") {
         const auto keyword = token.span;
         advance();
         advance();
         return node(begin, PattTerm{PattSyntax::pattern}, {keyword});
+    }
+    if (token.text != "const")
+        if (auto keyword = category_constraint(pattern_form_result == boundary(), true))
+            return node(begin, PattTerm{PattSyntax::category, {}, *keyword});
+    if (is_patt_keyword(token.text)) {
+        const auto keyword = token.span;
+        advance();
+        auto description = pattern_atom(match_arm);
+        if (!description)
+            return description.error();
+        description = pattern_type_suffix(*description, match_arm);
+        if (!description)
+            return description.error();
+        if (!take("as"))
+            return expected("expected 'as' in pattern structure");
+        PattTerm term{PattSyntax::pattern_structure, {*description}};
+        if (token.text != ":") {
+            auto label = name();
+            if (!label)
+                return label.error();
+            term.operation = std::move(label->text);
+        }
+        if (take(":")) {
+            auto constraint = pattern_atom(match_arm);
+            if (!constraint)
+                return constraint.error();
+            constraint = pattern_type_suffix(*constraint, match_arm);
+            if (!constraint)
+                return constraint.error();
+            term.parts.push_back(*constraint);
+        }
+        return node(begin, std::move(term), {keyword});
     }
     if (take("use")) {
         auto name = pattern_item(match_arm);

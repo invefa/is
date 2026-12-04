@@ -556,3 +556,27 @@ space ForwardNamePattern {
     use later = 42;
 };
 assert_const<ForwardNamePattern::matched>;
+use ReferencedValue = 42;
+use Inner = patt ReferencedValue as: i32;
+use patt (patt _) as Whole = Inner;
+assert_const<const Whole == (patt ReferencedValue as: i32)>;
+assert_const<const Whole != (patt ReferencedValue as other: i32)>;
+use patt patt ReferencedValue as: (as InnerType) = Inner;
+use patt patt (as InnerValue) as: i32 = Inner;
+assert_const<const InnerType == i32>;
+assert_const<InnerValue == 42>;
+
+use Results = patt (as FromFirst, as FromSecond) = (20, 22);
+use Results;
+assert_const<FromFirst + FromSecond == 42>;
+let mut Applications = 0;
+fn pattern_input() { Applications += 1; (20, 22) }
+use let=(patt (as CopiedFirst, as CopiedSecond) = pattern_input());
+assert(CopiedFirst + CopiedSecond == 42 && Applications == 1);
+
+use TupleConstructor = (20, 22);
+use patt _ { (as ConstructorFirst); (as ConstructorSecond) } = TupleConstructor;
+assert_const<ConstructorFirst + ConstructorSecond == 42>;
+form KeyedArray<> { let items: i32[3] = [2 => 20, 0 | 1 => 22]; done items; };
+use patt let: _ = (_ { (as ArrayFirst); (as ArraySecond) }) = KeyedArray<>;
+assert_const<ArrayFirst + ArraySecond == 42>;

@@ -203,6 +203,9 @@ Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& syn
     std::vector<EntRef> values;
     values.reserve(entries.size());
     std::vector<EntRef> staged;
+    std::optional<std::vector<EntRef>> inputs;
+    if (designated)
+        inputs.emplace();
     if (designated)
         staged.reserve(entries.size());
     for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -224,8 +227,11 @@ Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& syn
         element = *type;
         const bool unused_default = fallback == i && positions.size() == extent;
         values.push_back(*value);
-        if (designated)
+        if (designated) {
             staged.push_back(unused_default ? *value : stage_value(*value, preparation));
+            if (!unused_default)
+                inputs->push_back(*value);
+        }
     }
     if (!is_stored_value(isvm::type_representation(*element, ctx)))
         return Diag{DiagId::invalid_initializer, span, "array element type has no runtime storage"};
@@ -242,10 +248,10 @@ Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& syn
     if (designated)
         values = arrange(values);
     if (preparation.statements.empty())
-        return ctx.add(ArrayInit{type, std::move(values)});
+        return ctx.add(ArrayInit{type, std::move(values), {}, std::move(inputs)});
     const auto init = ctx.add(ArrayInit{type, arrange(staged)});
     preparation.tail = EntRef{init, span};
     preparation.result = type;
-    return ctx.add(ArrayInit{type, std::move(values), std::move(preparation)});
+    return ctx.add(ArrayInit{type, std::move(values), std::move(preparation), std::move(inputs)});
 }
 } // namespace islang

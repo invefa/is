@@ -9,7 +9,7 @@ ValueType type_representation(CompentRef id, const Compctx& ctx) {
         return ValueType::fn;
     if (id == Compctx::unit)
         return ValueType::unit;
-    if (const auto* base = type_if<Base>(&type))
+    if (const auto* base = type_if<BaseType>(&type))
         return base->type;
     if (const auto* array = type_if<Array>(&type)) {
         auto element = array->element;
@@ -36,7 +36,7 @@ ValueType type_representation(CompentRef id, const Compctx& ctx) {
     if (const auto* enumeration = type_if<Enum>(&type); enumeration &&
         std::ranges::all_of(enumeration->variants, stored_variant, &Binding::target))
         return ValueType::product;
-    if (const auto* sum = type_if<Sum>(&type); sum &&
+    if (const auto* sum = type_if<SumType>(&type); sum &&
         std::ranges::all_of(sum->variants, stored_variant))
         return ValueType::product;
     if (const auto* tuple = type_if<Tuple>(&type); tuple &&

@@ -1,7 +1,42 @@
 #include "elaborator.hpp"
 #include "compiler/source/sources.hpp"
+#include <algorithm>
 
 namespace islang {
+void Elaborator::admit_space(const Space& value, SemTree& program) {
+    // A declaration can grow the entity table while admitting a field.
+    const auto initialization = value.initialization;
+    for (const auto& step : initialization) {
+        if (const auto* candidate = std::get_if<EntRef>(&step)) {
+            if (adopt_region(candidate->id))
+                declare_region(program, *candidate, ctx.region_of(candidate->id)->initial);
+        } else {
+            const auto& setup = std::get<SpaceSetup>(step);
+            if (admitted_space_setups.insert(setup).second)
+                program.statements.insert(program.statements.end(), setup->begin(), setup->end());
+        }
+    }
+}
+
+Status Elaborator::admit_artifact_region(EntRef candidate) {
+    if (region_adopted(candidate.id))
+        return std::monostate{};
+    const auto* region = std::get_if<Region>(&ctx[candidate.id]);
+    if (!region)
+        return std::monostate{};
+    const auto initial = region->initial;
+    if (!initial || !is_scalar(ctx.value_basetype(initial->id)))
+        return Diag{DiagId::invalid_initializer, candidate.span,
+                    "module region requires a scalar constant initializer"};
+    auto constant = eval_constant(*initial);
+    if (!constant)
+        return constant.error();
+    ctx.set_region_initial(candidate.id, EntRef{*constant, initial->span});
+    ctx.set_static(candidate.id);
+    adopt_region(candidate.id);
+    return std::monostate{};
+}
+
 Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::LexicalScope& local,
                                      Span span, bool file_scope, std::vector<Diag>* diagnostics) {
     local.references.definition_boundary = true;
@@ -16,6 +51,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         const parser::Declaration* declaration;
         CompentRef                 slot;
         std::size_t                position;
+        std::vector<EntRef>        regions{};
     };
     std::vector<Member> declarations;
     for (std::size_t i = 0; i < block.statements.size(); ++i) {
@@ -23,14 +59,6 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         if (std::holds_alternative<parser::Import>(item) ||
             std::holds_alternative<parser::Export>(item))
             continue;
-        if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
-            auto error = Diag{DiagId::invalid_operation, parsent[destructuring->pattern].span,
-                              "destructuring requires a scope"};
-            if (!diagnostics)
-                return error;
-            diagnostics->push_back(std::move(error));
-            continue;
-        }
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl || !decl->label) {
             auto ref = decl ? decl->target : std::holds_alternative<parser::Assignment>(item)
@@ -56,14 +84,15 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         local.bindings.emplace_back(name.text, slot, name.span, slot);
         declarations.push_back({decl, slot, i});
     }
-    for (const auto& member : declarations) {
+    for (auto& member : declarations) {
         const auto& decl = *member.declaration;
         pending.emplace(member.slot, Pending{decl.target, &local, false, file_scope, decl.constraint,
-                                             unbinding(decl)});
+                                             unbinding(decl), &member.regions});
     }
 
     auto complete_space = [&]() -> Result<CompentRef> {
         Space result;
+        std::vector<std::vector<SpaceStep>> initialization(block.statements.size());
         std::vector<std::pair<std::size_t, std::size_t>> exports(block.statements.size());
         for (std::size_t i = 0; i < block.statements.size(); ++i) {
             if (auto include = std::get_if<parser::Import>(&block.statements[i])) {
@@ -74,13 +103,14 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
                         return status.error();
                     diagnostics->push_back(status.error());
                 }
+                initialization[i].swap(result.initialization);
                 exports[i] = {begin, result.exports.size()};
                 if (!include->exported)
                     for (auto j = first_local; j < local.bindings.size(); ++j)
                         result.private_members.emplace(local.bindings[j].name, parsent[include->space].span);
             }
         }
-        for (const auto& [decl, slot, position] : declarations) {
+        for (auto& [decl, slot, position, created] : declarations) {
             auto id = complete_binding(slot, decl->label->span);
             if (!id) {
                 if (!diagnostics)
@@ -91,6 +121,10 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
                 continue;
             }
             record(decl->label->span, *id, OccurrenceRole::binding);
+            initialization[position].assign(created.begin(), created.end());
+            if (const auto* nested = std::get_if<Space>(&ctx[*id]))
+                initialization[position].insert(initialization[position].end(),
+                    nested->initialization.begin(), nested->initialization.end());
             if (decl->exported) {
                 const auto begin = result.exports.size();
                 result.exports.emplace_back(decl->label->text, *id, decl->label->span, slot);
@@ -105,6 +139,21 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
             for (auto i = begin; i < end; ++i)
                 ordered.push_back(std::move(result.exports[i]));
         result.exports = std::move(ordered);
+        for (const auto& items : initialization)
+            for (const auto& step : items) {
+                const auto* candidate = std::get_if<EntRef>(&step);
+                if (file_scope) {
+                    auto status = candidate ? admit_artifact_region(*candidate) : Status{
+                        Diag{DiagId::invalid_initializer, span, "artifact space requires constant initializers"}};
+                    if (!status) {
+                        if (!diagnostics)
+                            return status.error();
+                        diagnostics->push_back(status.error());
+                    }
+                } else if (!candidate || !region_adopted(candidate->id)) {
+                    result.initialization.push_back(step);
+                }
+            }
         // Finish unused fns too, while the space environment is still available.
         for (const auto& member : declarations) {
             auto target = std::get<Name>(ctx[member.slot]).target;
@@ -147,6 +196,7 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
         return Diag{DiagId::invalid_operation, base->span, "expected space for member selection"};
 
     Space selected;
+    selected.initialization = source->initialization;
     auto add = [&](Binding binding, Span span) -> Status {
         auto previous = lookup(selected.exports, binding.name);
         if (previous && *previous != binding.target)
@@ -180,7 +230,7 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
 }
 
 Status Elaborator::import(const parser::Import& item, semantic::LexicalScope& local, Space* exports,
-                          std::optional<EntRef>* effect) {
+                          SemTree* program) {
     auto target = resolve_compent(item.space, local);
     if (!target)
         return target.error();
@@ -205,23 +255,39 @@ Status Elaborator::import(const parser::Import& item, semantic::LexicalScope& lo
             return status;
         if (exports && item.exported)
             exports->exports.emplace_back(name.text, target->id, name.span);
-        if (effect && adopt_region(target->id))
-            *effect = *target;
+        if (program && adopt_region(target->id))
+            declare_region(*program, *target, ctx.region_of(target->id)->initial);
         return std::monostate{};
     }
     for (const auto& binding : space->exports) {
         auto previous = lookup(local.bindings, binding.name);
-        if ((previous && *previous != binding.target) ||
+        if ((previous && *previous != binding.target && (!space->pattern_site || exports)) ||
             (item.exported && exports && lookup(exports->exports, binding.name)))
             return Diag{DiagId::duplicate_binding, (*target).span,
                         "conflicting import '" + binding.name + "'"};
     }
     for (const auto& binding : space->exports) {
-        if (!lookup(local.bindings, binding.name))
+        if (space->pattern_site && !exports) {
+            const auto site = *space->pattern_site;
+            const bool direct = binding.declaration && site.begin <= binding.declaration->begin &&
+                binding.declaration->end <= site.end;
+            const parser::Declaration declaration{
+                parser::Name{binding.name, direct ? *binding.declaration : site}, item.space};
+            if (auto status = establish_binding(declaration, binding.target, local, false,
+                                               direct ? std::nullopt : binding.declaration, !direct); !status)
+                return status;
+        } else if (!lookup(local.bindings, binding.name)) {
             local.bindings.push_back(binding);
+        }
         if (item.exported && exports)
             exports->exports.push_back(binding);
     }
+    if (exports) {
+        exports->initialization.insert(exports->initialization.end(),
+            space->initialization.begin(), space->initialization.end());
+    }
+    if (program)
+        admit_space(*space, *program);
     return std::monostate{};
 }
 } // namespace islang

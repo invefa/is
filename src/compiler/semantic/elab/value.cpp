@@ -26,7 +26,7 @@ EntRef Elaborator::stage_value(EntRef value, SemTree& program) {
 Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                          std::optional<CompentRef> expected) {
     const auto& node = parsent[ref];
-    const bool sum = expected && has_type<Sum>(ctx[*expected]);
+    const bool sum = expected && has_type<SumType>(ctx[*expected]);
     const auto* group = std::get_if<parser::Group>(&node.as);
     const auto* block = std::get_if<parser::Scope>(&node.as);
     if (sum && !(group && group->inner) && !(block && !block->comptime_bindings) &&

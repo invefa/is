@@ -45,10 +45,14 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return pattern.error();
         if (!take("="))
             return expected("expected '=' after a destructuring pattern");
+        const auto equal = previous();
         auto subject = expression();
         if (!subject)
             return subject.error();
-        body.statements.emplace_back(Destructure{*pattern, *subject, destructure_region, mutable_pattern, keyword});
+        auto application = node(keyword.begin, PattApplication{*pattern, *subject}, {keyword, equal});
+        if (destructure_region)
+            application = node(start, Let{mutable_pattern, {}, application});
+        body.statements.emplace_back(Import{application, false});
         if (auto status = finish_binding(body, first, start, false, operand); !status)
             return status.error();
         return true;
@@ -338,10 +342,8 @@ Result<ParsentRef> Parser::region_form(std::size_t begin) {
 
 Result<ParsentRef> Parser::region_after_name(std::size_t begin, bool mut, Scope* enclosing) {
     std::vector<Span> operators;
-    if (token.text == "=") {
-        if (!enclosing)
-            use_sugar(Sugar::bare_let, token.span);
-    } else {
+    const auto bare = !enclosing && token.text == "=" ? std::optional{token.span} : std::nullopt;
+    if (token.text != "=") {
         if (!take(":"))
             return expected("expected ':'");
         operators.push_back(previous());
@@ -379,6 +381,17 @@ Result<ParsentRef> Parser::region_after_name(std::size_t begin, bool mut, Scope*
         if (!initial)
             return initial.error();
         let.initial = *initial;
+        if (bare) {
+            auto ref = *initial;
+            while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
+                if (!group->inner)
+                    break;
+                ref = *group->inner;
+            }
+            const auto& value = parsent[ref].as;
+            if (!std::holds_alternative<Space>(value) && !std::holds_alternative<PattApplication>(value))
+                use_sugar(Sugar::bare_let, *bare);
+        }
     }
     return node(begin, let, std::move(operators));
 }

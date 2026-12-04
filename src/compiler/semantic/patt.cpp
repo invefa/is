@@ -24,6 +24,24 @@ constexpr auto constructor_shapes = shape<StructInit> | shape<InstanceInit> |
     shape<ArrayInit> | shape<TupleInit> | shape<EnumInit> | shape<UnionInit>;
 } // namespace
 
+PattKey patt_key(const Patt& pattern, const Compctx& ctx) {
+    PattKey key{pattern.op, {}, {}, pattern.capture ? pattern.capture->text : "",
+        pattern.shapes, pattern.writable, {}, pattern.binding_kind, pattern.gaps,
+        pattern.unordered, {}, pattern.operation, pattern.reference ? pattern.reference->text : "",
+        pattern.signature_kind, pattern.relations, pattern.repeats};
+    for (auto child : pattern.parts)
+        key.parts.push_back(std::get<Patt>(ctx[child]).identity);
+    for (const auto& child : pattern.tuple_indices)
+        key.tuple_indices.push_back(child ? std::optional{std::get<Patt>(ctx[*child]).identity} : std::nullopt);
+    for (const auto& field : pattern.fields)
+        key.fields.emplace_back(field.name, field.position);
+    if (pattern.operand) {
+        const auto* child = std::get_if<Patt>(&ctx[*pattern.operand]);
+        key.operand = {child != nullptr, child ? child->identity : static_cast<std::size_t>(*pattern.operand)};
+    }
+    return key;
+}
+
 std::uint64_t scope_shape(bool comptime) {
     return comptime ? shape<ConstScope> : shape<Scope>;
 }
@@ -44,10 +62,11 @@ std::uint64_t expr_shape() {
 std::uint64_t slice_shape() { return shape<Slice>; }
 std::uint64_t pointer_shape() { return shape<Pointer>; }
 std::uint64_t nominal_shape() { return shape<Nominal>; }
-std::uint64_t sum_shape() { return shape<Sum>; }
+std::uint64_t sum_shape() { return shape<SumType>; }
 
 std::uint64_t aggregate_shape(Kind kind) {
     switch (kind) {
+        case Kind::type: return shape<Type>;
         case Kind::space: return shape<Space>;
         case Kind::name: return shape<Name>;
         case Kind::concept_: return shape<Concept>;
@@ -83,10 +102,11 @@ std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {
 void bind_primitive_patterns(Compctx& ctx, semantic::LexicalScope& builtins) {
     Space primitives;
     const std::pair<std::string_view, std::uint64_t> shapes[]{
-        {"Base", shape<Base>}, {"Basetype", shape<Base>}, {"Unit", shape<Unit>}, {"Name", shape<Name>},
+        {"BaseType", shape<BaseType>}, {"Base", shape<BaseType>}, {"Basetype", shape<BaseType>},
+        {"Unit", shape<Unit>}, {"Name", shape<Name>},
         {"Space", shape<Space>}, {"Struct", shape<Struct>}, {"Tuple", shape<Tuple>},
         {"Pack", shape<Pack>}, {"Array", shape<Array>}, {"Slice", shape<Slice>}, {"Pointer", pointer_shape()},
-        {"Sum", shape<Sum>},
+        {"SumType", shape<SumType>}, {"Sum", shape<SumType>},
         {"Enum", shape<Enum>}, {"EnumVariant", shape<EnumVariant>}, {"Union", shape<Union>}, {"Nominal", shape<Nominal>},
         {"FnType", shape<FnType>}, {"FnProto", shape<FnProto>}, {"Fn", shape<Fn>},
         {"Form", shape<Form>}, {"Pattern", shape<Patt>}, {"Concept", shape<Concept>}, {"Computation", shape<Expr>},

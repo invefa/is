@@ -28,7 +28,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
             destination = (*target)->id;
         }
         if (!exit->value)
-            return Constructed{Compctx::unit, ConstructionExit{destination}};
+            return Constructed{ctx.intern_pack({}), ConstructionExit{destination}};
         auto result = construct_expression(*exit->value, env, mode, ConstructUse::result);
         if (!result || result->exit)
             return result;
@@ -183,11 +183,6 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
     ConstructionFrame& frame, Span span, ConstructUse tail_use) {
     auto& local = frame.scope;
     for (const auto& item : block.statements) {
-        if (auto destructuring = std::get_if<parser::Destructure>(&item)) {
-            if (auto status = destructure(*destructuring, local, nullptr); !status)
-                return status.error();
-            continue;
-        }
         if (auto include = std::get_if<parser::Import>(&item)) {
             if (auto status = import(*include, local); !status)
                 return status.error();
@@ -218,10 +213,14 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             return status.error();
         if (created && created->contains(binding->compent))
             frame.regions.push_back({binding->compent, parsent[decl->target].span});
+        if (const auto* value = std::get_if<Space>(&ctx[binding->compent]))
+            for (const auto& step : value->initialization)
+                if (const auto* region = std::get_if<EntRef>(&step))
+                    frame.regions.push_back(*region);
     }
     if (block.tail)
         return construct_expression(*block.tail, local, frame.mode, tail_use);
-    return Constructed{Compctx::unit};
+    return Constructed{ctx.intern_pack({})};
 }
 
 Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,

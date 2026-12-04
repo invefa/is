@@ -27,7 +27,7 @@ Result<EntRef> Elaborator::inject_sum(EntRef value, CompentRef sum) {
             return EntRef{ctx.add(EnumInit{*variant, value}), value.span};
     }
 
-    const auto* source = type ? type_if<Sum>(&ctx[*type]) : nullptr;
+    const auto* source = type ? type_if<SumType>(&ctx[*type]) : nullptr;
     const Diag mismatch{DiagId::invalid_operation, value.span,
                         "value type is not an alternative of the sum"};
     if (!source)
@@ -91,7 +91,7 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
             return has_type<Struct>(ctx[payload]) ||
                    has_type<Union>(ctx[payload]);
         };
-        for (auto variant : type_as<Sum>(ctx[sum]).variants) {
+        for (auto variant : type_as<SumType>(ctx[sum]).variants) {
             const auto payload = std::get<EnumVariant>(ctx[variant]).payload;
             if (!provides_context(payload))
                 continue;

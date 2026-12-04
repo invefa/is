@@ -19,7 +19,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
         return value.error();
     const auto type = *ctx.type_of_value(value->id);
     const bool enumeration = has_type<Enum>(ctx[type]);
-    const bool tagged = enumeration || has_type<Sum>(ctx[type]);
+    const bool tagged = enumeration || has_type<SumType>(ctx[type]);
     if (enumeration && type_as<Enum>(ctx[type]).variants.empty())
         return Diag{DiagId::invalid_operation, value->span, "match requires a nonempty enum type"};
 
@@ -35,7 +35,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
     if (const auto* enumeration = type_if<Enum>(&ctx[type])) {
         for (const auto& variant : enumeration->variants)
             uncovered.push_back(variant.target);
-    } else if (const auto* sum = type_if<Sum>(&ctx[type])) {
+    } else if (const auto* sum = type_if<SumType>(&ctx[type])) {
         uncovered.assign(sum->variants.begin(), sum->variants.end());
     } else if (type == Compctx::bool_type) {
         uncovered = {Compctx::boolean(false), Compctx::boolean(true)};

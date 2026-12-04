@@ -538,6 +538,35 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
     switch (pattern.op) {
         case PattOp::any:
             return PattMatch{};
+        case PattOp::pattern_structure: {
+            if (runtime || !std::holds_alternative<Patt>(ctx[subject.id]))
+                return unmatched;
+            auto description = subject.id;
+            const auto& outer = std::get<Patt>(ctx[description]);
+            const auto label = outer.capture ? outer.capture->text : "_";
+            if (label != (pattern.operation.empty() ? "_" : pattern.operation))
+                return unmatched;
+            if (outer.op == PattOp::capture)
+                description = outer.parts.front();
+            const auto& qualified = std::get<Patt>(ctx[description]);
+            const bool constrained = qualified.op == PattOp::constraint;
+            if (constrained != (pattern.parts.size() == 2))
+                return unmatched;
+            const auto constraint = constrained ? qualified.operand : std::nullopt;
+            if (constrained)
+                description = qualified.parts.front();
+            const auto& term = std::get<Patt>(ctx[description]);
+            if (term.op == PattOp::exact)
+                description = *term.operand;
+            if (constrained && !constraint) {
+                if (std::get<Patt>(ctx[pattern.parts[1]]).op != PattOp::any)
+                    return unmatched;
+                return match_patt(pattern.parts.front(), {description, span}, false, {}, captures);
+            }
+            return match_parts(constraint ? 2u : 1u, [&](std::size_t i) {
+                return EntRef{i == 0 ? description : *constraint, span};
+            });
+        }
         case PattOp::name_binding: {
             if (runtime || !std::holds_alternative<Name>(ctx[subject.id]))
                 return unmatched;
@@ -562,6 +591,9 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             const auto value = expected->id;
             if (subject.id == value)
                 return PattMatch{};
+            if (const auto* actual = std::get_if<Patt>(&ctx[subject.id]))
+                if (const auto* required = std::get_if<Patt>(&ctx[value]))
+                    return actual->identity == required->identity ? PattMatch{} : unmatched;
             if (!runtime || (ctx.is_literal(subject.id) && ctx.is_literal(value)) ||
                 (!pattern.reference && !ctx.is_literal(value)) ||
                 ctx.type_of_value(subject.id) != ctx.type_of_value(value))
@@ -793,6 +825,34 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                             "constructor pattern requires a compile-time subject"};
             if (ctx.is_literal(subject.id))
                 return unmatched;
+            if (!pattern.operand) {
+                std::vector<std::optional<EntRef>> inputs;
+                auto append = [&](const auto& parts) {
+                    for (auto part : parts)
+                        inputs.push_back(part);
+                };
+                const auto& constructor = ctx[subject.id];
+                if (const auto* array = std::get_if<ArrayInit>(&constructor))
+                    append(array->inputs ? *array->inputs : array->elements);
+                else if (const auto* tuple = std::get_if<TupleInit>(&constructor))
+                    append(tuple->parts);
+                else if (const auto* structure = std::get_if<StructInit>(&constructor))
+                    append(structure->arguments);
+                else if (const auto* structure = std::get_if<InstanceInit>(&constructor)) {
+                    inputs.resize(structure->explicit_initializers.extent);
+                    for (const auto& entry : structure->explicit_initializers.writes)
+                        inputs[entry.position] = entry.source;
+                } else if (const auto* enumeration = std::get_if<EnumInit>(&constructor)) {
+                    if (enumeration->payload)
+                        inputs.push_back(enumeration->payload);
+                } else if (const auto* variant = std::get_if<UnionInit>(&constructor)) {
+                    if (variant->initial)
+                        inputs.push_back(variant->initial);
+                } else {
+                    return unmatched;
+                }
+                return match_parts(inputs.size(), [&](std::size_t i) { return inputs[i]; });
+            }
             const auto type = *pattern.operand;
             const auto count = pattern.parts.size();
             auto match_inputs = [&](std::size_t extent, auto input_at) -> Result<PattMatch> {
@@ -1014,7 +1074,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             return match_patt(pattern.parts.front(), {type->underlying, span}, false, {}, captures);
         }
         case PattOp::sum: {
-            const auto* sum = type_if<Sum>(&ctx[subject.id]);
+            const auto* sum = type_if<SumType>(&ctx[subject.id]);
             if (runtime || !sum || (!pattern.unordered && sum->variants.size() != pattern.parts.size()))
                 return unmatched;
             const auto variants = sum->variants;

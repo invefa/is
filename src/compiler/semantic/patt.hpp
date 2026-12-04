@@ -10,7 +10,7 @@ namespace parser { struct Parsent; }
 enum class PattOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
                        region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
-                       construction };
+                       construction, pattern_structure };
 
 struct Patt {
     struct Field {
@@ -40,13 +40,36 @@ struct Patt {
     std::vector<bool> relations{};
     std::vector<std::size_t> repeats{};
     std::shared_ptr<const parser::Parsent> capture_source{};
+    std::size_t identity{};
 
     std::uint64_t category_mask() const {
         return !writable && parts.empty() ? shapes : 0;
     }
 };
 
+struct PattKey {
+    PattOp op;
+    std::vector<std::size_t> parts;
+    std::optional<std::pair<bool, std::size_t>> operand;
+    std::string capture;
+    std::uint64_t shapes;
+    bool writable;
+    std::vector<std::pair<std::string, std::optional<std::size_t>>> fields;
+    std::optional<Kind> binding_kind;
+    std::vector<std::size_t> gaps;
+    bool unordered;
+    std::vector<std::optional<std::size_t>> tuple_indices;
+    std::string operation;
+    std::string reference;
+    std::optional<Kind> signature_kind;
+    std::vector<bool> relations;
+    std::vector<std::size_t> repeats;
+
+    auto operator<=>(const PattKey&) const = default;
+};
+
 class Compctx;
+PattKey patt_key(const Patt& pattern, const Compctx& ctx);
 std::uint64_t compent_shape(CompentRef id, const Compctx& ctx);
 std::uint64_t scope_shape(bool comptime);
 std::uint64_t region_shape();

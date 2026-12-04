@@ -1,5 +1,6 @@
 #include "elaborator.hpp"
 #include "compiler/semantic/eval/eval.hpp"
+#include <algorithm>
 #include <array>
 
 namespace islang {
@@ -119,9 +120,20 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
             return kind.error();
         form.result = *kind;
     }
-    if (!form.result)
+    if (!form.result) {
         if (auto result = std::get_if<parser::ParsentRef>(&definition.body))
             form.result = infer_form_result(definition, form, *result);
+        else if (!std::get<parser::Scope>(definition.body).tail) {
+            const auto extent = parsent[ref].span;
+            const bool delivers = std::ranges::any_of(parsent.nodes, [&](const auto& node) {
+                const auto* exit = std::get_if<parser::Exit>(&node.as);
+                return exit && exit->kind == ExitKind::done && exit->value &&
+                    extent.begin <= node.span.begin && node.span.end <= extent.end;
+            });
+            if (!delivers)
+                form.result = ctx.add(Patt{PattOp::pack});
+        }
+    }
     return ctx.add(std::move(form));
 }
 
