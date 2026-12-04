@@ -1,7 +1,7 @@
 #include "elaborator.hpp"
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const semantic::LexicalScope& env) {
     auto id = elaborate_compent(ref, env);
     if (!id)
         return id.error();
@@ -13,7 +13,7 @@ Result<CompentRef> Elaborator::elaborate_type(parser::ParsentRef ref, const sema
     return id;
 }
 
-Result<CompentRef> Elaborator::elaborate_nominal(const parser::Type& syntax, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_nominal(const parser::Type& syntax, const semantic::LexicalScope& env) {
     auto id = elaborate_type(syntax.type, env);
     if (!id)
         return id.error();

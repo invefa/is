@@ -35,8 +35,8 @@ add_library(islang_compiler STATIC
 
   compiler/semantic/captures.cpp
   compiler/semantic/kind.cpp
+  compiler/semantic/lexical_scope.cpp
   compiler/semantic/patt.cpp
-  compiler/semantic/scope.cpp
 
   compiler/semantic/elab/array.cpp
   compiler/semantic/elab/assignment.cpp

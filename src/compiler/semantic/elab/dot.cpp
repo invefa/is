@@ -15,7 +15,7 @@ const Bindings* type_members(const Compent& compent) {
 }
 } // namespace
 
-void Elaborator::record_type_path(Span range, CompentRef type, const semantic::Scope& env) const {
+void Elaborator::record_type_path(Span range, CompentRef type, const semantic::LexicalScope& env) const {
     if (!trace || std::ranges::any_of(form_definitions, [&](Span definition) {
             return definition.begin <= range.begin && range.end <= definition.end;
         }))
@@ -54,7 +54,7 @@ void Elaborator::record_type_path(Span range, CompentRef type, const semantic::S
     }
 }
 
-Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const semantic::LexicalScope& env) {
     auto lhs = [&]() -> Result<EntRef> {
         const auto& syntax = parsent[dot.lhs];
         if (auto name = std::get_if<parser::Name>(&syntax.as); name && name->text == "_") {

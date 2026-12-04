@@ -22,7 +22,7 @@ EntRef Elaborator::stage_value(EntRef value, SemTree& program) {
     return read_value({stored, value.span});
 }
 
-Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic::Scope& env,
+Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                          std::optional<CompentRef> expected) {
     const auto& node = parsent[ref];
     const bool sum = expected && std::holds_alternative<Sum>(ctx[*expected]);
@@ -49,7 +49,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     auto compound = [&]() -> std::optional<Result<CompentRef>> {
         if (expected) {
             if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->comptime_bindings) {
-                semantic::Scope local{&env};
+                semantic::LexicalScope local{&env};
                 std::optional<CompentRef> scoped_compent;
                 auto scope = body(*block, local, nullptr, expected,
                                   block->in_bindings ? &scoped_compent : nullptr);

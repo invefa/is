@@ -1,5 +1,5 @@
 #pragma once
-#include "scope.hpp"
+#include "lexical_scope.hpp"
 #include "compiler/syntax/astnode.hpp"
 #include <memory>
 

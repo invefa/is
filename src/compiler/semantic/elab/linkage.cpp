@@ -15,7 +15,7 @@ bool c_abi_scalar(CompentRef type, const Compctx& ctx) {
 } // namespace
 
 Result<FnExport> Elaborator::elaborate_export(const parser::Export& control,
-                                             const semantic::Scope& env) {
+                                             const semantic::LexicalScope& env) {
     if (control.abi.text != "c")
         return Diag{DiagId::invalid_operation, control.abi.span,
                     "unknown export ABI '" + control.abi.text + "'"};

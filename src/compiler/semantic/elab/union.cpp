@@ -2,8 +2,8 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_union(const parser::Union& syntax,
-                                                semantic::Scope& local, Span span) {
-    local.independent_definition = true;
+                                                semantic::LexicalScope& local, Span span) {
+    local.references.definition_boundary = true;
     auto regions = elaborate_regions(syntax.body, local, span, nullptr);
     if (!regions)
         return regions.error();

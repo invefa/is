@@ -1,7 +1,7 @@
 #include "elaborator.hpp"
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const semantic::LexicalScope& env,
                                               std::optional<CompentRef> inferred_type, bool direct) {
     const auto* base_name = std::get_if<parser::Name>(&parsent[path.base].as);
     auto        base      = inferred_type && base_name && base_name->text == "_"
@@ -14,7 +14,7 @@ Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const se
 }
 
 Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<const parser::Name> names,
-                                               const semantic::Scope& env, bool direct) {
+                                               const semantic::LexicalScope& env, bool direct) {
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto& name = names[i];
         auto target = lookup_member(current, name.text, &env);
@@ -37,14 +37,14 @@ Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<cons
     return current;
 }
 
-Diag Elaborator::unavailable_member(Diag diagnostic, const semantic::Scope& env) {
+Diag Elaborator::unavailable_member(Diag diagnostic, const semantic::LexicalScope& env) {
     if (auto* probe = env.reference_probe())
         probe->unavailable = semantic::UnavailableReference{diagnostic.span};
     return diagnostic;
 }
 
 Diag Elaborator::missing_member(CompentRef owner, const parser::Name& name,
-                                const semantic::Scope* env) const {
+                                const semantic::LexicalScope* env) const {
     if (env)
         if (auto* probe = env->reference_probe())
             probe->unavailable = semantic::UnavailableReference{name.span};
@@ -58,7 +58,7 @@ Diag Elaborator::missing_member(CompentRef owner, const parser::Name& name,
 }
 
 const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view name,
-                                          const semantic::Scope* env) const {
+                                          const semantic::LexicalScope* env) const {
     auto resolve = [&]() -> const Binding* {
         if (env)
             if (const auto* binding = env->guaranteed_member(parent, name))

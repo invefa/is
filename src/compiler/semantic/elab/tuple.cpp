@@ -21,7 +21,7 @@ void Elaborator::record_list_expansion(Span span, std::size_t count, const Bindi
 }
 
 Result<std::optional<Elaborator::TupleExpansion>> Elaborator::expand_tuple(
-    parser::ParsentRef ref, const semantic::Scope& env, SemTree& program, bool allow_type) {
+    parser::ParsentRef ref, const semantic::LexicalScope& env, SemTree& program, bool allow_type) {
     const auto* spread = std::get_if<parser::Solve>(&parsent[ref].as);
     if (!spread)
         return std::optional<TupleExpansion>{};
@@ -68,7 +68,7 @@ Result<std::optional<Elaborator::TupleExpansion>> Elaborator::expand_tuple(
 }
 
 Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& syntax,
-    const semantic::Scope& env, std::optional<CompentRef> expected) {
+    const semantic::LexicalScope& env, std::optional<CompentRef> expected) {
     if (syntax.pack) {
         Pack pack;
         for (const auto& part : syntax.parts) {

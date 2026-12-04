@@ -5,7 +5,7 @@
 #include "patt.hpp"
 #include "base/value.hpp"
 #include "semnode.hpp"
-#include "scope.hpp"
+#include "lexical_scope.hpp"
 #include "compiler/syntax/astnode.hpp"
 
 #include <cstdint>

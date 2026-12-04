@@ -110,7 +110,7 @@ std::optional<Kind> keyword_kind(std::string_view keyword) {
     return {};
 }
 
-Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition) {
+Status bind_kinds(Compctx& ctx, semantic::LexicalScope& builtins, CompentRef definition) {
     auto kinds = std::get<Space>(ctx[definition]);
     for (const auto& item : kind_names) {
         auto member = std::ranges::find(kinds.exports, item.member, &Binding::name);
@@ -128,7 +128,7 @@ Status bind_kinds(Compctx& ctx, semantic::Scope& builtins, CompentRef definition
     return std::monostate{};
 }
 
-CompentRef builtin_kind(const Compctx& ctx, const semantic::Scope&, Kind kind) {
+CompentRef builtin_kind(const Compctx& ctx, const semantic::LexicalScope&, Kind kind) {
     return ctx.kind_pattern(kind);
 }
 } // namespace islang

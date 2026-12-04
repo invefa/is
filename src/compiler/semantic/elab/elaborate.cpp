@@ -5,7 +5,7 @@
 #include "compiler/source/sources.hpp"
 
 namespace islang {
-Result<EntRef> Elaborator::resolve_compent(parser::ParsentRef ref, const semantic::Scope& env) {
+Result<EntRef> Elaborator::resolve_compent(parser::ParsentRef ref, const semantic::LexicalScope& env) {
     auto id = elaborate_compent(ref, env);
     if (!id)
         return id.error();
@@ -35,7 +35,7 @@ void Elaborator::record(Span range, CompentRef compent, OccurrenceRole role,
     }
 }
 
-Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                 Access access, bool* constructed_region) {
     auto result = elaborate_node(ref, env, access, constructed_region);
     if (trace && result) {
@@ -64,7 +64,7 @@ Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const s
     return result;
 }
 
-Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                              Access access, bool* constructed_region) {
     const auto& node = parsent[ref];
     if (auto literal = std::get_if<parser::Literal>(&node.as))
@@ -216,7 +216,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return evaluate_concept(*target, node.span);
         return eval_constant({*target, node.span});
     }
-    semantic::Scope local{&env};
+    semantic::LexicalScope local{&env};
     if (auto def = std::get_if<parser::Space>(&node.as))
         return space(def->body, local, node.span);
     if (std::holds_alternative<parser::ConstScope>(node.as))
@@ -234,7 +234,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
                          const Sources* sources, std::vector<Diag>* diagnostics,
                          std::vector<Diag>* warnings) {
     Module          module;
-    semantic::Scope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
+    semantic::LexicalScope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
     for (auto type : numeric_types)
         builtins.bindings.emplace_back(std::string(number_name(type)), module.ctx.basetype(type));
     static const auto prelude = []() -> Result<std::shared_ptr<const parser::Parsent>> {
@@ -246,7 +246,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     if (!prelude)
         return prelude.error();
     bind_primitive_patterns(module.ctx, builtins);
-    semantic::Scope prelude_scope{&builtins};
+    semantic::LexicalScope prelude_scope{&builtins};
     Elaborator prelude_elab(*prelude, module.ctx, nullptr, nullptr, builtins, nullptr,
                             module.native_exports);
     auto categories = prelude_elab.space((*prelude)->root, prelude_scope, {});
@@ -262,7 +262,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     builtins.bindings.emplace_back("assert", assert_fn);
     builtins.bindings.emplace_back("assert_const", assert_form);
 
-    semantic::Scope root{&builtins};
+    semantic::LexicalScope root{&builtins};
     auto            source = std::make_shared<const parser::Parsent>(parsent);
     Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings,
                           module.native_exports);

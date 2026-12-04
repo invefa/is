@@ -3,7 +3,7 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::construct_assignment(const parser::Assignment& assignment,
-    const semantic::Scope& env, Span span, ConstructUse position) {
+    const semantic::LexicalScope& env, Span span, ConstructUse position) {
     const bool deliver = position == ConstructUse::result;
     auto value = assignment_value(assignment, env, deliver);
     if (!value)
@@ -17,7 +17,7 @@ Result<CompentRef> Elaborator::construct_assignment(const parser::Assignment& as
 }
 
 Result<Elaborator::Constructed> Elaborator::construct_expression(
-    parser::ParsentRef ref, const semantic::Scope& env, Construction mode, ConstructUse position) {
+    parser::ParsentRef ref, const semantic::LexicalScope& env, Construction mode, ConstructUse position) {
     const auto& node = parsent[ref];
     if (auto exit = std::get_if<parser::Exit>(&node.as); exit && exit->kind == ExitKind::done) {
         std::optional<ExitId> destination;
@@ -49,7 +49,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
                 return Constructed{*result};
             }
         }
-        semantic::Scope local{&env};
+        semantic::LexicalScope local{&env};
         return construct(*block, local, node.span, mode, position);
     }
 
@@ -92,7 +92,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     std::optional<CompentRef> nested_result;
     if (auto nested = std::get_if<parser::ConstScope>(&node.as)) {
         // A directly evaluated constscope shares lexical access to compile-time labels.
-        semantic::Scope local{&env};
+        semantic::LexicalScope local{&env};
         auto result = construct(nested->body, local, node.span, Construction::constscope);
         if (!result || (result->exit && result->exit->destination))
             return result;
@@ -124,7 +124,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
 }
 
 Result<Elaborator::Constructed> Elaborator::construct_conditional(const parser::Conditional& branch,
-    const semantic::Scope& env, Span span, ConstructUse position) {
+    const semantic::LexicalScope& env, Span span, ConstructUse position) {
     auto condition = construct_expression(branch.condition, env, Construction::constscope, ConstructUse::condition);
     if (!condition || condition->exit)
         return condition;
@@ -138,7 +138,7 @@ Result<Elaborator::Constructed> Elaborator::construct_conditional(const parser::
 
     const auto& body = parsent[*selected];
     const auto& block = std::get<parser::Scope>(body.as);
-    semantic::Scope local{&env};
+    semantic::LexicalScope local{&env};
     auto result = construct(block, local, body.span, Construction::constscope, position);
     if (result && (!result->exit || (block.introduces_done && !result->exit->destination))) {
         record(span, result->compent, OccurrenceRole::expression);
@@ -225,7 +225,7 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
 }
 
 Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,
-    semantic::Scope& local, Span span, Construction mode, ConstructUse tail_use) {
+    semantic::LexicalScope& local, Span span, Construction mode, ConstructUse tail_use) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.comptime = true;
     if (auto status = bind_exit_label(target, block.label, local); !status)

@@ -1,4 +1,4 @@
-#include "scope.hpp"
+#include "lexical_scope.hpp"
 
 namespace islang {
 const Binding* find_binding(const Bindings& bindings, std::string_view key) {
@@ -13,7 +13,7 @@ std::optional<CompentRef> lookup(const Bindings& bindings, std::string_view key)
     return binding ? std::optional{binding->target} : std::nullopt;
 }
 
-std::optional<CompentRef> semantic::Scope::construction_subject() const {
+std::optional<CompentRef> semantic::LexicalScope::construction_subject() const {
     for (auto scope = this; scope; scope = scope->parent) {
         if (scope->construction)
             return scope->construction;
@@ -23,16 +23,16 @@ std::optional<CompentRef> semantic::Scope::construction_subject() const {
     return {};
 }
 
-semantic::ReferenceProbe* semantic::Scope::reference_probe() const {
-    for (auto env = this; env && !env->independent_definition; env = env->parent)
-        if (env->probe)
-            return env->probe;
+semantic::ReferenceProbe* semantic::LexicalScope::reference_probe() const {
+    for (auto env = this; env && !env->references.definition_boundary; env = env->parent)
+        if (env->references.probe)
+            return env->references.probe;
     return nullptr;
 }
 
-const Binding* semantic::Scope::guaranteed_member(CompentRef owner, std::string_view name) const {
+const Binding* semantic::LexicalScope::guaranteed_member(CompentRef owner, std::string_view name) const {
     for (auto env = this; env; env = env->parent) {
-        if (const auto* members = env->guaranteed_members; members && !members->empty()) {
+        if (const auto* members = env->references.guaranteed_members; members && !members->empty()) {
             const auto binding = members->find({owner, std::string(name)});
             if (binding != members->end())
                 return &binding->second;
@@ -41,14 +41,14 @@ const Binding* semantic::Scope::guaranteed_member(CompentRef owner, std::string_
     return nullptr;
 }
 
-const Binding* semantic::Scope::resolve(std::string_view key) const {
+const Binding* semantic::LexicalScope::resolve(std::string_view key) const {
     for (auto env = this; env; env = env->parent)
         if (auto binding = find_binding(env->bindings, key))
             return binding;
     return nullptr;
 }
 
-Bindings semantic::Scope::capture() const {
+Bindings semantic::LexicalScope::capture() const {
     Bindings captures;
     for (auto env = this; env; env = env->parent)
         captures.insert(captures.end(), env->bindings.begin(), env->bindings.end());

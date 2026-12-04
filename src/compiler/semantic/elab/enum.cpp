@@ -4,9 +4,9 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
-                                              const semantic::Scope& env, Span span) {
-    semantic::Scope local{&env};
-    local.independent_definition = true;
+                                              const semantic::LexicalScope& env, Span span) {
+    semantic::LexicalScope local{&env};
+    local.references.definition_boundary = true;
     const auto first_occurrence = trace ? trace->occurrences.size() : 0;
     std::vector<CompentRef> regions;
     for (const auto& statement : syntax.body.statements) {
@@ -53,7 +53,7 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
 }
 
 Result<CompentRef> Elaborator::elaborate_enum_init(const parser::BracedInit& syntax,
-                                                   const semantic::Scope& env, CompentRef type) {
+                                                   const semantic::LexicalScope& env, CompentRef type) {
     const auto span = parsent[syntax.type].span;
     if (!syntax.arguments.empty() || !syntax.body || syntax.body->statements.size() != 1)
         return Diag{DiagId::invalid_initializer, span, "enum constructor requires exactly one variant assignment"};
@@ -77,7 +77,7 @@ Result<CompentRef> Elaborator::elaborate_enum_init(const parser::BracedInit& syn
 }
 
 Result<CompentRef> Elaborator::initialize_variant(CompentRef id, parser::ParsentRef payload,
-                                                   const semantic::Scope& env) {
+                                                   const semantic::LexicalScope& env) {
     const auto type = std::get<EnumVariant>(ctx[id]).payload;
     const auto span = parsent[payload].span;
     if (type != Compctx::unit && !is_stored_value(ctx.value_type_of(type)))
@@ -91,7 +91,7 @@ Result<CompentRef> Elaborator::initialize_variant(CompentRef id, parser::Parsent
 }
 
 Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Call& call,
-                                                  const semantic::Scope& env, Span span) {
+                                                  const semantic::LexicalScope& env, Span span) {
     const auto variant = std::get<EnumVariant>(ctx[id]);
     const auto lower = [&](EnumPayload payload, std::optional<EntRef> value) {
         if (trace) {

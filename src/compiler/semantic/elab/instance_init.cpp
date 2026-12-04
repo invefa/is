@@ -42,7 +42,7 @@ void Elaborator::finish_fields(SemTree& program, EntRef place, std::optional<Ent
 }
 
 Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& syntax,
-                                                   const semantic::Scope& env, CompentRef type) {
+                                                   const semantic::LexicalScope& env, CompentRef type) {
     auto span = parsent[syntax.type].span;
     const auto is_struct = std::holds_alternative<Struct>(ctx[type]);
     if (!is_struct && ctx.value_type_of(type) != ValueType::union_)
@@ -54,7 +54,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
 
     auto access = is_struct ? RegionAccess::immutable : RegionAccess::writable;
     EntRef instance{ctx.add(Region{type, access, {}}), span};
-    semantic::Scope local{&env, {}, nullptr, instance.id};
+    semantic::LexicalScope local{&env, {}, nullptr, instance.id};
     SemTree program{{}, {}, {}, type};
     declare_region(program, instance, {}, !is_struct);
     ExplicitInitializers initializers;
@@ -78,7 +78,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
         std::string type_path;
     };
     std::optional<FieldSpread> first_spread;
-    auto expand = [&](parser::ParsentRef ref, const semantic::Scope& scope, SemTree& steps) -> Status {
+    auto expand = [&](parser::ParsentRef ref, const semantic::LexicalScope& scope, SemTree& steps) -> Status {
         const auto expansion_span = parsent[ref].span;
         ref = std::get<parser::Solve>(parsent[ref].as).operand;
         const auto source_span = parsent[ref].span;
@@ -173,7 +173,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
 }
 
 Result<CompentRef> Elaborator::elaborate_braced_init(const parser::BracedInit& syntax,
-                                                     const semantic::Scope&    env,
+                                                     const semantic::LexicalScope&    env,
                                                      std::optional<CompentRef> expected) {
     auto type = [&]() -> Result<CompentRef> {
         auto name = std::get_if<parser::Name>(&parsent[syntax.type].as);

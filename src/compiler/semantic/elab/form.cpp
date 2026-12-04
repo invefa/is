@@ -79,7 +79,7 @@ std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& synt
 }
 
 Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
-                                            const semantic::Scope& env) {
+                                            const semantic::LexicalScope& env) {
     const auto& definition = std::get<parser::Form>(parsent[ref].as);
     Form form{{}, {}, FormBody{source, ref, env.capture()}};
     auto designation = [&](parser::ParsentRef term) -> Result<CompentRef> {
@@ -131,9 +131,9 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
     const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
     if (trace)
         form_definitions.push_back((*body.source)[body.definition].span);
-    semantic::Scope captured{nullptr, body.captures};
-    semantic::Scope local{&captured};
-    local.guaranteed_members = evidence;
+    semantic::LexicalScope captured{nullptr, body.captures};
+    semantic::LexicalScope local{&captured};
+    local.references.guaranteed_members = evidence;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const auto& parameter = definition.parameters[i].name;
         if (parameter.text != "_") {
@@ -160,7 +160,7 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
 }
 
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,
-                                         const semantic::Scope& env, Span span,
+                                         const semantic::LexicalScope& env, Span span,
                                          bool* constructed_region) {
     std::optional<Compctx::RegionCreations> created;
     if (constructed_region)

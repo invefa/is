@@ -2,21 +2,19 @@
 #include <algorithm>
 
 namespace islang {
-Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& enclosing,
+Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalScope& enclosing,
                                  std::vector<Diag>* diagnostics,
                                  std::optional<CompentRef> expected,
                                  std::optional<CompentRef>* scoped_compent,
-                                 const std::function<Status(parser::ParsentRef, const semantic::Scope&, SemTree&)>& expand) {
+                                 const std::function<Status(parser::ParsentRef, const semantic::LexicalScope&, SemTree&)>& expand) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.expected = expected;
     if (auto status = bind_exit_label(target, block.label, enclosing); !status)
         return status.error();
-    semantic::Scope      env{enclosing.parent, std::move(enclosing.bindings),
+    semantic::LexicalScope      env{enclosing.parent, std::move(enclosing.bindings),
                              block.introduces_done ? &target : enclosing.exit_target,
                              enclosing.construction};
-    env.probe = enclosing.probe;
-    env.independent_definition = enclosing.independent_definition;
-    env.guaranteed_members = enclosing.guaranteed_members;
+    env.references = enclosing.references;
     SemTree              scope;
     bool                 falls_through = true;
     std::vector<std::pair<EntRef, const parser::Declaration*>> deferred;
@@ -185,7 +183,7 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
 }
 
 Result<CompentRef> Elaborator::elaborate_scope(const parser::Scope& block,
-                                                semantic::Scope& local, Span span,
+                                                semantic::LexicalScope& local, Span span,
                                                 bool* constructed_region) {
     if (block.comptime_bindings) {
         auto result = construct(block, local, span, Construction::constscope);

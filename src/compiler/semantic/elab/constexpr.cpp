@@ -17,7 +17,7 @@ EvaluationResult<CompentRef> Elaborator::evaluate_value(EntRef value) {
 }
 
 Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary,
-                                                     const semantic::Scope& env) {
+                                                     const semantic::LexicalScope& env) {
     auto lhs = resolve_compent(binary.lhs, env);
     if (!lhs)
         return lhs.error();
@@ -41,7 +41,7 @@ Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary
 }
 
 Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
-                                                   const semantic::Scope& env) {
+                                                   const semantic::LexicalScope& env) {
     const auto& node = parsent[ref];
     if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner) {
         auto result = elaborate_constexpr(*group->inner, env);

@@ -2,7 +2,7 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_slice(const parser::Slice& syntax,
-                                                const semantic::Scope& env, Span span) {
+                                                const semantic::LexicalScope& env, Span span) {
     auto base = resolve_compent(syntax.base, env);
     if (!base)
         return base.error();

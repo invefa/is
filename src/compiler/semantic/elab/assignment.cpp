@@ -2,7 +2,7 @@
 
 namespace islang {
 Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
-    const semantic::Scope& env, SemTree& scope, bool temporary, bool yields_value) {
+    const semantic::LexicalScope& env, SemTree& scope, bool temporary, bool yields_value) {
     auto lhs = resolve_compent(assign.lhs, env);
     if (!lhs)
         return lhs.error();
@@ -77,7 +77,7 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
 }
 
 Result<CompentRef> Elaborator::assignment_value(const parser::Assignment& assign,
-    const semantic::Scope& env, bool temporary) {
+    const semantic::LexicalScope& env, bool temporary) {
     SemTree steps{{}, {}, {}, Compctx::unit};
     if (auto status = elaborate_assignment(assign, env, steps, temporary, true); !status)
         return status.error();

@@ -2,8 +2,8 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_struct(const parser::Struct& syntax,
-                                                 semantic::Scope& local, Span span) {
-    local.independent_definition = true;
+                                                 semantic::LexicalScope& local, Span span) {
+    local.references.definition_boundary = true;
     Struct structure;
     auto fields = elaborate_regions(syntax.body, local, span, &structure.static_regions);
     if (!fields)
@@ -14,7 +14,7 @@ Result<CompentRef> Elaborator::elaborate_struct(const parser::Struct& syntax,
 }
 
 Result<CompentRef> Elaborator::elaborate_struct_init(const parser::BracedInit& syntax,
-                                                      const semantic::Scope& env, CompentRef type) {
+                                                      const semantic::LexicalScope& env, CompentRef type) {
     const auto* structure = std::get_if<Struct>(&ctx[type]);
     if (!structure)
         return Diag{DiagId::expected_type, parsent[syntax.type].span, "expected struct type"};

@@ -3,7 +3,7 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::conditional(const parser::Conditional& syntax,
-                                           const semantic::Scope& env, Span span,
+                                           const semantic::LexicalScope& env, Span span,
                                            std::optional<CompentRef> expected) {
     auto condition = runtime_value(syntax.condition, env);
     if (!condition)
@@ -49,7 +49,7 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& syntax,
 
 Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
                                   std::optional<parser::ParsentRef> label,
-                                  const semantic::Scope& env) {
+                                  const semantic::LexicalScope& env) {
     if (!label)
         return std::monostate{};
     auto compent = elaborate_compent(*label, env, Access::direct);
@@ -76,7 +76,7 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
 }
 
 Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef label,
-                                                         const semantic::Scope& env,
+                                                         const semantic::LexicalScope& env,
                                                          bool comptime) {
     auto compent = elaborate_compent(label, env, Access::direct);
     if (!compent)
@@ -109,7 +109,7 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
     return Diag{DiagId::invalid_operation, parsent[label].span, "unknown control label '" + name->spelling + "'"};
 }
 
-Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& syntax, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& syntax, const semantic::LexicalScope& env,
                                               Span span) {
     auto                  kind   = syntax.kind == ExitKind::continue_ ? ExitKind::break_ : syntax.kind;
     semantic::ExitTarget* target = nullptr;
@@ -166,7 +166,7 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& syntax, const 
 }
 
 Result<CompentRef> Elaborator::elaborate_while(const parser::While&   syntax,
-                                               const semantic::Scope& env, Span span) {
+                                               const semantic::LexicalScope& env, Span span) {
     std::optional<EntRef> condition;
     if (syntax.condition) {
         auto value = runtime_value(*syntax.condition, env);
@@ -190,7 +190,7 @@ Result<CompentRef> Elaborator::elaborate_while(const parser::While&   syntax,
         target.type = normal_type;
     if (auto status = bind_exit_label(target, syntax.label, env); !status)
         return status.error();
-    semantic::Scope local{&env, {}, &target};
+    semantic::LexicalScope local{&env, {}, &target};
     auto            repeated = runtime_value(syntax.body, local);
     if (!repeated)
         return repeated.error();

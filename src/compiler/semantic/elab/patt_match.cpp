@@ -1026,7 +1026,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (definition.requirements.size() < count ||
                 (pattern.gaps.empty() && definition.requirements.size() != count))
                 return unmatched;
-            semantic::Scope env{nullptr, predicate->captures};
+            semantic::LexicalScope env{nullptr, predicate->captures};
             PattMatch matched;
             std::size_t part_index = 0;
             for (std::size_t i = 0; i < count; ++i) {

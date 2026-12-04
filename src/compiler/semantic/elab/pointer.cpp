@@ -2,7 +2,7 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax,
-                                                   const semantic::Scope& env, Span span) {
+                                                   const semantic::LexicalScope& env, Span span) {
     if (syntax.address) {
         auto operand = resolve_compent(syntax.operand, env);
         if (!operand)
@@ -30,7 +30,7 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
     return ctx.add(Dereference{pointer->target, *operand});
 }
 
-Result<CompentRef> Elaborator::elaborate_pointer(const parser::Pointer& syntax, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_pointer(const parser::Pointer& syntax, const semantic::LexicalScope& env) {
     auto target = elaborate_type(syntax.operand, env);
     if (!target)
         return target.error();

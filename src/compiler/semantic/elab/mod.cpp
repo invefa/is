@@ -2,7 +2,7 @@
 #include "compiler/source/sources.hpp"
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span, const semantic::LexicalScope& env) {
     const auto* imported = sources ? sources->imported_file(ref) : nullptr;
     if (!imported)
         return Diag{DiagId::invalid_module, span, "mod requires a source file path"};
@@ -14,7 +14,7 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span, 
         const auto& file = sources->file(id);
         if (file.error)
             return *file.error;
-        semantic::Scope local{&builtins};
+        semantic::LexicalScope local{&builtins};
         const auto extent = Span{file.origin, file.origin + file.text.size()};
         if (!file.is_module())
             return Diag{DiagId::invalid_module, span, "mod requires a module, not a script"};

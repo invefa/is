@@ -50,15 +50,19 @@ struct ExitTarget {
     bool                      comptime{};
 };
 
-struct Scope {
-    const Scope*              parent{};
+struct ReferenceContext {
+    ReferenceProbe*       probe{};
+    bool                  definition_boundary{};
+    const ConceptMembers* guaranteed_members{};
+};
+
+struct LexicalScope {
+    const LexicalScope*              parent{};
     Bindings                  bindings;
     ExitTarget*               exit_target{};
     std::optional<CompentRef> construction;
     bool                      unreachable{};
-    ReferenceProbe*              probe{};
-    bool                      independent_definition{};
-    const ConceptMembers*     guaranteed_members{};
+    ReferenceContext          references;
     ReferenceProbe* reference_probe() const;
     const Binding* guaranteed_member(CompentRef owner, std::string_view name) const;
     std::optional<CompentRef> construction_subject() const;

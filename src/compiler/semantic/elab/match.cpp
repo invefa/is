@@ -12,7 +12,7 @@ EntRef Elaborator::stage_pattern_subject(EntRef value, CompentRef type, SemTree&
     return read_value({temporary, value.span});
 }
 
-Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, const semantic::LexicalScope& env,
                                                 Span span, std::optional<CompentRef> expected) {
     auto value = runtime_value(syntax.subject, env);
     if (!value)
@@ -78,7 +78,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
                         tagged ? "duplicate match variant" : "unreachable match arm"};
         uncovered = std::move(remaining);
 
-        semantic::Scope local{&env};
+        semantic::LexicalScope local{&env};
         SemTree branch{};
         if (auto status = bind_captures(checked->captures, local, &branch); !status)
             return status.error();

@@ -16,7 +16,7 @@ Result<Elaborator::ConceptCheck> Elaborator::check_concept(CompentRef id, Span s
         return Diag{DiagId::invalid_operation, span, "cyclic concept evaluation"};
     const auto definition = std::get<Concept>(ctx[id]);
     const auto& syntax = std::get<parser::Concept>(parsent[definition.definition].as);
-    semantic::Scope captured{nullptr, definition.captures};
+    semantic::LexicalScope captured{nullptr, definition.captures};
     ConceptMembers members;
     auto result = check_requirements(syntax, captured, collect_members ? &members : nullptr);
     active_concepts.erase(id);
@@ -28,13 +28,13 @@ Result<Elaborator::ConceptCheck> Elaborator::check_concept(CompentRef id, Span s
 }
 
 Result<Elaborator::ConceptOperand> Elaborator::probe_concept_operand(parser::ParsentRef ref,
-                                                                     const semantic::Scope& env,
+                                                                     const semantic::LexicalScope& env,
                                                                      ConceptProbeMode mode,
                                                                      ConceptMembers* members) {
     semantic::ReferenceProbe probe{members};
     probe.allow_missing_name = mode == ConceptProbeMode::structure;
-    semantic::Scope local{&env};
-    local.probe = &probe;
+    semantic::LexicalScope local{&env};
+    local.references.probe = &probe;
 
     auto operand = [&]() -> Result<EntRef> {
         if (mode == ConceptProbeMode::requirement)
@@ -54,7 +54,7 @@ Result<Elaborator::ConceptOperand> Elaborator::probe_concept_operand(parser::Par
     return error;
 }
 
-Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const semantic::Scope& env,
+Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const semantic::LexicalScope& env,
                                             ConceptMembers* members) {
     const auto observe = [&](Span span, ProbeState state) {
         if (trace)

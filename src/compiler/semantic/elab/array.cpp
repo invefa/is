@@ -5,7 +5,7 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
-                                               const semantic::Scope& env) {
+                                               const semantic::LexicalScope& env) {
     std::vector<parser::ParsentRef> indices{syntax.index};
     auto root = syntax.base;
     while (auto inner = std::get_if<parser::Subscript>(&parsent[root].as)) {
@@ -57,7 +57,7 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
 }
 
 Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& syntax,
-    const semantic::Scope& env, Span span, std::optional<CompentRef> expected) {
+    const semantic::LexicalScope& env, Span span, std::optional<CompentRef> expected) {
     std::optional<CompentRef> element;
     if (expected) {
         auto array = std::get_if<Array>(&ctx[*expected]);

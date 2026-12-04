@@ -1,7 +1,7 @@
 #include "elaborator.hpp"
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, const semantic::LexicalScope& env) {
     const auto& syntax = parsent[ref];
     if (syntax.span.begin == syntax.span.end)
         if (auto kind = kind_reference(parsent, ref))
@@ -36,7 +36,7 @@ Result<bool> Elaborator::matches_constraint(EntRef target, CompentRef constraint
 }
 
 Status Elaborator::check_constraint(const std::optional<parser::BindingConstraint>& constraint,
-                                    CompentRef target, const semantic::Scope& env) {
+                                    CompentRef target, const semantic::LexicalScope& env) {
     if (!constraint || !constraint->term)
         return std::monostate{};
     const auto term = *constraint->term;

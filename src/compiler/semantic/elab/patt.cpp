@@ -3,13 +3,13 @@
 #include <functional>
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                  std::optional<CompentRef> enumeration) {
     PattNames names;
     return elaborate_patt(ref, env, enumeration, names);
 }
 
-Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                  std::optional<CompentRef> enumeration,
                                                  PattNames& names) {
     const auto& node = parsent[ref];
@@ -445,7 +445,7 @@ Status Elaborator::validate_patt(CompentRef id, Span span) const {
     return std::monostate{};
 }
 
-Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, semantic::Scope& env,
+Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, semantic::LexicalScope& env,
                                  SemTree* program, bool mut) {
     if (program)
         for (const auto& capture : captures)
@@ -473,7 +473,7 @@ Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, seman
     return std::monostate{};
 }
 
-Status Elaborator::destructure(const parser::Destructure& syntax, semantic::Scope& env,
+Status Elaborator::destructure(const parser::Destructure& syntax, semantic::LexicalScope& env,
                                SemTree* program) {
     const auto span = parsent[syntax.pattern].span;
     if (syntax.region && !program)

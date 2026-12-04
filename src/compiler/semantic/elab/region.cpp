@@ -78,7 +78,7 @@ void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntR
     scope.statements.emplace_back(Declare{place, initial});
 }
 
-Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, const semantic::Scope& env,
+Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, const semantic::LexicalScope& env,
                                       Span span, bool* constructed_region) {
     std::optional<CompentRef> type;
     if (declaration_syntax.type) {
@@ -154,7 +154,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, con
 }
 
 Result<std::vector<CompentRef>>
-Elaborator::elaborate_regions(const parser::Scope& block, semantic::Scope& local, Span span,
+Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope& local, Span span,
                               std::vector<CompentRef>* static_regions) {
     const bool union_type = static_regions == nullptr;
     auto       invalid    = [union_type](Span where) {

@@ -60,7 +60,7 @@ Result<EntRef> Elaborator::inject_sum(EntRef value, CompentRef sum) {
     return EntRef{ctx.add(Scope{std::move(program)}), value.span};
 }
 
-Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const semantic::Scope& env,
+Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                              CompentRef sum) {
     const auto& syntax = parsent[ref];
     const auto* literal = std::get_if<parser::Literal>(&syntax.as);
@@ -110,7 +110,7 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
     return inject_sum(*value, sum);
 }
 
-Result<CompentRef> Elaborator::elaborate_sum(const parser::SumType& syntax, const semantic::Scope& env) {
+Result<CompentRef> Elaborator::elaborate_sum(const parser::SumType& syntax, const semantic::LexicalScope& env) {
     std::vector<CompentRef> types;
     types.reserve(syntax.alternatives.size());
     for (auto alternative : syntax.alternatives) {

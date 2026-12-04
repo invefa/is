@@ -2,13 +2,13 @@
 #include <algorithm>
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax, const semantic::Scope& env,
+Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax, const semantic::LexicalScope& env,
                                             Span span, bool defer_body) {
     FnType                   signature{};
     std::vector<std::string> names;
     std::vector<std::optional<Span>> declarations;
     std::vector<CompentRef>  parameters;
-    semantic::Scope          local{&env};
+    semantic::LexicalScope          local{&env};
     bool                     named = false;
     using parser::ParameterTail;
     for (const auto& parameter : declaration_syntax.parameters) {
@@ -85,10 +85,10 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
 }
 
 Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition definition,
-                                             const semantic::Scope& env, Span span) {
+                                             const semantic::LexicalScope& env, Span span) {
     const auto description = proto;
     const auto signature = std::get<FnType>(ctx[description.signature]);
-    semantic::Scope local{&env};
+    semantic::LexicalScope local{&env};
     std::vector<CompentRef> parameters;
     for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
         auto type = signature.parameters[i];
@@ -138,9 +138,9 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};
     auto                 env = description.environment;
     env.exit_target = &target;
-    env.independent_definition = true;
+    env.references.definition_boundary = true;
     auto elaborate_body = [&](const parser::Scope& syntax) -> Result<EntRef> {
-        semantic::Scope local{&env};
+        semantic::LexicalScope local{&env};
         auto scope = this->body(syntax, local, nullptr, expected);
         if (!scope)
             return scope.error();
@@ -183,7 +183,7 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
 }
 
 Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
-                                       const semantic::Scope& env, Span span) {
+                                       const semantic::LexicalScope& env, Span span) {
     auto callee = resolve_compent(syntax.callee, env);
     if (!callee)
         return callee.error();

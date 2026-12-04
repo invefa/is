@@ -75,7 +75,7 @@ std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {
     return exact;
 }
 
-void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins) {
+void bind_primitive_patterns(Compctx& ctx, semantic::LexicalScope& builtins) {
     Space primitives;
     const std::pair<std::string_view, std::uint64_t> shapes[]{
         {"Basetype", shape<Basetype>}, {"Unit", shape<Unit>}, {"Name", shape<Name>},

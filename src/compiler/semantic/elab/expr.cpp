@@ -2,7 +2,7 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
-                                           const semantic::Scope& env, Span span) {
+                                           const semantic::LexicalScope& env, Span span) {
     auto operand = runtime_value(syntax.operand, env);
     if (!operand)
         return operand.error();
@@ -14,7 +14,7 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
 }
 
 Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
-                                                 const semantic::Scope& env) {
+                                                 const semantic::LexicalScope& env) {
     static const std::map<std::string, Relation> relations{
         {"==", Relation::equal},  {"!=", Relation::unequal},    {"<", Relation::less},
         {">", Relation::greater}, {"<=", Relation::less_equal}, {">=", Relation::greater_equal}};
@@ -90,7 +90,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
 }
 
 Result<CompentRef> Elaborator::unary_expression(const parser::Unary& syntax,
-                                                 const semantic::Scope& env, Span span) {
+                                                 const semantic::LexicalScope& env, Span span) {
     auto operand = runtime_value(syntax.operand, env);
     if (!operand)
         return operand.error();
@@ -131,7 +131,7 @@ Result<CompentRef> Elaborator::update(EntRef target, EntRef operand, BinaryOp op
 }
 
 Result<CompentRef> Elaborator::elaborate_update(const parser::Update& syntax,
-                                                 const semantic::Scope& env, Span span) {
+                                                 const semantic::LexicalScope& env, Span span) {
     auto target = resolve_compent(syntax.operand, env);
     if (!target)
         return target.error();

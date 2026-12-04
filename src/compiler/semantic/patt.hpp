@@ -54,5 +54,5 @@ std::uint64_t pointer_shape();
 std::uint64_t nominal_shape();
 std::uint64_t sum_shape();
 std::uint64_t aggregate_shape(Kind kind);
-void bind_primitive_patterns(Compctx& ctx, semantic::Scope& builtins);
+void bind_primitive_patterns(Compctx& ctx, semantic::LexicalScope& builtins);
 } // namespace islang

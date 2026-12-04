@@ -2,9 +2,9 @@
 #include "compiler/source/sources.hpp"
 
 namespace islang {
-Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope& local,
+Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::LexicalScope& local,
                                      Span span, bool file_scope, std::vector<Diag>* diagnostics) {
-    local.independent_definition = true;
+    local.references.definition_boundary = true;
     if (block.tail) {
         auto error = Diag{DiagId::invalid_operation, parsent[*block.tail].span,
                           "space has no tail result"};
@@ -138,7 +138,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Scope
 }
 
 Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& selection,
-                                             const semantic::Scope& env) {
+                                             const semantic::LexicalScope& env) {
     auto base = resolve_compent(selection.base, env);
     if (!base)
         return base.error();
@@ -179,7 +179,7 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
     return ctx.add(std::move(selected));
 }
 
-Status Elaborator::import(const parser::Import& item, semantic::Scope& local, Space* exports,
+Status Elaborator::import(const parser::Import& item, semantic::LexicalScope& local, Space* exports,
                           std::optional<EntRef>* effect) {
     auto target = resolve_compent(item.space, local);
     if (!target)

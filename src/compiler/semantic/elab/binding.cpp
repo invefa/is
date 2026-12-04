@@ -2,7 +2,7 @@
 
 namespace islang {
 Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef target,
-                                     semantic::Scope& env, bool unbind) {
+                                     semantic::LexicalScope& env, bool unbind) {
     if (auto status = check_constraint(decl.constraint, target, env); !status)
         return status.error();
     if (!decl.label)
@@ -24,7 +24,7 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
 }
 
 Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& decl,
-                                                      semantic::Scope& env, Admission admission) {
+                                                      semantic::LexicalScope& env, Admission admission) {
     bool constructed_region = false;
     const auto* self = unbinding(decl);
     auto target = self ? Result<CompentRef>{ctx.intern_name(self->text, {})}
