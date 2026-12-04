@@ -205,8 +205,8 @@ Status Elaborator::import(const parser::Import& item, semantic::Scope& local, Sp
             return status;
         if (exports && item.exported)
             exports->exports.emplace_back(name.text, target->id, name.span);
-        if (effect)
-            *effect = adopt_region(*target);
+        if (effect && adopt_region(target->id))
+            *effect = *target;
         return std::monostate{};
     }
     for (const auto& binding : space->exports) {

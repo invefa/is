@@ -64,7 +64,7 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
             return constant.error();
         ctx.set_region_initial(*value, EntRef{*constant, initial->span});
         ctx.set_static(*value);
-        owned.insert(*value);
+        adopt_region(*value);
     }
     if (*value != slot)
         ctx.bind_name(slot, *value);

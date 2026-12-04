@@ -1,12 +1,31 @@
 #include "elaborator.hpp"
+#include "compiler/semantic/captures.hpp"
 #include <algorithm>
 #include <ranges>
 
 namespace islang {
-std::optional<EntRef> Elaborator::adopt_region(EntRef binding) {
-    if (std::holds_alternative<Region>(ctx[binding.id]) && owned.insert(binding.id).second)
-        return binding;
-    return {};
+bool Elaborator::adopt_region(CompentRef id) {
+    return std::holds_alternative<Region>(ctx[id]) && adopted_regions.insert(id).second;
+}
+
+bool Elaborator::region_adopted(CompentRef id) const {
+    return adopted_regions.contains(id);
+}
+
+void Elaborator::release_region(CompentRef id) {
+    adopted_regions.erase(id);
+}
+
+std::set<CompentRef> Elaborator::needed_local_regions(const SemTree& program,
+                                                     std::span<const EntRef> candidates) const {
+    auto needed = referenced_regions(program, ctx);
+    for (auto region = candidates.rbegin(); region != candidates.rend(); ++region) {
+        if (!needed.contains(region->id))
+            continue;
+        if (auto initial = ctx.region_of(region->id)->initial)
+            needed.merge(referenced_regions(SemTree{.tail = initial}, ctx));
+    }
+    return needed;
 }
 
 namespace {

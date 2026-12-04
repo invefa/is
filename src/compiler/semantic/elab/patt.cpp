@@ -461,7 +461,7 @@ Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, seman
                 target = stage_value(value, *program).id;
             } else {
                 target = ctx.add(Region{type, mut ? RegionAccess::writable : RegionAccess::immutable, value});
-                owned.insert(target);
+                adopt_region(target);
                 declare_region(*program, {target, capture.name.span}, value);
             }
         }
@@ -507,7 +507,7 @@ Status Elaborator::destructure(const parser::Destructure& syntax, semantic::Scop
     if (program) {
         for (const auto& capture : result->captures) {
             auto* region = std::get_if<Region>(&ctx[capture.value.id]);
-            if (region && !region->is_static && owned.insert(capture.value.id).second) {
+            if (region && !region->is_static && adopt_region(capture.value.id)) {
                 const auto initial = region->initial;
                 declare_region(*program, {capture.value.id, capture.name.span}, initial);
             }

@@ -7,7 +7,7 @@ EntRef Elaborator::stage_pattern_subject(EntRef value, CompentRef type, SemTree&
 
     // Check exhaustiveness against the whole type, even for a literal subject.
     auto temporary = ctx.add(Region{type, RegionAccess::immutable, value});
-    owned.insert(temporary);
+    adopt_region(temporary);
     program.statements.emplace_back(Declare{{temporary, value.span}, value});
     return read_value({temporary, value.span});
 }

@@ -1,5 +1,4 @@
 #include "elaborator.hpp"
-#include "compiler/semantic/captures.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -125,7 +124,11 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
         }
     }
     if (!deferred.empty()) {
-        auto needed = referenced_regions(scope, ctx);
+        std::vector<EntRef> candidates;
+        candidates.reserve(deferred.size());
+        for (const auto& entry : deferred)
+            candidates.push_back(entry.first);
+        auto needed = needed_local_regions(scope, candidates);
         std::vector<EntRef> live;
         for (auto entry = deferred.rbegin(); entry != deferred.rend(); ++entry) {
             const auto& [region, syntax] = *entry;
@@ -134,12 +137,8 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::Scope& en
                 if (trace)
                     trace->used_scoped_regions.emplace(span.begin, span.end);
                 live.push_back(region);
-                SemTree initializer;
-                initializer.tail = ctx.region_of(region.id)->initial;
-                auto dependencies = referenced_regions(initializer, ctx);
-                needed.merge(dependencies);
             } else {
-                owned.erase(region.id);
+                release_region(region.id);
                 if (trace)
                     trace->unused_scoped_regions.emplace(span.begin, span.end);
                 if (warnings && syntax->label && syntax->label->text != "_")

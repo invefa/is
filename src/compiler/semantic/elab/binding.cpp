@@ -38,8 +38,8 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
         return status.error();
     // A struct collects newly constructed fields. A runtime declaration may also adopt
     // an unowned region returned by a compile-time scope.
-    if (constructed_region || admission == Admission::unowned)
-        return adopt_region({id, parsent[decl.target].span});
+    if ((constructed_region || admission == Admission::unowned) && adopt_region(id))
+        return std::optional{EntRef{id, parsent[decl.target].span}};
     return std::optional<EntRef>{};
 }
 } // namespace islang

@@ -18,7 +18,7 @@ Status Elaborator::elaborate_assignment(const parser::Assignment& assign,
     // escaping assignment without admitting it into the caller's scope.
     bool local_region = temporary && root != receiver &&
                         std::holds_alternative<Region>(ctx[root]) &&
-                        !ctx.region_of(root)->is_static && !owned.contains(root);
+                        !ctx.region_of(root)->is_static && !region_adopted(root);
     SemTree local{{}, {}, {}, Compctx::unit};
     auto& program = local_region ? local : scope;
     if (local_region) {

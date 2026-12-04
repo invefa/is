@@ -1,5 +1,4 @@
 #include "elaborator.hpp"
-#include "compiler/semantic/captures.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -245,17 +244,12 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     if (!frame.regions.empty() && !std::holds_alternative<Region>(ctx[result->compent])) {
         if (auto type = ctx.type_of_value(result->compent)) {
             SemTree program{{}, read_value({result->compent, span}), {}, *type};
-            auto needed = referenced_regions(program, ctx);
+            std::erase_if(frame.regions, [&](EntRef region) { return region_adopted(region.id); });
+            auto needed = needed_local_regions(program, frame.regions);
             std::vector<EntRef> live;
-            for (auto region = frame.regions.rbegin(); region != frame.regions.rend(); ++region) {
-                if (!needed.contains(region->id) || !adopt_region(*region))
-                    continue;
-                live.push_back(*region);
-                SemTree initializer;
-                initializer.tail = ctx.region_of(region->id)->initial;
-                auto dependencies = referenced_regions(initializer, ctx);
-                needed.merge(dependencies);
-            }
+            for (auto region = frame.regions.rbegin(); region != frame.regions.rend(); ++region)
+                if (needed.contains(region->id) && adopt_region(region->id))
+                    live.push_back(*region);
             for (auto region = live.rbegin(); region != live.rend(); ++region)
                 declare_region(program, *region, ctx.region_of(region->id)->initial);
             if (!live.empty())

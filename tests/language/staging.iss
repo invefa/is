@@ -110,3 +110,31 @@ use left = 20, right = left + 22;
 assert(second == right);
 assert((use { a = 20, b = a + 22 } in b) == 42);
 assert((use a = 20, b = a + 22 in b) == 42);
+
+let mut initializer_order = 0;
+fn observe_initializer(step: i32, value: i32): i32 {
+    initializer_order = initializer_order * 10 + step;
+    value
+}
+
+let from_in = let {
+    start = observe_initializer(1, 20),
+    ignored = observe_initializer(9, 0),
+    end = observe_initializer(2, start + 1),
+} in end + end;
+assert(from_in == 42 && initializer_order == 12);
+
+use FromConstscope = const {
+    let start = observe_initializer(3, 20);
+    let ignored = observe_initializer(9, 0);
+    let end = observe_initializer(4, start + 1);
+    done end + end;
+};
+assert(initializer_order == 12);
+assert(FromConstscope == 42 && initializer_order == 1234);
+
+use ReturnedRegion = const { done let mut: i32 = observe_initializer(5, 20); };
+use SameRegion = ReturnedRegion;
+assert_const<concept { SameRegion <=> ReturnedRegion }!>;
+SameRegion += 22;
+assert(ReturnedRegion == 42 && initializer_order == 12345);

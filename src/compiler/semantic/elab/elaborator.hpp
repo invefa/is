@@ -16,7 +16,7 @@ class Elaborator {
     std::vector<Diag>*                     warnings;
     std::vector<FnExport>&                 native_exports;
     std::map<std::size_t, Result<CompentRef>> modules;
-    std::set<CompentRef>                   owned;
+    std::set<CompentRef>                   adopted_regions;
     std::set<CompentRef>                   deferred_expressions;
     std::set<parser::ParsentRef>           warned_legacy_captures;
 
@@ -269,7 +269,11 @@ class Elaborator {
                                      const semantic::Scope& env, bool direct = true);
     Status import(const parser::Import& item, semantic::Scope& local, Space* exports = nullptr,
                   std::optional<EntRef>* effect = nullptr);
-    std::optional<EntRef> adopt_region(EntRef binding);
+    bool adopt_region(CompentRef id);
+    bool region_adopted(CompentRef id) const;
+    void release_region(CompentRef id);
+    std::set<CompentRef> needed_local_regions(const SemTree& program,
+                                             std::span<const EntRef> candidates) const;
 
     Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
                                           const semantic::Scope& env, Span span);

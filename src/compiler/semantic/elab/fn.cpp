@@ -27,7 +27,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
         const auto storage = parameter.tail == ParameterTail::repeat
             ? ctx.intern_type(Slice{*type}) : *type;
         auto slot = ctx.add(Region{storage, RegionAccess::immutable, {}});
-        owned.insert(slot);
+        adopt_region(slot);
         parameters.push_back(slot);
         if (parameter.name && parameter.name->text != "_") {
             if (lookup(local.bindings, parameter.name->text))
@@ -97,7 +97,7 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
         const auto storage = signature.tail == parser::ParameterTail::repeat && i + 1 == signature.parameters.size()
             ? ctx.intern_type(Slice{type}) : type;
         auto slot = ctx.add(Region{storage, RegionAccess::immutable, {}});
-        owned.insert(slot);
+        adopt_region(slot);
         parameters.push_back(slot);
         const auto& name = description.names[i];
         if (!name.empty() && name != "_")
