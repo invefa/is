@@ -91,6 +91,7 @@ double(n)
 | `slice_start_omission` | 保留 `a[..hi]` 的默认起点 |
 | `numeric_suffix_omission` | 保留数值字面量的缺省后缀 |
 | `numeric_separator` | 保留数字之间的下划线 |
+| `array_initializer_colon` | 保留数组键的简写 `key: value`，原语使用 `key => value` |
 | `boundary_expansion` | 保留列表或构造位置的后置 `!` 展开 |
 | `member_expansion` | 保留 `name!: T` 或 `_!: T` 的成员转发 |
 | `pattern_capture_omission` | 将 `_ as n` 和 `_: C as n` 写为 `as n` 和 `as n: C` |
@@ -934,7 +935,7 @@ assert_const<concept { Input <=> i32 }!>;
 
 `[1,2,3]` 构造数组值。各元素必须同型，编译器可以从首个元素推导元素类型，或从声明给出的数组类型取得它。`[]` 需要上下文提供长度为零的数组类型。各元素按源码顺序求值。
 
-`T[N]` 构造固定长度的数组类型，长度是在编译期确定的非负整数。索引必须是整数，从零开始，每层都检查边界。定长数组类型和数组值都可用 `.len` 取得外层长度，结果类型是 `usize`。对类型取长度会在编译期得到字面量。
+`T[N]` 构造以整数索引的定长数组。长度是在编译期确定的非负整数，索引从零开始，每层都检查边界。`T[E]` 以枚举类型 `E` 为索引域，按变体声明顺序为每个变体分配一个槽位。`table[E::reading]` 直接用变体选槽，`table[E::reading(42)]` 按枚举值的变体选同一个槽。载荷可以用来做 `match` 中的动态判断。数组类型身份包含元素类型及索引域，所以 `T[E]` 与长度相同的 `T[N]` 仍是两个类型。定长数组类型和数组值都可用 `.len` 取得外层长度，结果类型为 `usize`。
 
 ~~~is
 let mut grid:i32[3;2] = [[1,2], [3,4], [5,6]];
@@ -947,6 +948,20 @@ assert_const<const [20,42][1] == 42>;
 ~~~
 
 数组可以存放标量、结构体、元组、枚举值、可存储的联合体、指针和函数值，也可以嵌套。数组可复制、传参和返回。改写元素要求数组 region 已初始化且可写。可整体赋值给尚未初始化的 region。可在编译期求出元素和索引时，也可以在 `const` 中构造和读取数组。当前的值比较只覆盖受支持的标量类型，比较数组内容时可逐个比较元素。
+
+#### 按键初始化
+
+带键构造从上下文取得数组类型。`key => value` 指定键对应的槽，`key: value` 是简写。数字键是编译期整数，枚举键是索引域中的变体。枚举键可以直接写变体名，也可以写 `E::variant`。`a | b` 与 `|a, b|` 选择一组槽位，组内共用一次求值的结果。可用圆括号让键位计算一个普通表达式，例如 `(0 | 1) => 8` 只填第 1 项，而 `0 | 1 => 8` 和 `|0, 1| => 8` 同时填第 0、1 项。
+
+显式键先保留槽位，无键项从最靠前的空位依次填入。`_ => value` 给填完后剩余的所有槽位提供默认值。各项右件按书写顺序求值，每项至多一次。默认值没有槽可填时省去求值。重复键、重复默认项、越界键和缺少初值都会报告错误。
+
+~~~is
+enum Event { idle, reading(i32), paused, failed, complete };
+let cost: i32[Event] = [_ => 0, |failed, complete| => 4, reading: 2, 1];
+assert(cost[Event::idle] == 1);
+assert(cost[Event::reading(42)] == 2);
+assert(cost[Event::paused] == 0);
+~~~
 
 #### 数组的柯里化与倒置
 
@@ -1075,7 +1090,7 @@ assert(bits.word == 1065353217u32);
 
 ### 匿名和类型（sum）
 
-元组是 islang 的有序积类型。用 `(i32, bool)` 组合同时存在的两个分量，用 `|i32, str|` 表达两种备选中的一种。成对的竖线围住以逗号分隔的类型，至少要有一项。`(|i32, str|)` 中的圆括号只负责分组。`i32 | str` 是两项和类型的中缀写法。整数和布尔值仍可使用自己的中缀 `|` 运算。
+元组是 islang 的有序积类型。用 `(i32, bool)` 组合同时存在的两个分量，用 `|i32, str|` 表达两种备选中的一种。成对的竖线围住以逗号分隔的项，至少要有一项。`(|i32, str|)` 中的圆括号只负责分组。开放与封闭形态共用同一运算。`|i32, str|` 与 `i32 | str` 构造同一个和类型，`|1, 2|` 与 `1 | 2` 同样按整数置位。
 
 和类型按备选类型的身份归并，嵌套和类型会展开。因此 `A | B` 与 `B | A` 等价，`A | A` 归并为 `A`。需要让相同载荷类型承担不同的分支含义时，可以用枚举变体分别赋名。名义构造 `type i32 | str` 对整个和类型引入新身份。需要让名义构造只作用于一个备选时，可以用括号限定其范围。
 
@@ -1099,6 +1114,8 @@ assert(result == 42);
 
 ### 名义类型
 
+`type` 在指称中是所有类型实体的统一入口。基础类型、结构体、枚举、数组、元组、切片、指针、联合体、和类型、函数类型和名义类型各自保留可匹配的组成。每个类型在本次编译中拥有一个实体身份，等价的结构类型复用同一个身份。
+
 `type T` 在已有类型 T 的基础上构造新的名义类型实体。每次执行该构造都得到新的身份。用 `use` 给同一个名义类型起别名则保留原身份。当前支持在编译期构造、传递和比较名义类型实体，ISVM 运行时存储尚未覆盖这种类型。
 
 ~~~is
@@ -1118,7 +1135,7 @@ assert(const A == Alias);
 | --- | --- |
 | `_` | 接受当前位置的对象 |
 | `i32`、`42`、`@name` | 匹配指定的类型、字面量或名称实体 |
-| `_: i32` | 用类型指称检查当前对象 |
+| `_ as _: i32`、`as: i32` | 用类型指称检查当前对象 |
 | `{ ... }`、`const { ... }` | 匹配普通 scope 或保留的 constscope，跳过块体 |
 | `patt _` | 匹配模式 compent，外层写 `patt patt _` 构造这个类别模式 |
 | `let: P`、`let mut: P`、`let mut: P = Q` | 检查声明类型、可变性和初值槽。写出 `= Q` 时匹配初值，省略时要求无初值 |
@@ -1128,19 +1145,21 @@ assert(const A == Alias);
 | `[A, B]`、`[A, ...]` | 按位置匹配定长数组值。结尾的 `...` 接受零个或多个剩余元素 |
 | `Point { x: P, ... }` | 先检查值的结构体类型，再用 `P` 匹配字段 `x` 的值 |
 | `struct { x: P, ... }` | 用 `P` 匹配第一个实例字段 `x` 的 region 声明 |
-| `T[N]`、`T[]` | 匹配定长数组类型或切片类型 |
+| `T[N]`、`T[E]`、`T[]` | 匹配数字索引数组、枚举索引数组或切片 |
 | `use N = E` | 用 `N` 检查名称本身，用 `E` 检查直接目标 |
 | `space { use member = P; ... }` | 匹配 space 的有序导出绑定 |
 | `fn(P): R`、`fn(x: P): R`、`fn(x: P): R { ... }` | 分别匹配 fntype、fnproto、fn 的签名 |
 | `form<X: P>: R` | 匹配泛式的形参指称和结果指称 |
 | `type P` | 匹配名义类型的底层类型 |
-| [成对竖线模式](#和类型模式) | 匹配匿名和类型归并后的备选集合 |
+| [带 `type` 指称的竖线模式](#和类型模式) | 匹配匿名和类型归并后的备选集合 |
 | `concept { P => Q, ... }` | 匹配 concept 的要求关系及其两侧 |
-| `expr _`、`expr (P)` | 检查表达式 compent，或解构它的语义操作数 |
+| `patt: _`、`patt: (P)` | 检查表达式 compent，或解构它的语义操作数 |
 | `E::variant(P)` | 匹配指定变体，再用 `P` 匹配其载荷 |
 | `A \| B` | 按顺序采用第一个成功项 |
 
-`P as name` 为匹配到的分量提供捕获名。`as name` 是 `_ as name` 的简写。`as name: C` 和 `_ as name: C` 都展开为 `_: C as name`。如果 `C` 本身是模式，也可以直接写 `C as name`。任意一条成功路径上的捕获名必须唯一。择一模式的各项须提供同一组名字，运行时还要求相应捕获类型一致。捕获在整个模式通过后才交给使用位置。后面的子模式可以引用前面已经捕获的实体。例如 `[as N, N, ..?]` 选取两个不同位置上的相等项。每组候选使用自己的捕获，失败候选的捕获随之丢弃。`@:N` 可以在模式中取得完整的捕获实体，`_: N` 则把捕获项当作指称。
+`P as name: C` 是带捕获和指称的完整形态。描述位 `P` 匹配对象，`C` 可以是类型、模式或 concept 泛式。`_` 在描述位表示通配，在名称位表示省略捕获，在指称位表示省略约束。`as name` 展开为 `_ as name: _`，`P as: C` 展开为 `P as _: C`。在描述位组合已有的子模式会带出它的捕获，放在指称位时只使用它的判定结果。
+
+任意一条成功路径上的捕获名必须唯一。择一模式的各项须提供同一组名字，运行时还要求相应捕获类型一致。模式通过后才交付捕获。后面的子模式可以引用已经捕获的实体。例如 `[as N, N, ..?]` 选取两个不同位置上的相等项。`@:N` 可以取得完整的捕获实体，`as: N` 把 `N` 当作指称。已有命名模式的捕获替换当前作用域中的绑定时，诊断指向使用位置。
 
 ~~~is
 use Scope = patt { ... };
@@ -1253,17 +1272,17 @@ assert(Callable(41) == 42);
 | 其他类别 | 可直接使用的模式 |
 | --- | --- |
 | 普通 scope、constscope | `patt { ... }`、`patt const { ... }`，或 `::Kinds::Scope`、`::Kinds::Constscope` |
-| name、basetype | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Basetype` |
-| tuple、array | `patt ((...): type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
+| name、base | `patt use _ = _` 或 `::Kinds::Name`、`::Kinds::Base` |
+| tuple、array | `patt ((...) as: type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
-| expr、construct、Kind | `patt expr _`、`patt _ { ... }` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
-| 匿名和类型 | `patt \|..?\|`，匹配归并后仍有多个备选的匿名和类型 |
+| expr、construct、Kind | `patt: _`、`patt _ { ... }` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
+| 匿名和类型 | `patt \|..?\| as: type`，匹配归并后仍有多个备选的匿名和类型 |
 | slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
 | 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
 | 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
 | 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |
 
-isprim 对有对应关键词的类别指称优先输出关键词。严格输出将捕获短写展开为 `P: C as name` 或 `_ as name`。`P: C as name: D` 保留两次指称检查，展开为 `(P: C): D as name`。
+isprim 对有对应关键词的类别指称优先输出关键词。严格输出补全 `P as name: C` 的三个槽。`P: C as name: D` 保留两次指称检查，展开为 `(P as _: C) as name: D`。
 
 ### 复合类型的成员绑定模式
 
@@ -1309,21 +1328,21 @@ assert_const<concept { Pending <=> patt _ { ... } }!>;
 
 ### 数组类型和表达式解构
 
-`patt (as T)[as n]` 捕获定长数组的元素类型和 `usize` 长度，`patt _[]` 匹配切片类型。连续维度从外到内，`patt i32[as rows][as cols]` 捕获外层和内层长度。分号与倒置写法在 isprim 中展开为逐层模式。`[P, ...]` 按位置匹配数组值的元素。
+`patt (as T)[as Index]` 捕获定长数组的元素类型及索引描述。数字索引数组交付 `usize` 长度，枚举索引数组交付枚举类型。`patt _[]` 匹配切片类型。连续维度从外到内，分号与倒置写法在 isprim 中展开为逐层模式。`[P, ...]` 按位置匹配数组值的元素。
 
 `patt _*` 匹配指针类型，`patt (as T)*` 捕获它的目标类型。`patt _*[3]` 匹配有三个指针元素的定长数组类型，`patt _[3]*` 匹配指向三元素定长数组的指针类型。
 
-`patt expr _` 检查表达式 compent，包括 literal、值构造、闭包和位置表达式。`Point::x` 取得 region 描述，`point.Point::x` 构造位置表达式。值位读取这个位置，赋值左侧使用这个位置。直接 region 引用、字段选择、可定位的下标和解引用都能提供 place。place 的类型、可写性和存储生存期沿定位路径取得。保留位置表达式用于匹配时，操作数不会因此求值。
+`patt: _` 检查表达式 compent，包括 literal、值构造、闭包和位置表达式。`Point::x` 取得 region 描述，`point.Point::x` 构造位置表达式。值位读取这个位置，赋值左侧使用这个位置。直接 region 引用、字段选择、可定位的下标和解引用都能提供 place。place 的类型、可写性和存储生存期沿定位路径取得。保留位置表达式用于匹配时，操作数不会因此求值。
 
 ```islang
-use Add = patt expr ((as lhs) + (as rhs));
+use Add = patt: ((as lhs) + (as rhs));
 let x = 20;
 use Calculation = x + 22;
 use patt Add = Calculation;
 assert_const<rhs == 22>;
 ```
 
-二元运算、赋值、字段指派、索引和函数调用都可以按语义操作数解构。`patt expr ((as Callee)(as First, ...))` 匹配调用并分别捕获目标和首个实参。匹配阶段读取已解析的调用结构，执行发生在该表达式进入值位时。显式求值折叠后的结果按 literal 匹配。表达式模式里的 `expr` 后面留出空白，普通名称和变体形式 `expr(P)` 仍用原来的规则。
+二元运算、赋值、字段指派、索引和函数调用都可以按语义操作数解构。`patt: ((as Callee)(as First, ...))` 匹配调用并分别捕获目标和首个实参。匹配阶段读取已解析的调用结构，执行发生在该表达式进入值位时。显式求值折叠后的结果按 literal 匹配。
 
 ### 名称、签名和 concept 的结构模式
 
@@ -1369,12 +1388,13 @@ assert_const<Select<i32, 42> == 42>;
 `patt type (as Base)` 取得名义类型的底层类型。和类型模式检查归并后的备选集合。
 
 ```islang
+patt |i32, str| as: type
+patt (i32 | str) as: type
+patt |str, ..?| as: type
 patt |i32, str|
-patt |str, ..?|
-patt (i32 | str)
 ```
 
-第一种要求恰好有两个备选，顺序不限。第二种要求存在 `str`，允许余项。第三种是择一模式，按顺序对整个对象尝试两项。若单个备选的模式需要择一，可在竖线内对它分组，例如 `patt |(i32 | bool), str|`。`patt |..?|` 匹配任意匿名和类型。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。已有的 `patt sum (P, Q)` 仍可读取。运行时要检查选中的备选并解构载荷，使用 `match` 的 `T(P)` 形态，见[匿名和类型](#匿名和类型sum)。
+前两种等价，要求和类型恰好有两个备选，顺序不限。第三种要求存在 `str`，允许余项。最后一种没有整体类型指称，和 `patt i32 | str` 一样，按顺序在当前位置尝试两项。若一个和类型备选需要择一，可以写 `patt |(i32 | bool), str| as: type`。`patt |..?| as: type` 匹配任意匿名和类型。`A | A` 归并为 `A` 后，按 `A` 的类别匹配。运行时用 `match` 的 `T(P)` 形态检查选中的备选并解构载荷。见[匿名和类型](#匿名和类型sum)。
 
 #### concept 结构模式
 
