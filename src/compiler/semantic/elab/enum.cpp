@@ -72,6 +72,7 @@ Result<CompentRef> Elaborator::elaborate_enum_init(const parser::BracedInit& syn
     if (!binding)
         return unavailable_member({DiagId::unknown_member, member->span, "unknown enum variant '" + member->text + "'"}, env);
     const auto variant = binding->target;
+    record_dot_selection(assignment->lhs, {SemanticTrace::SelectorKind::enum_variant});
     record(member->span, variant, OccurrenceRole::reference, binding->declaration);
     return initialize_variant(variant, assignment->rhs, env);
 }

@@ -11,6 +11,10 @@
 #include <vector>
 
 namespace islang {
+namespace parser {
+enum class ParsentRef : std::size_t;
+}
+
 enum class OccurrenceRole { binding, parameter, member, reference, expression, definition };
 
 struct Occurrence {
@@ -44,26 +48,31 @@ struct SemanticTrace {
     Occurrences occurrences;
     Evaluations evaluations;
     std::map<std::pair<std::size_t, std::size_t>, std::string> type_paths;
-    std::set<std::pair<std::size_t, std::size_t>> lexical_selectors;
+    enum class SelectorKind { member, lexical, enum_variant };
+    struct DotSelection {
+        SelectorKind kind;
+        std::optional<std::int64_t> tuple_position{};
+    };
+    std::map<parser::ParsentRef, DotSelection> dot_selections;
     // Result entities have fixed values, even if their source spans were evaluated repeatedly.
     std::set<CompentRef> materialized_values;
     std::set<std::pair<std::size_t, std::size_t>> scoped_compents;
     std::set<std::pair<std::size_t, std::size_t>> unused_scoped_regions;
     std::set<std::pair<std::size_t, std::size_t>> used_scoped_regions;
     Occurrences pattern_fields;
-    std::set<std::pair<std::size_t, std::size_t>> boundary_expansions;
     struct ListExpansion {
         std::optional<CompentRef> runtime_type;
         std::vector<std::string> names;
         bool operator==(const ListExpansion&) const = default;
     };
-    std::map<std::pair<std::size_t, std::size_t>, std::optional<ListExpansion>> list_expansions;
     std::map<std::size_t, std::vector<std::pair<std::string, bool>>> member_expansions;
     struct FieldExpansion {
         std::string type;
         std::vector<std::string> fields;
     };
-    std::map<std::size_t, FieldExpansion> field_expansions;
+    using Expansion = std::variant<std::monostate, ListExpansion, FieldExpansion>;
+    // A recognized expansion may lack a plan when its shape depends on an application.
+    std::map<parser::ParsentRef, Expansion> expansions;
     std::map<std::pair<std::size_t, std::size_t>, EnumCallSite> enum_calls;
     std::map<std::pair<std::size_t, std::size_t>, unsigned> probes;
 };

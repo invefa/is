@@ -16,9 +16,7 @@ const Bindings* type_members(const Compent& compent) {
 } // namespace
 
 void Elaborator::record_type_path(Span range, CompentRef type, const semantic::LexicalScope& env) const {
-    if (!trace || std::ranges::any_of(form_definitions, [&](Span definition) {
-            return definition.begin <= range.begin && range.end <= definition.end;
-        }))
+    if (!trace || is_form_instantiation(range))
         return;
 
     auto unwrap = [&](CompentRef id) {
@@ -54,7 +52,13 @@ void Elaborator::record_type_path(Span range, CompentRef type, const semantic::L
     }
 }
 
-Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const semantic::LexicalScope& env) {
+void Elaborator::record_dot_selection(parser::ParsentRef ref, SemanticTrace::DotSelection selection) {
+    if (trace && !is_form_instantiation(parsent[ref].span))
+        trace->dot_selections.insert_or_assign(ref, selection);
+}
+
+Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parser::Dot& dot,
+                                           const semantic::LexicalScope& env) {
     auto lhs = [&]() -> Result<EntRef> {
         const auto& syntax = parsent[dot.lhs];
         if (auto name = std::get_if<parser::Name>(&syntax.as); name && name->text == "_") {
@@ -92,11 +96,14 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
             return result;
         }
     }
+    using SelectorKind = SemanticTrace::SelectorKind;
     std::optional<Span> declaration;
+    std::optional<SelectorKind> named_selection;
     auto        selector = [&]() -> Result<CompentRef> {
         if (auto name = std::get_if<parser::Name>(&rhs.as)) {
             if (auto member = lookup_member(*type, name->text, &env)) {
                 declaration = member->declaration;
+                named_selection = SelectorKind::member;
                 return interpret(member->target, rhs.span, Access::normal);
             }
         }
@@ -119,19 +126,21 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
             if (auto name = std::get_if<parser::Name>(&rhs.as); name && !env.resolve(name->text))
                 return missing_member(*type, *name, &env);
         }
-        if (resolved && trace && form_definitions.empty() && std::holds_alternative<parser::Name>(rhs.as))
-            trace->lexical_selectors.emplace(rhs.span.begin, rhs.span.end);
+        if (resolved && std::holds_alternative<parser::Name>(rhs.as))
+            named_selection = SelectorKind::lexical;
         return resolved;
     }();
     if (!selector)
         return selector.error();
 
-    auto applied = [&](CompentRef result) {
+    auto applied = [&](CompentRef result, std::optional<std::int64_t> position = {}) {
         if ((declaration || !std::holds_alternative<parser::Name>(rhs.as)) &&
             (std::holds_alternative<Struct>(ctx[*type]) || std::holds_alternative<Union>(ctx[*type])))
             record_type_path(rhs.span, *type, env);
         if (std::holds_alternative<parser::Name>(rhs.as))
             record(rhs.span, result, OccurrenceRole::reference, declaration);
+        if (named_selection)
+            record_dot_selection(ref, {*named_selection, position});
         return result;
     };
 
@@ -149,8 +158,8 @@ Result<CompentRef> Elaborator::elaborate_dot(const parser::Dot& dot, const seman
             return unavailable_member({DiagId::unknown_member, rhs.span, "tuple position is out of range"}, env);
         auto part = (*parts)[static_cast<std::size_t>(*position)];
         if (lhs->id == *type)
-            return applied(part);
-        return applied(ctx.add(ArrayIndex{part, *lhs, {*constant, rhs.span}}));
+            return applied(part, *position);
+        return applied(ctx.add(ArrayIndex{part, *lhs, {*constant, rhs.span}}), *position);
     }
 
     if (auto choice = std::get_if<Union>(&ctx[*type])) {

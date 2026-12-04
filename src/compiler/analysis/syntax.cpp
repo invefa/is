@@ -147,7 +147,8 @@ class SyntaxTree {
         parent.child(scope.tail);
     }
 
-    Node describe(const AstNode& syntax) {
+    Node describe(ParsentRef ref) {
+        const auto& syntax = parsent[ref];
         Node node{syntax.span, {}};
         node.operators = syntax.operators;
         std::visit([&]<class T>(const T& item) {
@@ -409,7 +410,7 @@ class SyntaxTree {
                 else if constexpr (std::is_same_v<T, ConstExpr>)
                     node.kind = "const";
                 else if constexpr (std::is_same_v<T, Solve>)
-                    node.kind = trace.boundary_expansions.contains({syntax.span.begin, syntax.span.end})
+                    node.kind = trace.expansions.contains(ref)
                         ? "boundary expansion" : "solve";
                 else {
                     static_assert(std::is_same_v<T, Retain>);
@@ -428,7 +429,7 @@ public:
     void write(std::ostream& out, std::size_t source_size) {
         const auto syntax_nodes = nodes.size();
         for (std::size_t i = 0; i < syntax_nodes; ++i) {
-            auto node = describe(parsent.nodes[i]);
+            auto node = describe(ParsentRef{i});
             nodes[i] = std::move(node);
         }
         Node root{{0, source_size}, "file"};

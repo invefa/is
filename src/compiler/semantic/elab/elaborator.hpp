@@ -62,7 +62,9 @@ class Elaborator {
                                       std::optional<CompentRef> inferred_type = {},
                                       bool direct = false);
 
-    Result<CompentRef> elaborate_dot(const parser::Dot& dot, const semantic::LexicalScope& env);
+    Result<CompentRef> elaborate_dot(parser::ParsentRef ref, const parser::Dot& dot,
+                                    const semantic::LexicalScope& env);
+    void record_dot_selection(parser::ParsentRef ref, SemanticTrace::DotSelection selection);
     Status elaborate_assignment(const parser::Assignment& assign, const semantic::LexicalScope& env,
                                 SemTree& scope, bool temporary, bool yields_value = false);
     Result<CompentRef> assignment_value(const parser::Assignment& assign,
@@ -89,7 +91,7 @@ class Elaborator {
         std::vector<EntRef> parts;
         Bindings members;
     };
-    void record_list_expansion(Span span, std::size_t count, const Bindings& members,
+    void record_list_expansion(parser::ParsentRef ref, std::size_t count, const Bindings& members,
                                std::optional<CompentRef> runtime_type = {});
     Result<std::optional<TupleExpansion>> expand_tuple(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                        SemTree& program, bool allow_type = false);
@@ -111,6 +113,7 @@ class Elaborator {
     enum class Access { normal, raw, direct };
     enum class Admission { unowned, constructed_here };
 
+    bool is_form_instantiation(Span range) const;
     void record(Span range, CompentRef compent, OccurrenceRole role,
                 std::optional<Span> declaration = {}) const;
     void record_type_path(Span range, CompentRef type, const semantic::LexicalScope& env) const;

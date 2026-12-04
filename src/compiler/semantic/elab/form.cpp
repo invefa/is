@@ -212,7 +212,7 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
             if (!operand)
                 return operand.error();
             if (const auto* pack = std::get_if<Pack>(&ctx[*operand])) {
-                record_list_expansion(parsent[argument].span, pack->parts.size(), pack->members);
+                record_list_expansion(argument, pack->parts.size(), pack->members);
                 const auto parts = pack->parts;
                 for (auto part : parts)
                     if (auto status = accept({part, parsent[argument].span}); !status)

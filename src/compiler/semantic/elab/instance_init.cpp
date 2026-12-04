@@ -72,6 +72,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
     }
 
     struct FieldSpread {
+        parser::ParsentRef expansion;
         CompentRef snapshot;
         Span source;
         std::optional<std::size_t> insertion;
@@ -79,7 +80,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
     };
     std::optional<FieldSpread> first_spread;
     auto expand = [&](parser::ParsentRef ref, const semantic::LexicalScope& scope, SemTree& steps) -> Status {
-        const auto expansion_span = parsent[ref].span;
+        const auto expansion = ref;
         ref = std::get<parser::Solve>(parsent[ref].as).operand;
         const auto source_span = parsent[ref].span;
         if (!is_struct)
@@ -92,7 +93,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
 
         std::string type_path;
         if (trace) {
-            trace->boundary_expansions.emplace(expansion_span.begin, expansion_span.end);
+            trace->expansions.try_emplace(expansion);
             if (form_definitions.empty()) {
                 record_type_path(source_span, type, scope);
                 if (auto name = trace->type_paths.find({source_span.begin, source_span.end});
@@ -105,14 +106,14 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
         declare_region(steps, {snapshot, source->span}, *source);
         if (!first_spread) {
             const auto insertion = scope.unreachable ? std::nullopt : std::optional{steps.statements.size()};
-            first_spread = FieldSpread{snapshot, source_span, insertion, std::move(type_path)};
+            first_spread = FieldSpread{expansion, snapshot, source_span, insertion, std::move(type_path)};
         } else {
             if (warnings)
                 warnings->push_back({DiagId::invalid_initializer, source->span,
                                      "redundant struct expansion supplies fields already covered",
                                      Severity::warning});
             if (!type_path.empty())
-                trace->field_expansions.insert_or_assign(source_span.begin,
+                trace->expansions.insert_or_assign(expansion,
                     SemanticTrace::FieldExpansion{std::move(type_path), {}});
         }
         return std::monostate{};
@@ -154,7 +155,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
         if (spread.insertion)
             steps.statements.insert(steps.statements.begin() + *spread.insertion, copies.begin(), copies.end());
         if (spellable)
-            trace->field_expansions.insert_or_assign(spread.source.begin, std::move(plan));
+            trace->expansions.insert_or_assign(spread.expansion, std::move(plan));
     }
     if (is_struct)
         record_initializers(ctx, steps, instance.id, initializers);

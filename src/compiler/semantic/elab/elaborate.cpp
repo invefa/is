@@ -26,13 +26,16 @@ Diag Elaborator::type_mismatch(Span span, std::string message, CompentRef expect
     return {code, span, std::move(message)};
 }
 
+bool Elaborator::is_form_instantiation(Span range) const {
+    return std::ranges::any_of(form_definitions, [&](Span definition) {
+        return definition.begin <= range.begin && range.end <= definition.end;
+    });
+}
+
 void Elaborator::record(Span range, CompentRef compent, OccurrenceRole role,
                          std::optional<Span> declaration) const {
-    if (trace) {
-        const auto instantiated = std::any_of(form_definitions.begin(), form_definitions.end(),
-            [&](Span definition) { return definition.begin <= range.begin && range.end <= definition.end; });
-        trace->occurrences.push_back({range, compent, role, declaration, instantiated});
-    }
+    if (trace)
+        trace->occurrences.push_back({range, compent, role, declaration, is_form_instantiation(range)});
 }
 
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::LexicalScope& env,
@@ -96,7 +99,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     if (auto init = std::get_if<parser::BracedInit>(&node.as))
         return elaborate_braced_init(*init, env);
     if (auto dot = std::get_if<parser::Dot>(&node.as))
-        return elaborate_dot(*dot, env);
+        return elaborate_dot(ref, *dot, env);
     if (auto retain = std::get_if<parser::Retain>(&node.as)) {
         auto inner = retain->operand;
         while (auto group = std::get_if<parser::Group>(&parsent[inner].as)) {

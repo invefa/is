@@ -4,20 +4,21 @@
 #include <ranges>
 
 namespace islang {
-void Elaborator::record_list_expansion(Span span, std::size_t count, const Bindings& members,
+void Elaborator::record_list_expansion(parser::ParsentRef ref, std::size_t count, const Bindings& members,
                                        std::optional<CompentRef> runtime_type) {
     if (!trace)
         return;
-    const auto key = std::pair{span.begin, span.end};
-    trace->boundary_expansions.insert(key);
     SemanticTrace::ListExpansion expansion{runtime_type, std::vector<std::string>(count)};
     for (const auto& member : members)
         if (auto index = ctx.integer_value(member.target);
             index && *index >= 0 && static_cast<std::size_t>(*index) < count)
             expansion.names[static_cast<std::size_t>(*index)] = member.name;
-    auto [site, inserted] = trace->list_expansions.try_emplace(key, expansion);
-    if (!inserted && site->second != expansion)
-        site->second.reset();
+    auto [site, inserted] = trace->expansions.try_emplace(ref, expansion);
+    if (!inserted) {
+        const auto* previous = std::get_if<SemanticTrace::ListExpansion>(&site->second);
+        if (!previous || *previous != expansion)
+            site->second = std::monostate{};
+    }
 }
 
 Result<std::optional<Elaborator::TupleExpansion>> Elaborator::expand_tuple(
@@ -32,7 +33,7 @@ Result<std::optional<Elaborator::TupleExpansion>> Elaborator::expand_tuple(
     const auto span = parsent[ref].span;
     auto expanded = [&](TupleExpansion value, std::optional<CompentRef> stored_type)
         -> std::optional<TupleExpansion> {
-        record_list_expansion(span, value.parts.size(), value.members, stored_type);
+        record_list_expansion(ref, value.parts.size(), value.members, stored_type);
         return std::move(value);
     };
     if (*operand == Compctx::unit || type == Compctx::unit) {
@@ -79,7 +80,7 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& syntax,
                 if (const auto* inner = std::get_if<Pack>(&ctx[*operand])) {
                     if (part.name)
                         return Diag{DiagId::invalid_operation, part.name->span, "pack expansion cannot itself have a name"};
-                    record_list_expansion(parsent[part.operand].span, inner->parts.size(), inner->members);
+                    record_list_expansion(part.operand, inner->parts.size(), inner->members);
                     const auto expansion = *inner;
                     const auto start = pack.parts.size();
                     pack.parts.insert(pack.parts.end(), expansion.parts.begin(), expansion.parts.end());

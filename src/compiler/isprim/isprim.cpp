@@ -153,8 +153,6 @@ Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* 
         if (item.role == OccurrenceRole::binding || item.role == OccurrenceRole::parameter)
             continue;
         resolved.try_emplace(key(item.range), item.compent);
-        if (item.role == OccurrenceRole::reference && item.declaration)
-            member_references.try_emplace(key(item.range), item.compent);
     }
 }
 
@@ -328,12 +326,11 @@ std::string Isprim::statement(const Statement& statement) const {
             expression(destructure->subject) + ";";
     const auto& step = std::get<DoStmt>(statement);
     const auto ref = step.value;
-    if (step.expand_fields && trace && trace->boundary_expansions.contains(key(parsent[ref].span))) {
+    if (step.expand_fields && trace && trace->expansions.contains(ref)) {
         const auto source = std::get<Solve>(parsent[ref].as).operand;
         if (!retain(Sugar::boundary_expansion)) {
-            auto expansion = trace->field_expansions.find(parsent[source].span.begin);
-            if (expansion != trace->field_expansions.end()) {
-                const auto& plan = expansion->second;
+            if (const auto* field = std::get_if<SemanticTrace::FieldExpansion>(&trace->expansions.at(ref))) {
+                const auto& plan = *field;
                 if (plan.fields.empty())
                     return expression(source) + ";";
                 auto temporary = temporary_name();
@@ -522,7 +519,7 @@ std::vector<TuplePart> Isprim::expanded_parts(const std::vector<TuplePart>& part
     for (const auto& part : parts) {
         const auto& node = parsent[part.operand];
         if (const auto* spread = std::get_if<Solve>(&node.as);
-            spread && trace && trace->boundary_expansions.contains(key(node.span))) {
+            spread && trace && trace->expansions.contains(part.operand)) {
             if (!retain(Sugar::boundary_expansion) && !part.name) {
                 auto ref = spread->operand;
                 while (const auto* group = std::get_if<Group>(&parsent[ref].as)) {
@@ -567,7 +564,7 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
         const bool dependent = std::ranges::any_of(form_ranges, [&](Span form) {
             return form.begin <= span.begin && span.end <= form.end;
         });
-        const bool expanded = trace && trace->boundary_expansions.contains(key(span));
+        const bool expanded = trace && trace->expansions.contains(part.operand);
         if (!expanded && (!dependent || resolved_compent(part.operand)))
             continue;
         if (!expanded || dependent || part.name || retain(Sugar::boundary_expansion)) {
@@ -575,13 +572,13 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
             retained_expansion = true;
             continue;
         }
-        auto plan = trace->list_expansions.find(key(span));
-        if (plan == trace->list_expansions.end() || !plan->second) {
+        auto plan = std::get_if<SemanticTrace::ListExpansion>(&trace->expansions.at(part.operand));
+        if (!plan) {
             emitted_sugars.insert(Sugar::boundary_expansion);
             retained_expansion = true;
             continue;
         }
-        plans[i] = &*plan->second;
+        plans[i] = plan;
         last_expansion = i;
         runtime |= plans[i]->runtime_type.has_value();
     }
@@ -767,7 +764,7 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
                     std::string(sugar_name(sugar)) + " requires #sugar; write " + std::string(primitive)});
         };
         const auto ref = ParsentRef{i};
-        if (trace && trace->boundary_expansions.contains(key(node.span)))
+        if (trace && trace->expansions.contains(ref))
             require(Sugar::boundary_expansion, node.span, "separate list items");
         if (const auto* let = std::get_if<Let>(&node.as); let && !let->type) {
             if (auto type = region_type(ref); !type.empty())
@@ -779,8 +776,8 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
                 require(Sugar::field_owner_omission, right.span,
                         std::string(owner) + "::" +
                             join(path->names, "::", [](const Name& name) { return name.text; }));
-            if (!enum_selector(*dot) && std::holds_alternative<Name>(right.as) &&
-                member_references.contains(key(right.span)))
+            if (const auto* selection = dot_selection(ref);
+                selection && selection->kind != SemanticTrace::SelectorKind::enum_variant)
                 require(Sugar::field_access, right.span, "an explicit selector");
         } else if (std::holds_alternative<Call>(node.as) && trace) {
             const auto selected = trace->enum_calls.find(key(node.span));
@@ -806,13 +803,11 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
     return diagnostics;
 }
 
-bool Isprim::enum_selector(const Dot& syntax) const {
-    const auto* subject = std::get_if<Name>(&parsent[syntax.lhs].as);
-    if (!subject || subject->text != "_" || !ctx)
-        return false;
-    const auto member = member_references.find(key(parsent[syntax.rhs].span));
-    return member != member_references.end() &&
-           std::holds_alternative<islang::EnumVariant>((*ctx)[member->second]);
+const SemanticTrace::DotSelection* Isprim::dot_selection(ParsentRef ref) const {
+    if (trace)
+        if (auto selection = trace->dot_selections.find(ref); selection != trace->dot_selections.end())
+            return &selection->second;
+    return nullptr;
 }
 
 std::string Isprim::enum_call(const Call& syntax, const EnumCall& selection, Span span) const {
@@ -846,39 +841,24 @@ std::string Isprim::enum_call(const Call& syntax, const EnumCall& selection, Spa
     return type + "{ _." + name + " = " + value + " }";
 }
 
-std::string Isprim::dot(const Dot& syntax) const {
+std::string Isprim::dot(ParsentRef ref, const Dot& syntax) const {
     auto left = operand(syntax.lhs);
     const auto& right = parsent[syntax.rhs];
     auto owner = type_path(right.span);
-    if (auto name = std::get_if<Name>(&right.as)) {
-        if (enum_selector(syntax))
+    if (const auto* name = std::get_if<Name>(&right.as)) {
+        using SelectorKind = SemanticTrace::SelectorKind;
+        const auto* selection = dot_selection(ref);
+        if (!selection || selection->kind == SelectorKind::enum_variant)
             return left + "." + name->text;
-        if (trace && trace->lexical_selectors.contains(key(right.span)))
+        if (selection->kind == SelectorKind::lexical)
             return left + ".(" + name->text + ")";
-        auto member = member_references.find(key(right.span));
-        if (ctx && member != member_references.end()) {
-            if (retain(Sugar::field_access))
-                return left + "." + name->text;
-            const auto& compent = (*ctx)[member->second];
-            if (auto position = std::get_if<ArrayIndex>(&compent)) {
-                if (auto index = ctx->integer_value(position->index.id))
-                    return left + "." + std::to_string(*index) + "i32";
-            }
-            if (auto lhs = resolved_compent(syntax.lhs)) {
-                const auto& receiver = (*ctx)[*lhs];
-                auto tuple = std::get_if<islang::Tuple>(&receiver);
-                auto pack = std::get_if<islang::Pack>(&receiver);
-                if (tuple || pack) {
-                    auto position = lookup(tuple ? tuple->members : pack->members, name->text);
-                    if (auto index = position ? ctx->integer_value(*position) : std::nullopt)
-                        return left + "." + std::to_string(*index) + "i32";
-                }
-            }
-            if (owner.empty() || retain(Sugar::field_owner_omission))
-                owner = "_";
-            return left + "." + std::string(owner) + "::" + name->text;
-        }
-        return left + "." + name->text;
+        if (retain(Sugar::field_access))
+            return left + "." + name->text;
+        if (selection->tuple_position)
+            return left + "." + std::to_string(*selection->tuple_position) + "i32";
+        if (owner.empty() || retain(Sugar::field_owner_omission))
+            owner = "_";
+        return left + "." + std::string(owner) + "::" + name->text;
     }
     if (!owner.empty())
         if (const auto* path = implicit_owner(syntax.rhs)) {
@@ -975,7 +955,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Assignment>) {
             return expression(item.lhs) + " " + item.compound + "= " + expression(item.rhs);
         } else if constexpr (std::is_same_v<T, Dot>) {
-            return dot(item);
+            return dot(ref, item);
         } else if constexpr (std::is_same_v<T, ArrayInit>) {
             return "[" + expression_list(item.elements, ", ") + "]";
         } else if constexpr (std::is_same_v<T, Subscript>) {
@@ -1055,7 +1035,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 return output + "{" + expression_list(item.arguments, ", ") + "}";
             auto syntax = *item.body;
             if (item.fn_tail &&
-                (!trace || !trace->boundary_expansions.contains(key(parsent[*item.fn_tail].span)))) {
+                (!trace || !trace->expansions.contains(*item.fn_tail))) {
                 syntax.tail = item.fn_tail;
                 syntax.statements.pop_back();
             }

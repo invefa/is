@@ -21,7 +21,6 @@ class Isprim {
     mutable Sugars emitted_sugars;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> resolved;
     std::map<std::pair<std::size_t, std::size_t>, CompentRef> bindings;
-    std::map<std::pair<std::size_t, std::size_t>, CompentRef> member_references;
     std::set<ParsentRef> deferred_comptime_scopes;
     std::map<ParsentRef, Scope> expression_bodies;
     std::vector<Span> form_ranges;
@@ -61,8 +60,8 @@ class Isprim {
     std::string next_exit_label() const;
     std::string render_file() const;
     std::string binary(const Binary& binary, int minimum) const;
-    std::string dot(const Dot& dot) const;
-    bool enum_selector(const Dot& syntax) const;
+    const SemanticTrace::DotSelection* dot_selection(ParsentRef ref) const;
+    std::string dot(ParsentRef ref, const Dot& syntax) const;
     std::string enum_call(const Call& syntax, const EnumCall& selection, Span span) const;
     std::string subscript(ParsentRef ref) const;
     std::vector<TuplePart> expanded_parts(const std::vector<TuplePart>& parts, bool pack) const;
