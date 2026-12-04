@@ -33,8 +33,8 @@ Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary
     if (types || places || names)
         return Compctx::boolean((lhs->id == rhs->id) == equality);
 
-    auto kind = ctx.value_type(lhs->id);
-    if (!is_scalar(kind) || kind != ctx.value_type(rhs->id))
+    auto kind = ctx.value_basetype(lhs->id);
+    if (!is_scalar(kind) || kind != ctx.value_basetype(rhs->id))
         return Diag{DiagId::invalid_operation, binary.location, "incompatible comparison operands"};
     return ctx.add(Expr{Compctx::bool_type, Comparison{equality ? Relation::equal : Relation::unequal,
                                                       read_value(*lhs), read_value(*rhs)}});

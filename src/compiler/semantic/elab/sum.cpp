@@ -75,7 +75,7 @@ Result<EntRef> Elaborator::runtime_sum_value(parser::ParsentRef ref, const seman
     if (number || array || tuple || implicit_init) {
         auto provides_context = [&](CompentRef payload) {
             if (number) {
-                const auto type = ctx.value_type_of(payload);
+                const auto type = ctx.basetype_kind(payload);
                 return is_number(type) && (!literal->real || is_float(type));
             }
             if (array) {

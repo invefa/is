@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include "compiler/semantic/eval/eval.hpp"
 #include <algorithm>
 
@@ -165,7 +166,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
     if (auto choice = std::get_if<Union>(&ctx[*type])) {
         if (lhs->id == *type)
             return Diag{DiagId::invalid_operation, lhs->span, "union member selection requires a value"};
-        if (ctx.value_type_of(*type) != ValueType::union_)
+        if (isvm::type_representation(*type, ctx) != ValueType::union_)
             return Diag{DiagId::invalid_operation, lhs->span, "union has no supported runtime layout"};
         if (std::ranges::find(choice->regions, *selector) == choice->regions.end())
             return unavailable_member({DiagId::unknown_member, rhs.span, "expected a stored union member"}, env);

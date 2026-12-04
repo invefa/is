@@ -1,4 +1,5 @@
 #include "eval.hpp"
+#include "compiler/isvm/representation.hpp"
 #include "base/union_storage.hpp"
 #include <algorithm>
 #include <span>
@@ -205,7 +206,7 @@ class Evaluator {
     EvaluationResult<Constant> member_value(const UnionMember& member, const Constant& value,
                                   Span span) const {
         auto storage = std::get<ConstantUnion>(value).storage;
-        auto type = ctx.value_type(member.member);
+        auto type = isvm::value_representation(member.member, ctx);
         if (storage.initialized < representation_bytes(type))
             return error(span, "read of uninitialized union bytes");
         auto bits = storage.read(type);
@@ -235,7 +236,7 @@ class Evaluator {
             if (!value)
                 return value.error();
             auto updated = std::get<ConstantUnion>(*value);
-            if (!updated.storage.write(ctx.value_type(place.member->member), scalar_bits(replacement)))
+            if (!updated.storage.write(isvm::value_representation(place.member->member, ctx), scalar_bits(replacement)))
                 return error(target.span, "invalid union write");
             replacement = updated;
         }
@@ -521,7 +522,7 @@ public:
                     auto value = eval(*init->initial, frame);
                     if (!value || value->target)
                         return value;
-                    if (!result.storage.write(ctx.value_type(init->initial->id), scalar_bits(value->value)))
+                    if (!result.storage.write(isvm::value_representation(init->initial->id, ctx), scalar_bits(value->value)))
                         return error(use.span, "invalid union initializer");
                 }
                 return Outcome{result};

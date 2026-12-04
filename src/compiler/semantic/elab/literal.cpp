@@ -7,7 +7,7 @@ Result<CompentRef> Elaborator::elaborate_literal(const parser::Literal& literal,
     if (auto truth = std::get_if<bool>(&literal.value))
         return Compctx::boolean(*truth);
 
-    auto inferred = expected ? ctx.value_type_of(*expected) : ValueType::unavailable;
+    auto inferred = expected ? ctx.basetype_kind(*expected) : ValueType::unavailable;
     auto type = literal.suffix.value_or(is_number(inferred) ? inferred :
                                         literal.real ? ValueType::f64 : ValueType::i32);
     auto text = std::get<std::string>(literal.value);

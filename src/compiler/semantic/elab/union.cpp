@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_union(const parser::Union& syntax,
@@ -11,7 +12,7 @@ Result<CompentRef> Elaborator::elaborate_union(const parser::Union& syntax,
 }
 
 Result<CompentRef> Elaborator::elaborate_union_init(const parser::BracedInit& syntax, CompentRef type) {
-    if (ctx.value_type_of(type) != ValueType::union_)
+    if (isvm::type_representation(type, ctx) != ValueType::union_)
         return Diag{DiagId::invalid_initializer, parsent[syntax.type].span,
                     "union storage requires numeric or bool members"};
     if (!syntax.arguments.empty())

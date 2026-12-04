@@ -73,7 +73,7 @@ public:
         return value ? CompentRef{4} : CompentRef{3};
     }
 
-    ValueType                   value_type_of(CompentRef id) const;
+    ValueType                   basetype_kind(CompentRef id) const;
     std::string describe_type(CompentRef id, std::span<const std::string_view> aliases = {},
                               unsigned depth = 0) const;
     std::string describe_compent(CompentRef id) const;
@@ -171,6 +171,6 @@ public:
     CompentRef                intern_sum(std::span<const CompentRef> types);
     std::optional<CompentRef> sum_variant(CompentRef owner, CompentRef payload) const;
     std::optional<CompentRef> type_of_value(CompentRef id) const;
-    ValueType                 value_type(CompentRef id) const;
+    ValueType                 value_basetype(CompentRef id) const;
 };
 } // namespace islang

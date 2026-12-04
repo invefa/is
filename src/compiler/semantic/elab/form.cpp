@@ -6,7 +6,7 @@ namespace islang {
 namespace {
 Result<CompentRef> comptime_assert(EntRef condition, Span call, Compctx& ctx,
                                         Evaluations* trace) {
-    if (ctx.value_type(condition.id) != ValueType::boolean)
+    if (ctx.value_basetype(condition.id) != ValueType::boolean)
         return Diag{DiagId::invalid_operation, condition.span, "assert_const requires bool"};
     auto result = evaluate(condition, ctx, trace);
     if (!result)

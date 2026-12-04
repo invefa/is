@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax,
@@ -15,7 +16,7 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
                         "cannot take the address of a region under construction"};
         if (std::holds_alternative<UnionMember>(ctx[operand->id]))
             return Diag{DiagId::invalid_operation, span, "address requires an independent region"};
-        if (!place || !type || !is_stored_value(ctx.value_type_of(*type)))
+        if (!place || !type || !is_stored_value(isvm::type_representation(*type, ctx)))
             return Diag{DiagId::invalid_operation, span, "address requires a stored region"};
         auto pointer = ctx.intern_type(Pointer{*type});
         return ctx.add(Expr{pointer, Address{*operand}});

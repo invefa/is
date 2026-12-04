@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include <algorithm>
 #include <limits>
 #include <ranges>
@@ -190,7 +191,7 @@ Result<CompentRef> Elaborator::elaborate_tuple(const parser::Tuple& syntax,
             if (shape && shape->parts[i] != *component)
                 return type_mismatch(part.span, "tuple component type mismatch", shape->parts[i],
                                      *component, DiagId::invalid_initializer);
-            if (*component != Compctx::unit && !is_stored_value(ctx.value_type(part.id)))
+            if (*component != Compctx::unit && !is_stored_value(isvm::value_representation(part.id, ctx)))
                 return Diag{DiagId::invalid_initializer, part.span,
                             "tuple component has no runtime storage: " + ctx.describe_type(*component)};
             type.parts.push_back(*component);

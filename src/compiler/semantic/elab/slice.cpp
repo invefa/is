@@ -26,7 +26,7 @@ Result<CompentRef> Elaborator::elaborate_slice(const parser::Slice& syntax,
         auto value = runtime_value(*ref, env);
         if (!value)
             return value.error();
-        if (!is_integer(ctx.value_type(value->id)))
+        if (!is_integer(ctx.value_basetype(value->id)))
             return Diag{DiagId::invalid_operation, value->span, "slice bound requires an integer"};
         *bound = *value;
     }

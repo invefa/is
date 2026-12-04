@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -45,7 +46,7 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
                                                    const semantic::LexicalScope& env, CompentRef type) {
     auto span = parsent[syntax.type].span;
     const auto is_struct = std::holds_alternative<Struct>(ctx[type]);
-    if (!is_struct && ctx.value_type_of(type) != ValueType::union_)
+    if (!is_struct && isvm::type_representation(type, ctx) != ValueType::union_)
         return Diag{DiagId::expected_type, span, "expected a struct or storable union type"};
     auto fields = is_struct ? std::get<Struct>(ctx[type]).fields : std::vector<CompentRef>{};
     if (syntax.arguments.size() > fields.size())

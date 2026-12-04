@@ -1,4 +1,5 @@
 #include "project.hpp"
+#include "compiler/isvm/representation.hpp"
 #include "compiler/semantic/captures.hpp"
 
 namespace islang {
@@ -131,10 +132,10 @@ class Projection {
 
         if (exit.kind != ExitKind::return_)
             close_blocks(target->second.depth, span);
-        auto keep = ctx.value_type(exit.value.id) != ValueType::unit;
+        auto keep = isvm::value_representation(exit.value.id, ctx) != ValueType::unit;
         emit({lir::UnwindStack{target->second.mark, keep}, span});
         if (exit.kind == ExitKind::return_) {
-            emit_return(ctx.value_type(exit.value.id), span);
+            emit_return(isvm::value_representation(exit.value.id, ctx), span);
         } else if (exit.kind == ExitKind::continue_) {
             if (!target->second.repeat)
                 return invalid(span, "continue requires a loop target");
@@ -213,14 +214,14 @@ class Projection {
     lir::MakeProduct layout(const Tuple& tuple) const {
         lir::MakeProduct result;
         for (auto part : tuple.parts)
-            result.parts.push_back(ctx.value_type_of(part));
+            result.parts.push_back(isvm::type_representation(part, ctx));
         return result;
     }
 
     lir::MakeProduct layout(const Struct& structure) const {
         lir::MakeProduct result;
         for (auto field : structure.fields)
-            result.parts.push_back(ctx.value_type(field));
+            result.parts.push_back(isvm::value_representation(field, ctx));
         return result;
     }
 
@@ -457,12 +458,12 @@ class Projection {
 
         if (auto comparison = std::get_if<Comparison>(&expr)) {
             pending.emplace_back(lir::Lir{
-                lir::Compare{comparison->relation, ctx.value_type(comparison->lhs.id)}, span});
+                lir::Compare{comparison->relation, isvm::value_representation(comparison->lhs.id, ctx)}, span});
             pending.emplace_back(comparison->rhs);
             pending.emplace_back(comparison->lhs);
         } else if (auto binary = std::get_if<BinaryExpr>(&expr)) {
             pending.emplace_back(
-                lir::Lir{lir::BinOp{binary->op, ctx.value_type(binary->lhs.id)}, binary->location});
+                lir::Lir{lir::BinOp{binary->op, isvm::value_representation(binary->lhs.id, ctx)}, binary->location});
             pending.emplace_back(binary->rhs);
             pending.emplace_back(binary->lhs);
         } else {
@@ -492,23 +493,23 @@ class Projection {
             } else if (auto init = std::get_if<ArrayInit>(&compent)) {
                 auto element = std::get<Array>(ctx[init->type]).element;
                 pending.emplace_back(lir::Lir{
-                    lir::MakeArray{ctx.value_type_of(element), init->elements.size()}, operand.span});
+                    lir::MakeArray{isvm::type_representation(element, ctx), init->elements.size()}, operand.span});
                 for (auto it = init->elements.rbegin(); it != init->elements.rend(); ++it)
                     pending.emplace_back(*it);
             } else if (auto init = std::get_if<UnionInit>(&compent)) {
-                auto type = init->initial ? ctx.value_type(init->initial->id) : ValueType::unavailable;
+                auto type = init->initial ? isvm::value_representation(init->initial->id, ctx) : ValueType::unavailable;
                 pending.emplace_back(lir::Lir{lir::UnionAccess{lir::UnionOp::make, type}, operand.span});
                 if (init->initial)
                     pending.emplace_back(*init->initial);
             } else if (auto member = std::get_if<UnionMember>(&compent)) {
-                auto type = ctx.value_type(member->member);
+                auto type = isvm::value_representation(member->member, ctx);
                 pending.emplace_back(lir::Lir{lir::UnionAccess{lir::UnionOp::read, type}, operand.span});
                 pending.emplace_back(member->base);
             } else if (auto init = std::get_if<EnumInit>(&compent)) {
                 const auto& variant = std::get<EnumVariant>(ctx[init->variant]);
                 lir::MakeProduct layout{{ValueType::usize}};
                 if (init->payload && variant.payload != Compctx::unit)
-                    layout.parts.push_back(ctx.value_type_of(variant.payload));
+                    layout.parts.push_back(isvm::type_representation(variant.payload, ctx));
                 pending.emplace_back(lir::Lir{std::move(layout), operand.span});
                 if (init->payload)
                     pending.emplace_back(*init->payload);
@@ -516,7 +517,7 @@ class Projection {
             } else if (auto tuple = std::get_if<TupleInit>(&compent)) {
                 pending.emplace_back(lir::Lir{layout(std::get<Tuple>(ctx[tuple->type])), operand.span});
                 for (auto it = tuple->parts.rbegin(); it != tuple->parts.rend(); ++it) {
-                    if (ctx.value_type(it->id) == ValueType::unit)
+                    if (isvm::value_representation(it->id, ctx) == ValueType::unit)
                         pending.emplace_back(lir::Lir{lir::Push{false}, it->span});
                     pending.emplace_back(*it);
                 }
@@ -565,7 +566,7 @@ class Projection {
             locals.insert_or_assign(op.region.id, Local{0, false, false, true});
             return std::monostate{};
         }
-        if (!is_stored_value(ctx.value_type_of(region.type)))
+        if (!is_stored_value(isvm::type_representation(region.type, ctx)))
             return invalid(op.region.span, "local type has no runtime storage");
         locals.insert_or_assign(op.region.id, Local{local_slot(), false, false});
         if (!op.initial)
@@ -636,7 +637,7 @@ class Projection {
     Status project_update(const Update& op, Span span) {
         auto member = std::get_if<UnionMember>(&ctx[op.target.id]);
         auto target = member ? member->base : op.target;
-        auto kind = ctx.value_type(op.target.id);
+        auto kind = isvm::value_representation(op.target.id, ctx);
 
         // The pointer holds the resolved location while the right operand runs.
         if (auto status = pointer_to(target); !status)
@@ -673,7 +674,7 @@ class Projection {
         if (!ctx.writable(target.id))
             return invalid(target.span, "cannot modify immutable union region");
         auto place = place_path(member.base);
-        auto type = ctx.value_type(member.member);
+        auto type = isvm::value_representation(member.member, ctx);
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
             if (auto status = pointer_to(member.base, place); !status)
                 return status;
@@ -692,7 +693,7 @@ class Projection {
     Status assign(const Assign& op, bool yields_value) {
         if (auto status = value(op.source); !status)
             return status;
-        const bool unit = ctx.value_type(op.target.id) == ValueType::unit;
+        const bool unit = isvm::value_representation(op.target.id, ctx) == ValueType::unit;
         std::optional<std::size_t> result;
         if (yields_value && !unit) {
             // Preserve this write's value across location evaluation and the store.
@@ -800,7 +801,7 @@ class Projection {
     Status statement(const DoStmt& op) {
         if (auto status = value(op.value); !status)
             return status;
-        if (ctx.value_type(op.value.id) != ValueType::unit && completes(op.value))
+        if (isvm::value_representation(op.value.id, ctx) != ValueType::unit && completes(op.value))
             emit({lir::Drop{}, op.value.span});
         return std::monostate{};
     }
@@ -871,7 +872,7 @@ class Projection {
         if (fn.return_target)
             end_target(*fn.return_target, false, fn.body->span);
         if (completes(*fn.body))
-            emit_return(ctx.value_type_of(signature.result), fn.body->span);
+            emit_return(isvm::type_representation(signature.result, ctx), fn.body->span);
         close_block(fn.body->span);
         module.fns.push_back(std::move(routine));
         return std::monostate{};
@@ -885,7 +886,7 @@ public:
         start_block(reserve_block(), end);
         if (auto status = body(entry, end); !status)
             return status.error();
-        auto kind = ctx.value_type_of(entry.result);
+        auto kind = isvm::type_representation(entry.result, ctx);
         if (kind != ValueType::never)
             emit_return(kind, end);
         close_block(end);
@@ -895,9 +896,9 @@ public:
             const auto& fn = std::get<Fn>(ctx[exported.target.id]);
             const auto& signature = std::get<FnType>(ctx[fn.signature]);
             NativeExport link{exported.abi, exported.symbol, fn_index(exported.target),
-                              {}, ctx.value_type_of(signature.result)};
+                              {}, isvm::type_representation(signature.result, ctx)};
             for (auto parameter : signature.parameters)
-                link.parameters.push_back(ctx.value_type_of(parameter));
+                link.parameters.push_back(isvm::type_representation(parameter, ctx));
             module.native_exports.push_back(std::move(link));
         }
 

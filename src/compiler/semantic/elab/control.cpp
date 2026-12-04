@@ -8,7 +8,7 @@ Result<CompentRef> Elaborator::conditional(const parser::Conditional& syntax,
     auto condition = runtime_value(syntax.condition, env);
     if (!condition)
         return condition.error();
-    if (ctx.value_type(condition->id) != ValueType::boolean)
+    if (ctx.value_basetype(condition->id) != ValueType::boolean)
         return Diag{DiagId::invalid_operation, condition->span,
                     "expected bool condition, found " + ctx.describe_type(*ctx.type_of_value(condition->id))};
 
@@ -172,7 +172,7 @@ Result<CompentRef> Elaborator::elaborate_while(const parser::While&   syntax,
         auto value = runtime_value(*syntax.condition, env);
         if (!value)
             return value.error();
-        if (ctx.value_type(value->id) != ValueType::boolean)
+        if (ctx.value_basetype(value->id) != ValueType::boolean)
             return Diag{DiagId::invalid_operation, value->span, "expected bool condition"};
         condition = *value;
     }

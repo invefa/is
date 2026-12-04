@@ -1,5 +1,6 @@
 #include "compctx.hpp"
 #include "base/arithmetic.hpp"
+#include "compiler/isvm/representation.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -41,7 +42,9 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
         return i < aliases.size() ? aliases[i] : std::string_view{};
     };
     const auto& compent = (*this)[id];
-    if (auto name = value_name(value_type_of(id)); !name.empty())
+    if (id == unit)
+        return "()";
+    if (auto name = value_name(basetype_kind(id)); !name.empty())
         return std::string(name);
     if (auto name = alias(id); !name.empty() && !std::holds_alternative<FnType>(compent))
         return std::string(name);
@@ -265,52 +268,9 @@ std::optional<std::int64_t> Compctx::integer_value(CompentRef id) const {
     return {};
 }
 
-ValueType Compctx::value_type_of(CompentRef id) const {
-    if (std::holds_alternative<FnType>((*this)[id]))
-        return ValueType::fn;
-    if (id == unit)
-        return ValueType::unit;
-    if (auto base = std::get_if<Basetype>(&(*this)[id]))
-        return base->type;
-    if (auto array = std::get_if<Array>(&(*this)[id])) {
-        auto element = array->element;
-        while (auto nested = std::get_if<Array>(&(*this)[element]))
-            element = nested->element;
-        return is_stored_value(value_type_of(element)) ? ValueType::array : ValueType::unavailable;
-    }
-    if (auto slice = std::get_if<Slice>(&(*this)[id]))
-        return is_stored_value(value_type_of(slice->element)) ? ValueType::slice : ValueType::unavailable;
-    if (std::holds_alternative<Pointer>((*this)[id]))
-        return ValueType::pointer;
-    if (auto choice = std::get_if<Union>(&(*this)[id])) {
-        if (std::ranges::all_of(choice->regions, [this](auto member) {
-                return representation_bytes(value_type_of(region_of(member)->type)) != 0;
-            }))
-            return ValueType::union_;
-    }
-    auto stored_variant = [this](CompentRef alternative) {
-        auto payload = std::get<EnumVariant>((*this)[alternative]).payload;
-        return payload == unit || is_stored_value(value_type_of(payload));
-    };
-    if (auto enumeration = std::get_if<Enum>(&(*this)[id]); enumeration &&
-        std::ranges::all_of(enumeration->variants, stored_variant, &Binding::target))
-        return ValueType::product;
-    if (auto sum = std::get_if<Sum>(&(*this)[id]); sum &&
-        std::ranges::all_of(sum->variants, stored_variant))
-        return ValueType::product;
-    if (auto tuple = std::get_if<Tuple>(&(*this)[id])) {
-        if (std::ranges::all_of(tuple->parts, [this](auto part) {
-                return part == unit || is_stored_value(value_type_of(part));
-            }))
-            return ValueType::product;
-    }
-    if (auto structure = std::get_if<Struct>(&(*this)[id])) {
-        if (std::ranges::all_of(structure->fields, [this](auto field) {
-                return is_stored_value(value_type_of(region_of(field)->type));
-            }))
-            return ValueType::product;
-    }
-    return ValueType::unavailable;
+ValueType Compctx::basetype_kind(CompentRef id) const {
+    const auto* base = std::get_if<Basetype>(&(*this)[id]);
+    return base ? base->type : ValueType::unavailable;
 }
 
 void Compctx::set_fn_signature(CompentRef id, CompentRef signature) {
@@ -357,9 +317,9 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
     return {};
 }
 
-ValueType Compctx::value_type(CompentRef id) const {
+ValueType Compctx::value_basetype(CompentRef id) const {
     auto type = type_of_value(id);
-    return type ? value_type_of(*type) : ValueType::unavailable;
+    return type ? basetype_kind(*type) : ValueType::unavailable;
 }
 
 bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
@@ -438,7 +398,7 @@ CompentRef Compctx::intern_union(Union value) {
             return CompentRef{i};
     }
     const auto type = add(std::move(value));
-    if (value_type_of(type) == ValueType::union_)
+    if (isvm::type_representation(type, *this) == ValueType::union_)
         implicit_initializers.emplace(type, add(UnionInit{type, {}}));
     return type;
 }

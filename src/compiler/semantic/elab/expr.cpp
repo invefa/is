@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
@@ -6,7 +7,7 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
     auto operand = runtime_value(syntax.operand, env);
     if (!operand)
         return operand.error();
-    if (ctx.value_type(operand->id) != ValueType::boolean)
+    if (ctx.value_basetype(operand->id) != ValueType::boolean)
         return Diag{DiagId::invalid_operation, span, "logical not requires bool"};
 
     EntRef falsity{Compctx::boolean(false), span};
@@ -25,9 +26,9 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
         auto rhs = runtime_value(syntax.rhs, env);
         if (!rhs)
             return rhs.error();
-        auto kind     = ctx.value_type(lhs->id);
+        auto kind     = ctx.value_basetype(lhs->id);
         bool equality = it->second == Relation::equal || it->second == Relation::unequal;
-        if (kind != ctx.value_type(rhs->id) || !(is_number(kind) || (is_scalar(kind) && equality)))
+        if (kind != ctx.value_basetype(rhs->id) || !(is_number(kind) || (is_scalar(kind) && equality)))
             return Diag{DiagId::invalid_operation, syntax.location,
                         "incompatible comparison operands"};
         return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
@@ -54,14 +55,14 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
         if (ctx.is_type(left) || ctx.is_type(right))
             return Diag{DiagId::invalid_operation, syntax.location,
                         "'|' requires two types to construct a sum"};
-        if (ctx.value_type(lhs->id) == ValueType::unavailable ||
-            ctx.value_type(rhs->id) == ValueType::unavailable)
+        if (isvm::value_representation(lhs->id, ctx) == ValueType::unavailable ||
+            isvm::value_representation(rhs->id, ctx) == ValueType::unavailable)
             return Diag{DiagId::invalid_operation, syntax.location, "expected runtime value"};
         lhs = read_value(*lhs);
         rhs = read_value(*rhs);
     }
-    auto kind = ctx.value_type(lhs->id);
-    auto rhs_kind = ctx.value_type(rhs->id);
+    auto kind = ctx.value_basetype(lhs->id);
+    auto rhs_kind = ctx.value_basetype(rhs->id);
     bool logical = syntax.op == "&&" || syntax.op == "||";
     if (logical || (kind == ValueType::boolean &&
                     (syntax.op == "&" || syntax.op == "|" || syntax.op == "xor"))) {
@@ -94,7 +95,7 @@ Result<CompentRef> Elaborator::unary_expression(const parser::Unary& syntax,
     auto operand = runtime_value(syntax.operand, env);
     if (!operand)
         return operand.error();
-    auto type = ctx.value_type(operand->id);
+    auto type = ctx.value_basetype(operand->id);
     if (syntax.op == "~" && !is_integer(type))
         return Diag{DiagId::invalid_operation, span, "bit complement requires an integer"};
     if (!is_number(type))
@@ -121,8 +122,8 @@ Result<CompentRef> Elaborator::update(EntRef target, EntRef operand, BinaryOp op
         return Diag{DiagId::invalid_operation, target.span, "update requires a region"};
     if (!place->may_write())
         return Diag{DiagId::invalid_operation, target.span, "cannot modify immutable region"};
-    auto type = ctx.value_type(target.id);
-    auto operand_type = ctx.value_type(operand.id);
+    auto type = ctx.value_basetype(target.id);
+    auto operand_type = ctx.value_basetype(operand.id);
     if (bitwise(op) && (!is_integer(type) || !is_integer(operand_type)))
         return Diag{DiagId::invalid_operation, span, "bit operation requires integers"};
     if (!is_number(type) || (!shifting(op) && type != operand_type))
@@ -142,7 +143,7 @@ Result<CompentRef> Elaborator::elaborate_update(const parser::Update& syntax,
             return Diag{DiagId::invalid_operation, target->span,
                         "increment or decrement requires a writable, initialized region"};
     }
-    auto type = ctx.value_type(target->id);
+    auto type = ctx.value_basetype(target->id);
     if (!is_number(type))
         return Diag{DiagId::invalid_operation, target->span, "increment or decrement requires a number"};
     EntRef one{ctx.intern_literal(*parse_number("1", type)), span};

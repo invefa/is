@@ -56,7 +56,7 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
         return status.error();
     if (item->second.file_scope && constructed_region && std::holds_alternative<Region>(ctx[*value])) {
         auto initial = std::get<Region>(ctx[*value]).initial;
-        if (!initial || !is_scalar(ctx.value_type(initial->id)))
+        if (!initial || !is_scalar(ctx.value_basetype(initial->id)))
             return Diag{DiagId::invalid_initializer, node->span,
                         "module region requires a scalar constant initializer"};
         auto constant = eval_constant(*initial);

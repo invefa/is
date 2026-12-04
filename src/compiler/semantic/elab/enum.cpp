@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include <algorithm>
 #include <set>
 
@@ -81,7 +82,7 @@ Result<CompentRef> Elaborator::initialize_variant(CompentRef id, parser::Parsent
                                                    const semantic::LexicalScope& env) {
     const auto type = std::get<EnumVariant>(ctx[id]).payload;
     const auto span = parsent[payload].span;
-    if (type != Compctx::unit && !is_stored_value(ctx.value_type_of(type)))
+    if (type != Compctx::unit && !is_stored_value(isvm::type_representation(type, ctx)))
         return Diag{DiagId::invalid_initializer, span, "enum payload has no runtime storage"};
     auto value = runtime_value(payload, env, type);
     if (!value)
@@ -114,7 +115,7 @@ Result<CompentRef> Elaborator::construct_variant(CompentRef id, const parser::Ca
             return Diag{DiagId::invalid_initializer, span, "enum variant has no payload"};
         return lower(EnumPayload::unit, {});
     }
-    if (!is_stored_value(ctx.value_type_of(variant.payload)))
+    if (!is_stored_value(isvm::type_representation(variant.payload, ctx)))
         return Diag{DiagId::invalid_initializer, span, "enum payload has no runtime storage"};
 
     if (call.arguments.size() == 1) {

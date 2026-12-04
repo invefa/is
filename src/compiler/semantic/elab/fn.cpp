@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -19,7 +20,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
         if (!type)
             return type.error();
         signature.parameters.push_back(*type);
-        if (declaration_syntax.body && !is_stored_value(ctx.value_type_of(*type)))
+        if (declaration_syntax.body && !is_stored_value(isvm::type_representation(*type, ctx)))
             return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
         named |= parameter.name.has_value();
         names.push_back(parameter.name ? parameter.name->text : "");
@@ -92,7 +93,7 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
     std::vector<CompentRef> parameters;
     for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
         auto type = signature.parameters[i];
-        if (!is_stored_value(ctx.value_type_of(type)))
+        if (!is_stored_value(isvm::type_representation(type, ctx)))
             return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
         const auto storage = signature.tail == parser::ParameterTail::repeat && i + 1 == signature.parameters.size()
             ? ctx.intern_type(Slice{type}) : type;

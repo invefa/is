@@ -432,7 +432,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 (!pattern.tuple_indices.empty() && pattern.tuple_indices[item]) ||
                 entry.op != PattOp::exact || !ctx.is_literal(*entry.operand))
                 break;
-            const auto type = ctx.value_type(*entry.operand);
+            const auto type = ctx.value_basetype(*entry.operand);
             // Floating-point equality can equate different literals, e.g. signed zero.
             if (!is_scalar(type) || is_float(type))
                 break;
@@ -564,7 +564,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 (!pattern.reference && !ctx.is_literal(value)) ||
                 ctx.type_of_value(subject.id) != ctx.type_of_value(value))
                 return unmatched;
-            if (!is_scalar(ctx.value_type(value)))
+            if (!is_scalar(ctx.value_basetype(value)))
                 return Diag{DiagId::invalid_operation, span, "runtime exact pattern requires a scalar value"};
             return PattMatch{true, compare(subject, *expected), {}};
         }

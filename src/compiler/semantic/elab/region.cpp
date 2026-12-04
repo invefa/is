@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include "compiler/semantic/captures.hpp"
 #include <algorithm>
 #include <ranges>
@@ -129,7 +130,7 @@ Result<CompentRef> Elaborator::region(const parser::Let& declaration_syntax, con
             initializer = *initial;
         } else {
             auto initial_type = ctx.type_of_value(initial->id);
-            if (!is_stored_value(ctx.value_type(initial->id)) || (type && type != initial_type))
+            if (!is_stored_value(isvm::value_representation(initial->id, ctx)) || (type && type != initial_type))
                 return Diag{DiagId::invalid_initializer, initial->span,
                             "incompatible region initializer"};
             type        = initial_type;
@@ -192,7 +193,7 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
             if (union_type)
                 return Diag{DiagId::invalid_initializer, initial->span,
                             "union region initializers require a selected member"};
-            const auto value_type = ctx.value_type(initial->id);
+            const auto value_type = isvm::value_representation(initial->id, ctx);
             if (!is_stored_value(value_type) || (decl->is_static && !is_scalar(value_type)))
                 return Diag{DiagId::invalid_initializer, initial->span,
                             "unsupported constant field initializer"};

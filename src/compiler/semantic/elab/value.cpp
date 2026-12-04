@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 
 namespace islang {
 EntRef Elaborator::read_value(EntRef use) {
@@ -79,7 +80,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
         if (!*compound)
             return compound->error();
         auto id = **compound;
-        if (ctx.value_type(id) == ValueType::unavailable)
+        if (isvm::value_representation(id, ctx) == ValueType::unavailable)
             return Diag{DiagId::invalid_operation, node.span,
                         "expected runtime value, found " + ctx.describe_compent(id)};
         record(node.span, id, OccurrenceRole::expression);
@@ -96,7 +97,7 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     auto value = resolve_compent(ref, env);
     if (!value)
         return value.error();
-    if (ctx.value_type((*value).id) == ValueType::unavailable)
+    if (isvm::value_representation((*value).id, ctx) == ValueType::unavailable)
         return Diag{DiagId::invalid_operation, parsent[ref].span,
                     "expected runtime value, found " + ctx.describe_compent(value->id)};
     return read_value(*value);

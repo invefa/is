@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/isvm/representation.hpp"
 #include <algorithm>
 #include <limits>
 #include <ranges>
@@ -48,7 +49,7 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
         auto index = runtime_value(*it, env);
         if (!index)
             return index.error();
-        if (!is_integer(ctx.value_type(index->id)))
+        if (!is_integer(ctx.value_basetype(index->id)))
             return Diag{DiagId::invalid_operation, index->span, "array index requires an integer"};
         current.id = ctx.add(ArrayIndex{element, current, *index});
         current.span.end = std::max(current.span.end, index->span.end);
@@ -77,12 +78,12 @@ Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& syn
         if (!value)
             return value.error();
         auto type = ctx.type_of_value(value->id);
-        if (!type || !is_stored_value(ctx.value_type_of(*type)) || (element && element != type))
+        if (!type || !is_stored_value(isvm::type_representation(*type, ctx)) || (element && element != type))
             return Diag{DiagId::invalid_initializer, value->span, "array element type mismatch"};
         element = *type;
         values.push_back(*value);
     }
-    if (!is_stored_value(ctx.value_type_of(*element)))
+    if (!is_stored_value(isvm::type_representation(*element, ctx)))
         return Diag{DiagId::invalid_initializer, span, "array element type has no runtime storage"};
     auto type = ctx.intern_type(Array{*element, static_cast<std::int64_t>(values.size())});
     return ctx.add(ArrayInit{type, std::move(values)});

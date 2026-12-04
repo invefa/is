@@ -728,7 +728,7 @@ std::string Isprim::form_result(ParsentRef ref) const {
 
 std::string_view Isprim::number_suffix(ParsentRef ref) const {
     if (auto value = resolved_compent(ref); ctx && value)
-        return number_name(ctx->value_type(*value));
+        return number_name(ctx->value_basetype(*value));
     return {};
 }
 
