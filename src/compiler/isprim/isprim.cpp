@@ -33,6 +33,17 @@ std::string indent(std::string_view text) {
     return output;
 }
 
+std::string field_place(std::string_view receiver, std::string_view owner, std::string_view field) {
+    auto output = std::string(receiver) + ".";
+    if (!owner.empty())
+        output += std::string(owner) + "::";
+    return output + std::string(field);
+}
+
+std::string assignment(std::string lhs, std::string rhs, std::string_view compound = {}) {
+    return std::move(lhs) + " " + std::string(compound) + "= " + std::move(rhs) + ";";
+}
+
 std::string sum_list(std::string items) {
     if (items.starts_with('|'))
         items.insert(items.begin(), ' ');
@@ -323,8 +334,18 @@ std::string Isprim::statement(const Statement& statement) const {
         }
         return prefix + expression(import->space) + ";";
     }
-    if (auto assign = std::get_if<Assignment>(&statement))
-        return expression(assign->lhs) + " " + assign->compound + "= " + expression(assign->rhs) + ";";
+    if (auto assign = std::get_if<Assignment>(&statement)) {
+        auto rhs = expression(assign->rhs);
+        if (assign->field_initializer) {
+            if (!dot_selection(assign->lhs) || sugars.contains(Sugar::field_initializer)) {
+                emitted_sugars.insert(Sugar::field_initializer);
+                const auto& dot = std::get<Dot>(parsent[assign->lhs].as);
+                const auto& name = std::get<Name>(parsent[dot.rhs].as);
+                return name.text + ": " + rhs + ";";
+            }
+        }
+        return assignment(expression(assign->lhs), std::move(rhs), assign->compound);
+    }
     if (auto control = std::get_if<Export>(&statement))
         return "#export(" + control->abi.text + ", " + expression(control->target) + ", " +
                expression(control->symbol) + ")";
@@ -338,10 +359,10 @@ std::string Isprim::statement(const Statement& statement) const {
                 if (plan.fields.empty())
                     return expression(source) + ";";
                 auto temporary = temporary_name();
-                auto text = "use " + temporary + ": let = let: " + plan.type + " = " + expression(source) + ";";
+                auto text = "use " + temporary + ": patt let = let: " + plan.type + " = " + expression(source) + ";";
                 for (const auto& field : plan.fields)
-                    text += "\n_." + plan.type + "::" + field + " = " + temporary + "." +
-                            plan.type + "::" + field + ";";
+                    text += "\n" + assignment(field_place("_", plan.type, field),
+                                              field_place(temporary, plan.type, field));
                 return text;
             }
         }
@@ -402,14 +423,17 @@ std::string Isprim::temporary_name() const {
     return name;
 }
 
-std::string Isprim::block(const Scope& scope, bool arm, Tail tail_kind) const {
+std::string Isprim::block(const Scope& scope, bool arm, Tail tail_kind,
+                          std::string_view leading_statements) const {
     const auto inserted = !scope.introduces_done && (arm || scope.in_bindings.has_value());
     const auto owns_done = scope.introduces_done;
     if (inserted || owns_done)
         done_frames.push_back({&scope, inserted});
     std::string output = "{";
-    if (!scope.statements.empty() || scope.tail || tail_kind == Tail::construction) {
+    if (!leading_statements.empty() || !scope.statements.empty() || scope.tail || tail_kind == Tail::construction) {
         output += "\n";
+        if (!leading_statements.empty())
+            output += indent(leading_statements) + "\n";
         for (const auto& item : scope.statements) {
             auto rendered = statement(item);
             if (tail_kind == Tail::construction)
@@ -628,7 +652,7 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
                 emitted_sugars.insert(Sugar::let_type_omission);
                 spelling = "_";
             }
-            binding += ": let = let: " + spelling;
+            binding += ": patt let = let: " + spelling;
         }
         steps += indent(binding + " = " + value + ";") + "\n";
         return name;
@@ -797,8 +821,9 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
                 require(Sugar::field_owner_omission, right.span,
                         std::string(owner) + "::" +
                             join(path->names, "::", [](const Name& name) { return name.text; }));
+            // A named initializer produces a Dot without a written selector operator.
             if (const auto* selection = dot_selection(ref);
-                selection && selection->kind != SemanticTrace::SelectorKind::enum_variant)
+                selection && !node.operators.empty() && selection->kind != SemanticTrace::SelectorKind::enum_variant)
                 require(Sugar::field_access, right.span, "an explicit selector");
         } else if (std::holds_alternative<Call>(node.as) && trace) {
             const auto selected = trace->enum_calls.find(key(node.span));
@@ -816,6 +841,8 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
                         std::get<std::string>(literal->value) + std::string(suffix));
         } else if (const auto* construction = std::get_if<BracedInit>(&node.as)) {
             const auto& target = parsent[construction->type];
+            if (trace && trace->positional_structs.contains(construction->type))
+                require(Sugar::positional_initializer, node.span, "explicit field assignments");
             if (const auto* name = std::get_if<Name>(&target.as); name && name->text == "_")
                 if (auto type = type_path(target.span); !type.empty())
                     require(Sugar::constructor_type_omission, target.span, type);
@@ -829,6 +856,28 @@ const SemanticTrace::DotSelection* Isprim::dot_selection(ParsentRef ref) const {
         if (auto selection = trace->dot_selections.find(ref); selection != trace->dot_selections.end())
             return &selection->second;
     return nullptr;
+}
+
+std::optional<std::string> Isprim::positional_initializers(
+    CompentRef type, std::string_view owner, const std::vector<ParsentRef>& arguments) const {
+    const auto& structure = type_as<islang::Struct>((*ctx)[type]);
+    std::vector<std::string_view> fields;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const auto binding = std::ranges::find_if(structure.members, [&](const Binding& candidate) {
+            return candidate.target == structure.fields[i] && candidate.name != "_";
+        });
+        if (binding == structure.members.end())
+            return std::nullopt;
+        fields.push_back(binding->name);
+    }
+    std::string output;
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+        if (i)
+            output += "\n";
+        output += assignment(field_place("_", owner.empty() ? "_" : owner, fields[i]),
+                             expression(arguments[i]));
+    }
+    return output;
 }
 
 std::string Isprim::enum_call(const Call& syntax, const EnumCall& selection, Span span) const {
@@ -854,8 +903,11 @@ std::string Isprim::enum_call(const Call& syntax, const EnumCall& selection, Spa
             break;
         case EnumPayload::structure: {
             auto payload_type = type_path(span);
-            value = std::string(payload_type.empty() ? "_" : payload_type) + "{" +
-                expression_list(syntax.arguments, ", ") + "}";
+            auto initializers = positional_initializers(variant.payload, payload_type, syntax.arguments);
+            if (!initializers)
+                return {};
+            value = std::string(payload_type.empty() ? "_" : payload_type) +
+                block(Scope{.introduces_done = false}, false, Tail::normal, *initializers);
             break;
         }
     }
@@ -879,7 +931,7 @@ std::string Isprim::dot(ParsentRef ref, const Dot& syntax) const {
             return left + "." + std::to_string(*selection->tuple_position) + "i32";
         if (owner.empty() || retain(Sugar::field_owner_omission))
             owner = "_";
-        return left + "." + std::string(owner) + "::" + name->text;
+        return field_place(left, owner, name->text);
     }
     if (!owner.empty())
         if (const auto* path = implicit_owner(syntax.rhs)) {
@@ -1065,23 +1117,39 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return "enum " + block(item.body);
         } else if constexpr (std::is_same_v<T, BracedInit>) {
             auto output = operand(item.type);
+            const auto owner = type_path(parsent[item.type].span);
             if (output == "_") {
-                auto inferred = type_path(parsent[item.type].span);
+                auto inferred = owner;
                 if (inferred.empty() && receiver != "_")
                     inferred = receiver;
                 if (!inferred.empty() && !retain(Sugar::constructor_type_omission))
                     output = inferred;
             }
-            if (!item.body)
+            std::optional<std::string> initializers;
+            if (!item.arguments.empty() && trace) {
+                if (auto plan = trace->positional_structs.find(item.type);
+                    plan != trace->positional_structs.end()) {
+                    if (plan->second && !retain(Sugar::positional_initializer))
+                        initializers = positional_initializers(*plan->second, owner, item.arguments);
+                    if (!initializers)
+                        emitted_sugars.insert(Sugar::positional_initializer);
+                } else if (!resolved_compent(ref)) {
+                    emitted_sugars.insert(Sugar::positional_initializer);
+                }
+            }
+            if (!item.body) {
+                if (initializers)
+                    return output + block(Scope{.introduces_done = false}, false, Tail::normal, *initializers);
                 return output + "{" + expression_list(item.arguments, ", ") + "}";
+            }
             auto syntax = *item.body;
             if (item.fn_tail &&
                 (!trace || !trace->expansions.contains(*item.fn_tail))) {
                 syntax.tail = item.fn_tail;
                 syntax.statements.pop_back();
             }
-            auto body = block(syntax);
-            if (!item.arguments.empty()) {
+            auto body = block(syntax, false, Tail::normal, initializers ? *initializers : std::string_view{});
+            if (!item.arguments.empty() && !initializers) {
                 const auto arguments = expression_list(item.arguments, ", ");
                 body.insert(1, arguments + ",");
             }

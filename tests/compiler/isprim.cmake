@@ -45,6 +45,8 @@ pub form Relay<T: patt _> => use Alias = T in Alias;
 pub form Select<T: patt _> => use Alias = T in Alias::Member;
 pub form RuntimePair<N: const> => let x = N in x + x;
 pub form RuntimeExit<N: const> => let x = N in done x + x;
+pub form Make<T: type> => T{42};
+pub form MakeNamed<T: type> => T{value: 42};
 ]=])
 execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar "${SUGAR}"
   -o "${case_dir}/scoped_form.isp" "${case_dir}/scoped_form.is"
@@ -63,6 +65,10 @@ space Input { pub use Member = i32; }
 assert_const<const M::Select<Input> == i32>;
 assert(M::RuntimePair<21> == 42);
 assert(M::RuntimeExit<21> == 42);
+struct Sample { value: i32 };
+struct Other { other: i32 };
+assert(M::Make<Sample>.value == 42 && M::Make<Other>.other == 42);
+assert(M::MakeNamed<Sample>.value == 42);
 ]=])
 execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/scoped_form_consumer.iss"
   RESULT_VARIABLE status ERROR_VARIABLE error)
@@ -128,6 +134,92 @@ endif()
 
 if(NOT SUGAR STREQUAL "strict")
   return()
+endif()
+
+file(WRITE "${case_dir}/positional_fields.iss" [=[
+struct Sample { value: i32, ready: bool = true }
+let mut order = 0;
+fn mark(n: i32): i32 { order = order * 10 + n; n }
+let mixed = Sample{mark(1), ready: mark(2) == 2};
+let inferred: Sample = _{20};
+enum Result { some(Sample) }
+assert(match Result::some(22, false) { some(as s) => s.value + inferred.value } == 42);
+assert(mixed.ready && inferred.ready && order == 12);
+
+struct Pair { first: i32, second: i32 }
+struct Outer { inner: Pair }
+use Partial = Pair{20};
+let through_binding = Partial;
+through_binding.second = 22;
+assert(through_binding.first + through_binding.second == 42);
+let nested = Outer{Pair{20}};
+nested.inner.second = 22;
+assert(nested.inner.first + nested.inner.second == 42);
+]=])
+execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/positional_fields.isp"
+  "${case_dir}/positional_fields.iss" RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "positional field lowering failed: ${error}")
+endif()
+file(READ "${case_dir}/positional_fields.isp" positional_fields)
+foreach(expected IN ITEMS "_.Sample::value = mark(1i32);" "_.Sample::ready = mark(2i32)"
+                          "_.Sample::value = 20i32;" "_.Sample::value = 22i32;")
+  string(FIND "${positional_fields}" "${expected}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "missing an explicit field assignment: ${expected}")
+  endif()
+endforeach()
+if(positional_fields MATCHES "#sugar")
+  message(FATAL_ERROR "resolved positional constructors must not require sugar in strict output")
+endif()
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/positional_fields.isp"
+  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT result STREQUAL "()\n")
+  message(FATAL_ERROR "positional field lowering changed evaluation: ${result}${error}")
+endif()
+
+file(WRITE "${case_dir}/positional_requires_sugar.isp" [=[
+#isprim(script)
+use Sample = struct { use value = let mut:i32; };
+use value = Sample{42i32};
+]=])
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/positional_requires_sugar.isp"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(status EQUAL 0 OR NOT error MATCHES "positional_initializer requires #sugar")
+  message(FATAL_ERROR "strict input accepted a positional initializer without its sugar: ${error}")
+endif()
+
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar positional_initializer
+  -o "${case_dir}/positional_retained.isp" "${case_dir}/positional_fields.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "positional sugar could not be retained: ${error}")
+endif()
+file(READ "${case_dir}/positional_retained.isp" retained)
+if(NOT retained MATCHES "#sugar.*positional_initializer" OR NOT retained MATCHES "Sample{20i32}")
+  message(FATAL_ERROR "requested positional sugar was not retained")
+endif()
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/positional_retained.isp"
+  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT result STREQUAL "()\n")
+  message(FATAL_ERROR "retaining positional initializers changed evaluation: ${result}${error}")
+endif()
+
+execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar field_initializer
+  -o "${case_dir}/named_retained.isp" "${case_dir}/positional_fields.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "named initializer sugar could not be retained: ${error}")
+endif()
+file(READ "${case_dir}/named_retained.isp" retained)
+if(NOT retained MATCHES "#sugar\\(\\[field_initializer\\]\\)" OR
+   NOT retained MATCHES "ready: mark[(]2i32[)]")
+  message(FATAL_ERROR "named initializer must not depend on selector shorthands: ${retained}")
+endif()
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/named_retained.isp"
+  RESULT_VARIABLE status OUTPUT_VARIABLE result ERROR_VARIABLE error)
+if(NOT status EQUAL 0 OR NOT result STREQUAL "()\n")
+  message(FATAL_ERROR "named initializer must run with its own sugar enabled: ${result}${error}")
 endif()
 
 file(READ "${case_dir}/examples/basics/bindings.isp" bindings)

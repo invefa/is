@@ -51,7 +51,8 @@ class Isprim {
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
     enum class Tail { normal, compent, grouped, construction };
-    std::string block(const Scope& scope, bool arm = false, Tail tail = Tail::normal) const;
+    std::string block(const Scope& scope, bool arm = false, Tail tail = Tail::normal,
+                      std::string_view leading_statements = {}) const;
     std::string scoped_regions(const Scope& scope, Span range) const;
     bool contains_exit(Span range) const;
     std::string temporary_name() const;
@@ -63,6 +64,8 @@ class Isprim {
     const SemanticTrace::DotSelection* dot_selection(ParsentRef ref) const;
     std::string dot(ParsentRef ref, const Dot& syntax) const;
     std::string enum_call(const Call& syntax, const EnumCall& selection, Span span) const;
+    std::optional<std::string> positional_initializers(
+        CompentRef type, std::string_view owner, const std::vector<ParsentRef>& arguments) const;
     std::string subscript(ParsentRef ref) const;
     std::vector<TuplePart> expanded_parts(const std::vector<TuplePart>& parts, bool pack) const;
     std::string list(const std::vector<TuplePart>& parts, bool pack,

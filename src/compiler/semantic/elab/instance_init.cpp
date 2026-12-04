@@ -1,5 +1,6 @@
 #include "elaborator.hpp"
 #include "compiler/isvm/representation.hpp"
+#include "compiler/semantic/captures.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -20,6 +21,26 @@ void record_initializers(const Compctx& ctx, const SemTree& body, CompentRef ins
         const auto* expression = std::get_if<Expr>(&ctx[body.tail->id]);
         record(expression ? std::get_if<Assign>(&expression->as) : nullptr);
     }
+}
+
+std::optional<StructInit> compact_initializer(const Compctx& ctx, CompentRef type, CompentRef instance,
+                                              std::span<const CompentRef> fields,
+                                              const ExplicitInitializers& initializers) {
+    if (initializers.writes.size() != initializers.extent || initializers.writes.size() > fields.size())
+        return std::nullopt;
+
+    StructInit result{type, {}};
+    SemTree inputs;
+    for (std::size_t i = 0; i < initializers.writes.size(); ++i) {
+        const auto& write = initializers.writes[i];
+        if (write.field != fields[i])
+            return std::nullopt;
+        result.arguments.push_back(write.source);
+        inputs.statements.emplace_back(DoStmt{write.source});
+    }
+    if (referenced_regions(inputs, ctx).contains(instance))
+        return std::nullopt;
+    return result;
 }
 } // namespace
 
@@ -158,9 +179,16 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
         if (spellable)
             trace->expansions.insert_or_assign(spread.expansion, std::move(plan));
     }
-    if (is_struct)
-        record_initializers(ctx, steps, instance.id, initializers);
     bool completes = steps.result != Compctx::never_type;
+    if (is_struct) {
+        record_initializers(ctx, steps, instance.id, initializers);
+        // A leading sequence of field writes describes the same partial value as positional initialization.
+        if (completes && !steps.tail && std::ranges::all_of(syntax.body->statements, [](const auto& step) {
+                return std::holds_alternative<parser::Assignment>(step);
+            }))
+            if (auto compact = compact_initializer(ctx, type, instance.id, fields, initializers))
+                return ctx.add(std::move(*compact));
+    }
     program.statements.emplace_back(DoStmt{{ctx.add(Scope{std::move(steps)}), span}});
     if (completes) {
         if (access == RegionAccess::immutable) {
@@ -208,6 +236,12 @@ Result<CompentRef> Elaborator::elaborate_braced_init(const parser::BracedInit& s
         return Diag{DiagId::expected_type, parsent[syntax.type].span, "expected type"};
     if (has_type<Enum>(ctx[*type]))
         return elaborate_enum_init(syntax, env, *type);
+    if (trace && !syntax.arguments.empty() && has_type<Struct>(ctx[*type])) {
+        const auto span = parsent[syntax.type].span;
+        auto stable = is_form_instantiation(span) ? std::nullopt : std::optional{*type};
+        trace->positional_structs.try_emplace(syntax.type, stable);
+        record_type_path(span, *type, env);
+    }
     if (syntax.body)
         return elaborate_instance(syntax, env, *type);
     if (has_type<Union>(ctx[*type]))

@@ -110,6 +110,7 @@ double(n)
 | `binding_list`、`scoped_binding`、`postposed_binding` | 多项绑定、`in` 绑定、`use` 或 `let` 的后置 `as` 赋名 |
 | `inferred_binding_name` | 从 `use mod a;`、`use mod "lib/a.is";` 或 `use S::item;` 取得绑定名 |
 | `implicit_subject`、`field_initializer`、`field_declaration`、`inline_type_binding` | 构造体内的 `.field`、`field: expr` 初值、字段声明简写及 region 类型位的具名结构声明 |
+| `positional_initializer` | `S{a, b}` 按字段声明顺序提供初值 |
 | `parameter_groups`、`argument_groups`、`form_type_omission` | 以分号分组的形参和实参，以及具名构造中的泛式形参默认指称 |
 | `array_groups`、`array_reversal`、`operator_reversal` | 数组分号组、`^[...]` 和一元运算符倒置 |
 | `wrapper_call`、`reversed_form_call`、`control_label_prefix` | `x->f()`、`x^F<>` 及在 `if` 或 `match` 后紧贴的块标记 |
@@ -774,6 +775,10 @@ assert_const<(use ata = @a in const @:ata == @a)>;
 `struct { ... }` 构造一个结构类型。`struct S { ... }` 是构造并赋名的简写。`value:i32` 相当于 `use value = let mut:i32;`。写成 `value = 42` 时，可以用默认初值推导字段类型。结构体按顺序收集属于它的新 region。给同一 region 增加名字只增加成员引用。外部或已经归属的 region 可以作为绑定被引用，其存储不进入该结构。泛式在成员声明中交付的新 region 也可被接纳为字段。
 
 `S{args}` 的位置项按字段构造顺序提供初值。知道目标结构类型时可以写 `_{args}`，如 `let x:S = _{42};`。
+
+严格 isprim 将 `Sample{20, false}` 展开为 `Sample{ _.Sample::value = 20i32; _.Sample::ready = false; }`，先执行位置项，再执行构造体中的其余语句。具名初值同样降为字段赋值。枚举变体调用若用多个实参构造结构体载荷，载荷也沿用这条展开规则。若字段依赖尚未应用的泛式，或位置项对应没有可引用名称的字段，则在文件头列出 `positional_initializer` 并保留所需的位置项。
+
+只由声明顺序上的前缀字段赋值组成、且右件不访问构造前件的结构体构造，与位置构造交付同一形态的值。这包括仍有字段待初始化的构造结果。保留具名初值时只需启用 `field_initializer`。其中的字段选择由构造规则提供，无需再启用 `field_access`。
 
 构造作用域可以执行普通运行时语句，并按源码顺序执行。`_.field` 从最近的构造作用域取得实例，再应用普通指派规则。`.field` 是它的简写，`field: expr` 简写对该位置的初始化。嵌套构造提供自己的前件，普通子块继续使用最近的构造前件。构造期间可以读已经初始化的字段，实例字段的地址要在构造完成后取得。
 

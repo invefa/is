@@ -4,7 +4,7 @@
 use Point: ::Kinds::Struct = struct {
     use x: ::Kinds::Region = let: i32;
 };
-use point: ::Kinds::Region = let: _ = Point{42i32};
+use point: ::Kinds::Region = let: _ = Point{ _.Point::x = 42i32 };
 
 use selected = 0i32;
 use selected := point._::x;

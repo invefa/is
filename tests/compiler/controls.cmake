@@ -86,7 +86,7 @@ check(0 "^$" --emit-prim --sugar readable -o "${case_dir}/readable.isp" "${case_
 file(READ "${case_dir}/readable.isp" readable)
 foreach(part IN ITEMS
   "#sugar([field_owner_omission, let_type_omission, use_constraint_omission])"
-  "let:_ = Box{42i32}" "answer := box._::value")
+  "let:_ = Box{" "_.Box::value = 42i32;" "answer := box._::value")
   string(FIND "${readable}" "${part}" offset)
   if(offset LESS 0)
     message(FATAL_ERROR "missing '${part}' in readable output: ${readable}")
@@ -146,7 +146,7 @@ check(1 "use_constraint_omission requires #sugar" --run "${case_dir}/field_only.
 file(WRITE "${case_dir}/result.isp" [=[
 #isprim(script)
 use Point = struct { use x: ::Kinds::Region = let:i32; };
-use make = fn() { Point{42i32} };
+use make = fn() { Point{ _.Point::x = 42i32; } };
 make().Point::x
 ]=])
 check(1 "fn_result_omission requires #sugar" --run "${case_dir}/result.isp")

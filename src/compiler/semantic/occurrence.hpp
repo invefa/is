@@ -54,6 +54,8 @@ struct SemanticTrace {
         std::optional<std::int64_t> tuple_position{};
     };
     std::map<parser::ParsentRef, DotSelection> dot_selections;
+    // A known positional struct initializer may still depend on a form argument.
+    std::map<parser::ParsentRef, std::optional<CompentRef>> positional_structs;
     std::set<parser::ParsentRef> bitwise_lists;
     std::set<parser::ParsentRef> array_key_lists;
     std::set<parser::ParsentRef> sum_patterns;
