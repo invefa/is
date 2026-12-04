@@ -16,6 +16,7 @@ struct Binding {
     std::optional<Span> declaration{};
 
     std::optional<CompentRef> retained_name{};
+    bool generated_name{};
 
     bool operator==(const Binding& other) const {
         return name == other.name && target == other.target;
@@ -48,6 +49,7 @@ struct ExitTarget {
     std::optional<CompentRef> label{};
     std::optional<Span>       label_span{};
     bool                      comptime{};
+    bool                      ignored{};
 };
 
 struct ReferenceContext {
@@ -63,6 +65,7 @@ struct LexicalScope {
     std::optional<CompentRef> construction;
     bool                      unreachable{};
     ReferenceContext          references;
+    bool                      name_boundary{};
     ReferenceProbe* reference_probe() const;
     const Binding* guaranteed_member(CompentRef owner, std::string_view name) const;
     std::optional<CompentRef> construction_subject() const;

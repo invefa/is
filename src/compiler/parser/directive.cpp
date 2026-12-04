@@ -16,6 +16,7 @@ Status Parser::close_control(bool closed, bool assignment) {
 }
 
 Status Parser::file_control(bool& has_sugars) {
+    const auto start = index;
     advance();
     const bool closed = take("[");
     const auto directive = token;
@@ -68,10 +69,39 @@ Status Parser::file_control(bool& has_sugars) {
         if (!take("]"))
             return expected("expected ']' after syntax sugar list");
     }
-    return close_control(closed, assignment);
+    if (auto status = close_control(closed, assignment); !status)
+        return status;
+    return control_line(closed, start);
+}
+
+Status Parser::control_line(bool closed, std::size_t start) const {
+    if (closed)
+        return std::monostate{};
+    const auto line = tokens[start].line;
+    if ((start > 0 && tokens[start - 1].line == line) || tokens[index - 1].line != line ||
+        (token.kind != TokenKind::end && token.line == line))
+        return Diag{DiagId::expected_token, tokens[start].span,
+                    "open compiler control must occupy its own line; use '#[...]' inline"};
+    return std::monostate{};
+}
+
+Status Parser::allow_control() {
+    const auto start = index;
+    advance();
+    const bool closed = take("[");
+    advance(); // allow
+    if (!take("(") || !take("unowned_region"))
+        return expected("expected '(unowned_region)' after allow");
+    if (auto status = close_control(closed, false); !status)
+        return status;
+    if (auto status = control_line(closed, start); !status)
+        return status;
+    allow_unowned_region = true;
+    return std::monostate{};
 }
 
 Status Parser::export_control(Scope& body) {
+    const auto control_index = index;
     const auto start = token.span.begin;
     advance();
     const bool closed = take("[");
@@ -85,6 +115,8 @@ Status Parser::export_control(Scope& body) {
     if (take(")")) {
         if (closed && !take("]"))
             return expected("expected ']' after export control");
+        if (auto status = control_line(closed, control_index); !status)
+            return status;
         const Span control{start, end};
         use_sugar(Sugar::export_shorthand, control);
         const auto fn_index = index + (token.text == "pub");
@@ -123,6 +155,8 @@ Status Parser::export_control(Scope& body) {
     advance();
     auto symbol = node(symbol_begin, StringLiteral{std::move(spelling)});
     if (auto status = close_control(closed, false); !status)
+        return status.error();
+    if (auto status = control_line(closed, control_index); !status)
         return status.error();
     body.statements.emplace_back(Export{std::move(*abi), *target, symbol, {start, end}});
     take(";");

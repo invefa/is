@@ -1,6 +1,7 @@
 #include "elaborator.hpp"
 #include "compiler/source/sources.hpp"
 #include <algorithm>
+#include <deque>
 
 namespace islang {
 void Elaborator::admit_space(const Space& value, SemTree& program) {
@@ -53,41 +54,54 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         std::size_t                position;
         std::vector<EntRef>        regions{};
     };
+    std::deque<parser::Declaration> computed_declarations;
     std::vector<Member> declarations;
+    declarations.reserve(block.statements.size());
+    auto register_member = [&](const parser::Declaration& declaration, std::size_t position) -> Status {
+        const auto& name = *declaration.label;
+        if (lookup(local.bindings, name.text))
+            return Diag{DiagId::duplicate_binding, name.span, "duplicate binding '" + name.text + "'"};
+        auto slot = ctx.add(Name{name.text, {}});
+        local.bindings.emplace_back(name.text, slot, name.span, slot, declaration.computed_name.has_value());
+        auto& member = declarations.emplace_back(Member{&declaration, slot, position});
+        pending.emplace(slot, Pending{declaration.target, &local, false, file_scope, declaration.constraint,
+                                      unbinding(declaration), &member.regions});
+        return std::monostate{};
+    };
+    auto report = [&](const Status& status) {
+        if (!status && diagnostics)
+            diagnostics->push_back(status.error());
+        return bool(status) || diagnostics;
+    };
+    auto forget_members = [&]() {
+        for (const auto& member : declarations)
+            pending.erase(member.slot);
+    };
     for (std::size_t i = 0; i < block.statements.size(); ++i) {
         const auto& item = block.statements[i];
         if (std::holds_alternative<parser::Import>(item) ||
             std::holds_alternative<parser::Export>(item))
             continue;
         auto decl = std::get_if<parser::Declaration>(&item);
+        if (decl && decl->computed_name)
+            continue;
         if (!decl || !decl->label) {
             auto ref = decl ? decl->target : std::holds_alternative<parser::Assignment>(item)
                 ? std::get<parser::Assignment>(item).lhs : std::get<parser::DoStmt>(item).value;
             auto error = file_scope ?
                 Diag{DiagId::invalid_module, parsent[ref].span, "expected a declaration or import in a module"} :
                 Diag{DiagId::invalid_operation, span, "expected named space member"};
-            if (!diagnostics)
+            if (!diagnostics) {
+                forget_members();
                 return error;
+            }
             diagnostics->push_back(std::move(error));
             continue;
         }
-        const auto& name = *decl->label;
-        if (lookup(local.bindings, name.text)) {
-            auto error = Diag{DiagId::duplicate_binding, name.span,
-                              "duplicate binding '" + name.text + "'"};
-            if (!diagnostics)
-                return error;
-            diagnostics->push_back(std::move(error));
-            continue;
+        if (auto status = register_member(*decl, i); !report(status)) {
+            forget_members();
+            return status.error();
         }
-        auto slot = ctx.add(Name{name.text, {}});
-        local.bindings.emplace_back(name.text, slot, name.span, slot);
-        declarations.push_back({decl, slot, i});
-    }
-    for (auto& member : declarations) {
-        const auto& decl = *member.declaration;
-        pending.emplace(member.slot, Pending{decl.target, &local, false, file_scope, decl.constraint,
-                                             unbinding(decl), &member.regions});
     }
 
     auto complete_space = [&]() -> Result<CompentRef> {
@@ -109,6 +123,21 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
                     for (auto j = first_local; j < local.bindings.size(); ++j)
                         result.private_members.emplace(local.bindings[j].name, parsent[include->space].span);
             }
+        }
+        for (std::size_t i = 0; i < block.statements.size(); ++i) {
+            const auto* decl = std::get_if<parser::Declaration>(&block.statements[i]);
+            if (!decl || !decl->computed_name)
+                continue;
+            auto resolved = resolve_binding(*decl, local);
+            if (!resolved) {
+                if (!diagnostics)
+                    return resolved.error();
+                diagnostics->push_back(resolved.error());
+                continue;
+            }
+            auto& stored = computed_declarations.emplace_back(std::move(*resolved));
+            if (auto status = register_member(stored, i); !report(status))
+                return status.error();
         }
         for (auto& [decl, slot, position, created] : declarations) {
             auto id = complete_binding(slot, decl->label->span);
@@ -179,10 +208,8 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         return ctx.add(std::move(result));
     };
     auto result = complete_space();
-    if (!result) {
-        for (const auto& item : declarations)
-            pending.erase(item.slot);
-    }
+    if (!result)
+        forget_members();
     return result;
 }
 

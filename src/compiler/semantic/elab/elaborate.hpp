@@ -12,6 +12,7 @@ struct Module {
     Compctx  ctx;
     Bindings bindings;
     SemTree  entry;
+    std::shared_ptr<const parser::Parsent> syntax;
     std::optional<Diag> entry_error;
     std::vector<FnExport> native_exports;
 };

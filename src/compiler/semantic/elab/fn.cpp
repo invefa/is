@@ -9,13 +9,21 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
     std::vector<std::string> names;
     std::vector<std::optional<Span>> declarations;
     std::vector<CompentRef>  parameters;
+    std::vector<std::size_t> external;
     semantic::LexicalScope          local{&env};
     bool                     named = false;
     using parser::ParameterTail;
     for (const auto& parameter : declaration_syntax.parameters) {
-        signature.tail = parameter.tail;
-        if (parameter.tail == ParameterTail::rest)
-            break;
+        if (parameter.tail != ParameterTail::none) {
+            if (signature.tail != ParameterTail::none)
+                return Diag{DiagId::invalid_operation, span, "only one variadic parameter is allowed per fn group"};
+            signature.tail = parameter.tail;
+            if (parameter.tail == ParameterTail::rest)
+                break;
+            signature.repeated = signature.parameters.size();
+        }
+        if (parameter.external)
+            external.push_back(signature.parameters.size());
         auto type = elaborate_type(parameter.type, env);
         if (!type)
             return type.error();
@@ -66,12 +74,12 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
     auto type = ctx.intern_type(std::move(signature));
     if (!declaration_syntax.body) {
         auto id = named || result_proto
-            ? ctx.add(FnProto{type, std::move(names), std::move(declarations), result_proto})
+            ? ctx.add(FnProto{type, std::move(names), std::move(declarations), result_proto, external})
             : type;
         record(span, id, OccurrenceRole::definition);
         return id;
     }
-    auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names)});
+    auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names), external});
     record(span, id, OccurrenceRole::definition);
     FnBody body{*declaration_syntax.body, std::move(local), !declaration_syntax.result, span};
     if (defer_body) {
@@ -95,7 +103,7 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
         auto type = signature.parameters[i];
         if (!is_stored_value(isvm::type_representation(type, ctx)))
             return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
-        const auto storage = signature.tail == parser::ParameterTail::repeat && i + 1 == signature.parameters.size()
+        const auto storage = signature.repeated == i
             ? ctx.intern_type(Slice{type}) : type;
         auto slot = ctx.add(Region{storage, RegionAccess::immutable, {}});
         adopt_region(slot);
@@ -105,7 +113,7 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
             local.bindings.emplace_back(name, slot, i < description.declarations.size() ?
                                          description.declarations[i] : std::nullopt);
     }
-    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}, {}, {}, description.names});
+    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}, {}, {}, description.names, description.external});
     if (description.result_proto) {
         const auto& next = std::get<FnProto>(ctx[*description.result_proto]);
         auto result = fn_from_proto(next, std::move(definition), local, span);
@@ -184,8 +192,10 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
 }
 
 Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
-                                       const semantic::LexicalScope& env, Span span) {
-    auto callee = resolve_compent(syntax.callee, env);
+                                       const semantic::LexicalScope& env, Span span,
+                                       std::optional<CompentRef> known_callee) {
+    auto callee = known_callee ? Result<EntRef>{EntRef{*known_callee, parsent[syntax.callee].span}}
+                              : resolve_compent(syntax.callee, env);
     if (!callee)
         return callee.error();
     const auto& target = ctx[callee->id];
@@ -237,78 +247,93 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
     auto signature = *callable;
     auto builtin = fn ? fn->builtin : std::nullopt;
     const bool direct = fn != nullptr;
-    using parser::ParameterTail;
-    const bool repeated = signature.tail == ParameterTail::repeat;
-    const auto fixed = signature.parameters.size() - (repeated ? 1 : 0);
-    if (signature.tail == ParameterTail::rest)
+    if (signature.tail == parser::ParameterTail::rest)
         return Diag{DiagId::invalid_operation, span, "unconstrained variadic fn calls have no defined calling convention"};
-    const bool splice = std::ranges::any_of(syntax.arguments, [&](auto argument) {
-        return std::holds_alternative<parser::Solve>(parsent[argument].as);
-    });
+    const auto fixed = signature.parameters.size() - (signature.repeated ? 1 : 0);
     auto count_error = [&](std::size_t count) {
         return Diag{DiagId::invalid_operation, span, "wrong argument count: expected " +
-                    (repeated ? std::string("at least ") : std::string{}) + std::to_string(fixed) + ", found " + std::to_string(count)};
+            (signature.repeated ? std::string("at least ") : std::string{}) +
+            std::to_string(fixed) + ", found " + std::to_string(count)};
     };
-    if (!splice && (syntax.arguments.size() < fixed || (!repeated && syntax.arguments.size() != fixed)))
-        return count_error(syntax.arguments.size());
-    SemTree program;
-    FnCall invocation{read_value(*callee), {}};
-    std::vector<EntRef> tail;
-    auto append = [&](EntRef value) -> Status {
-        const auto position = invocation.arguments.size();
-        if (!repeated && position >= fixed)
-            return count_error(position + 1);
-        const auto expected = signature.parameters[position];
-        if (const auto actual = ctx.type_of_value(value.id); actual != expected)
-            return type_mismatch(value.span,
-                "argument type mismatch for argument " + std::to_string(position + tail.size() + 1),
-                expected, actual.value_or(Compctx::never_type));
-        auto& arguments = position < fixed ? invocation.arguments : tail;
-        arguments.push_back(program.statements.empty() ? read_value(value) : stage_value(value, program));
-        return std::monostate{};
-    };
+
+    std::vector<std::variant<parser::ParsentRef, EntRef, SemTree>> inputs;
+    std::size_t arity = 0;
     for (auto argument : syntax.arguments) {
         SemTree preparation;
         auto expanded = expand_tuple(argument, env, preparation);
         if (!expanded)
             return expanded.error();
-        if (*expanded) {
-            if (!preparation.statements.empty()) {
-                if (program.statements.empty()) {
-                    if (!builtin)
-                        invocation.callee = stage_value(invocation.callee, program);
-                    for (auto& part : invocation.arguments)
-                        part = stage_value(part, program);
-                    for (auto& part : tail)
-                        part = stage_value(part, program);
-                }
-                program.statements.insert(program.statements.end(),
-                    preparation.statements.begin(), preparation.statements.end());
-            }
-            for (auto part : (**expanded).parts)
-                if (auto status = append(part); !status)
-                    return status.error();
+        if (!*expanded) {
+            inputs.emplace_back(argument);
+            ++arity;
             continue;
         }
-        const auto position = invocation.arguments.size();
-        if (!repeated && position >= fixed)
-            return count_error(position + 1);
-        auto value = runtime_value(argument, env, signature.parameters[position]);
-        if (!value)
-            return value.error();
-        if (auto status = append(*value); !status)
-            return status.error();
+        if (!preparation.statements.empty())
+            inputs.emplace_back(std::move(preparation));
+        for (auto part : (**expanded).parts)
+            inputs.emplace_back(part);
+        arity += (**expanded).parts.size();
     }
-    if (invocation.arguments.size() != fixed)
-        return count_error(invocation.arguments.size());
-    if (repeated) {
-        const auto element = signature.parameters.back();
-        const auto array_type = ctx.intern_type(Array{element, static_cast<std::int64_t>(tail.size())});
-        const auto array = ctx.add(ArrayInit{array_type, std::move(tail)});
+    if (arity < fixed || (!signature.repeated && arity != fixed))
+        return count_error(arity);
+
+    const auto count = arity - fixed;
+    SemTree program;
+    FnCall invocation{read_value(*callee), {}};
+    std::vector<EntRef> repeated;
+    bool pack_ready = false;
+    auto finish_repeat = [&]() {
+        const auto element = signature.parameters[*signature.repeated];
+        const auto type = ctx.intern_type(Array{element, static_cast<std::int64_t>(repeated.size())});
+        const auto array = ctx.add(ArrayInit{type, std::move(repeated)});
         const auto slice = ctx.intern_type(Slice{element});
         const auto view = ctx.add(Expr{slice, SliceRange{{array, span}, {}, {}}});
         invocation.arguments.push_back({view, span});
+        repeated.clear();
+        pack_ready = true;
+    };
+
+    std::size_t position = 0;
+    for (const auto& input : inputs) {
+        if (const auto* preparation = std::get_if<SemTree>(&input)) {
+            if (program.statements.empty()) {
+                if (!builtin)
+                    invocation.callee = stage_value(invocation.callee, program);
+                for (auto& part : invocation.arguments)
+                    part = stage_value(part, program);
+                for (auto& part : repeated)
+                    part = stage_value(part, program);
+            }
+            program.statements.insert(program.statements.end(),
+                preparation->statements.begin(), preparation->statements.end());
+            continue;
+        }
+        auto parameter = position;
+        if (signature.repeated && position >= *signature.repeated) {
+            const auto after = *signature.repeated + count;
+            if (position < after)
+                parameter = *signature.repeated;
+            else {
+                if (!pack_ready)
+                    finish_repeat();
+                parameter = position - count + 1;
+            }
+        }
+        const auto expected = signature.parameters[parameter];
+        auto value = std::holds_alternative<EntRef>(input)
+            ? Result<EntRef>{std::get<EntRef>(input)}
+            : runtime_value(std::get<parser::ParsentRef>(input), env, expected);
+        if (!value)
+            return value.error();
+        if (const auto actual = ctx.type_of_value(value->id); actual != expected)
+            return type_mismatch(value->span, "argument type mismatch for argument " +
+                std::to_string(position + 1), expected, actual.value_or(Compctx::never_type));
+        auto& arguments = signature.repeated == parameter ? repeated : invocation.arguments;
+        arguments.push_back(program.statements.empty() ? read_value(*value) : stage_value(*value, program));
+        ++position;
     }
+    if (signature.repeated && !pack_ready)
+        finish_repeat();
     if (direct) {
         if (auto status = complete_fn(callee->id); !status)
             return status.error();

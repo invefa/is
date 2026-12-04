@@ -7,6 +7,8 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
+    if (token.text == "$" && tokens[index + 1].text == "[")
+        return lexical_input();
     if (take("|"))
         return bar_list(previous());
     if (take(".")) {
@@ -129,6 +131,18 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     }
     if (take("@")) {
         std::vector<Span> operators{previous()};
+        if (take("_")) {
+            const auto placeholder = previous();
+            if (placeholder.end < token.span.begin && (is_name(token) || token.text == "(")) {
+                auto operand = postfix(false);
+                if (!operand)
+                    return operand.error();
+                return node(begin, RedirectScope{*operand}, std::move(operators));
+            }
+            auto empty = node(placeholder.begin, Name{"_", placeholder});
+            parsent.nodes.back().span = placeholder;
+            return node(begin, Retain{empty, false}, std::move(operators));
+        }
         bool resolve = take(":");
         if (resolve) {
             const auto colon = previous();
@@ -385,6 +399,10 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
             lhs = node(begin, Pointer{*lhs}, {previous()});
         } else if (take("[")) {
             lhs = parse_subscript(*lhs, begin, previous());
+            if (!lhs)
+                return lhs.error();
+        } else if (starts_external(*lhs)) {
+            lhs = external_application(*lhs, begin);
             if (!lhs)
                 return lhs.error();
         } else

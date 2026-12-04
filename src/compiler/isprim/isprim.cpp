@@ -231,16 +231,16 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
     }
     if (auto fn = type_if<islang::FnType>(&compent)) {
         std::string parameters;
-        for (auto item : fn->parameters) {
-            auto spelling = type_spelling(item, depth + 1);
+        for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
+            auto spelling = type_spelling(fn->parameters[i], depth + 1);
             if (spelling.empty())
                 return {};
             if (!parameters.empty())
                 parameters += ", ";
             parameters += spelling;
+            if (fn->repeated == i)
+                parameters += " ...";
         }
-        if (fn->tail == ParameterTail::repeat)
-            parameters += " ...";
         if (fn->tail == ParameterTail::rest)
             parameters += parameters.empty() ? "..." : ", ...";
         auto result = type_spelling(fn->result, depth + 1);
@@ -264,6 +264,8 @@ static std::string constraint_suffix(const std::string& term) {
 }
 
 std::string Isprim::inferred_constraint(const Declaration& declaration) const {
+    if (!declaration.label)
+        return "_";
     auto binding = bindings.find(key(declaration.label->span));
     if (ctx && binding != bindings.end()) {
         if (auto kind = compent_kind(binding->second, *ctx))
@@ -285,7 +287,8 @@ std::string Isprim::constraint_spelling(ParsentRef ref) const {
 }
 
 std::string Isprim::binding(const Declaration& declaration) const {
-    std::string output = declaration.label->text;
+    std::string output = declaration.computed_name ? "(" + expression(*declaration.computed_name) + ")!"
+                                                   : declaration.label->text;
     if (declaration.constraint) {
         const auto& constraint = *declaration.constraint;
         if (!constraint.term && retain(Sugar::use_constraint_omission))
@@ -298,7 +301,7 @@ std::string Isprim::binding(const Declaration& declaration) const {
 
 std::string Isprim::statement(const Statement& statement) const {
     if (auto declaration = std::get_if<Declaration>(&statement)) {
-        if (!declaration->label)
+        if (!declaration->label && !declaration->computed_name)
             return expression(declaration->target) + ";";
         if (declaration->expand_members &&
             (declaration->label->text == "_" || !trace ||
@@ -966,6 +969,36 @@ std::string Isprim::subscript(ParsentRef ref) const {
     return output;
 }
 
+static std::string spell_tokens(std::span<const Lexeme> tokens, bool lexical_envelope = false) {
+    std::vector<bool> escaped(tokens.size());
+    if (lexical_envelope) {
+        std::vector<std::size_t> opens;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            const auto& spelling = tokens[i].spelling;
+            if (spelling == "[")
+                opens.push_back(i);
+            else if (spelling == "]" && !opens.empty())
+                opens.pop_back();
+            else if (spelling == "]" || spelling == "\\")
+                escaped[i] = true;
+        }
+        for (auto open : opens)
+            escaped[open] = true;
+    }
+    std::string result;
+    const Lexeme* previous = nullptr;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        const auto& token = tokens[i];
+        if (previous && previous->span.end < token.span.begin)
+            result += token.line == previous->line ? ' ' : '\n';
+        if (escaped[i])
+            result += '\\';
+        result += token.spelling;
+        previous = &token;
+    }
+    return result;
+}
+
 std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const {
     return std::visit([&]<class T>(const T& item) -> std::string {
         if constexpr (std::is_same_v<T, Name>) {
@@ -974,6 +1007,24 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return item.builtin ? "::" + item.text : item.text;
         } else if constexpr (std::is_same_v<T, KindKeyword>) {
             return kind_constraint_spelling(item.kind);
+        } else if constexpr (std::is_same_v<T, LexicalPattern>) {
+            return "patt$ " + join(item.items, " ", [&](const auto& part) {
+                if (part.token)
+                    return std::string(part.keyword ? "#[highlight(keyword)] " : "") + "$" +
+                           part.token->spelling;
+                return expression(*part.pattern);
+            });
+        } else if constexpr (std::is_same_v<T, LexicalInput>) {
+            return "$[" + spell_tokens(item.tokens, true) + "]";
+        } else if constexpr (std::is_same_v<T, ExternalApplication>) {
+            if (trace && !retain(Sugar::external_application))
+                if (auto found = trace->external_calls.find(key(parsent[ref].span));
+                    found != trace->external_calls.end())
+                    return application(found->second.callee, found->second.arguments, found->second.form);
+            emitted_sugars.insert(Sugar::external_application);
+            return operand(item.callee) + " " + spell_tokens(item.input);
+        } else if constexpr (std::is_same_v<T, RedirectScope>) {
+            return "@_ " + operand(item.operand);
         } else if constexpr (std::is_same_v<T, Literal>) {
             if (auto boolean = std::get_if<bool>(&item.value))
                 return *boolean ? "true" : "false";
@@ -1160,7 +1211,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             auto parameters = join(item.parameters, ", ", [&](const auto& parameter) {
                 if (parameter.tail == ParameterTail::rest)
                     return std::string("...");
-                return (parameter.name ? parameter.name->text + ": " : std::string{}) +
+                return (parameter.name ? parameter.name->text + (parameter.external ? "!: " : ": ")
+                                       : std::string{}) +
                     expression(parameter.type) +
                     (parameter.tail == ParameterTail::repeat ? " ..." : "");
             });
@@ -1189,7 +1241,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 if (parameter.tail == ParameterTail::rest)
                     return std::string("...");
                 auto term = constraint_spelling(parameter.constraint);
-                return parameter.name.text + constraint_suffix(term) +
+                return parameter.name.text + (parameter.external ? "!" : "") + constraint_suffix(term) +
                     (parameter.tail == ParameterTail::repeat ? " ..." : "");
             });
             auto output = "form<" + parameters + ">";
@@ -1561,7 +1613,7 @@ std::string Isprim::render_file() const {
             // A named fn in the shorthand always expands to this adjacent pair.
             auto definition = expression(binding->target);
             definition.insert(2, " " + binding->label->text);
-            body += "#export(" + control->abi.text + ") ";
+            body += "#[export(" + control->abi.text + ")] ";
             if (binding->exported)
                 body += "pub ";
             body += definition + ";\n";

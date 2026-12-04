@@ -42,6 +42,7 @@ struct FieldPlace {
 struct Name {
     std::string               spelling;
     std::optional<CompentRef> target;
+    std::optional<Span> origin{};
 };
 
 struct ConstScope {
@@ -122,6 +123,7 @@ struct FnType {
     std::vector<CompentRef> parameters;
     CompentRef              result;
     parser::ParameterTail   tail{};
+    std::optional<std::size_t> repeated{};
     bool                    operator==(const FnType&) const = default;
 };
 
@@ -130,6 +132,7 @@ struct FnProto {
     std::vector<std::string> names;
     std::vector<std::optional<Span>> declarations{};
     std::optional<CompentRef> result_proto{};
+    std::vector<std::size_t> external{};
 };
 
 enum class BuiltinFn { assert_ };
@@ -141,6 +144,7 @@ struct Fn {
     std::optional<BuiltinFn> builtin;
     std::optional<ExitId>    return_target;
     std::vector<std::string> names{};
+    std::vector<std::size_t> external{};
 };
 
 struct Nominal {
@@ -213,8 +217,14 @@ struct SumType {
     std::vector<CompentRef> variants;
 };
 
+struct CapturedScope {
+    parser::ParsentRef definition;
+    Bindings captures;
+};
+
 struct Scope {
     SemTree body;
+    std::optional<CapturedScope> captured{};
 };
 
 struct ParameterReference {

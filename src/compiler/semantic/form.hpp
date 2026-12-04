@@ -17,5 +17,7 @@ struct Form {
     std::optional<CompentRef>            result;
     std::variant<FormBody, BuiltinForm> body;
     parser::ParameterTail tail{};
+    std::optional<std::size_t> repeated{};
+    std::vector<std::size_t> external{};
 };
 } // namespace islang

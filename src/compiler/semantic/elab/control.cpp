@@ -58,6 +58,10 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
     if (!std::holds_alternative<Name>(ctx[*compent]))
         return Diag{DiagId::invalid_operation, parsent[*label].span, "control label requires a name entity"};
     const auto& spelling = std::get<Name>(ctx[*compent]).spelling;
+    if (spelling.empty()) {
+        target.ignored = true;
+        return std::monostate{};
+    }
     for (auto scope = &env; scope; scope = scope->parent) {
         const auto* enclosing = scope->exit_target;
         if (enclosing && enclosing->kind == ExitKind::return_)
@@ -84,6 +88,8 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
     const auto* name = std::get_if<Name>(&ctx[*compent]);
     if (!name)
         return Diag{DiagId::invalid_operation, parsent[label].span, "control label requires a name entity"};
+    if (name->spelling.empty())
+        return Diag{DiagId::invalid_operation, parsent[label].span, "ignored label cannot be an exit target"};
     bool different_stage = false;
     for (auto scope = &env; scope; scope = scope->parent) {
         auto target = scope->exit_target;

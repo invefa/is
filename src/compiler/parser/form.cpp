@@ -7,9 +7,42 @@ namespace islang::parser {
 void Parser::pair_angles() {
     std::vector<std::size_t> opens;
     std::vector<std::size_t> floors{0};
+    std::vector<std::size_t> lexical_depths;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         group_depths[i] = floors.size();
         auto text = tokens[i].text;
+        const auto next = i + 1 < tokens.size() ? tokens[i + 1].text : std::string_view{};
+        if ((text == "patt" || text == "pattern") && next == "$") {
+            lexical_depths.push_back(floors.size());
+            group_depths[++i] = floors.size();
+            continue;
+        }
+        const bool in_lexical_pattern = !lexical_depths.empty() && lexical_depths.back() == floors.size();
+        if (in_lexical_pattern && (text == ")" || text == ">" || text == ";" ||
+                text == "," || text == "=" || text == "=>" || text == "}"))
+            lexical_depths.pop_back();
+        if (text == "$" && in_lexical_pattern && !next.empty()) {
+            group_depths[++i] = floors.size(); // The next token is quoted by the pattern.
+            continue;
+        }
+        if (text == "$" && next == "[") {
+            std::size_t depth = 0;
+            const auto open = i;
+            while (++i < tokens.size()) {
+                group_depths[i] = floors.size() + 1;
+                if (lexical_escape(i)) {
+                    group_depths[++i] = floors.size() + 1;
+                    continue;
+                }
+                if (tokens[i].text == "[")
+                    ++depth;
+                if (tokens[i].text == "]" && --depth == 0) {
+                    lexical_ends[open] = i;
+                    break;
+                }
+            }
+            continue;
+        }
         if (text == "(" || text == "[" || text == "{") {
             floors.push_back(opens.size());
         } else if (text == ")" || text == "]" || text == "}") {
@@ -62,6 +95,7 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
             auto label = name();
             if (!label)
                 return label.error();
+            const bool external = take("!");
             std::optional<ParsentRef> constraint;
             if (take(":")) {
                 // The parameter list has its own delimiters, so a bar in a
@@ -79,9 +113,8 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
                 return expected("expected ':' after form parameter");
             }
             const auto tail = take("...") ? ParameterTail::repeat : ParameterTail::none;
-            groups.back().push_back({std::move(label).value(), *constraint, tail});
-            if (tail != ParameterTail::none && token.text == ",")
-                return expected("variadic form parameter must be last in its group");
+            groups.back().push_back({std::move(label).value(), *constraint, tail, external});
+
         }
         if (take(";")) {
             use_sugar(Sugar::parameter_groups, previous());
@@ -132,6 +165,8 @@ Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body,
         return node(begin, Type{*underlying}, {keyword.span});
     }
     if (is_patt_keyword(keyword.text)) {
+        if (token.text == "$" && keyword.span.end == token.span.begin)
+            return lexical_pattern(keyword);
         auto term = parse_patt();
         if (!term)
             return term.error();
@@ -180,6 +215,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
         return expected("expected '}' after form body");
     auto scope = std::move(body).value();
     scope.label = label;
+    scope.introduces_done = !ignored_label(label);
     return nest_form(begin, std::move(parameters).value(), result, std::move(scope), {}, body_start);
 }
 
@@ -190,10 +226,12 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     if (!close)
         return {};
     const auto& after = tokens[*close + 1];
-    if ((after.kind == TokenKind::word && after.text != "else" && after.text != "in" &&
+    const bool slot = std::any_of(tokens.begin() + index + 1, tokens.begin() + *close,
+        [](const auto& token) { return token.text == "_"; });
+    if (!slot && ((after.kind == TokenKind::word && after.text != "else" && after.text != "in" &&
          after.text != "as" && after.text != "xor") ||
         after.kind == TokenKind::digits || after.kind == TokenKind::real ||
-        after.kind == TokenKind::string || after.kind == TokenKind::character)
+        after.kind == TokenKind::string || after.kind == TokenKind::character))
         return {};
 
     const auto open       = index;

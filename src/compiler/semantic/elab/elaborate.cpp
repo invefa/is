@@ -27,6 +27,10 @@ Diag Elaborator::type_mismatch(Span span, std::string message, CompentRef expect
 }
 
 bool Elaborator::is_form_instantiation(Span range) const {
+    if (std::ranges::any_of(redirected_scopes, [&](Span body) {
+        return body.begin <= range.begin && range.end <= body.end;
+    }))
+        return false;
     return std::ranges::any_of(form_definitions, [&](Span definition) {
         return definition.begin <= range.begin && range.end <= definition.end;
     });
@@ -112,6 +116,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         auto name = std::get_if<parser::Name>(&parsent[inner].as);
         if (!retain->resolve && name) {
             const auto& spelling = name->text;
+            if (spelling == "_")
+                return ctx.intern_name("", {});
             auto binding = env.resolve(spelling);
             std::optional<CompentRef> target;
             if (binding) {
@@ -168,6 +174,12 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return apply_patt(*application, env);
     if (std::holds_alternative<parser::Concept>(node.as))
         return ctx.add(Concept{ref, env.capture()});
+    if (auto external = std::get_if<parser::ExternalApplication>(&node.as))
+        return external_application(*external, env, node.span, constructed_region);
+    if (auto pattern = std::get_if<parser::LexicalPattern>(&node.as))
+        return elaborate_lexical_pattern(*pattern, env);
+    if (auto redirect = std::get_if<parser::RedirectScope>(&node.as))
+        return redirect_scope(*redirect, env, node.span);
     if (auto application = std::get_if<parser::FormApplication>(&node.as))
         return apply_form(*application, env, node.span, constructed_region);
     if (std::holds_alternative<parser::Form>(node.as))
@@ -271,9 +283,10 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     builtins.bindings.emplace_back("assert_const", assert_form);
 
     semantic::LexicalScope root{&builtins};
-    auto            source = std::make_shared<const parser::Parsent>(parsent);
+    auto            source = std::make_shared<parser::Parsent>(parsent);
     Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings,
-                          module.native_exports);
+                          module.native_exports, source.get());
+    module.syntax = source;
     if (sources && sources->entry().is_module()) {
         const auto end = sources->entry().text.size();
         auto exports = elaborator.space(source->root, root, {0, end}, true, diagnostics);

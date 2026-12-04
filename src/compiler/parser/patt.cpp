@@ -5,6 +5,44 @@
 #include <utility>
 
 namespace islang::parser {
+Result<ParsentRef> Parser::lexical_pattern(Token keyword) {
+    std::vector<Span> operators{keyword.span, token.span};
+    advance();
+    struct Restore { bool& flag; bool saved; ~Restore() { flag = saved; } };
+    const Restore restore{allow_external, allow_external};
+    allow_external = false;
+    LexicalPattern pattern;
+    while (token.kind != TokenKind::end && index != angle_end && token.text != ")" &&
+           token.text != ">" && token.text != ";" && token.text != "," && token.text != "=" &&
+           token.text != "=>" && token.text != "}") {
+        bool highlight = false;
+        if (take("#")) {
+            if (!take("[") || !take("highlight") || !take("(") || !take("keyword") ||
+                !take(")") || !take("]"))
+                return expected("expected '#[highlight(keyword)]' before a lexical token");
+            highlight = true;
+        }
+        if (take("$")) {
+            operators.push_back(previous());
+            if (token.kind == TokenKind::end || token.kind == TokenKind::invalid)
+                return expected("expected a token after '$'");
+            pattern.items.push_back({Lexeme{token.kind, std::string(token.text), token.span, token.line},
+                                     {}, highlight});
+            advance();
+            continue;
+        }
+        if (highlight)
+            return expected("expected a lexical token after highlight");
+        auto term = pattern_item(false);
+        if (!term)
+            return term.error();
+        pattern.items.push_back({{}, *term});
+    }
+    if (pattern.items.empty())
+        return expected("expected a lexical pattern after 'patt$'");
+    return node(keyword.span.begin, std::move(pattern), std::move(operators));
+}
+
 Result<ParsentRef> Parser::parse_patt(bool match_arm) {
     auto first = pattern_item(match_arm);
     if (!first || token.text != "|")

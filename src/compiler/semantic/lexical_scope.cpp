@@ -42,16 +42,22 @@ const Binding* semantic::LexicalScope::guaranteed_member(CompentRef owner, std::
 }
 
 const Binding* semantic::LexicalScope::resolve(std::string_view key) const {
-    for (auto env = this; env; env = env->parent)
+    for (auto env = this; env; env = env->parent) {
         if (auto binding = find_binding(env->bindings, key))
             return binding;
+        if (env->name_boundary)
+            break;
+    }
     return nullptr;
 }
 
 Bindings semantic::LexicalScope::capture() const {
     Bindings captures;
-    for (auto env = this; env; env = env->parent)
+    for (auto env = this; env; env = env->parent) {
         captures.insert(captures.end(), env->bindings.begin(), env->bindings.end());
+        if (env->name_boundary)
+            break;
+    }
     return captures;
 }
 

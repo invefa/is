@@ -18,6 +18,36 @@ function report(source, sourcePath) {
     return analyze(executable, source, new AbortController().signal, sourcePath);
 }
 
+test("reports contextual keywords and generated names in a redirected DSL body", async () => {
+    const source = [
+        "use Apply = form<P!: (patt$ _ as n: ::Kinds::Name #[highlight(keyword)] $from _ as v {...} as b)> {",
+        "    @_ { let (P::n)! = P::v; @_ P::b; }",
+        "};",
+        "let answer = { Apply value from 42 { let local = value; done local; }; 0 };",
+        "assert(answer == 42);",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const keyword = source.lastIndexOf("from");
+    assert.deepEqual(semantics.contextualKeywords, [[keyword, keyword + 4]]);
+    const [scope] = semantics.redirectedBindings;
+    assert.equal(source.slice(...scope.range), "{ let local = value; done local; }");
+    const [binding] = scope.names;
+    assert.equal(binding.name, "value");
+    assert.equal(semantics.entities[binding.target].valueType, "i32");
+    const at = source.lastIndexOf("value");
+    const use = semantics.occurrences.find(item =>
+        item.role === "reference" && item.range[0] === at && item.target === binding.target);
+    assert.ok(use);
+    assert.equal(use.declaration.range[0], source.indexOf("value from"));
+    const visible = node => [node, ...node.children.flatMap(id => visible(syntax.nodes[id]))];
+    assert.ok(visible(syntax.nodes[syntax.root]).some(node => node.kind === "binding" && node.label === "local"));
+
+    const interrupted = await report(source.replace("let local = value", "let local = "));
+    assert.ok(interrupted.diagnostics.length);
+    assert.deepEqual(interrupted.semantics.contextualKeywords, [[keyword, keyword + 4]]);
+});
+
 test("reports named prototype parameters with the types from their function type", async () => {
     const source = [
         "fn Signature(i32, bool, i64): i32;",

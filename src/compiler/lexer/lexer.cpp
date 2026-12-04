@@ -16,9 +16,13 @@ bool blank(char32_t c) {
 class Lexer {
     std::string_view         source;
     std::size_t              offset;
+    std::size_t              line{};
     std::optional<Codepoint> current;
 
     void advance() {
+        if (current->value == U'\n' ||
+            (current->value == U'\r' && source.substr(offset, 2) != "\r\n"))
+            ++line;
         offset  += current->width;
         current  = decode_utf8(source.substr(offset));
     }
@@ -183,6 +187,7 @@ public:
                 continue;
             }
             auto      start = offset;
+            auto      start_line = line;
             TokenKind kind;
             if (identifier_start(current->value)) {
                 kind = TokenKind::word;
@@ -245,7 +250,7 @@ public:
                     }
                 }
             }
-            tokens.push_back({kind, source.substr(start, offset - start), {start, offset}});
+            tokens.push_back({kind, source.substr(start, offset - start), {start, offset}, start_line});
         }
         if (offset != source.size()) {
             if (!diagnostics)
@@ -255,7 +260,7 @@ public:
                 emit_invalid(invalid_utf8());
             offset = source.size();
         }
-        tokens.push_back({TokenKind::end, {}, {offset, offset}});
+        tokens.push_back({TokenKind::end, {}, {offset, offset}, line});
         return tokens;
     }
 };

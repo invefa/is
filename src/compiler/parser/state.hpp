@@ -17,6 +17,7 @@ class Parser {
     Parsent&                  parsent;
     std::vector<std::optional<std::size_t>> angle_closes;
     std::vector<std::size_t>               group_depths;
+    std::vector<std::optional<std::size_t>> lexical_ends;
     std::optional<std::size_t>            angle_end;
     std::optional<Boundary>               bar_boundary;
     bool*                                constructor_subject_used{};
@@ -25,6 +26,8 @@ class Parser {
     std::optional<Boundary>              pattern_form_result;
     std::vector<Diag>*                    analysis_errors{};
     FileControls                          controls;
+    bool                                  allow_unowned_region{};
+    bool                                  allow_external{true};
     std::optional<ParsentRef>             root_label;
     std::vector<Diag>                      sugar_errors;
 
@@ -40,6 +43,7 @@ class Parser {
                     std::optional<std::size_t> body_start = {});
     void use_sugar(Sugar sugar, Span span);
     Result<Name> name();
+    bool computed_binding(std::size_t start) const;
     Name take_name();
     bool is_name(const Token& token) const;
     bool is_patt_keyword(std::string_view word) const;
@@ -71,6 +75,7 @@ class Parser {
     Result<std::optional<Name>> referenced_name(ParsentRef ref) const;
 
     Result<ParsentRef> control_label();
+    bool ignored_label(std::optional<ParsentRef> label) const;
     bool starts_control_label() const;
     bool labeled_block(std::size_t offset = 0) const;
     Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
@@ -80,6 +85,11 @@ class Parser {
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_patt(bool match_arm = false);
+    Result<ParsentRef> lexical_pattern(Token keyword);
+    bool lexical_escape(std::size_t position) const;
+    Result<ParsentRef> lexical_input();
+    bool starts_external(ParsentRef callee) const;
+    Result<ParsentRef> external_application(ParsentRef callee, std::size_t begin);
     Result<ParsentRef> pattern_item(bool match_arm, bool type_suffix = true,
                                     bool before_fn_body = false);
     Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm);
@@ -156,9 +166,12 @@ class Parser {
     Status close_control(bool closed, bool assignment);
     Status file_control(bool& has_sugars);
     Status export_control(Scope& body);
+    Status allow_control();
+    Status control_line(bool closed, std::size_t start) const;
 
 public:
     Parser(const std::vector<Token>& input, Parsent& storage);
     Result<Scope> run(std::vector<Diag>* diagnostics, FileControls* file);
+    Result<ParsentRef> fragment(std::size_t& consumed, bool named, bool nested);
 };
 } // namespace islang::parser

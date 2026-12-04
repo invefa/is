@@ -12,7 +12,7 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
     if (auto status = bind_exit_label(target, block.label, enclosing); !status)
         return status.error();
     semantic::LexicalScope      env{enclosing.parent, std::move(enclosing.bindings),
-                             block.introduces_done ? &target : enclosing.exit_target,
+                             block.introduces_done && !target.ignored ? &target : enclosing.exit_target,
                              enclosing.construction};
     env.references = enclosing.references;
     SemTree              scope;

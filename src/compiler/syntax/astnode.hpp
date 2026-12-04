@@ -2,12 +2,14 @@
 #include "report/diag.hpp"
 #include "base/control.hpp"
 #include "base/value.hpp"
+#include <deque>
 #include <optional>
 #include <variant>
 #include <vector>
 
 namespace islang {
 enum class Kind;
+enum class TokenKind;
 }
 
 namespace islang::parser {
@@ -112,6 +114,7 @@ struct Parameter {
     std::optional<Name> name;
     ParsentRef          type;
     ParameterTail       tail{};
+    bool                external{};
 };
 
 struct Fn {
@@ -132,6 +135,35 @@ struct Call {
 struct FormApplication {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
+};
+
+struct Lexeme {
+    TokenKind kind;
+    std::string spelling;
+    Span span;
+    std::size_t line;
+};
+
+struct ExternalApplication {
+    ParsentRef callee;
+    std::vector<Lexeme> input;
+};
+
+struct LexicalInput {
+    std::vector<Lexeme> tokens;
+};
+
+struct LexicalPattern {
+    struct Item {
+        std::optional<Lexeme> token;
+        std::optional<ParsentRef> pattern;
+        bool keyword{};
+    };
+    std::vector<Item> items;
+};
+
+struct RedirectScope {
+    ParsentRef operand;
 };
 
 struct Type {
@@ -270,6 +302,8 @@ struct Declaration {
     std::optional<Span> binding_operator{};
     std::optional<BindingConstraint> constraint{};
     bool expand_members{};
+    std::optional<ParsentRef> computed_name{};
+    std::optional<Span> unowned_region_warning{};
 };
 
 struct Import {
@@ -317,6 +351,7 @@ struct FormParameter {
     Name       name;
     ParsentRef constraint;
     ParameterTail tail{};
+    bool external{};
 };
 
 struct Form {
@@ -352,7 +387,8 @@ using AstNodeAs =
     std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, CharacterLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, BarList, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
-                 Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept>;
+                 Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept,
+                 ExternalApplication, LexicalInput, LexicalPattern, RedirectScope>;
 
 struct AstNode {
     Span      span;
@@ -363,7 +399,7 @@ struct AstNode {
 
 struct Parsent {
     Scope                root;
-    std::vector<AstNode> nodes;
+    std::deque<AstNode> nodes;
 
     const AstNode& operator[](ParsentRef ref) const {
         return nodes[static_cast<std::size_t>(ref)];

@@ -11,6 +11,7 @@ struct References {
 
 class Collect {
     const Compctx& ctx;
+    bool include_local;
     References refs;
     std::set<CompentRef> visited;
     std::vector<CompentRef> pending;
@@ -73,6 +74,16 @@ class Collect {
                 refs.regions.insert(id);
         } else if (std::holds_alternative<Fn>(compent)) {
             refs.fns.insert(id);
+        } else if (include_local && std::holds_alternative<Pack>(compent)) {
+            for (auto part : std::get<Pack>(compent).parts)
+                add(part);
+        } else if (include_local && std::holds_alternative<Space>(compent)) {
+            const auto& space = std::get<Space>(compent);
+            for (const auto& member : space.exports)
+                add(member.target);
+            for (const auto& step : space.initialization)
+                if (const auto* region = std::get_if<EntRef>(&step))
+                    add(*region);
         } else if (const auto* expr = std::get_if<Expr>(&compent)) {
             visit(expr->as);
         } else if (const auto* place = std::get_if<FieldPlace>(&compent)) {
@@ -114,13 +125,17 @@ class Collect {
             if (visited.insert(id).second)
                 visit(id);
         }
-        for (auto id : refs.locals)
-            refs.regions.erase(id);
+        if (include_local)
+            refs.regions.merge(refs.locals);
+        else
+            for (auto id : refs.locals)
+                refs.regions.erase(id);
         return std::move(refs);
     }
 
 public:
-    explicit Collect(const Compctx& ctx) : ctx(ctx) {}
+    explicit Collect(const Compctx& ctx, bool include_local = false)
+        : ctx(ctx), include_local(include_local) {}
 
     References scan(const SemTree& entry) {
         visit(entry);
@@ -172,8 +187,8 @@ FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
     return captures;
 }
 
-std::set<CompentRef> referenced_regions(const SemTree& entry, const Compctx& ctx) {
-    auto regions = Collect(ctx).scan(entry).regions;
+std::set<CompentRef> referenced_regions(const SemTree& entry, const Compctx& ctx, bool include_local) {
+    auto regions = Collect(ctx, include_local).scan(entry).regions;
     for (auto& [function, captures] : find_captures(entry, ctx))
         regions.merge(captures);
     return regions;

@@ -38,7 +38,12 @@ function namesAt(document, position, state) {
         if (!declaredAtRoot.has(binding.name)) names.set(binding.name, { target: binding.target });
     }
 
+    const redirected = new Map((semantics?.redirectedBindings ?? [])
+        .map(scope => [scope.range.join(":"), scope.names]));
+
     function visit(node, forward) {
+        const generated = redirected.get(node.range.join(":"));
+        for (const binding of generated ?? []) names.set(binding.name, { target: binding.target });
         const children = node.children.map(id => syntax.nodes[id]);
         const ahead = node.kind === "space" || (node === root && document.uri.path.endsWith(".is"));
         for (const child of children) {

@@ -1,6 +1,22 @@
 #include "elaborator.hpp"
 
 namespace islang {
+Result<parser::Declaration> Elaborator::resolve_binding(const parser::Declaration& decl,
+                                                        const semantic::LexicalScope& env) {
+    if (!decl.computed_name)
+        return decl;
+    auto computed = elaborate_compent(*decl.computed_name, env, Access::direct);
+    if (!computed)
+        return computed.error();
+    const auto span = parsent[*decl.computed_name].span;
+    const auto* name = std::get_if<Name>(&ctx[*computed]);
+    if (!name || name->spelling.empty())
+        return Diag{DiagId::invalid_operation, span, "computed binding requires a nonempty name"};
+    auto binding = decl;
+    binding.label = parser::Name{name->spelling, name->origin.value_or(span)};
+    return binding;
+}
+
 Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef target,
                                      semantic::LexicalScope& env, bool unbind,
                                      std::optional<Span> capture_origin, bool implicit_capture) {
@@ -10,7 +26,8 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
         return std::monostate{};
     const auto& name = *decl.label;
     auto previous = std::ranges::find(env.bindings, name.text, &Binding::name);
-    Binding binding{name.text, target, name.span, unbind ? std::optional{target} : std::nullopt};
+    Binding binding{name.text, target, name.span, unbind ? std::optional{target} : std::nullopt,
+                    decl.computed_name.has_value()};
     if (previous == env.bindings.end()) {
         env.bindings.push_back(std::move(binding));
     } else {
@@ -30,8 +47,12 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
     return std::monostate{};
 }
 
-Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& decl,
+Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& syntax,
                                                       semantic::LexicalScope& env, Admission admission) {
+    auto resolved = resolve_binding(syntax, env);
+    if (!resolved)
+        return resolved.error();
+    const auto& decl = *resolved;
     bool constructed_region = false;
     const auto* self = unbinding(decl);
     auto target = self ? Result<CompentRef>{ctx.intern_name(self->text, {})}

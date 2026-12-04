@@ -9,6 +9,7 @@ namespace islang {
 class Elaborator {
     const parser::Parsent&                 parsent;
     std::shared_ptr<const parser::Parsent> source;
+    parser::Parsent*                       fragments{};
     Compctx&                               ctx;
     SemanticTrace*                         trace;
     const Sources*                         sources;
@@ -25,6 +26,7 @@ class Elaborator {
     std::size_t next_exit{};
     std::size_t form_depth{};
     std::vector<Span> form_definitions;
+    std::vector<Span> redirected_scopes;
 
     struct Pending {
         parser::ParsentRef     definition;
@@ -158,7 +160,8 @@ class Elaborator {
     Result<CompentRef> evaluate_concept(CompentRef id, Span span);
     std::set<CompentRef> active_concepts;
     Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,
-                                     const ConceptMembers* evidence = nullptr);
+                                     const ConceptMembers* evidence = nullptr,
+                                   const semantic::LexicalScope* caller = nullptr);
 
     struct PattCapture {
         parser::Name name;
@@ -194,16 +197,19 @@ class Elaborator {
     Result<CompentRef> elaborate_node(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                       Access access, bool* constructed_region);
 
-    Result<CompentRef> call_fn(const parser::Call& call, const semantic::LexicalScope& env, Span span);
+    Result<CompentRef> call_fn(const parser::Call& call, const semantic::LexicalScope& env, Span span,
+                               std::optional<CompentRef> known_callee = {});
 
     Result<CompentRef> elaborate_form(parser::ParsentRef ref, const semantic::LexicalScope& env);
 
+    Result<CompentRef> apply_form_arguments(const Form& form,
+        std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span);
     Result<CompentRef> apply_form(const parser::FormApplication& application,
                                  const semantic::LexicalScope& env, Span span,
-                                 bool* constructed_region);
+                                 bool* constructed_region, std::optional<CompentRef> known_callee = {});
 
     Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span,
-                                const ConceptMembers* evidence);
+                                const ConceptMembers* evidence, const semantic::LexicalScope* caller);
 
     Result<CompentRef> conditional(const parser::Conditional& syntax, const semantic::LexicalScope& env,
                                    Span span, std::optional<CompentRef> expected = {});
@@ -218,6 +224,15 @@ class Elaborator {
     Result<CompentRef> elaborate_while(const parser::While& syntax, const semantic::LexicalScope& env,
                                        Span span);
 
+    Result<CompentRef> elaborate_lexical_pattern(const parser::LexicalPattern& pattern,
+        const semantic::LexicalScope& env);
+    Result<CompentRef> external_application(const parser::ExternalApplication& application,
+        const semantic::LexicalScope& env, Span span, bool* constructed_region);
+    Result<CompentRef> match_lexical(const LexicalMatcher& pattern,
+        std::span<const parser::Lexeme> input, const semantic::LexicalScope& env, Span span,
+        std::size_t& consumed);
+    Result<CompentRef> redirect_scope(const parser::RedirectScope& redirect,
+        const semantic::LexicalScope& env, Span span);
     Result<CompentRef> logical_not(const parser::LogicalNot& syntax, const semantic::LexicalScope& env,
                                    Span span);
 
@@ -261,10 +276,12 @@ class Elaborator {
         semantic::LexicalScope& scope;
         Construction mode;
         std::vector<EntRef> regions;
+        std::vector<std::pair<EntRef, Span>> region_warnings;
     };
 
     Result<Constructed> construct(const parser::Scope& block, semantic::LexicalScope& local, Span span,
-                                   Construction mode, ConstructUse tail_use = ConstructUse::result);
+                                   Construction mode, ConstructUse tail_use = ConstructUse::result,
+                                   bool* ignores_done = nullptr);
     Result<Constructed> construct_expression(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                               Construction mode, ConstructUse use);
     Result<Constructed> construct_conditional(const parser::Conditional& condition,
@@ -287,7 +304,7 @@ class Elaborator {
     bool region_adopted(CompentRef id) const;
     void release_region(CompentRef id);
     std::set<CompentRef> needed_local_regions(const SemTree& program,
-                                             std::span<const EntRef> candidates) const;
+                                             std::span<const EntRef> candidates, bool include_local = false) const;
 
     Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
                                           const semantic::LexicalScope& env, Span span);
@@ -315,6 +332,8 @@ class Elaborator {
 
     Status check_constraint(const std::optional<parser::BindingConstraint>& constraint,
                             CompentRef target, const semantic::LexicalScope& env);
+    Result<parser::Declaration> resolve_binding(const parser::Declaration& decl,
+                                                const semantic::LexicalScope& env);
     Status establish_binding(const parser::Declaration& decl, CompentRef target,
                              semantic::LexicalScope& env, bool unbind = false,
                              std::optional<Span> capture_origin = {}, bool implicit_capture = false);
@@ -327,8 +346,8 @@ public:
 
     Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, SemanticTrace* trace,
                const Sources* sources, const semantic::LexicalScope& builtins, std::vector<Diag>* warnings,
-               std::vector<FnExport>& native_exports)
-        : parsent(*input), source(std::move(input)), ctx(ctx), trace(trace),
+               std::vector<FnExport>& native_exports, parser::Parsent* fragments = nullptr)
+        : parsent(*input), source(std::move(input)), fragments(fragments), ctx(ctx), trace(trace),
           sources(sources), builtins(builtins), warnings(warnings), native_exports(native_exports) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::LexicalScope& env,

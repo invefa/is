@@ -54,6 +54,67 @@ void Parser::prepend_argument(std::vector<ParsentRef>& arguments, std::optional<
     first.reset();
 }
 
+bool Parser::lexical_escape(std::size_t position) const {
+    if (tokens[position].text != "\\" || position + 1 >= tokens.size())
+        return false;
+    const auto& next = tokens[position + 1];
+    return tokens[position].span.end == next.span.begin &&
+           (next.text == "[" || next.text == "]" || next.text == "\\");
+}
+
+Result<ParsentRef> Parser::lexical_input() {
+    const auto marker = token.span;
+    const auto close = lexical_ends[index];
+    advance();
+    advance(); // [
+    LexicalInput input;
+    while (token.kind != TokenKind::end && index != close) {
+        const auto begin = token.span.begin;
+        if (lexical_escape(index))
+            advance();
+        input.tokens.push_back({token.kind, std::string(token.text), {begin, token.span.end}, token.line});
+        advance();
+    }
+    if (!take("]"))
+        return expected("expected ']' after lexical input");
+    return node(marker.begin, std::move(input), {marker, previous()});
+}
+
+bool Parser::starts_external(ParsentRef callee) const {
+    if (!allow_external || token.span.begin <= end || token.kind == TokenKind::end ||
+        token.text == "_")
+        return false;
+    const auto& head = parsent[callee].as;
+    if (!std::holds_alternative<Name>(head) && !std::holds_alternative<Path>(head) &&
+        !std::holds_alternative<Group>(head) && !std::holds_alternative<Call>(head) &&
+        !std::holds_alternative<FormApplication>(head))
+        return false;
+    return is_name(token) || token.kind == TokenKind::digits || token.kind == TokenKind::real ||
+           token.kind == TokenKind::string || token.kind == TokenKind::character ||
+           token.text == "true" || token.text == "false" ||
+           (token.text == "$" && tokens[index + 1].text == "[");
+}
+
+Result<ParsentRef> Parser::external_application(ParsentRef callee, std::size_t begin) {
+    use_sugar(Sugar::external_application, token.span);
+    ExternalApplication application{callee, {}};
+    const auto depth = group_depths[index];
+    while (token.kind != TokenKind::end && index != angle_end) {
+        if (group_depths[index] == depth &&
+            (token.text == ";" || token.text == "," || token.text == "}" ||
+             token.text == ")" || token.text == "]" || token.text == "else" ||
+             token.text == "=>" || token.text == "<=>" || closes_bar_list()))
+            break;
+        const auto limit = token.text == "<" && angle_closes[index]
+            ? *angle_closes[index] : index;
+        do {
+            application.input.push_back({token.kind, std::string(token.text), token.span, token.line});
+            advance();
+        } while (index <= limit);
+    }
+    return node(begin, std::move(application));
+}
+
 Result<ParsentRef> Parser::parse_call_sugar(ParsentRef first, std::size_t begin) {
     const bool wrapper = token.text == "->";
     const auto op = token.span;

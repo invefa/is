@@ -6,7 +6,7 @@
 namespace islang::parser {
 Parser::Parser(const std::vector<Token>& input, Parsent& storage)
     : tokens(input), token(input.front()), parsent(storage), angle_closes(input.size()),
-      group_depths(input.size()) {
+      group_depths(input.size()), lexical_ends(input.size()) {
     pair_angles();
 }
 
@@ -134,6 +134,21 @@ bool Parser::is_name(const Token& token) const {
            std::ranges::find(reserved, token.text) == std::end(reserved);
 }
 
+Result<ParsentRef> Parser::fragment(std::size_t& consumed, bool named, bool nested) {
+    allow_external = nested;
+    Result<ParsentRef> result = [&]() -> Result<ParsentRef> {
+        if (!named)
+            return expression();
+        auto identifier = name();
+        if (!identifier)
+            return identifier.error();
+        const auto span = identifier->span;
+        return node(span.begin, std::move(*identifier));
+    }();
+    consumed = index;
+    return result;
+}
+
 void Parser::recover_statement(std::size_t start) {
     // Scan from the start of the failed statement so delimiters consumed
     // before the error still count towards its nesting depth.
@@ -172,6 +187,23 @@ Result<parser::Parsent> parse(std::string_view source) {
         return root.error();
     parsent.root = std::move(root).value();
     return parsent;
+}
+
+Result<parser::ParsentRef> parse_fragment(std::span<const parser::Lexeme> input,
+    parser::Parsent& parsent, std::size_t& consumed, bool named, bool nested) {
+    if (input.empty())
+        return Diag{DiagId::expected_token, {}, "expected an external argument"};
+    std::vector<Token> tokens;
+    tokens.reserve(input.size() + 1);
+    for (const auto& lexeme : input)
+        tokens.push_back({lexeme.kind, lexeme.spelling, lexeme.span, lexeme.line});
+    const auto end = input.back().span.end;
+    tokens.push_back({TokenKind::end, {}, {end, end}, input.back().line});
+    const auto saved = parsent.nodes.size();
+    auto result = parser::Parser(tokens, parsent).fragment(consumed, named, nested);
+    if (!result)
+        parsent.nodes.resize(saved);
+    return result;
 }
 
 Result<parser::Scope> parse_into(std::string_view source, std::size_t origin,

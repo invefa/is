@@ -65,6 +65,19 @@ struct SemanticTrace {
     std::set<std::pair<std::size_t, std::size_t>> unused_scoped_regions;
     std::set<std::pair<std::size_t, std::size_t>> used_scoped_regions;
     Occurrences pattern_fields;
+    std::set<std::pair<std::size_t, std::size_t>> contextual_keywords;
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<parser::ParsentRef>> lexical_fragments;
+    struct RedirectedBindings {
+        Span scope;
+        std::vector<std::pair<std::string, CompentRef>> names;
+    };
+    std::vector<RedirectedBindings> redirected_bindings;
+    struct ExternalCall {
+        parser::ParsentRef callee;
+        std::vector<parser::ParsentRef> arguments;
+        bool form;
+    };
+    std::map<std::pair<std::size_t, std::size_t>, ExternalCall> external_calls;
     struct ListExpansion {
         std::optional<CompentRef> runtime_type;
         std::vector<std::string> names;

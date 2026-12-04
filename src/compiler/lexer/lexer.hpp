@@ -9,6 +9,7 @@ struct Token {
     TokenKind        kind;
     std::string_view text;
     Span             span;
+    std::size_t      line{};
 };
 
 // Token text borrows the source. The final token marks end of input.

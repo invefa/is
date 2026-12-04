@@ -28,7 +28,11 @@ PattKey patt_key(const Patt& pattern, const Compctx& ctx) {
     PattKey key{pattern.op, {}, {}, pattern.capture ? pattern.capture->text : "",
         pattern.shapes, pattern.writable, {}, pattern.binding_kind, pattern.gaps,
         pattern.unordered, {}, pattern.operation, pattern.reference ? pattern.reference->text : "",
-        pattern.signature_kind, pattern.relations, pattern.repeats, pattern.span};
+        pattern.signature_kind, pattern.relations, pattern.repeats, pattern.span, {}};
+    if (pattern.lexical)
+        for (const auto& item : pattern.lexical->items)
+            key.lexical.emplace_back(item.token ? item.token->spelling : "", item.pattern
+                ? std::optional{std::get<Patt>(ctx[*item.pattern]).identity} : std::nullopt);
     for (auto child : pattern.parts)
         key.parts.push_back(std::get<Patt>(ctx[child]).identity);
     for (const auto& child : pattern.tuple_indices)

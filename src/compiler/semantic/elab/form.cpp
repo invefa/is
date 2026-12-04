@@ -34,6 +34,8 @@ std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& synt
             if (syntax.parameters[i].tail == parser::ParameterTail::repeat)
                 return builtin_kind(ctx, builtins, Kind::pack);
             auto declared = form.parameters[i];
+            if (const auto* patt = std::get_if<Patt>(&ctx[declared]); patt && patt->lexical)
+                return builtin_kind(ctx, builtins, Kind::space);
             auto kind = constraint_kind(declared, ctx);
             if (kind && (*kind == Kind::name || *kind == Kind::constscope))
                 return {};
@@ -104,9 +106,17 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
     };
     std::set<std::string_view> names;
     for (const auto& parameter : definition.parameters) {
-        form.tail = parameter.tail;
-        if (parameter.tail == parser::ParameterTail::rest)
-            break;
+        if (parameter.tail != parser::ParameterTail::none) {
+            if (form.tail != parser::ParameterTail::none)
+                return Diag{DiagId::invalid_operation, parameter.name.span,
+                            "only one variadic parameter is allowed per form group"};
+            form.tail = parameter.tail;
+            if (parameter.tail == parser::ParameterTail::rest)
+                break;
+            form.repeated = form.parameters.size();
+        }
+        if (parameter.external)
+            form.external.push_back(form.parameters.size());
         if (parameter.name.text != "_" && !names.insert(parameter.name.text).second)
             return Diag{DiagId::duplicate_binding, parameter.name.span, "duplicate form parameter"};
         auto kind = designation(parameter.constraint);
@@ -139,11 +149,14 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
 
 Result<CompentRef> Elaborator::run_form(const FormBody& body,
                                        const std::vector<EntRef>& arguments, Span span,
-                                       const ConceptMembers* evidence) {
+                                       const ConceptMembers* evidence,
+                                       const semantic::LexicalScope* caller) {
     const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
     if (trace)
         form_definitions.push_back((*body.source)[body.definition].span);
-    semantic::LexicalScope captured{nullptr, body.captures};
+    semantic::LexicalScope captured{caller, body.captures};
+    captured.name_boundary = true;
+    captured.references.definition_boundary = true;
     semantic::LexicalScope local{&captured};
     local.references.guaranteed_members = evidence;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
@@ -173,86 +186,18 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
 
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,
                                          const semantic::LexicalScope& env, Span span,
-                                         bool* constructed_region) {
+                                         bool* constructed_region, std::optional<CompentRef> known_callee) {
     std::optional<Compctx::RegionCreations> created;
     if (constructed_region)
         created.emplace(ctx);
-    auto callee    = resolve_compent(application.callee, env);
+    auto callee = known_callee ? Result<EntRef>{EntRef{*known_callee, parsent[application.callee].span}}
+                              : resolve_compent(application.callee, env);
     if (!callee)
         return callee.error();
     auto target = std::get_if<Form>(&ctx[callee->id]);
     if (!target)
         return Diag{DiagId::invalid_operation, span, "form application requires a form"};
-
-    // Elaboration of an argument or the body can grow the compent table.
-    const auto form = *target;
-    using parser::ParameterTail;
-    const auto fixed = form.parameters.size() - (form.tail == ParameterTail::repeat ? 1 : 0);
-    std::vector<EntRef> arguments;
-    Pack repeated;
-    ConceptMembers evidence;
-    auto resolve = [&](CompentRef expected) {
-        if (const auto* reference = std::get_if<ParameterReference>(&ctx[expected]))
-            return arguments[reference->index].id;
-        return expected;
-    };
-    auto accept = [&](EntRef compent) -> Status {
-        if (arguments.size() >= fixed && form.tail != ParameterTail::repeat) {
-            if (form.tail == ParameterTail::rest)
-                return std::monostate{};
-            return Diag{DiagId::invalid_operation, span, "wrong form argument count"};
-        }
-        auto expected = resolve(form.parameters[arguments.size()]);
-        auto matched = matches_constraint(compent, expected, &evidence);
-        if (!matched)
-            return matched.error();
-        if (!*matched) {
-            if (auto kind = constraint_kind(expected, ctx))
-                return Diag{DiagId::invalid_operation, compent.span,
-                            "form argument must be of kind '" + std::string(kind_spelling(*kind)) + "'"};
-            return Diag{DiagId::invalid_operation, compent.span, "form argument does not fit its type"};
-        }
-        if (arguments.size() < fixed)
-            arguments.push_back(compent);
-        else
-            repeated.parts.push_back(compent.id);
-        return std::monostate{};
-    };
-    for (auto argument : application.arguments) {
-        if (const auto* spread = std::get_if<parser::Solve>(&parsent[argument].as)) {
-            auto operand = elaborate_compent(spread->operand, env, Access::raw);
-            if (!operand)
-                return operand.error();
-            if (const auto* pack = std::get_if<Pack>(&ctx[*operand])) {
-                record_list_expansion(argument, pack->parts.size(), pack->members);
-                const auto parts = pack->parts;
-                for (auto part : parts)
-                    if (auto status = accept({part, parsent[argument].span}); !status)
-                        return status.error();
-                continue;
-            }
-        }
-        const auto named = arguments.size() < form.parameters.size() &&
-            constraint_kind(resolve(form.parameters[arguments.size()]), ctx) == Kind::name;
-        auto compent = [&]() -> Result<EntRef> {
-            if (!named)
-                return resolve_compent(argument, env);
-            auto name = elaborate_compent(argument, env, Access::direct);
-            if (!name)
-                return name.error();
-            return EntRef{*name, parsent[argument].span};
-        }();
-        if (!compent)
-            return compent.error();
-        if (auto status = accept(*compent); !status)
-            return status.error();
-    }
-    if (arguments.size() != fixed)
-        return Diag{DiagId::invalid_operation, span, "wrong form argument count"};
-    if (form.tail == ParameterTail::repeat)
-        arguments.push_back({ctx.intern_pack(std::move(repeated)), span});
-
-    auto result = invoke_form(form, arguments, span, &evidence);
+    auto result = apply_form_arguments(*target, application.arguments, env, span);
     if (!result)
         return result.error();
     // A declaration can adopt a fresh region returned by an application.
@@ -261,8 +206,134 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     return result;
 }
 
+Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
+    std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span) {
+    const auto form = description;
+    std::vector<std::variant<parser::ParsentRef, EntRef>> flattened;
+    std::size_t cursor = 0;
+    auto fill = [&](bool reserve_suffix = false) -> Status {
+        while (!inputs.empty() && (reserve_suffix || cursor == flattened.size())) {
+            const auto argument = inputs.front();
+            inputs = inputs.subspan(1);
+            if (const auto* spread = std::get_if<parser::Solve>(&parsent[argument].as)) {
+                auto operand = elaborate_compent(spread->operand, env, Access::raw);
+                if (!operand)
+                    return operand.error();
+                if (const auto* pack = std::get_if<Pack>(&ctx[*operand])) {
+                    record_list_expansion(argument, pack->parts.size(), pack->members);
+                    for (auto part : pack->parts)
+                        flattened.emplace_back(EntRef{part, parsent[argument].span});
+                    continue;
+                }
+            }
+            flattened.emplace_back(argument);
+        }
+        return std::monostate{};
+    };
+    const auto wrong_count = [&] {
+        return Diag{DiagId::invalid_operation, span, "wrong form argument count"};
+    };
+    std::vector<EntRef> arguments;
+    ConceptMembers evidence;
+    for (std::size_t i = 0; i < form.parameters.size(); ++i) {
+        auto expected = form.parameters[i];
+        if (const auto* reference = std::get_if<ParameterReference>(&ctx[expected]))
+            expected = arguments[reference->index].id;
+        const auto* pattern = std::get_if<Patt>(&ctx[expected]);
+        const auto matcher = pattern ? pattern->lexical : nullptr;
+        const bool repeats = form.repeated == i;
+        std::optional<std::size_t> remaining = 1;
+        if (repeats) {
+            const auto suffix = form.parameters.size() - i - 1;
+            remaining.reset();
+            if (suffix) {
+                if (auto status = fill(true); !status)
+                    return status.error();
+                if (flattened.size() - cursor < suffix)
+                    return wrong_count();
+                remaining = flattened.size() - cursor - suffix;
+            }
+        }
+        Pack repeated;
+        while (!remaining || *remaining) {
+            if (auto status = fill(); !status)
+                return status.error();
+            if (cursor == flattened.size()) {
+                if (remaining)
+                    return wrong_count();
+                break;
+            }
+            if (remaining)
+                --*remaining;
+            const auto item = flattened[cursor++];
+            auto argument = [&]() -> Result<EntRef> {
+                if (const auto* value = std::get_if<EntRef>(&item)) {
+                    if (matcher)
+                        return Diag{DiagId::invalid_operation, value->span,
+                                    "lexical pattern requires a token input"};
+                    return *value;
+                }
+                const auto ref = std::get<parser::ParsentRef>(item);
+                const auto& operand = parsent[ref];
+                if (matcher) {
+                    const auto* input = std::get_if<parser::LexicalInput>(&operand.as);
+                    if (!input)
+                        return Diag{DiagId::invalid_operation, operand.span,
+                                    "lexical pattern requires a token input"};
+                    std::size_t consumed{};
+                    auto matched = match_lexical(*matcher, input->tokens, env, operand.span, consumed);
+                    if (!matched)
+                        return matched.error();
+                    if (consumed != input->tokens.size())
+                        return Diag{DiagId::invalid_operation, input->tokens[consumed].span,
+                                    "unexpected token after lexical pattern"};
+                    return EntRef{*matched, operand.span};
+                }
+                if (constraint_kind(expected, ctx) != Kind::name)
+                    return resolve_compent(ref, env);
+                auto name = elaborate_compent(ref, env, Access::direct);
+                if (!name)
+                    return name.error();
+                return EntRef{*name, operand.span};
+            }();
+            if (!argument)
+                return argument.error();
+            if (!matcher) {
+                auto matched = matches_constraint(*argument, expected, &evidence);
+                if (!matched)
+                    return matched.error();
+                if (!*matched) {
+                    if (auto kind = constraint_kind(expected, ctx))
+                        return Diag{DiagId::invalid_operation, argument->span,
+                            "form argument must be of kind '" + std::string(kind_spelling(*kind)) + "'"};
+                    return Diag{DiagId::invalid_operation, argument->span, "form argument does not fit its type"};
+                }
+            }
+            if (repeats)
+                repeated.parts.push_back(argument->id);
+            else
+                arguments.push_back(*argument);
+        }
+        if (repeats)
+            arguments.push_back({ctx.intern_pack(std::move(repeated)), span});
+    }
+    for (;;) {
+        if (auto status = fill(); !status)
+            return status.error();
+        if (cursor == flattened.size())
+            break;
+        if (form.tail != parser::ParameterTail::rest)
+            return wrong_count();
+        if (auto ref = std::get_if<parser::ParsentRef>(&flattened[cursor++]))
+            if (auto value = resolve_compent(*ref, env); !value)
+                return value.error();
+    }
+    return invoke_form(form, arguments, span, &evidence, &env);
+}
+
 Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<EntRef>& arguments,
-                                           Span span, const ConceptMembers* evidence) {
+                                           Span span, const ConceptMembers* evidence,
+                                           const semantic::LexicalScope* caller) {
     constexpr std::size_t max_form_depth = 64;
     if (form_depth >= max_form_depth)
         return Diag{DiagId::invalid_operation, span, "form application depth limit exceeded"};
@@ -274,7 +345,7 @@ Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<E
                 return comptime_assert(arguments.front(), span, ctx,
                                            trace ? &trace->evaluations : nullptr);
             else
-                return run_form(body, arguments, span, evidence);
+                return run_form(body, arguments, span, evidence, caller);
         },
         form.body);
     auto checked = [&]() -> Result<CompentRef> {

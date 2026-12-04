@@ -4,6 +4,7 @@
 #include "compiler/semantic/kind.hpp"
 #include "compiler/semantic/occurrence.hpp"
 #include <algorithm>
+#include <span>
 #include <type_traits>
 
 namespace islang::analysis {
@@ -77,7 +78,7 @@ class SyntaxTree {
         parent.child(ref);
     }
 
-    void write_node(std::ostream& out, const Node& node) const {
+    void write_node(std::ostream& out, const Node& node, std::span<const std::size_t> indices) const {
         out << "{\"kind\":";
         write_string(out, node.kind);
         out << ",\"range\":";
@@ -102,7 +103,7 @@ class SyntaxTree {
             write_array(out, node.operators, [&](Span span) { write_span(out, span); });
         }
         out << ",\"children\":";
-        write_array(out, node.children, [&](ParsentRef ref) { out << static_cast<std::size_t>(ref); });
+        write_array(out, node.children, [&](ParsentRef ref) { out << indices[static_cast<std::size_t>(ref)]; });
         out << '}';
     }
 
@@ -402,6 +403,28 @@ class SyntaxTree {
                     node.child(*ref);
                 else
                     scope(node, std::get<Scope>(item.body));
+            } else if constexpr (std::is_same_v<T, ExternalApplication>) {
+                node.kind = "external application";
+                auto normalized = trace.external_calls.find({syntax.span.begin, syntax.span.end});
+                if (normalized == trace.external_calls.end())
+                    node.child(item.callee);
+                else {
+                    node.child(normalized->second.callee);
+                    node.append(normalized->second.arguments);
+                }
+            } else if constexpr (std::is_same_v<T, LexicalInput>) {
+                node.kind = "lexical input";
+                if (auto fragments = trace.lexical_fragments.find({syntax.span.begin, syntax.span.end});
+                    fragments != trace.lexical_fragments.end())
+                    node.append(fragments->second);
+            } else if constexpr (std::is_same_v<T, LexicalPattern>) {
+                node.kind = "pattern";
+                node.label = "Lexical pattern";
+                for (const auto& part : item.items)
+                    node.child(part.pattern);
+            } else if constexpr (std::is_same_v<T, RedirectScope>) {
+                node.kind = "redirect scope";
+                node.child(item.operand);
             } else if constexpr (std::is_same_v<T, Call> || std::is_same_v<T, FormApplication>) {
                 node.kind = std::is_same_v<T, Call> ? "call" : "form application";
                 node.child(item.callee);
@@ -431,27 +454,37 @@ class SyntaxTree {
     }
 
 public:
-    SyntaxTree(const Parsent& input, std::size_t count, const SemanticTrace& semantics)
-        : parsent(input), nodes(count), trace(semantics) {}
+    SyntaxTree(const Parsent& input, const SemanticTrace& semantics)
+        : parsent(input), nodes(input.nodes.size()), trace(semantics) {}
 
     void write(std::ostream& out, std::size_t source_size) {
         const auto syntax_nodes = nodes.size();
         for (std::size_t i = 0; i < syntax_nodes; ++i) {
-            auto node = describe(ParsentRef{i});
-            nodes[i] = std::move(node);
+            if (parsent[ParsentRef{i}].span.end <= source_size) {
+                auto node = describe(ParsentRef{i});
+                nodes[i] = std::move(node);
+            }
         }
         Node root{{0, source_size}, "file"};
         scope(root, parsent.root);
-        auto id = add(std::move(root));
-        out << "{\"root\":" << static_cast<std::size_t>(id) << ",\"nodes\":";
-        write_array(out, nodes, [&](const Node& value) { write_node(out, value); });
+        auto root_index = static_cast<std::size_t>(add(std::move(root)));
+        std::vector<std::size_t> indices(nodes.size());
+        std::vector<const Node*> visible;
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            if (!nodes[i].kind.empty()) {
+                indices[i] = visible.size();
+                visible.push_back(&nodes[i]);
+            }
+        }
+        out << "{\"root\":" << indices[root_index] << ",\"nodes\":";
+        write_array(out, visible, [&](const Node* node) { write_node(out, *node, indices); });
         out << '}';
     }
 };
 } // namespace
 
 void write_syntax(std::ostream& out, const parser::Parsent& parsent, std::size_t source_size,
-                  std::size_t node_count, const SemanticTrace& trace) {
-    SyntaxTree(parsent, node_count, trace).write(out, source_size);
+                  const SemanticTrace& trace) {
+    SyntaxTree(parsent, trace).write(out, source_size);
 }
 } // namespace islang::analysis

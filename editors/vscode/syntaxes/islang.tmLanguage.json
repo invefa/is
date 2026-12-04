@@ -69,7 +69,7 @@
       "patterns": [
         {
           "name": "keyword.control.directive.islang",
-          "match": "#(?:[ \\t]*\\[)?[ \\t]*(?:export|isprim|sugar)\\b"
+          "match": "#(?:[ \\t]*\\[)?[ \\t]*(?:allow|export|highlight|isprim|legacy_pattern|sugar)\\b"
         },
         {
           "name": "entity.name.function.islang",
@@ -95,7 +95,7 @@
         },
         {
           "name": "keyword.control.pattern.islang",
-          "match": "\\bpatt\\b"
+          "match": "\\bpatt\\b\\$?"
         },
         {
           "name": "keyword.control.operator.pattern.islang",

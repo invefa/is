@@ -538,6 +538,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
     switch (pattern.op) {
         case PattOp::any:
             return PattMatch{};
+        case PattOp::lexical:
+            return Diag{DiagId::invalid_operation, span, "lexical pattern requires a token input"};
         case PattOp::span: {
             const auto& bounds = *pattern.span;
             const auto type = ctx.value_basetype(subject.id);

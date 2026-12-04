@@ -197,9 +197,9 @@ class CompentDescriptions {
             if (i < names.size() && !names[i].empty())
                 result += names[i] + ": ";
             result += type(signature.parameters[i]);
+            if (signature.repeated == i)
+                result += " ...";
         }
-        if (signature.tail == parser::ParameterTail::repeat)
-            result += " ...";
         if (signature.tail == parser::ParameterTail::rest)
             result += signature.parameters.empty() ? "..." : ", ...";
         return result + "): " + type(signature.result);
@@ -554,12 +554,16 @@ public:
         for (std::size_t i = 0; i < form.parameters.size(); ++i) {
             if (i != 0)
                 signature += ", ";
-            if (syntax)
-                signature += syntax->parameters[i].name.text + ": ";
+            if (syntax) {
+                signature += syntax->parameters[i].name.text;
+                if (syntax->parameters[i].external)
+                    signature += '!';
+                signature += ": ";
+            }
             signature += constraint(form.parameters[i]);
+            if (form.repeated == i)
+                signature += " ...";
         }
-        if (form.tail == parser::ParameterTail::repeat)
-            signature += " ...";
         if (form.tail == parser::ParameterTail::rest)
             signature += form.parameters.empty() ? "..." : ", ...";
         signature += ">";
@@ -770,7 +774,39 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         out << ",\"flags\":" << flags << '}';
     }
     out << ']';
-    out << ",\"bindingSources\":{";
+    out << ",\"contextualKeywords\":[";
+    first = true;
+    for (const auto& [begin, finish] : trace.contextual_keywords) {
+        if (finish > end)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        write_span(out, {begin, finish});
+    }
+    out << "],\"redirectedBindings\":[";
+    first = true;
+    for (const auto& redirected : trace.redirected_bindings) {
+        if (redirected.scope.end > end)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        out << "{\"range\":";
+        write_span(out, redirected.scope);
+        out << ",\"names\":[";
+        bool first_name = true;
+        for (const auto& [name, target] : redirected.names) {
+            if (!first_name)
+                out << ',';
+            first_name = false;
+            out << "{\"name\":";
+            write_string(out, name);
+            out << ",\"target\":" << number(target) << '}';
+        }
+        out << "]}";
+    }
+    out << "],\"bindingSources\":{";
     first = true;
     for (const auto& [key, span] : used_shapes) {
         if (!first)
@@ -784,7 +820,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     CompentDescriptions(module.ctx, sources, occurrences, bodies).write(out, trace);
 
     out << ",\"primitives\":[";
-    parser::Isprim isprim(sources.parsent(), &module.ctx, &trace);
+    parser::Isprim isprim(*module.syntax, &module.ctx, &trace);
     const auto& text = sources.entry().text;
     first = true;
     for (std::size_t i = 0; i < sources.entry_node_count(); ++i) {
@@ -795,7 +831,8 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         const auto spelling = std::string_view(text).substr(span.begin, span.end - span.begin);
         const bool call = std::holds_alternative<parser::Call>(node.as) ||
                           std::holds_alternative<parser::FormApplication>(node.as);
-        bool sugar = std::holds_alternative<parser::Dot>(node.as) ||
+        bool sugar = std::holds_alternative<parser::ExternalApplication>(node.as) ||
+                     std::holds_alternative<parser::Dot>(node.as) ||
                      std::holds_alternative<parser::SpaceSelection>(node.as);
         if (call)
             sugar = node.operators.size() != 2 || spelling.find(';') != std::string_view::npos;

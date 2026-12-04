@@ -42,7 +42,7 @@ std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,
     auto checked = require_checked(sources, warnings, true);
     if (!checked)
         return checked.error();
-    parser::Isprim writer(sources.parsent(), &checked->module->ctx, &*checked->trace, sugars);
+    parser::Isprim writer(*checked->module->syntax, &checked->module->ctx, &*checked->trace, sugars);
     output << writer.file(sources.entry().is_module());
     return {};
 }

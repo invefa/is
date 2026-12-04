@@ -18,6 +18,11 @@ Result<bool> Parser::statement(Scope& body, bool braced, bool members, bool oper
 
 Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, bool operand) {
     if (token.text == "#") {
+        if (starts_control("allow") && !operand) {
+            if (auto status = allow_control(); !status)
+                return status.error();
+            return true;
+        }
         if (starts_control("isprim") || starts_control("sugar") || starts_control("legacy_pattern"))
             return expected("file control must appear in the file header");
         if (braced || operand)
@@ -121,9 +126,10 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (token.kind == TokenKind::word && !is_name(token) &&
             token.text != "let" && tokens[index + 1].text == "=")
             return expected("expected identifier");
-        const auto grouped = token.text == "{" && is_name(tokens[index + 1]) &&
-            (tokens[index + 2].text == "=" || tokens[index + 2].text == ":");
-        if (!grouped && !(is_name(token) &&
+        const auto grouped = token.text == "{" && (computed_binding(index + 1) ||
+            (is_name(tokens[index + 1]) &&
+             (tokens[index + 2].text == "=" || tokens[index + 2].text == ":")));
+        if (!grouped && !computed_binding(index) && !(is_name(token) &&
                          (tokens[index + 1].text == "=" || tokens[index + 1].text == ":"))) {
             auto target = expression();
             if (!target)
@@ -237,12 +243,13 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     if (token.text == "let") {
         const auto start_of_region = index + (tokens[index + 1].text == "mut" ? 2 : 1);
         const auto& next = tokens[start_of_region];
-        if (next.kind != TokenKind::end && next.text != ":" && next.text != "=" &&
+        const bool computed = computed_binding(start_of_region);
+        if (!computed && next.kind != TokenKind::end && next.text != ":" && next.text != "=" &&
             next.text != "{" &&
             !(next.kind == TokenKind::word &&
               (tokens[start_of_region + 1].text == ":" || tokens[start_of_region + 1].text == "=")))
             return postposed_region(body, first, start, operand);
-        if (next.kind == TokenKind::word || next.text == "{") {
+        if (computed || next.kind == TokenKind::word || next.text == "{") {
             use_sugar(Sugar::named_region, token.span);
             advance();
             if (auto status = declaration_list(body, true, false, exported, false, start, operand); !status)
@@ -466,6 +473,27 @@ Result<BindingConstraint> Parser::binding_constraint() {
     return BindingConstraint{*term};
 }
 
+bool Parser::computed_binding(std::size_t start) const {
+    const auto depth = group_depths[start];
+    for (auto at = start; tokens[at].kind != TokenKind::end; ++at) {
+        const auto text = tokens[at].text;
+        if (group_depths[at] < depth)
+            break;
+        if (group_depths[at] != depth)
+            continue;
+        if (angle_closes[at]) {
+            at = *angle_closes[at];
+            continue;
+        }
+        if (text == "!" && (tokens[at + 1].text == "=" || tokens[at + 1].text == ":"))
+            return true;
+        if (text == "=" || text == ":" || text == ";" || text == "," ||
+            text == "}" || text == ")" || text == "in" || text == "as")
+            break;
+    }
+    return false;
+}
+
 Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported,
                         bool is_static, std::optional<std::size_t> binding_begin,
                         bool operand) {
@@ -476,9 +504,22 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
     do {
         auto begin = token.span.begin;
         bool mut   = regions && take("mut");
-        auto label = name();
-        if (!label)
-            return label.error();
+        std::optional<Name> label;
+        std::optional<ParsentRef> computed;
+        if (computed_binding(index)) {
+            auto expression = postfix(false);
+            if (!expression)
+                return expression.error();
+            const auto* solve = std::get_if<Solve>(&parsent[*expression].as);
+            if (!solve)
+                return expected("expected '!' after computed binding name");
+            computed = solve->operand;
+        } else {
+            auto identifier = name();
+            if (!identifier)
+                return identifier.error();
+            label = std::move(*identifier);
+        }
         std::optional<BindingConstraint> constraint;
         if (regions) {
             constraint = binding_kind("region", begin);
@@ -497,7 +538,9 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
         if (!value)
             return value.error();
         body.statements.emplace_back(
-            Declaration{std::move(label).value(), *value, exported, is_static, binding_operator, constraint});
+            Declaration{std::move(label), *value, exported, is_static, binding_operator, constraint,
+                        false, computed, regions && binding_begin && !allow_unowned_region
+                            ? std::optional{Span{*binding_begin, *binding_begin + 3}} : std::nullopt});
         if (implicit_fields && take(","))
             return std::monostate{};
         if (!take(","))
@@ -556,7 +599,8 @@ Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_
     const auto target = node(start, std::move(region));
     const auto constraint = binding_kind("region", start);
     body.statements.emplace_back(Declaration{std::move(*label), target, false, false,
-                                              {}, constraint});
+        {}, constraint, false, {}, allow_unowned_region
+            ? std::nullopt : std::optional{Span{start, start + 3}}});
     if (auto status = finish_binding(body, first, start, false, operand, true); !status)
         return status.error();
     return true;

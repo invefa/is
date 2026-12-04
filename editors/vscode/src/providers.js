@@ -195,7 +195,11 @@ function collectTokens(document, state) {
         }
     }
     numbers.sort((a, b) => a.start - b.start);
-    return mergeTokens(numbers, mergeTokens(result, operators));
+    const keywords = (semantics?.contextualKeywords ?? []).map(span => {
+        const [start, end] = documentOffsets(state.offsets, span);
+        return { start, end, type: "keyword", modifiers: [] };
+    });
+    return mergeTokens(numbers, mergeTokens(keywords, mergeTokens(result, operators)));
 }
 
 function semanticTokens(document, tokens) {

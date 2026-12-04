@@ -11,8 +11,13 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
     const auto first_occurrence = trace ? trace->occurrences.size() : 0;
     std::vector<CompentRef> regions;
     for (const auto& statement : syntax.body.statements) {
-        const auto* decl = std::get_if<parser::Declaration>(&statement);
-        if (!decl || !decl->label)
+        const auto* declaration = std::get_if<parser::Declaration>(&statement);
+        if (!declaration)
+            return Diag{DiagId::invalid_operation, span, "enum requires named variant region declarations"};
+        auto decl = resolve_binding(*declaration, local);
+        if (!decl)
+            return decl.error();
+        if (!decl->label)
             return Diag{DiagId::invalid_operation, span, "enum requires named variant region declarations"};
         const auto& name = *decl->label;
         if (lookup(local.bindings, name.text))

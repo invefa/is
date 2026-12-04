@@ -26,6 +26,14 @@ Result<ParsentRef> Parser::control_label() {
     return node(begin, Retain{operand, false}, {marker});
 }
 
+bool Parser::ignored_label(std::optional<ParsentRef> label) const {
+    if (!label)
+        return false;
+    const auto* retained = std::get_if<Retain>(&parsent[*label].as);
+    const auto* name = retained ? std::get_if<Name>(&parsent[retained->operand].as) : nullptr;
+    return name && name->text == "_";
+}
+
 bool Parser::starts_control_label() const {
     return (token.text == ":" && tokens[index + 1].text == "(") ||
            (token.text == "@" && is_name(tokens[index + 1]));
@@ -50,11 +58,14 @@ Result<ParsentRef> Parser::scope_block(std::size_t begin, std::optional<ParsentR
         return expected("expected '}'");
     auto result = std::move(body).value();
     result.label = label;
+    result.introduces_done = !ignored_label(label);
     return node(begin, std::move(result), {}, body_start);
 }
 
 Result<Scope> Parser::block(bool braced, bool members,
                     std::vector<Diag>* diagnostics) {
+    struct Restore { bool& flag; bool saved; ~Restore() { flag = saved; } };
+    const Restore policy{allow_unowned_region, allow_unowned_region};
     Scope body;
     while (token.kind != TokenKind::end && !(braced && token.text == "}")) {
         const auto start = index;
@@ -106,6 +117,7 @@ Result<ParsentRef> Parser::parse_const(std::size_t begin, bool allow_struct_init
         return expected("expected '}'");
     auto result = std::move(body).value();
     result.label = label;
+    result.introduces_done = !ignored_label(label);
     return node(begin, ConstScope{std::move(result)}, {keyword}, body_start);
 }
 

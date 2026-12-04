@@ -53,6 +53,7 @@ add_library(islang_compiler STATIC
   compiler/semantic/elab/expr.cpp
   compiler/semantic/elab/fn.cpp
   compiler/semantic/elab/form.cpp
+  compiler/semantic/elab/lexical_pattern.cpp
   compiler/semantic/elab/instance_init.cpp
   compiler/semantic/elab/linkage.cpp
   compiler/semantic/elab/literal.cpp

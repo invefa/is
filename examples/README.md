@@ -40,6 +40,7 @@ ctest --preset gcc -R '^examples$'
 - [闭包与柯里化](functions/closures.iss) 验证部分应用、共享捕获和独立的 region 实例。
 - [外部导出](functions/exports.iss) 使用显式导出、同名导出和由泛式生成的函数。切换到 `--emit-vm` 可以查看导出记录。
 - [constscope](comptime/constscope.iss) 保留并求取编译期实体，切换开放条件的分支阶段，并交付运行时赋值。
+- [词法 DSL](comptime/lexical_dsl.iss) 用泛式定义 `for n in collection { ... }`，并在循环体中使用捕获的名称。
 - [泛式](comptime/form_entities.iss) 构造复合类型和 fn，验证词法环境、结构归并和多层应用。
 - [concept 指称](comptime/concepts.iss) 演示具名 concept、用后置 `!` 求取判定结果，以及泛式如何使用检查通过的成员。
 

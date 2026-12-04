@@ -28,20 +28,21 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
                     break;
             } else {
                 std::optional<Name> label;
-                if (token.kind == TokenKind::word && tokens[index + 1].text == ":") {
+                bool external = false;
+                if (token.kind == TokenKind::word && (tokens[index + 1].text == ":" ||
+                    (tokens[index + 1].text == "!" && tokens[index + 2].text == ":"))) {
                     auto identifier = name();
                     if (!identifier)
                         return identifier.error();
                     label = std::move(identifier).value();
+                    external = take("!");
                     advance();
                 }
                 auto type = expression();
                 if (!type)
                     return type.error();
                 const auto tail = take("...") ? ParameterTail::repeat : ParameterTail::none;
-                groups.back().push_back({std::move(label), *type, tail});
-                if (tail != ParameterTail::none && token.text == ",")
-                    return expected("variadic fn parameter must be last in its group");
+                groups.back().push_back({std::move(label), *type, tail, external});
             }
             if (take(";")) {
                 use_sugar(Sugar::parameter_groups, previous());

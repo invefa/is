@@ -64,7 +64,8 @@ void analyze(const Sources& sources, std::ostream& out) {
     }
 
     const auto& module = checked.module;
-    analysis::write_syntax(out, parsent, entry.text.size(), sources.entry_node_count(), *checked.trace);
+    const auto& syntax = module ? *module->syntax : parsent;
+    analysis::write_syntax(out, syntax, entry.text.size(), *checked.trace);
     out << ",\"semantics\":";
     if (module)
         analysis::write_semantics(out, *module, *checked.trace, sources);

@@ -57,11 +57,11 @@ file(WRITE "${case_dir}/bad_target.iss" "use f = 1;\n#export(c, f, \"f\")\n")
 check(1 "export target must be a fn" --run "${case_dir}/bad_target.iss")
 file(WRITE "${case_dir}/bad_symbol.iss" "fn f(): i32 => 1;\n#export(c, f, \"\")\n")
 check(1 "export symbol must be nonempty" --run "${case_dir}/bad_symbol.iss")
-file(WRITE "${case_dir}/nested.iss" "{ #export(c) fn f(): i32 => 1; }\n")
+file(WRITE "${case_dir}/nested.iss" "{ #[export(c)] fn f(): i32 => 1; }\n")
 check(1 "export control requires file scope" --run "${case_dir}/nested.iss")
 
 file(WRITE "${case_dir}/root_exit.iss" [=[
-#export(c) fn increment(x: i32): i32 => x + 1;
+#[export(c)] fn increment(x: i32): i32 => x + 1;
 use n = 41 in done increment(n);
 ]=])
 check(0 "#isprim[(]script, @__exit0[)]" --emit-prim "${case_dir}/root_exit.iss")
@@ -163,10 +163,38 @@ let x:i32 = 42i32;
 x
 ]=])
 check(0 "^42\n$" --run "${case_dir}/headerless.isp")
-check(0 "#export[(]c[)] fn twice" --emit-prim --sugar export_shorthand,named_entity
+check(0 "#\\[export[(]c[)]\\] fn twice" --emit-prim --sugar export_shorthand,named_entity
   "${example}")
 file(WRITE "${case_dir}/preserved_export.isp" "${result}")
 check(0 "export c \"twice\" = fn" --emit-vm "${case_dir}/preserved_export.isp")
+
+file(WRITE "${case_dir}/allow.iss" [=[
+fn initial(): i32 { assert(false); 0 }
+use A = const { let unused = initial(); done i32; };
+use B = const { use unused = let:i32 = initial(); done i32; };
+use C = const { #[allow(unowned_region)] let unused = initial(); done i32; };
+use D = const {
+    #allow(unowned_region)
+    let unused = initial();
+    done i32;
+};
+42
+]=])
+check(0 ":2:17: warning: region is not delivered by this constscope" --run "${case_dir}/allow.iss")
+execute_process(COMMAND "${PROGRAM}" --run "${case_dir}/allow.iss"
+  ERROR_VARIABLE warns OUTPUT_QUIET)
+string(REGEX MATCHALL "warning:" warnings "${warns}")
+list(LENGTH warnings warning_count)
+if(NOT warning_count EQUAL 1)
+  message(FATAL_ERROR "unexpected unowned region warnings: ${warns}")
+endif()
+
+file(WRITE "${case_dir}/inline_control.iss"
+  "use T = const { #allow(unowned_region) done i32; };\n")
+check(1 "open compiler control must occupy its own line" --run "${case_dir}/inline_control.iss")
+
+file(WRITE "${case_dir}/ignored_exit.iss" "{ @_ { done:@_ 42; }; 0 }\n")
+check(1 "ignored label cannot be an exit target" --run "${case_dir}/ignored_exit.iss")
 
 file(WRITE "${case_dir}/grouped_number.iss" "1_000i32\n")
 check(0 "1000i32" --emit-prim "${case_dir}/grouped_number.iss")

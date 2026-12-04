@@ -84,9 +84,14 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
     if (auto tuple = type_if<Tuple>(&compent))
         return '(' + list(tuple->parts) + (tuple->parts.size() == 1 ? ",)" : ")");
     if (auto fn = type_if<FnType>(&compent)) {
-        auto parameters = list(fn->parameters);
-        if (fn->tail == parser::ParameterTail::repeat)
-            parameters += " ...";
+        std::string parameters;
+        for (std::size_t i = 0; i < fn->parameters.size(); ++i) {
+            if (i)
+                parameters += ", ";
+            parameters += describe(fn->parameters[i]);
+            if (fn->repeated == i)
+                parameters += " ...";
+        }
         if (fn->tail == parser::ParameterTail::rest)
             parameters += parameters.empty() ? "..." : ", ...";
         return "fn(" + parameters + "):" + describe(fn->result);
@@ -307,7 +312,7 @@ std::optional<CompentRef> Compctx::type_of_value(CompentRef id) const {
         return basetype(std::get<Number>(literal->value).type);
     }
     if (auto scope = std::get_if<Scope>(&compent))
-        return scope->body.result;
+        return scope->captured ? std::nullopt : std::optional{scope->body.result};
     if (has_type<Unit>(compent))
         return unit;
     if (auto region = region_of(id); region && region->type != unit)

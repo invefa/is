@@ -18,8 +18,9 @@ void Elaborator::release_region(CompentRef id) {
 }
 
 std::set<CompentRef> Elaborator::needed_local_regions(const SemTree& program,
-                                                     std::span<const EntRef> candidates) const {
-    auto needed = referenced_regions(program, ctx);
+                                                     std::span<const EntRef> candidates,
+                                                     bool include_local) const {
+    auto needed = referenced_regions(program, ctx, include_local);
     for (auto region = candidates.rbegin(); region != candidates.rend(); ++region) {
         if (!needed.contains(region->id))
             continue;

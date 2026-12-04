@@ -35,7 +35,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         return Constructed{result->compent, ConstructionExit{destination}};
     }
 
-    if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done) {
+    if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done && !block->label) {
         if (mode == Construction::form && block->demand_regions && !block->comptime_bindings) {
             const bool exits_form = std::ranges::any_of(parsent.nodes, [&](const parser::AstNode& term) {
                 const auto* exit = std::get_if<parser::Exit>(&term.as);
@@ -93,8 +93,10 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     if (auto nested = std::get_if<parser::ConstScope>(&node.as)) {
         // A directly evaluated constscope shares lexical access to compile-time labels.
         semantic::LexicalScope local{&env};
-        auto result = construct(nested->body, local, node.span, Construction::constscope);
-        if (!result || (result->exit && result->exit->destination))
+        bool ignores_done = false;
+        auto result = construct(nested->body, local, node.span, Construction::constscope,
+                                ConstructUse::result, &ignores_done);
+        if (!result || (result->exit && (result->exit->destination || ignores_done)))
             return result;
         nested_result = result->compent;
     }
@@ -200,9 +202,12 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
                 return value.error();
             continue;
         }
-        auto decl = std::get_if<parser::Declaration>(&item);
-        if (!decl)
+        const auto* syntax = std::get_if<parser::Declaration>(&item);
+        if (!syntax)
             return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
+        auto decl = resolve_binding(*syntax, local);
+        if (!decl)
+            return decl.error();
         std::optional<Compctx::RegionCreations> created;
         if (frame.mode == Construction::constscope || block.demand_regions)
             created.emplace(ctx);
@@ -211,8 +216,12 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             return binding;
         if (auto status = establish_binding(*decl, binding->compent, local); !status)
             return status.error();
-        if (created && created->contains(binding->compent))
-            frame.regions.push_back({binding->compent, parsent[decl->target].span});
+        if (created && created->contains(binding->compent)) {
+            const EntRef region{binding->compent, parsent[decl->target].span};
+            frame.regions.push_back(region);
+            if (warnings && frame.mode == Construction::constscope && decl->unowned_region_warning)
+                frame.region_warnings.emplace_back(region, *decl->unowned_region_warning);
+        }
         if (const auto* value = std::get_if<Space>(&ctx[binding->compent]))
             for (const auto& step : value->initialization)
                 if (const auto* region = std::get_if<EntRef>(&step))
@@ -224,15 +233,18 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
 }
 
 Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,
-    semantic::LexicalScope& local, Span span, Construction mode, ConstructUse tail_use) {
+    semantic::LexicalScope& local, Span span, Construction mode, ConstructUse tail_use,
+    bool* ignores_done) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.comptime = true;
     if (auto status = bind_exit_label(target, block.label, local); !status)
         return status.error();
+    if (ignores_done)
+        *ignores_done = target.ignored || !block.introduces_done;
     auto previous = local.exit_target;
-    if (block.label)
+    if (block.label && !target.ignored)
         local.exit_target = &target;
-    ConstructionFrame frame{local, mode, {}};
+    ConstructionFrame frame{local, mode, {}, {}};
     auto result = execute_construction_block(block, frame, span, tail_use);
     local.exit_target = previous;
     if (!result)
@@ -240,6 +252,20 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     auto exit = result->exit;
     if (exit && exit->destination == target.id)
         exit.reset();
+    if (!frame.region_warnings.empty()) {
+        const auto& delivered = ctx[result->compent];
+        if (ctx.type_of_value(result->compent) || ctx.is_type(result->compent) ||
+            std::holds_alternative<Pack>(delivered) || std::holds_alternative<Space>(delivered)) {
+            SemTree dependencies;
+            dependencies.tail = EntRef{result->compent, span};
+            auto needed = needed_local_regions(dependencies, frame.regions, true);
+            for (const auto& [region, keyword] : frame.region_warnings)
+                if (region.id != result->compent && !needed.contains(region.id) && !region_adopted(region.id))
+                    warnings->push_back({DiagId::invalid_initializer, keyword,
+                        "region is not delivered by this constscope; no runtime storage or initializer",
+                        Severity::warning});
+        }
+    }
     if (!frame.regions.empty() && !std::holds_alternative<Region>(ctx[result->compent])) {
         if (auto type = ctx.type_of_value(result->compent)) {
             SemTree program{{}, read_value({result->compent, span}), {}, *type};
