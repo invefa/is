@@ -405,11 +405,11 @@ class SyntaxTree {
             } else if constexpr (std::is_same_v<T, ExternalApplication>) {
                 node.kind = "external application";
                 auto normalized = trace.external_calls.find({syntax.span.begin, syntax.span.end});
-                if (normalized == trace.external_calls.end())
+                if (normalized == trace.external_calls.end() || !normalized->second)
                     node.child(item.callee);
                 else {
-                    node.child(normalized->second.callee);
-                    node.append(normalized->second.arguments);
+                    node.child(normalized->second->callee);
+                    node.append(normalized->second->arguments);
                 }
             } else if constexpr (std::is_same_v<T, LexicalInput>) {
                 node.kind = "lexical input";

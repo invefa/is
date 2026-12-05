@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "compiler/isprim/isprim.hpp"
 #include "compiler/source/sources.hpp"
+#include <algorithm>
 #include <iterator>
 
 namespace islang {
@@ -22,8 +23,11 @@ CheckedModule check_module(const Sources& sources, CheckOptions options) {
     if (options.mode == CheckMode::strict && !checked.parse_errors.empty())
         return checked;
 
-    const bool check_sugars = sources.has_primitive_syntax();
-    if (options.trace || check_sugars)
+    const auto may_load_more = std::ranges::any_of(sources.parsent().nodes, [](const auto& node) {
+        return std::holds_alternative<parser::LexicalInput>(node.as) ||
+               std::holds_alternative<parser::ExternalApplication>(node.as);
+    });
+    if (options.trace || may_load_more || sources.has_primitive_syntax())
         checked.trace.emplace();
     auto* trace = checked.trace ? &*checked.trace : nullptr;
     auto* diagnostics = options.mode == CheckMode::recovery ? &checked.semantic_errors : nullptr;
@@ -33,7 +37,7 @@ CheckedModule check_module(const Sources& sources, CheckOptions options) {
         checked.semantic_errors.push_back(result.error());
     } else {
         checked.module = std::move(result).value();
-        if (check_sugars) {
+        if (sources.has_primitive_syntax()) {
             const parser::Isprim primitive(sources.parsent(), &checked.module->ctx, trace);
             auto errors = primitive.check_sugars(sources);
             checked.semantic_errors.insert(checked.semantic_errors.end(),

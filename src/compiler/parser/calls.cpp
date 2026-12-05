@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include "compiler/syntax/operators.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -55,28 +56,51 @@ void Parser::prepend_argument(std::vector<ParsentRef>& arguments, std::optional<
 }
 
 bool Parser::lexical_escape(std::size_t position) const {
-    if (tokens[position].text != "\\" || position + 1 >= tokens.size())
+    if (tokens[position].text != "$" || position + 1 >= tokens.size())
         return false;
     const auto& next = tokens[position + 1];
     return tokens[position].span.end == next.span.begin &&
-           (next.text == "[" || next.text == "]" || next.text == "\\");
+           (next.text == "$" || !closing_delimiter(next.text).empty() || is_closing_delimiter(next.text));
+}
+
+Parser::LexicalBoundary Parser::lexical_boundary(std::size_t start) const {
+    std::vector<std::string_view> closing{"}"};
+    for (auto i = start + 2; tokens[i].kind != TokenKind::end; ++i) {
+        if (lexical_escape(i)) {
+            ++i;
+            continue;
+        }
+        const auto spelling = tokens[i].text;
+        if (auto end = closing_delimiter(spelling); !end.empty()) {
+            closing.push_back(end);
+        } else if (is_closing_delimiter(spelling)) {
+            if (spelling != closing.back())
+                return {i, closing.back()};
+            closing.pop_back();
+            if (closing.empty())
+                return {i};
+        }
+    }
+    return {tokens.size() - 1, closing.back()};
 }
 
 Result<ParsentRef> Parser::lexical_input() {
     const auto marker = token.span;
-    const auto close = lexical_ends[index];
+    const auto bounds = lexical_bounds[index].value_or(LexicalBoundary{index, "}"});
+    if (!bounds.expected.empty())
+        return Diag{DiagId::expected_token, tokens[bounds.end].span,
+                    "expected '" + std::string(bounds.expected) + "' to balance lexical input"};
     advance();
-    advance(); // [
+    advance(); // {
     LexicalInput input;
-    while (token.kind != TokenKind::end && index != close) {
+    while (index < bounds.end) {
         const auto begin = token.span.begin;
         if (lexical_escape(index))
             advance();
         input.tokens.push_back({token.kind, std::string(token.text), {begin, token.span.end}, token.line});
         advance();
     }
-    if (!take("]"))
-        return expected("expected ']' after lexical input");
+    advance(); // }
     return node(marker.begin, std::move(input), {marker, previous()});
 }
 
@@ -92,7 +116,7 @@ bool Parser::starts_external(ParsentRef callee) const {
     return is_name(token) || token.kind == TokenKind::digits || token.kind == TokenKind::real ||
            token.kind == TokenKind::string || token.kind == TokenKind::character ||
            token.text == "true" || token.text == "false" ||
-           (token.text == "$" && tokens[index + 1].text == "[");
+           (token.text == "$" && tokens[index + 1].text == "{");
 }
 
 Result<ParsentRef> Parser::external_application(ParsentRef callee, std::size_t begin) {

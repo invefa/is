@@ -196,6 +196,17 @@ check(1 "open compiler control must occupy its own line" --run "${case_dir}/inli
 file(WRITE "${case_dir}/ignored_exit.iss" "{ @_ { done:@_ 42; }; 0 }\n")
 check(1 "ignored label cannot be an exit target" --run "${case_dir}/ignored_exit.iss")
 
+file(WRITE "${case_dir}/bare_lexical.iss" [=[
+use stray = ${item};
+]=])
+check(1 "lexical input requires a patt\\$ parameter" --run "${case_dir}/bare_lexical.iss")
+check(0 "lexical input requires a patt\\$ parameter" --analyze "${case_dir}/bare_lexical.iss")
+
+file(WRITE "${case_dir}/unbalanced_lexical.iss" [=[
+use stray = ${ [(] };
+]=])
+check(1 "expected .* to balance lexical input" --run "${case_dir}/unbalanced_lexical.iss")
+
 file(WRITE "${case_dir}/grouped_number.iss" "1_000i32\n")
 check(0 "1000i32" --emit-prim "${case_dir}/grouped_number.iss")
 check(0 "#sugar\\(\\[numeric_separator\\]\\).*1_000i32" --emit-prim --sugar numeric_separator

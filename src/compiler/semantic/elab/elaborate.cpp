@@ -235,6 +235,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return evaluate_concept(*target, node.span);
         return eval_constant({*target, node.span});
     }
+    if (std::holds_alternative<parser::LexicalInput>(node.as))
+        return Diag{DiagId::invalid_operation, node.span, "lexical input requires a patt$ parameter"};
     semantic::LexicalScope local{&env};
     if (auto def = std::get_if<parser::Space>(&node.as))
         return space(def->body, local, node.span);
@@ -283,7 +285,7 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     builtins.bindings.emplace_back("assert_const", assert_form);
 
     semantic::LexicalScope root{&builtins};
-    auto            source = std::make_shared<parser::Parsent>(parsent);
+    auto source = sources ? sources->syntax_for_elaboration() : std::make_shared<parser::Parsent>(parsent);
     Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings,
                           module.native_exports, source.get());
     module.syntax = source;

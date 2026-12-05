@@ -7,7 +7,7 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
-    if (token.text == "$" && tokens[index + 1].text == "[")
+    if (token.text == "$" && tokens[index + 1].text == "{")
         return lexical_input();
     if (take("|"))
         return bar_list(previous());

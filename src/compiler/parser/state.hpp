@@ -17,7 +17,11 @@ class Parser {
     Parsent&                  parsent;
     std::vector<std::optional<std::size_t>> angle_closes;
     std::vector<std::size_t>               group_depths;
-    std::vector<std::optional<std::size_t>> lexical_ends;
+    struct LexicalBoundary {
+        std::size_t end;
+        std::string_view expected{};
+    };
+    std::vector<std::optional<LexicalBoundary>> lexical_bounds;
     std::optional<std::size_t>            angle_end;
     std::optional<Boundary>               bar_boundary;
     bool*                                constructor_subject_used{};
@@ -87,6 +91,7 @@ class Parser {
     Result<ParsentRef> parse_patt(bool match_arm = false);
     Result<ParsentRef> lexical_pattern(Token keyword);
     bool lexical_escape(std::size_t position) const;
+    LexicalBoundary lexical_boundary(std::size_t start) const;
     Result<ParsentRef> lexical_input();
     bool starts_external(ParsentRef callee) const;
     Result<ParsentRef> external_application(ParsentRef callee, std::size_t begin);
@@ -172,6 +177,6 @@ class Parser {
 public:
     Parser(const std::vector<Token>& input, Parsent& storage);
     Result<Scope> run(std::vector<Diag>* diagnostics, FileControls* file);
-    Result<ParsentRef> fragment(std::size_t& consumed, bool named, bool nested);
+    Result<ParsentRef> fragment(std::size_t& consumed, Fragment kind, bool nested);
 };
 } // namespace islang::parser

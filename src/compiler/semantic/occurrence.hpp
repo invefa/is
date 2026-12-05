@@ -77,7 +77,8 @@ struct SemanticTrace {
         std::vector<parser::ParsentRef> arguments;
         bool form;
     };
-    std::map<std::pair<std::size_t, std::size_t>, ExternalCall> external_calls;
+    // A source site can use different application forms across instantiations.
+    std::map<std::pair<std::size_t, std::size_t>, std::optional<ExternalCall>> external_calls;
     struct ListExpansion {
         std::optional<CompentRef> runtime_type;
         std::vector<std::string> names;

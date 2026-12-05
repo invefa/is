@@ -48,6 +48,7 @@ void analyze(std::string_view source, std::ostream& out) {
 void analyze(const Sources& sources, std::ostream& out) {
     const auto& entry = sources.entry();
     const auto& parsent = sources.parsent();
+    auto checked = check_module(sources, {CheckMode::recovery, true, true});
     out << "{\"version\":4,\"dependencies\":[";
     for (std::size_t i = 1; i < sources.file_count(); ++i) {
         if (i != 1)
@@ -55,7 +56,6 @@ void analyze(const Sources& sources, std::ostream& out) {
         analysis::write_string(out, path_text(sources.file(i).path));
     }
     out << "],\"syntax\":";
-    auto checked = check_module(sources, {CheckMode::recovery, true, true});
     if (entry.error) {
         out << "null,\"semantics\":null,\"diagnostics\":[";
         write_diagnostic(out, sources, "parse", checked.parse_errors.front());

@@ -6,7 +6,7 @@
 namespace islang::parser {
 Parser::Parser(const std::vector<Token>& input, Parsent& storage)
     : tokens(input), token(input.front()), parsent(storage), angle_closes(input.size()),
-      group_depths(input.size()), lexical_ends(input.size()) {
+      group_depths(input.size()), lexical_bounds(input.size()) {
     pair_angles();
 }
 
@@ -134,11 +134,13 @@ bool Parser::is_name(const Token& token) const {
            std::ranges::find(reserved, token.text) == std::end(reserved);
 }
 
-Result<ParsentRef> Parser::fragment(std::size_t& consumed, bool named, bool nested) {
-    allow_external = nested;
+Result<ParsentRef> Parser::fragment(std::size_t& consumed, Fragment kind, bool nested) {
+    allow_external = nested || kind == Fragment::scope;
     Result<ParsentRef> result = [&]() -> Result<ParsentRef> {
-        if (!named)
+        if (kind == Fragment::expression)
             return expression();
+        if (kind == Fragment::scope)
+            return scope_block(token.span.begin);
         auto identifier = name();
         if (!identifier)
             return identifier.error();
@@ -190,7 +192,7 @@ Result<parser::Parsent> parse(std::string_view source) {
 }
 
 Result<parser::ParsentRef> parse_fragment(std::span<const parser::Lexeme> input,
-    parser::Parsent& parsent, std::size_t& consumed, bool named, bool nested) {
+    parser::Parsent& parsent, std::size_t& consumed, parser::Fragment kind, bool nested) {
     if (input.empty())
         return Diag{DiagId::expected_token, {}, "expected an external argument"};
     std::vector<Token> tokens;
@@ -200,7 +202,7 @@ Result<parser::ParsentRef> parse_fragment(std::span<const parser::Lexeme> input,
     const auto end = input.back().span.end;
     tokens.push_back({TokenKind::end, {}, {end, end}, input.back().line});
     const auto saved = parsent.nodes.size();
-    auto result = parser::Parser(tokens, parsent).fragment(consumed, named, nested);
+    auto result = parser::Parser(tokens, parsent).fragment(consumed, kind, nested);
     if (!result)
         parsent.nodes.resize(saved);
     return result;

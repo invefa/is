@@ -32,36 +32,29 @@ Sources::Sources(std::string_view text, fs::path path, bool recover, SourceOverl
     }
     files.push_back({std::move(path), std::string(text), 0});
     parse_file(0, recover);
-    syntax.root = files.front().root;
+    syntax->root = files.front().root;
 }
 
-void Sources::parse_file(std::size_t index, bool recover) {
+void Sources::parse_file(std::size_t index, bool recover) const {
     auto& file = files[index];
-    auto first_node = syntax.nodes.size();
+    file.first_node = syntax->nodes.size();
     file.controls.restricted = file.path.extension() == ".isp";
-    auto root = parse_into(file.text, file.origin, syntax, recover ? &parse_errors : nullptr,
+    auto root = parse_into(file.text, file.origin, *syntax, recover ? &parse_errors : nullptr,
                            &file.controls);
+    file.end_node = syntax->nodes.size();
     if (!root) {
         file.error = root.error();
         return;
     }
     file.root = std::move(root).value();
-    if (index == 0)
-        entry_nodes = syntax.nodes.size();
-
-    std::vector<parser::ParsentRef> declarations;
-    for (auto i = first_node; i < syntax.nodes.size(); ++i)
-        if (std::holds_alternative<parser::Mod>(syntax.nodes[i].as))
-            declarations.push_back(parser::ParsentRef{i});
     loading.insert(index);
-    for (auto ref : declarations) {
-        auto imported = resolve(files[index], syntax[ref]);
-        imports.emplace(ref, std::move(imported));
-    }
+    for (auto i = file.first_node; i < file.end_node; ++i)
+        if (std::holds_alternative<parser::Mod>(syntax->nodes[i].as))
+            static_cast<void>(resolve_import(parser::ParsentRef{i}));
     loading.erase(index);
 }
 
-Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstNode& node) {
+Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstNode& node) const {
     const auto span = node.span;
     const auto& module = std::get<parser::Mod>(node.as);
     if (from.path.empty())
@@ -133,9 +126,12 @@ Result<ModuleImport> Sources::resolve(const SourceFile& from, const parser::AstN
     return ModuleImport{index, segments};
 }
 
-const Result<ModuleImport>* Sources::imported_file(parser::ParsentRef ref) const {
-    auto imported = imports.find(ref);
-    return imported == imports.end() ? nullptr : &imported->second;
+Result<ModuleImport> Sources::resolve_import(parser::ParsentRef ref) const {
+    if (auto known = imports.find(ref); known != imports.end())
+        return known->second;
+    const auto& node = (*syntax)[ref];
+    auto imported = resolve(containing(node.span), node);
+    return imports.emplace(ref, std::move(imported)).first->second;
 }
 
 bool Sources::has_primitive_syntax() const {

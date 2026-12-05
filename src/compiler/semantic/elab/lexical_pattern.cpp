@@ -4,7 +4,7 @@
 
 namespace islang {
 namespace {
-enum class Fragment { expression, name, scope };
+using parser::Fragment;
 
 Fragment fragment_kind(CompentRef pattern, const Compctx& ctx) {
     const auto& term = std::get<Patt>(ctx[pattern]);
@@ -77,26 +77,15 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
         auto limit = rest.size();
         if (kind == Fragment::name) {
             limit = 1;
-        } else if (kind == Fragment::scope) {
-            if (rest.front().spelling != "{")
-                return Diag{DiagId::expected_token, at, "expected a block in lexical pattern"};
-            std::size_t braces = 1;
-            for (std::size_t j = 1; j < rest.size(); ++j) {
-                if (rest[j].spelling == "{")
-                    ++braces;
-                if (rest[j].spelling == "}" && --braces == 0) {
-                    limit = j + 1;
-                    break;
-                }
-            }
-        } else if (next) {
+        } else if (kind == Fragment::expression && next) {
             const bool scope_follows = next->pattern &&
                 fragment_kind(*next->pattern, ctx) == Fragment::scope;
             std::size_t depth = 0;
             for (std::size_t j = 0; j < rest.size(); ++j) {
                 const auto& text = rest[j].spelling;
+                const bool lexical_open = j > 0 && rest[j - 1].spelling == "$" && text == "{";
                 if (!depth && ((next->token && text == next->token->spelling) ||
-                              (scope_follows && text == "{"))) {
+                              (scope_follows && text == "{" && !lexical_open))) {
                     limit = j;
                     break;
                 }
@@ -109,8 +98,7 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
         if (!limit)
             return Diag{DiagId::expected_token, at, "expected a fragment before the next lexical item"};
         std::size_t used{};
-        auto parsed = parse_fragment(rest.first(limit), *fragments, used, kind == Fragment::name,
-                                     kind == Fragment::scope || limit < rest.size());
+        auto parsed = parse_fragment(rest.first(limit), *fragments, used, kind, limit < rest.size());
         if (!parsed)
             return parsed.error();
         if (limit < rest.size() && used != limit)
@@ -235,7 +223,7 @@ Result<CompentRef> Elaborator::external_application(const parser::ExternalApplic
         if (cursor == input.size())
             return Diag{DiagId::expected_token, span, "expected a lexical argument"};
         const auto tokens = input.subspan(cursor);
-        if (tokens.size() > 1 && tokens[0].spelling == "$" && tokens[1].spelling == "[") {
+        if (tokens.size() > 1 && tokens[0].spelling == "$" && tokens[1].spelling == "{") {
             std::size_t used{};
             auto operand = parse_fragment(tokens, *fragments, used);
             if (!operand)
@@ -269,8 +257,22 @@ Result<CompentRef> Elaborator::external_application(const parser::ExternalApplic
         for (std::size_t n = 0; n < count; ++n)
             arguments.push_back(parsed[cursor++]);
     }
-    if (trace)
-        trace->external_calls[{span.begin, span.end}] = {callee, arguments, form != nullptr};
+    if (trace) {
+        auto [site, inserted] = trace->external_calls.try_emplace(
+            std::pair{span.begin, span.end}, SemanticTrace::ExternalCall{callee, arguments, form != nullptr});
+        if (!inserted && site->second) {
+            const auto same_syntax = [&](auto first, auto second) {
+                const auto& left = parsent[first];
+                const auto& right = parsent[second];
+                return left.span.begin == right.span.begin && left.span.end == right.span.end &&
+                    left.as.index() == right.as.index();
+            };
+            const auto& recorded = *site->second;
+            if (recorded.form != (form != nullptr) || !same_syntax(recorded.callee, callee) ||
+                !std::ranges::equal(recorded.arguments, arguments, same_syntax))
+                site->second.reset();
+        }
+    }
     if (form)
         return apply_form({callee, std::move(arguments)}, env, span, constructed_region, target->id);
     return call_fn({callee, std::move(arguments)}, env, span, target->id);

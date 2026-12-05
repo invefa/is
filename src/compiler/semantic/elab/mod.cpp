@@ -3,12 +3,12 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span, const semantic::LexicalScope& env) {
-    const auto* imported = sources ? sources->imported_file(ref) : nullptr;
-    if (!imported)
+    if (!sources)
         return Diag{DiagId::invalid_module, span, "mod requires a source file path"};
-    if (!*imported)
-        return imported->error();
-    auto [id, segments] = **imported;
+    auto imported = sources->resolve_import(ref);
+    if (!imported)
+        return imported.error();
+    auto [id, segments] = *imported;
     auto known = modules.find(id);
     if (known == modules.end()) {
         const auto& file = sources->file(id);
@@ -18,7 +18,11 @@ Result<CompentRef> Elaborator::elaborate_mod(parser::ParsentRef ref, Span span, 
         const auto extent = Span{file.origin, file.origin + file.text.size()};
         if (!file.is_module())
             return Diag{DiagId::invalid_module, span, "mod requires a module, not a script"};
+        if (!active_modules.insert(id).second)
+            return Diag{DiagId::invalid_module, span,
+                        "cyclic module dependency on '" + path_text(file.path) + "'"};
         auto result = space(file.root, local, extent, true);
+        active_modules.erase(id);
         if (result)
             record(extent, *result, OccurrenceRole::definition);
         known = modules.emplace(id, std::move(result)).first;

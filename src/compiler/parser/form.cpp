@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include "compiler/syntax/operators.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -25,27 +26,16 @@ void Parser::pair_angles() {
             group_depths[++i] = floors.size(); // The next token is quoted by the pattern.
             continue;
         }
-        if (text == "$" && next == "[") {
-            std::size_t depth = 0;
-            const auto open = i;
-            while (++i < tokens.size()) {
-                group_depths[i] = floors.size() + 1;
-                if (lexical_escape(i)) {
-                    group_depths[++i] = floors.size() + 1;
-                    continue;
-                }
-                if (tokens[i].text == "[")
-                    ++depth;
-                if (tokens[i].text == "]" && --depth == 0) {
-                    lexical_ends[open] = i;
-                    break;
-                }
-            }
+        if (text == "$" && next == "{") {
+            const auto bounds = lexical_boundary(i);
+            lexical_bounds[i] = bounds;
+            while (i < bounds.end)
+                group_depths[++i] = floors.size() + 1;
             continue;
         }
-        if (text == "(" || text == "[" || text == "{") {
+        if (!closing_delimiter(text).empty()) {
             floors.push_back(opens.size());
-        } else if (text == ")" || text == "]" || text == "}") {
+        } else if (is_closing_delimiter(text)) {
             if (floors.size() > 1) {
                 opens.resize(floors.back());
                 floors.pop_back();

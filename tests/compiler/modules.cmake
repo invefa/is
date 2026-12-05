@@ -65,6 +65,37 @@ check(a.is 1 "b\\.is:1:5: cyclic module dependency")
 check(missing.iss 1 "missing\\.iss:1:5: cannot open module 'absent\\.is'")
 check(broken.iss 1 "bad_lib\\.is:1:.*expected")
 
+file(WRITE "${case_dir}/lib/late.is" "pub use answer = 42;")
+file(WRITE "${case_dir}/lib/apply.is" [=[
+pub form Apply<P!: (patt$ $body {...} as code)> {
+    @_ P::code
+}
+]=])
+file(WRITE "${case_dir}/late_import.iss" [=[
+use mod lib::apply::Apply;
+{
+    Apply body { use mod lib::late; done late::answer; };
+    0
+}
+]=])
+check(late_import.iss 0 "^42\n$")
+execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/late_import.isp"
+  "${case_dir}/late_import.iss" RESULT_VARIABLE late_status ERROR_VARIABLE late_error)
+if(NOT late_status EQUAL 0)
+  message(FATAL_ERROR "late import emission: ${late_error}")
+endif()
+check(late_import.isp 0 "^42\n$")
+
+file(WRITE "${case_dir}/late_cycle.is" [=[
+use mod lib::apply::Apply;
+fn main(): i32 {
+    Apply body { use mod cycle_child; done cycle_child::answer; };
+    0
+}
+]=])
+file(WRITE "${case_dir}/cycle_child.is" "use mod late_cycle; pub use answer = 42;")
+check(late_cycle.is 1 "cyclic module dependency")
+
 execute_process(COMMAND "${PROGRAM}" --run --source-path "${case_dir}/new.iss" -
   INPUT_FILE "${case_dir}/unsaved.iss" RESULT_VARIABLE status OUTPUT_VARIABLE out ERROR_VARIABLE err)
 if(NOT status EQUAL 0 OR NOT out STREQUAL "2\n")

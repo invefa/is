@@ -17,6 +17,7 @@ class Elaborator {
     std::vector<Diag>*                     warnings;
     std::vector<FnExport>&                 native_exports;
     std::map<std::size_t, Result<CompentRef>> modules;
+    std::set<std::size_t> active_modules{0};
     std::set<CompentRef>                   adopted_regions;
     std::set<CompentRef>                   space_owned_regions;
     std::set<SpaceSetup>                   admitted_space_setups;

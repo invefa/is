@@ -48,6 +48,31 @@ test("reports contextual keywords and generated names in a redirected DSL body",
     assert.deepEqual(interrupted.semantics.contextualKeywords, [[keyword, keyword + 4]]);
 });
 
+test("tracks a module first imported while elaborating a lexical argument", async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "islang-lexical-overlay-"));
+    try {
+        const sourcePath = path.join(directory, "main.iss");
+        const dependency = path.join(directory, "late.is");
+        const source = [
+            "form Apply<P!: (patt$ $body {...} as code)> { @_ P::code }",
+            "let result = { Apply<${ body { use mod late; done late::answer; } }>; 0 };",
+            "assert(result == 42);",
+        ].join("\n");
+        const { diagnostics, dependencies, semantics } = await analyze(
+            executable, source, new AbortController().signal, sourcePath,
+            [{ path: dependency, text: "pub use answer = 42;" }],
+        );
+        assert.deepEqual(diagnostics, []);
+        assert.deepEqual(dependencies.map(file => path.resolve(file)), [dependency]);
+        const at = source.indexOf("::answer") + 2;
+        const reference = semantics.occurrences.find(item =>
+            item.role === "reference" && item.range[0] === at);
+        assert.equal(path.resolve(reference.declaration.file), dependency);
+    } finally {
+        await fs.rmdir(directory);
+    }
+});
+
 test("reports named prototype parameters with the types from their function type", async () => {
     const source = [
         "fn Signature(i32, bool, i64): i32;",

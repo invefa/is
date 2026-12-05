@@ -804,8 +804,10 @@ std::vector<Diag> Isprim::check_sugars(const Sources& sources) const {
     std::vector<Diag> diagnostics;
     for (std::size_t i = 0; i < parsent.nodes.size(); ++i) {
         const auto& node = parsent.nodes[i];
-        const auto& controls = sources.containing(node.span).controls;
-        if (!controls.restricted)
+        const auto& file = sources.containing(node.span);
+        const auto& controls = file.controls;
+        // The contents of a lexical argument are parsed in its matcher's context.
+        if (!controls.restricted || i < file.first_node || i >= file.end_node)
             continue;
         auto require = [&](Sugar sugar, Span span, std::string_view primitive) {
             if (!controls.sugars.contains(sugar))
@@ -972,18 +974,19 @@ std::string Isprim::subscript(ParsentRef ref) const {
 static std::string spell_tokens(std::span<const Lexeme> tokens, bool lexical_envelope = false) {
     std::vector<bool> escaped(tokens.size());
     if (lexical_envelope) {
-        std::vector<std::size_t> opens;
+        std::vector<std::pair<std::string_view, std::size_t>> delimiters;
         for (std::size_t i = 0; i < tokens.size(); ++i) {
             const auto& spelling = tokens[i].spelling;
-            if (spelling == "[")
-                opens.push_back(i);
-            else if (spelling == "]" && !opens.empty())
-                opens.pop_back();
-            else if (spelling == "]" || spelling == "\\")
+            if (auto close = closing_delimiter(spelling); !close.empty())
+                delimiters.emplace_back(close, i);
+            else if (is_closing_delimiter(spelling) && !delimiters.empty() &&
+                     spelling == delimiters.back().first)
+                delimiters.pop_back();
+            else if (spelling == "$" || is_closing_delimiter(spelling))
                 escaped[i] = true;
         }
-        for (auto open : opens)
-            escaped[open] = true;
+        for (const auto& open : delimiters)
+            escaped[open.second] = true;
     }
     std::string result;
     const Lexeme* previous = nullptr;
@@ -992,7 +995,7 @@ static std::string spell_tokens(std::span<const Lexeme> tokens, bool lexical_env
         if (previous && previous->span.end < token.span.begin)
             result += token.line == previous->line ? ' ' : '\n';
         if (escaped[i])
-            result += '\\';
+            result += '$';
         result += token.spelling;
         previous = &token;
     }
@@ -1015,12 +1018,12 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 return expression(*part.pattern);
             });
         } else if constexpr (std::is_same_v<T, LexicalInput>) {
-            return "$[" + spell_tokens(item.tokens, true) + "]";
+            return "${" + spell_tokens(item.tokens, true) + "}";
         } else if constexpr (std::is_same_v<T, ExternalApplication>) {
             if (trace && !retain(Sugar::external_application))
                 if (auto found = trace->external_calls.find(key(parsent[ref].span));
-                    found != trace->external_calls.end())
-                    return application(found->second.callee, found->second.arguments, found->second.form);
+                    found != trace->external_calls.end() && found->second)
+                    return application(found->second->callee, found->second->arguments, found->second->form);
             emitted_sugars.insert(Sugar::external_application);
             return operand(item.callee) + " " + spell_tokens(item.input);
         } else if constexpr (std::is_same_v<T, RedirectScope>) {

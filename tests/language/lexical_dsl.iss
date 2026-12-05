@@ -26,17 +26,25 @@ assert(choose(10, 12, 20) == 42);
 assert(choose(10, (12, 14)!, 20) == 42);
 
 form Dollar<Hit!: (patt$ $$)>: const => 42;
-assert_const<Dollar<$[$]> == 42>;
+assert_const<Dollar<${ $$ }> == 42>;
 form Pair<A!: (patt$ $first), B!: (patt$ $second)>: const => 42;
-assert_const<(Pair $[first] $[second]) == 42>;
+assert_const<(Pair ${ first } ${ second }) == 42>;
 form Parentheses<Hit!: (patt$ $( $))>: const => 42;
-assert_const<Parentheses<$[()]> == 42>;
+assert_const<Parentheses<${ () }> == 42>;
 form Left<Hit!: (patt$ $()>: const => 42;
-assert_const<Left<$[(]> == 42>;
+assert_const<Left<${ $( }> == 42>;
 form Bracket<Hit!: (patt$ $[)>: const => 42;
-assert_const<Bracket<$[\[]> == 42>;
+assert_const<Bracket<${ $[ }> == 42>;
 form Close<Hit!: (patt$ $])>: const => 42;
-assert_const<Close<$[\]]> == 42>;
+assert_const<Close<${ $] }> == 42>;
+form RightBrace<Hit!: (patt$ $})>: const => 42;
+assert_const<RightBrace<${ $} }> == 42>;
+
+form Regular<N!: i32>: const => const N + 1;
+form Token<P!: (patt$ _ as value)>: const => const P::value + 2;
+form Apply<F: form>: const => (F 39);
+assert_const<Apply<Regular> == 40>;
+assert_const<Apply<Token> == 41>;
 enum Created { use (NameOf<>)! = let:(); };
 let variant: Created = Created::created();
 
@@ -69,7 +77,10 @@ assert(total == 42);
 assert(calls == 1);
 assert(x == 100);
 let passed = {
-    for n of [42] { done n; };
+    for n of [42] {
+        assert_const<RightBrace<${ $} }> == 42>;
+        done n;
+    };
     0
 };
 assert(passed == 42);
