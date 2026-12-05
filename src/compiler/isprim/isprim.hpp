@@ -25,15 +25,7 @@ class Isprim {
     std::map<ParsentRef, Scope> expression_bodies;
     std::vector<Span> form_ranges;
 
-    struct DoneFrame {
-        const Scope* scope;
-        bool inserted;
-    };
-    mutable std::vector<DoneFrame> done_frames;
-    mutable std::map<const Scope*, std::string> exit_labels;
-    std::map<const Scope*, std::pair<std::size_t, std::size_t>> scope_positions;
     mutable std::set<std::string> occupied_names;
-    mutable std::size_t next_label{};
     mutable std::size_t next_spread{};
     mutable bool const_arms{};
 
@@ -51,14 +43,11 @@ class Isprim {
     std::string statement(const Statement& statement) const;
     std::string binding(const Declaration& declaration) const;
     enum class Tail { normal, compent, grouped, construction };
-    std::string block(const Scope& scope, bool arm = false, Tail tail = Tail::normal,
+    std::string block(const Scope& scope, bool inserted = false, Tail tail = Tail::normal,
                       std::string_view leading_statements = {}) const;
     std::string scoped_regions(const Scope& scope, Span range) const;
     bool contains_exit(Span range) const;
     std::string temporary_name() const;
-    std::string label_operand(parser::ParsentRef label) const;
-    std::string exit_label() const;
-    std::string next_exit_label() const;
     std::string render_file() const;
     std::string binary(const Binary& binary, int minimum) const;
     const SemanticTrace::DotSelection* dot_selection(ParsentRef ref) const;

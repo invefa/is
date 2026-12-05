@@ -233,7 +233,7 @@ if(NOT constrained MATCHES "use alias: patt let = number;" OR
   message(FATAL_ERROR "binding constraints must emit the term directly after ':'")
 endif()
 
-if(constrained MATCHES "[ ]in[ ]" OR NOT constrained MATCHES "done:@__exit")
+if(constrained MATCHES "[ ]in[ ]" OR NOT constrained MATCHES "@_ [{]" OR constrained MATCHES "done:@__exit")
   message(FATAL_ERROR "scoped bindings must expand and preserve the outer done target")
 endif()
 
@@ -247,7 +247,7 @@ foreach(expected IN ITEMS "_.Point::horizontal" ".Point::x" "imported.Types::Rem
 endforeach()
 
 file(READ "${case_dir}/tests/language/staging.isp" staging)
-foreach(expected IN ITEMS "use Scaled = const {" "use Folded: patt const _ = const {"
+foreach(expected IN ITEMS "use Scaled = const @_ {" "use Folded: patt const _ = const {"
                           "use first = 20i32;" "use second = first + 22i32;"
                           "use left = 20i32;" "use right = left + 22i32;" "done x = x + 22i32")
   string(FIND "${staging}" "${expected}" position)
@@ -257,8 +257,9 @@ foreach(expected IN ITEMS "use Scaled = const {" "use Folded: patt const _ = con
 endforeach()
 
 file(READ "${case_dir}/tests/language/control.isp" labels)
-if(NOT labels MATCHES "use numbered[^\n]*@__exit1" OR NOT labels MATCHES "use inner[^\n]*@__exit2")
-  message(FATAL_ERROR "generated labels must avoid source labels and follow target order")
+if(NOT labels MATCHES "@__exit0" OR labels MATCHES "@__exit[1-9]" OR
+   NOT labels MATCHES "if true @_ [{]" OR NOT labels MATCHES "@_ [{][ \n]+use x = 40i32;")
+  message(FATAL_ERROR "generated blocks must inherit done without new labels")
 endif()
 
 file(READ "${case_dir}/tests/language/patterns.isp" patterns)

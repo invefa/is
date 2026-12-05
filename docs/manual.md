@@ -279,7 +279,7 @@ assert(cell == 42);
 
 ### 单语句作用域
 
-`use ... in` 将绑定或导入放进只覆盖一个后件的词法环境。正常完成时交付后件的语义值。`use T = i32 in T` 直接交付 `i32` 类型，`use T = i32 in concept { 42 => T }` 交付一个捕获了 `T` 的 concept。后件只交付编译期实体时，局部语句若需要运行时执行，会报告错误。后件自身显式要求编译期执行时，局部绑定按 constscope 处理，isprim 会写出 `const { ... }`。在后件中另写一对花括号时，由该块接收它自己的 `done`。具名 `let`、`const`、`fn`、`form`、`struct` 和模块绑定沿用这条规则。控制转移沿用原来所属的目标，例如 `use result = 42 in done result;` 结束外层块。原语输出用块表达局部绑定，必要时给退出目标生成标记。
+`use ... in` 将绑定或导入放进只覆盖一个后件的词法环境。正常完成时交付后件的语义值。`use T = i32 in T` 直接交付 `i32` 类型，`use T = i32 in concept { 42 => T }` 交付一个捕获了 `T` 的 concept。后件只交付编译期实体时，局部语句若需要运行时执行，会报告错误。后件自身显式要求编译期执行时，局部绑定按 constscope 处理，isprim 会写出 `const { ... }`。在后件中另写一对花括号时，由该块接收它自己的 `done`。具名 `let`、`const`、`fn`、`form`、`struct` 和模块绑定沿用这条规则。控制转移沿用原来所属的目标，例如 `use result = 42 in done result;` 结束外层块。原语输出用 `@_ { ... }` 表达局部绑定，并继承外层退出目标。
 
 当前件只建立绑定时，`in` 保留后件的 compent，包括 expr 的结构和 place 的读写能力。例如 `(use Index = 0 in items[Index]) = 42` 写入选中的位置。isprim 可以用 constscope 建立局部绑定，再用 `@:` 直接交付结果。泛式中只给形参增加局部别名的写法也可以这样展开，形参类别由实际应用决定。
 
@@ -368,7 +368,7 @@ assert_const<answer == 42>;
 
 `if cond { ... } else { ... }` 是条件表达式的原语。条件带括号时，两侧分支的花括号可以分别省略。直接写在分支位置的 `{ ... }` 就是分支体，写两层花括号可在分支内放一个普通 scope。`const { ... }` 则先构造自己的 constscope，再作为分支体里的后件。条件要求 `bool`。普通 `if` 的两个分支都要通过名称和类型检查，执行时只走选中的路径。省略 `else` 时，条件为假产生 unit。
 
-每个分支都有独立的词法作用域。显式的分支块接收自身的 `done`。省略花括号的分支沿用外层退出目标，isprim 补花括号时用标签保留该目标。
+每个分支都有独立的词法作用域。显式的分支块接收自身的 `done`。省略花括号的分支沿用外层退出目标，isprim 将它写成 `@_ { ... }`。
 
 ~~~is
 let first = if(true) 42 else 0;
@@ -410,7 +410,9 @@ assert(first == 7);
 
 `done:@name value` 交付标记处的结果。`break:@name value` 和 `continue:@name` 的标记需要指向循环。循环上的带值退出跳过 `else`，交付值仍与循环的其他正常结果同型。标记按名称实体自身的名称在同一函数和执行阶段内查找。普通绑定不受标记影响。内外层同时生效的标记不能重名。先后执行的块或互斥分支可以重用名字。
 
-标签位接受任何能在编译期交付名称实体的表达式。用 `:(Label) { ... }` 标记块，用 `if:(MakeLabel<@out>) cond { ... }` 标记控制表达式，用 `done:(Label) value` 指定退出目标。`while`、`loop`、`match`、`break` 和 `continue` 沿用同样的边界。简单标记仍可写作 `@out`。isprim 将带标记的 `if` 和 `match` 展开为带标记块。
+定义标签使用以惰化符 `@` 开头的名称引用。`@out { ... }` 保留名称 `out`，`@(MakeLabel<@out>) { ... }` 保留泛式交付的名称。也可用 `@(LabelScope!)` 先求解 constscope。控制表达式的前缀标签使用同一形式，例如 `if@(MakeLabel<@out>) cond { ... }`。isprim 将带标签的 `if` 和 `match` 展开为带标签的块。
+
+`done:`、`break:` 和 `continue:` 后是求值并交付 name 的表达式位。`done:out value` 直接引用没有绑定的名称。`done:MakeLabel<@out> value` 使用泛式的结果，`done:LabelScope value` 使用 constscope 的结果。`done:@out value` 显式保留拼写，适用于 `out` 已绑定其他实体的情况。可用圆括号给目标表达式分组。跟在目标后、以空白隔开的括号或块可作为退出值。
 
 ~~~is
 let answer = @out {

@@ -7,7 +7,8 @@ namespace islang::parser {
 // An attached '<' can open a form application at the current delimiter level.
 void Parser::pair_angles() {
     std::vector<std::size_t> opens;
-    std::vector<std::size_t> floors{0};
+    struct Floor { std::size_t angles, opening; };
+    std::vector<Floor> floors{{0, 0}};
     std::vector<std::size_t> lexical_depths;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
         group_depths[i] = floors.size();
@@ -34,10 +35,13 @@ void Parser::pair_angles() {
             continue;
         }
         if (!closing_delimiter(text).empty()) {
-            floors.push_back(opens.size());
+            floors.push_back({opens.size(), i});
         } else if (is_closing_delimiter(text)) {
             if (floors.size() > 1) {
-                opens.resize(floors.back());
+                auto [angles, opening] = floors.back();
+                if (closing_delimiter(tokens[opening].text) == text)
+                    group_closes[opening] = i;
+                opens.resize(angles);
                 floors.pop_back();
             }
         } else if (text == "<") {
@@ -48,8 +52,8 @@ void Parser::pair_angles() {
                 prior == "patt" || prior == "pattern" || prior == "done" || prior == "return" ||
                 prior == "in" || prior == "{" || prior == ";" || prior == "|")
                 opens.push_back(i);
-        } else if (text == ">" && opens.size() > floors.back()) {
-            if (starts_right_shift(i, opens.size() - floors.back())) {
+        } else if (text == ">" && opens.size() > floors.back().angles) {
+            if (starts_right_shift(i, opens.size() - floors.back().angles)) {
                 ++i;
                 continue;
             }
@@ -213,12 +217,33 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
                                               std::optional<ParsentRef> first,
                                               std::vector<Span> operators) {
     auto close = angle_closes[index];
+    if (exit_label_boundary && (!close || (angle_end && *close >= *angle_end))) {
+        // A following exit value can make consecutive closing angles look like a shift.
+        close.reset();
+        unsigned depth = 1;
+        const auto limit = angle_end.value_or(tokens.size() - 1);
+        for (auto cursor = index + 1; cursor < limit; ++cursor) {
+            const auto& text = tokens[cursor].text;
+            if (group_closes[cursor]) {
+                cursor = group_closes[cursor];
+            } else if (lexical_bounds[cursor]) {
+                cursor = lexical_bounds[cursor]->end;
+            } else if (text == "<") {
+                ++depth;
+            } else if (text == ">" && --depth == 0) {
+                close = cursor;
+                break;
+            } else if (is_closing_delimiter(text)) {
+                break;
+            }
+        }
+    }
     if (!close)
         return {};
     const auto& after = tokens[*close + 1];
     const bool slot = std::any_of(tokens.begin() + index + 1, tokens.begin() + *close,
         [](const auto& token) { return token.text == "_"; });
-    if (!slot && ((after.kind == TokenKind::word && after.text != "else" && after.text != "in" &&
+    if (exit_label_boundary != boundary() && !slot && ((after.kind == TokenKind::word && after.text != "else" && after.text != "in" &&
          after.text != "as" && after.text != "xor") ||
         after.kind == TokenKind::digits || after.kind == TokenKind::real ||
         after.kind == TokenKind::string || after.kind == TokenKind::character))

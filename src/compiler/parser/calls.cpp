@@ -110,7 +110,8 @@ Result<ParsentRef> Parser::lexical_input() {
 }
 
 bool Parser::starts_external(ParsentRef callee) const {
-    if (!allow_external || token.span.begin <= end || token.kind == TokenKind::end ||
+    if (!allow_external || exit_label_boundary == boundary() || token.span.begin <= end ||
+        token.kind == TokenKind::end ||
         token.text == "_")
         return false;
     const auto& head = parsent[callee].as;

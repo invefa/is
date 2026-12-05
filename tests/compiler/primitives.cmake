@@ -54,9 +54,9 @@ check("use T = { done i32; };" 1 "expected runtime value")
 check("use T = use X = i32 in X;" 0 "T = @T")
 check("use T = let x = 1 in i32;" 0 "initializer will not execute")
 check("@same { @same {}; };" 1 "control label 'same' is already active")
-check("use A = @same; use B = const { use same = 1; done @same; }; :(A) { :(B) {}; };"
+check("use A = @same; use B = @(const { use same = 1; done @same; }); @(A!) { @(B!) {}; };"
   1 "control label 'same' is already active")
-check("use x = 1; :(x) {};" 1 "control label requires a name entity")
+check("use x = 1; @(x!) {};" 1 "control label requires a name entity")
 check("use C = concept { undefined_subject => i32 }; C!;" 1 "unknown name 'undefined_subject'")
 check("use C = concept { 1 => undefined_constraint }; C!;" 1 "unknown name 'undefined_constraint'")
 check("space S { pub concept Recurse<X: patt _> { X => Recurse } }; S::Recurse<1>!;"
@@ -160,6 +160,10 @@ check("use r = let:i32; use Keep = form<R: ::Kinds::Region>: ::Kinds::Region => 
   "r = @r\nKeep = @Keep\nS = @S struct fields=0\nx = @r")
 check("@site { break:@site; };" 1 "break and continue labels must mark a loop")
 check("done:@unknown;" 1 "unknown control label 'unknown'")
+check("done:unknown;" 1 "unknown control label 'unknown'")
+check("@outer { use outer = 1; done:outer 42; }" 1 "control label requires a name entity")
+check("@(42) { 0 }" 1 "control label requires a name entity")
+check(":(@outer) { 42 }" 1 "expected")
 check("use x = 1 / 0 in const y = 2;" 0 "")
 check("use x = 1 / 0 in const x;" 1 "division by zero")
 check("use Result = const { use x: ::Kinds::Literal = 20 + 22; done x; };" 1

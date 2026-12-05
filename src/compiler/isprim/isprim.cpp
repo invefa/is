@@ -115,18 +115,13 @@ void find_comptime_form_scopes(const Parsent& parsent, const Form& form,
 Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* trace,
                Sugars sugars)
     : parsent(parsent), ctx(ctx), trace(trace), sugars(std::move(sugars)) {
-    scope_positions.emplace(&parsent.root, std::pair<std::size_t, std::size_t>{0, 0});
     for (std::size_t i = 0; i < parsent.nodes.size(); ++i) {
         const auto& node = parsent.nodes[i];
         const auto ref = ParsentRef{i};
         if (auto name = std::get_if<Name>(&node.as))
             occupied_names.insert(name->text);
-        const Scope* scope = std::get_if<Scope>(&node.as);
-        if (auto constant = std::get_if<ConstScope>(&node.as))
-            scope = &constant->body;
-        else if (auto form = std::get_if<Form>(&node.as)) {
+        if (auto form = std::get_if<Form>(&node.as)) {
             form_ranges.push_back(node.span);
-            scope = std::get_if<Scope>(&form->body);
             find_comptime_form_scopes(parsent, *form, deferred_comptime_scopes);
             if (const auto* value = std::get_if<ParsentRef>(&form->body)) {
                 auto& body = expression_bodies[ref];
@@ -137,22 +132,17 @@ Isprim::Isprim(const Parsent& parsent, const Compctx* ctx, const SemanticTrace* 
                     body.in_bindings.reset();
                     body.introduces_done = true;
                 }
-                scope = &body;
             }
         } else if (auto fn = std::get_if<Fn>(&node.as); fn && fn->body) {
             const auto* written = std::get_if<Scope>(&parsent[*fn->body].as);
             if (!written || !written->introduces_done || written->label) {
                 auto& body = expression_bodies[ref];
                 body.tail = *fn->body;
-                scope = &body;
             }
         } else if (auto proto = std::get_if<FnFromProto>(&node.as)) {
             auto& body = expression_bodies[ref];
             body.tail = proto->body;
-            scope = &body;
         }
-        if (scope)
-            scope_positions.emplace(scope, key(node.span));
     }
     if (!trace)
         return;
@@ -385,45 +375,6 @@ std::string Isprim::statement(const Statement& statement) const {
     return output + ";";
 }
 
-std::string Isprim::next_exit_label() const {
-    std::string candidate;
-    do {
-        candidate = "__exit" + std::to_string(next_label++);
-    } while (occupied_names.contains(candidate));
-    return "@" + candidate;
-}
-
-std::string Isprim::label_operand(ParsentRef label) const {
-    const auto* group = std::get_if<Group>(&parsent[label].as);
-    if (group && group->inner) {
-        const auto inner = *group->inner;
-        const auto* retained = std::get_if<Retain>(&parsent[inner].as);
-        if (retained && !retained->resolve &&
-            std::holds_alternative<Name>(parsent[retained->operand].as))
-            return expression(inner);
-    }
-    return expression(label);
-}
-
-std::string Isprim::exit_label() const {
-    bool crosses_inserted_block = false;
-    for (auto frame = done_frames.rbegin(); frame != done_frames.rend(); ++frame) {
-        if (frame->inserted) {
-            crosses_inserted_block = true;
-            continue;
-        }
-        if (!crosses_inserted_block)
-            return {};
-        if (frame->scope->label)
-            return label_operand(*frame->scope->label);
-        auto [label, fresh] = exit_labels.try_emplace(frame->scope);
-        if (fresh)
-            label->second = next_exit_label();
-        return label->second;
-    }
-    return {};
-}
-
 std::string Isprim::temporary_name() const {
     std::string name;
     do {
@@ -432,12 +383,9 @@ std::string Isprim::temporary_name() const {
     return name;
 }
 
-std::string Isprim::block(const Scope& scope, bool arm, Tail tail_kind,
+std::string Isprim::block(const Scope& scope, bool inserted, Tail tail_kind,
                           std::string_view leading_statements) const {
-    const auto inserted = !scope.introduces_done && (arm || scope.in_bindings.has_value());
-    const auto owns_done = scope.introduces_done;
-    if (inserted || owns_done)
-        done_frames.push_back({&scope, inserted});
+    const bool transparent = !scope.introduces_done && (inserted || scope.in_bindings.has_value());
     std::string output = "{";
     if (!leading_statements.empty() || !scope.statements.empty() || scope.tail || tail_kind == Tail::construction) {
         output += "\n";
@@ -485,16 +433,10 @@ std::string Isprim::block(const Scope& scope, bool arm, Tail tail_kind,
         }
     }
     output += "}";
-    if (inserted || owns_done)
-        done_frames.pop_back();
-    if (scope.label) {
-        auto label = label_operand(*scope.label);
-        if (label.starts_with("("))
-            label.insert(0, ":");
-        return label + " " + output;
-    }
-    if (auto label = exit_labels.find(&scope); label != exit_labels.end())
-        return label->second + " " + output;
+    if (scope.label)
+        return expression(*scope.label) + " " + output;
+    if (transparent)
+        return "@_ " + output;
     return output;
 }
 
@@ -637,8 +579,6 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
         last_expansion.reset();
         std::ranges::fill(plans, nullptr);
     }
-    if (last_expansion)
-        done_frames.push_back({nullptr, true});
 
     std::string steps;
     auto stage = [&](ParsentRef ref, std::string value, std::optional<CompentRef> type = {}) {
@@ -702,11 +642,10 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
         (!callee && values.size() == 1 && !named ? ",)" : ")");
     if (!last_expansion)
         return result;
-    done_frames.pop_back();
     if (runtime)
-        return "{\n" + steps + indent(result) + "\n}";
+        return "@_ {\n" + steps + indent(result) + "\n}";
     const auto name = temporary_name();
-    return "const {\n" + steps + indent("use " + name + " = " + result + ";") +
+    return "const @_ {\n" + steps + indent("use " + name + " = " + result + ";") +
            "\n" + indent("@:" + name) + "\n}";
 }
 
@@ -1150,7 +1089,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Retain>) {
             const auto prefix = item.resolve ? "@:" : "@";
             const auto& value = parsent[item.operand].as;
-            if (std::holds_alternative<Name>(value) || std::holds_alternative<Path>(value))
+            if (std::holds_alternative<Name>(value) || std::holds_alternative<Path>(value) ||
+                std::holds_alternative<Group>(value))
                 return prefix + expression(item.operand);
             return prefix + ("(" + expression(item.operand) + ")");
         } else if constexpr (std::is_same_v<T, Solve>) {
@@ -1336,9 +1276,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     block(*scope) : expression(ref);
             };
             auto body = arm(item.body);
-            auto label = item.label ? label_operand(*item.label) : "";
-            if (label.starts_with("("))
-                label.insert(0, ":");
+            auto label = item.label ? expression(*item.label) : "";
             if (!item.condition)
                 return "loop" + label + " " + body;
             auto condition = expression(*item.condition);
@@ -1356,10 +1294,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 case ExitKind::break_:    output = "break"; break;
                 case ExitKind::continue_: output = "continue"; break;
             }
-            auto label = item.label ? label_operand(*item.label) :
-                item.kind == ExitKind::done ? exit_label() : std::string{};
-            if (!label.empty())
-                output += ":" + label;
+            if (item.label)
+                output += ":" + expression(*item.label);
             if (item.value)
                 output += " " + expression(*item.value);
             return output;
@@ -1624,7 +1560,6 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
 }
 
 std::string Isprim::render_file() const {
-    done_frames.push_back({&parsent.root, false});
     std::string body;
     const auto& statements = parsent.root.statements;
     for (std::size_t i = 0; i < statements.size(); ++i) {
@@ -1648,39 +1583,15 @@ std::string Isprim::render_file() const {
     }
     if (parsent.root.tail)
         body += expression(*parsent.root.tail) + "\n";
-    done_frames.pop_back();
     return body;
 }
 
 std::string Isprim::file(bool module) const {
     emitted_sugars.clear();
     auto output = render_file();
-    if (exit_labels.size() > 1) {
-        // Discover the targets first, then number them in source order rather than transfer order.
-        std::vector<const Scope*> scopes;
-        for (const auto& [scope, label] : exit_labels)
-            scopes.push_back(scope);
-        const auto position = [&](const Scope* scope) {
-            auto found = scope_positions.find(scope);
-            return found != scope_positions.end() ? found->second :
-                std::pair{parsent.nodes.size(), parsent.nodes.size()};
-        };
-        std::ranges::sort(scopes, [&](auto left, auto right) {
-            const auto [left_begin, left_end] = position(left);
-            const auto [right_begin, right_end] = position(right);
-            return left_begin != right_begin ? left_begin < right_begin : left_end > right_end;
-        });
-        next_label = 0;
-        for (auto scope : scopes)
-            exit_labels[scope] = next_exit_label();
-        emitted_sugars.clear();
-        output = render_file();
-    }
     std::string header = module ? "#isprim(module" : "#isprim(script";
     if (parsent.root.label)
         header += ", " + expression(*parsent.root.label);
-    else if (auto label = exit_labels.find(&parsent.root); label != exit_labels.end())
-        header += ", " + label->second;
     header += ")\n";
     if (!emitted_sugars.empty())
         header += "#sugar([" + join(emitted_sugars, ", ", sugar_name) + "])\n";

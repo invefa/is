@@ -114,7 +114,7 @@ assert_const<concept { Build<> <=> struct }!>;
 
 use End = @finish;
 form NamedBlock<>: const @finish { done:@finish 42; }
-form ComputedBlock<>: const :(End) { done:(End) 42; }
+form ComputedBlock<>: const @(End!) { done:End 42; }
 assert_const<NamedBlock<> == ComputedBlock<>>;
 
 use Alternative: patt = patt (_: struct | _: enum);

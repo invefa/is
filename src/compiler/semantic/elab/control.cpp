@@ -82,7 +82,17 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
 Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef label,
                                                          const semantic::LexicalScope& env,
                                                          bool comptime) {
-    auto compent = elaborate_compent(label, env, Access::direct);
+    auto subject = label;
+    while (const auto* group = std::get_if<parser::Group>(&parsent[subject].as)) {
+        if (!group->inner)
+            break;
+        subject = *group->inner;
+    }
+    const auto* bare = std::get_if<parser::Name>(&parsent[subject].as);
+    const bool unbound = bare && !(bare->builtin ? builtins : env).resolve(bare->text);
+    auto compent = unbound
+        ? Result<CompentRef>{ctx.intern_name(bare->text == "_" ? "" : bare->text, {})}
+        : elaborate_compent(label, env, Access::normal);
     if (!compent)
         return compent.error();
     const auto* name = std::get_if<Name>(&ctx[*compent]);

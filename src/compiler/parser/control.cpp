@@ -4,47 +4,66 @@
 
 namespace islang::parser {
 Result<ParsentRef> Parser::control_label() {
-    const auto begin = token.span.begin;
-    if (take(":") || token.text == "(") {
-        if (!take("("))
-            return expected("expected '(' before computed control label");
-        auto label = expression();
-        if (!label)
-            return label.error();
-        if (!take(")"))
-            return expected("expected ')' after computed control label");
-        return node(begin, Group{*label});
-    }
     if (!take("@"))
-        return expected("expected a name entity for the control label");
+        return expected("expected '@' before control label");
     const auto marker = previous();
-    auto spelling = name();
-    if (!spelling)
-        return spelling.error();
-    const auto operand_start = spelling->span.begin;
-    auto operand = node(operand_start, std::move(spelling).value());
-    return node(begin, Retain{operand, false}, {marker});
+    auto operand = [&]() -> Result<ParsentRef> {
+        if (token.text == "(")
+            return primary(false);
+        auto spelling = name();
+        if (!spelling)
+            return spelling.error();
+        return node(spelling->span.begin, std::move(*spelling));
+    }();
+    if (!operand)
+        return operand.error();
+    return node(marker.begin, Retain{*operand, false}, {marker});
+}
+
+Result<ParsentRef> Parser::exit_label() {
+    const auto enclosing = std::exchange(exit_label_boundary, boundary());
+    auto label = expression();
+    exit_label_boundary = enclosing;
+    return label;
+}
+
+bool Parser::exit_value_follows() const {
+    if (exit_label_boundary != boundary() || token.span.begin <= end)
+        return false;
+    if (token.text == "(" || token.text == "[" || token.text == "{")
+        return true;
+    return is_prefix(token.text) && index + 1 < tokens.size() &&
+        tokens[index + 1].kind != TokenKind::end && token.span.end == tokens[index + 1].span.begin;
 }
 
 bool Parser::ignored_label(std::optional<ParsentRef> label) const {
     if (!label)
         return false;
     const auto* retained = std::get_if<Retain>(&parsent[*label].as);
-    const auto* name = retained ? std::get_if<Name>(&parsent[retained->operand].as) : nullptr;
+    if (!retained)
+        return false;
+    auto operand = retained->operand;
+    while (const auto* group = std::get_if<Group>(&parsent[operand].as)) {
+        if (!group->inner)
+            return false;
+        operand = *group->inner;
+    }
+    const auto* name = std::get_if<Name>(&parsent[operand].as);
     return name && name->text == "_";
 }
 
-bool Parser::starts_control_label() const {
-    return (token.text == ":" && tokens[index + 1].text == "(") ||
-           (token.text == "@" && is_name(tokens[index + 1]));
+bool Parser::starts_control_label(std::size_t offset) const {
+    const auto start = index + offset;
+    return start + 1 < tokens.size() && tokens[start].text == "@" &&
+        (tokens[start + 1].text == "(" || is_name(tokens[start + 1]));
 }
 
-bool Parser::labeled_block(std::size_t offset) const {
-    const auto start = index + offset;
-    if (tokens[start].text == ":" && tokens[start + 1].text == "(")
-        return true;
-    return tokens[start].text == "@" && is_name(tokens[start + 1]) &&
-           tokens[start + 2].text == "{";
+std::optional<std::size_t> Parser::labeled_block_open(std::size_t offset) const {
+    if (!starts_control_label(offset))
+        return {};
+    const auto operand = index + offset + 1;
+    const auto end = tokens[operand].text == "(" ? group_closes[operand] : operand;
+    return end && tokens[end + 1].text == "{" ? std::optional{end + 1} : std::nullopt;
 }
 
 Result<ParsentRef> Parser::scope_block(std::size_t begin, std::optional<ParsentRef> label) {
@@ -249,7 +268,7 @@ Result<ParsentRef> Parser::parse_exit(std::size_t begin, ExitKind kind) {
     auto keyword = previous();
     Exit exit{kind, {}};
     if (kind != ExitKind::return_ && take(":")) {
-        auto marker = control_label();
+        auto marker = exit_label();
         if (!marker)
             return marker.error();
         exit.label = *marker;

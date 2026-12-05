@@ -64,7 +64,7 @@ file(WRITE "${case_dir}/root_exit.iss" [=[
 #[export(c)] fn increment(x: i32): i32 => x + 1;
 use n = 41 in done increment(n);
 ]=])
-check(0 "#isprim[(]script, @__exit0[)]" --emit-prim "${case_dir}/root_exit.iss")
+check(0 "#isprim[(]script[)].*@_ [{]" --emit-prim "${case_dir}/root_exit.iss")
 file(WRITE "${case_dir}/root_exit.isp" "${result}")
 check(0 "^42\n$" --run "${case_dir}/root_exit.isp")
 

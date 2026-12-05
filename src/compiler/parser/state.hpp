@@ -16,6 +16,7 @@ class Parser {
     std::size_t               end{};
     Parsent&                  parsent;
     std::vector<std::optional<std::size_t>> angle_closes;
+    std::vector<std::size_t> group_closes;
     std::vector<std::size_t>               group_depths;
     struct LexicalBoundary {
         std::size_t end;
@@ -27,6 +28,7 @@ class Parser {
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
     std::optional<Boundary>              requirement_boundary;
+    std::optional<Boundary>              exit_label_boundary;
     std::optional<Boundary>              pattern_form_result;
     std::vector<Diag>*                    analysis_errors{};
     FileControls                          controls;
@@ -81,9 +83,12 @@ class Parser {
     Result<std::optional<Name>> referenced_name(ParsentRef ref) const;
 
     Result<ParsentRef> control_label();
+    Result<ParsentRef> exit_label();
+    bool exit_value_follows() const;
     bool ignored_label(std::optional<ParsentRef> label) const;
-    bool starts_control_label() const;
-    bool labeled_block(std::size_t offset = 0) const;
+    bool starts_control_label(std::size_t offset = 0) const;
+    std::optional<std::size_t> labeled_block_open(std::size_t offset = 0) const;
+    bool labeled_block(std::size_t offset = 0) const { return labeled_block_open(offset).has_value(); }
     Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
     Result<Scope> block(bool braced, bool members = false,
                         std::vector<Diag>* diagnostics = nullptr);

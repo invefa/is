@@ -91,31 +91,64 @@ assert(numbered == 42);
 
 form KeepName<N: ::Kinds::Name>: ::Kinds::Name => @:N;
 use outer_name = KeepName<@computed>;
-let computed_if = if:(KeepName<@computed>) (true) done:(outer_name) 42 else 0;
+let computed_if = if@(KeepName<@computed>) (true) done:outer_name 42 else 0;
 assert(computed_if == 42);
-let computed_scope = :(outer_name) {
-    done:@computed 42;
+let computed_scope = @(outer_name!) {
+    done:computed 42;
 };
 assert(computed_scope == 42);
 let mut tries = 0;
-let computed_loop = loop:(outer_name) {
+let computed_loop = loop@(outer_name!) {
     tries += 1;
-    if (tries == 1) continue:(outer_name);
-    break:(KeepName<outer_name>) 42;
+    if (tries == 1) continue:outer_name;
+    break:KeepName<outer_name> 42;
 };
 assert(tries == 2 && computed_loop == 42);
-use DefinedElsewhere = const { use computed = 7; done @computed; };
-let same_spelling = :(outer_name) { done:(DefinedElsewhere) 42; };
+use DefinedElsewhere = @(const { use computed = 7; done @computed; });
+let same_spelling = @(DefinedElsewhere!) { done:DefinedElsewhere (42); };
 assert(same_spelling == 42);
-let computed_while = while:(outer_name) true { break:(outer_name) 42; } else { 0 };
+let computed_while = while@(outer_name!) true { break:outer_name 42; } else { 0 };
 assert(computed_while == 42);
-let computed_match = match:(outer_name) Selected::present() {
+let computed_match = match@(outer_name!) Selected::present() {
     missing => 0,
-    present => done:(outer_name) 42,
+    present => done:outer_name 42,
 };
 assert(computed_match == 42);
-use ComputedConst = const :(outer_name) { done:(outer_name) 42; };
+use ComputedConst = const @(outer_name!) { done:@(outer_name!) 42; };
 assert_const<ComputedConst == 42>;
+assert(@outer { let x = 42; done:outer x; } == 42);
+assert(@outer { done:(const { done @outer; }) 42; } == 42);
+assert(@outer { done:(outer) (42); } == 42);
+assert(@outer { done:(@outer) 42; } == 42);
+assert(@outer { done:@outer { 42 }; } == 42);
+assert(@outer { done:@outer -42; } == -42);
+let array_exit = @outer { done:@outer [20, 22]; };
+assert(array_exit[0] + array_exit[1] == 42);
+assert(@(KeepName<@calculated>) { done:KeepName<@calculated> 42; } == 42);
+assert(@(KeepName<KeepName<@nested>>) { let n = 42; done:KeepName<KeepName<@nested>> n; } == 42);
+assert(@shadow { use shadow = 0; done:@shadow 42; } == 42);
+let body_result = @result {
+    let mut i = 0;
+    while i < 2 @(outer_name!) {
+        i += 1;
+        if (i == 1) done:outer_name;
+        done:result 42;
+    };
+    0
+};
+assert(body_result == 42);
+let ignored_computed = {
+    @(KeepName<@_>) { if (true) done 42 else 0; };
+    0
+};
+assert(ignored_computed == 42);
+fn remaining() => (20, 22);
+let expanded_exit = {
+    let values = (if (true) done 42 else 0, remaining()!);
+    values.0
+};
+assert(expanded_exit == 42);
+
 
 @reuse {};
 @reuse {};

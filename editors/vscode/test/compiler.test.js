@@ -643,6 +643,23 @@ test("reports composite value types, field owners and slice operators", async ()
     assert.deepEqual(slice.operators.map(span => source.slice(...span)), ["[", "..", "]"]);
 });
 
+test("resolves bare and computed exit targets to their label declarations", async () => {
+    const source = [
+        "form Label<T: const>: ::Kinds::Name => @selected;",
+        "let literal = @outer { done:outer 42; };",
+        'let computed = @(Label<"entry">) { done:Label<"entry"> 42; };',
+    ].join("\n");
+    const { diagnostics, semantics } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const bare = semantics.occurrences.find(item => item.declaration &&
+        item.range[0] === source.indexOf("done:outer") + "done:".length);
+    assert.equal(source.slice(...bare.declaration.range), "outer");
+    const calculated = semantics.occurrences.find(item => item.declaration &&
+        item.range[0] === source.lastIndexOf('Label<"entry">') &&
+        source.slice(...item.range) === 'Label<"entry">');
+    assert.equal(source.slice(...calculated.declaration.range), '(Label<"entry">)');
+});
+
 test("analyzes initializer subjects, scoped bindings and unary inversion", async () => {
     const source = [
         "struct Point { x:i32, y:i32 };",

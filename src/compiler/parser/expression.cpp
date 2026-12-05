@@ -124,7 +124,7 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         return parse_mod(begin);
     if (take("form"))
         return parse_form(begin);
-    if (labeled_block()) {
+    if (exit_label_boundary != boundary() && labeled_block()) {
         auto marker = control_label();
         if (!marker)
             return marker.error();
@@ -134,7 +134,8 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         std::vector<Span> operators{previous()};
         if (take("_")) {
             const auto placeholder = previous();
-            if (placeholder.end < token.span.begin && (is_name(token) || token.text == "(")) {
+            if (exit_label_boundary != boundary() && placeholder.end < token.span.begin &&
+                (is_name(token) || token.text == "(")) {
                 auto operand = postfix(false);
                 if (!operand)
                     return operand.error();
@@ -294,21 +295,13 @@ std::optional<ParsentRef> Parser::category_constraint(bool before_form_body, boo
         return {};
     constexpr std::string_view delimiters[]{"=", "=>", "<=>", ",", ";", ")", "]", "}", ">", "as", "|", "..."};
     bool bare = next.kind == TokenKind::end || std::ranges::find(delimiters, next.text) != std::end(delimiters);
-    if (before_form_body && next.text == ":" && labeled_block(1))
-        bare = true;
-    if (before_form_body && (next.text == "{" || (next.text == "@" && labeled_block(1)))) {
+    const auto body_open = !before_form_body ? std::nullopt :
+        next.text == "{" ? std::optional{index + 1} : labeled_block_open(1);
+    if (body_open) {
         // A braced expression followed by an arrow can be the result constraint.
         // Otherwise the braces can start the form body.
-        unsigned depth = 1;
-        auto close = index + (next.text == "@" ? 4 : 2);
-        while (close < tokens.size() && depth) {
-            const auto text = tokens[close++].text;
-            if (text == "{")
-                ++depth;
-            else if (text == "}")
-                --depth;
-        }
-        const auto following = depth || close == tokens.size() ? std::string_view{} : tokens[close].text;
+        const auto close = group_closes[*body_open];
+        const auto following = close ? tokens[close + 1].text : std::string_view{};
         bare = following != "=>" && following != "|" && following != "::" &&
                following != "[" && following != "." && following != "(" && following != "*" &&
                following != "!" && following != "<" && following != "^" && following != "->";
@@ -352,6 +345,8 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
     if (!lhs)
         return lhs.error();
     for (;;) {
+        if (exit_value_follows())
+            break;
         if (take("::")) {
             auto selected = qualify(*lhs);
             if (!selected)
@@ -433,7 +428,7 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
     auto lhs   = postfix(allow_struct_init);
     if (!lhs)
         return lhs.error();
-    while (index != angle_end && !closes_bar_list()) {
+    while (index != angle_end && !closes_bar_list() && !exit_value_follows()) {
         auto op = statement_operator();
         bool greater_equal = op.text == ">" && tokens[index + 1].text == "=" &&
                              op.span.end == tokens[index + 1].span.begin;

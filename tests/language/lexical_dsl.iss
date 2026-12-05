@@ -1,7 +1,7 @@
 assert({ @_ { done 1; }; 2 } == 1);
 const skipped = { const @_ { done 42; }; done 0; };
 assert_const<skipped == 42>;
-const computed_empty = { const :(@_) { done 42; }; done 0; };
+const computed_empty = { const @(@_) { done 42; }; done 0; };
 assert_const<computed_empty == 42>;
 
 form NameOf<> => @created;
