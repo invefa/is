@@ -20,6 +20,7 @@ const operatorKinds = new Map([
     ["logical not", "Logical negation"], ["retain", "Entity retention"],
     ["retain target", "Retention of the resolved target"], ["solve", "Entity interpretation"],
     ["boundary expansion", "Expand one level of components"],
+    ["never type", "Type with no normal result"],
     ["dot", "Member or position selection"], ["path", "Path lookup"],
     ["call", "Function call"], ["form application", "Form application"],
     ["subscript", "Array subscript"], ["slice", "Array slice"],

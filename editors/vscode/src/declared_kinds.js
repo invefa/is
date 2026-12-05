@@ -82,6 +82,7 @@ function declaredKinds(syntax, resolved, entities = []) {
             case "enum": return { kind: "enum", variants: node.children.map(id => nodes[id])
                 .filter(child => child.kind === "variant").map(child => child.label) };
             case "const": return { kind: "constexpr" };
+            case "never type": return { kind: "basetype" };
             case "string": return { kind: "literal" };
             case "mod": return { kind: "space" };
             case "fn signature": return { kind: "fntype" };

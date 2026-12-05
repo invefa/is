@@ -223,6 +223,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     if (auto constant = std::get_if<parser::ConstExpr>(&node.as))
         return elaborate_constexpr(constant->operand, env);
     if (auto solve = std::get_if<parser::Solve>(&node.as)) {
+        if (parsent.is_never_type(*solve))
+            return Compctx::never_type;
         auto target = elaborate_compent(solve->operand, env, Access::raw);
         if (!target)
             return target.error();

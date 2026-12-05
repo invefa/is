@@ -137,23 +137,36 @@ assert(Field == 42);
     assert_const<concept { Number <=> const, NumberType <=> type }!>;
 };
 
+use Never = ()!;
+use NeverTuple = ((()!), i32);
 assert_const<concept {
     i32 <=> patt type,
     i8 <=> BaseType, i16 <=> BaseType, i32 <=> BaseType, i64 <=> BaseType, isize <=> BaseType,
     u8 <=> BaseType, u16 <=> BaseType, u32 <=> BaseType, u64 <=> BaseType, usize <=> BaseType,
     f32 <=> BaseType, f64 <=> BaseType, bool <=> BaseType, char <=> BaseType, str <=> BaseType,
-    (type (loop {})) <=> BaseType,
+    Never <=> BaseType,
+    Never <=> patt ()!,
+    (type (loop {})) <=> Never,
+    (()!,) <=> (),
+    NeverTuple <=> patt (Never, i32),
     Record <=> patt struct,
     Choice <=> patt enum,
     (i32 | str) <=> ::Kinds::SumType,
     (<>) <=> patt <>,
 }!>;
 assert_const<!concept { () <=> BaseType }!>;
+assert_const<!concept { () <=> patt ()! }!>;
 assert_const<!concept { 42 <=> BaseType }!>;
 assert_const<!concept { Record <=> BaseType }!>;
 assert_const<!concept { (type i32) <=> BaseType }!>;
 form Basic<T: BaseType>: BaseType => T;
 assert_const<concept { Basic<char> <=> char }!>;
+assert_const<concept { Basic<()!> <=> Never }!>;
+fn diverge(): ()! { loop {} }
+use Inferred = fn() { loop {} };
+assert_const<concept { (type diverge()) <=> Never, (type Inferred()) <=> Never }!>;
+fn answer(): i32 { 42 }
+assert(answer(()!) == 42);
 assert_const<!concept { (i32 | i32) <=> ::Kinds::SumType }!>;
 form EmptyForm<> {}
 form EmptyExit<>: <> { done; }

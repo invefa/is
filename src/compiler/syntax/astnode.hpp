@@ -409,5 +409,10 @@ struct Parsent {
     const AstNode& operator[](ParsentRef ref) const {
         return nodes[static_cast<std::size_t>(ref)];
     }
+
+    bool is_never_type(const Solve& syntax) const {
+        const auto* unit = std::get_if<Group>(&(*this)[syntax.operand].as);
+        return unit && !unit->inner;
+    }
 };
 } // namespace islang::parser

@@ -508,10 +508,12 @@ class SyntaxTree {
                     node.kind = "logical not";
                 else if constexpr (std::is_same_v<T, ConstExpr>)
                     node.kind = "const";
-                else if constexpr (std::is_same_v<T, Solve>)
-                    node.kind = trace.expansions.contains(ref)
-                        ? "boundary expansion" : "solve";
-                else {
+                else if constexpr (std::is_same_v<T, Solve>) {
+                    if (trace.expansions.contains(ref))
+                        node.kind = "boundary expansion";
+                    else
+                        node.kind = parsent.is_never_type(item) ? "never type" : "solve";
+                } else {
                     static_assert(std::is_same_v<T, Retain>);
                     node.kind = item.resolve ? "retain target" : "retain";
                 }

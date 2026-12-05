@@ -177,6 +177,8 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
         return {};
     if (type == Compctx::unit)
         return "()";
+    if (type == Compctx::never_type)
+        return "()!";
     if (type == Compctx::bool_type)
         return "::bool";
     if (type == Compctx::str_type)
@@ -225,7 +227,8 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
                     parts += member.name + (spelling.starts_with("::") ? ": " : ":");
                     break;
                 }
-            parts += spelling;
+            // A bare ()! in a tuple list expands zero items.
+            parts += tuple->parts[i] == Compctx::never_type ? "(" + spelling + ")" : spelling;
         }
         return "(" + parts + (tuple->parts.size() == 1 && tuple->members.empty() ? ",)" : ")");
     }

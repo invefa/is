@@ -14,7 +14,7 @@ std::string_view value_name(ValueType type) {
         case ValueType::str:         return "str";
         case ValueType::array:       return "";
         case ValueType::unit:        return "()";
-        case ValueType::never:       return "never";
+        case ValueType::never:       return "()!";
         case ValueType::unavailable: return "";
         default:                     return number_name(type);
     }
@@ -31,7 +31,8 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
         for (auto part : parts) {
             if (!result.empty())
                 result += ", ";
-            result += describe(part);
+            auto spelling = describe(part);
+            result += part == never_type ? "(" + spelling + ")" : spelling;
         }
         return result;
     };

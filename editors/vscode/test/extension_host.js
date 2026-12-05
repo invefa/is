@@ -350,6 +350,7 @@ async function checkLanguageColors() {
             "form Keep<X: type>: type => X;",
             "struct Packet { value: i32 };",
             "use Kept = Keep<Packet>;",
+            "use Never = ()!;",
             "assert(state > fixed);",
             "assert_const<const Id<i32> == Id<Id<i32>>>;",
             "let mut bits = 8;",
@@ -378,6 +379,11 @@ async function checkLanguageColors() {
     assert.equal(count("is", "variable"), 2, JSON.stringify(tokens));
     assert.equal(count("X", "type"), 1, "Declaration follows the form parameter constraint");
     assert.equal(count("X", "struct"), 1, "Body reference follows the instantiated entity");
+    assert.equal(count("Never", "type"), 1);
+    const never = document.positionAt(document.getText().indexOf("()!") + 2);
+    const hover = await vscode.commands.executeCommand("vscode.executeHoverProvider", document.uri, never);
+    const description = hover.flatMap(item => item.contents).map(content => content.value ?? content).join("\n");
+    assert.match(description.replaceAll("&nbsp;", " "), /Type with no normal result/);
 }
 
 async function checkInspection() {

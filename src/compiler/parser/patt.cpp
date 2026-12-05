@@ -727,6 +727,15 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
             return expected("expected ')' after expression pattern");
         return node(begin, PattTerm{PattSyntax::expr, {*term}}, {marker});
     }
+    if (token.text == "(" && tokens[index + 1].text == ")" && tokens[index + 2].text == "!") {
+        auto unit = primary(false);
+        if (!unit)
+            return unit.error();
+        const auto op = token;
+        advance();
+        auto type = apply_unary(op, *unit, begin, false, {op.span});
+        return node(begin, PattTerm{PattSyntax::exact, {}, type});
+    }
     if (take("("))
         return pattern_sequence(begin, PattTerm{PattSyntax::tuple}, match_arm);
     if (take("<"))
