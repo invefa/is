@@ -119,7 +119,7 @@ function collectTokens(document, state) {
             resolved.set(key, group[0].entity);
         }
     }
-    state.declared = declaredKinds(syntax, resolved);
+    state.declared = declaredKinds(syntax, resolved, semantics?.entities);
     const missing = new Set((semantics?.probes ?? []).filter(probe =>
         probe.flags & (inspection.probeFlags.missingMember | inspection.probeFlags.missingField))
         .map(probe => probe.range.join(":")));

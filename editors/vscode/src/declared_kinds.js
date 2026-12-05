@@ -24,7 +24,7 @@ function hasDeclarationTarget(node) {
 
 // A form can have a known lexical binding before its body has ever been
 // instantiated. Track those names without trying to elaborate dependent code.
-function declaredKinds(syntax, resolved) {
+function declaredKinds(syntax, resolved, entities = []) {
     const hints = new Map();
     if (!syntax) {
         return hints;
@@ -41,6 +41,25 @@ function declaredKinds(syntax, resolved) {
     };
     const nested = parent => ({ bindings: new Map(), parent });
 
+    function resolvePath(children, env, onMember) {
+        let target = entity(children[0], env);
+        for (const member of children.slice(1)) {
+            const known = resolved.get(key(member.selection));
+            if (known) {
+                target = known;
+            } else if (target?.kind === "enum" && target.variants?.includes(member.label)) {
+                target = { kind: "enum variant" };
+            } else if (target?.kind === "space" || target?.kind === "enum") {
+                const link = target.links?.find(item => item.name === member.label);
+                target = entities[link?.target];
+            } else {
+                target = undefined;
+            }
+            onMember?.(member, target);
+        }
+        return target;
+    }
+
     function entity(node, env) {
         if (!node) {
             return undefined;
@@ -51,10 +70,15 @@ function declaredKinds(syntax, resolved) {
         }
         switch (node.kind) {
             case "name": return lookup(env, node.label);
-            case "path": {
-                const member = nodes[node.children.at(-1)];
-                return resolved.get(key(member.selection));
+            case "path": return resolvePath(node.children.map(id => nodes[id]), env);
+            case "form application": {
+                const product = entity(nodes[node.children[0]], env)?.product;
+                if (!product) return undefined;
+                if (product.order === 1) return { kind: product.kind, variants: product.variants };
+                return { kind: "form", product: { ...product, order: product.order - 1 } };
             }
+            case "enum": return { kind: "enum", variants: node.children.map(id => nodes[id])
+                .filter(child => child.kind === "variant").map(child => child.label) };
             case "const": return { kind: "constexpr" };
             case "string": return { kind: "literal" };
             case "mod": return { kind: "space" };
@@ -165,6 +189,9 @@ function declaredKinds(syntax, resolved) {
                 if (guarantee) hint(member.leaf.selection, {
                     kind: guarantee.kind, guarantee, path: [member.owner.label, ...member.path].join("::"),
                 }, "reference");
+            }
+            if (deferred) {
+                resolvePath(children, env, (part, target) => hint(part.selection, target, "reference"));
             }
             visit(children[0], env, deferred);
             return;

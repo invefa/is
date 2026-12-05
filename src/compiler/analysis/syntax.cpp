@@ -94,9 +94,8 @@ class SyntaxTree {
         if (node.builtin)
             out << ",\"builtin\":true";
         if (node.product) {
-            out << ",\"product\":{\"kind\":";
-            write_string(out, node.product->kind);
-            out << ",\"order\":" << node.product->order << '}';
+            out << ",\"product\":";
+            write_product(out, *node.product);
         }
         if (!node.operators.empty()) {
             out << ",\"operators\":";

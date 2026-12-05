@@ -269,6 +269,46 @@ test("reports declaration sites separately from entity identity and describes co
     assert.equal(field.ownerType, "Packet");
 });
 
+test("recognizes enum variants in uninstantiated library forms", async () => {
+    const sourcePath = path.resolve(__dirname, "../../../lib/slice.is");
+    const source = (await fs.readFile(sourcePath, "utf8")).replace(/\r\n/g, "\n");
+    const { diagnostics, semantics, syntax } = await report(source, sourcePath);
+    assert.deepEqual(diagnostics, []);
+
+    const resolved = new Map(semantics.occurrences.filter(item =>
+        !item.instantiated && !["expression", "definition"].includes(item.role))
+        .map(item => [item.range.join(":"), semantics.entities[item.target]]));
+    const hints = declaredKinds(syntax, resolved, semantics.entities);
+    const variants = [...source.matchAll(/::(some|none)\b/g)];
+    assert.equal(variants.length, 10);
+    for (const match of variants) {
+        const start = match.index + 2;
+        const hint = hints.get(`${start}:${start + match[1].length}`);
+        assert.equal(hint?.entity.kind, "enum variant", `missing hint at offset ${start}`);
+        assert.equal(hint.role, "reference");
+    }
+});
+
+test("only infers declared variant names for a local form's enum product", async () => {
+    const source = [
+        "form Reading<T: type>: enum => enum { missing, value(T) };",
+        "fn read<T>(input: T) {",
+        "    use Local = Reading<T>;",
+        "    Local::value(input);",
+        "    Reading<T>::missing();",
+        "    Local::unknown();",
+        "}",
+    ].join("\n");
+    const { diagnostics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const hints = declaredKinds(syntax, new Map());
+    for (const name of ["value", "missing", "unknown"]) {
+        const start = source.lastIndexOf(`::${name}`) + 2;
+        assert.equal(hints.get(`${start}:${start + name.length}`)?.entity.kind,
+            name === "unknown" ? undefined : "enum variant");
+    }
+});
+
 test("reports exact operator spans, types, and observed compile-time values", async () => {
     const source = [
         "use x = 3; use y = 5;",

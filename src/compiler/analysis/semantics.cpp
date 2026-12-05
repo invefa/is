@@ -680,9 +680,8 @@ public:
             if (auto form = std::get_if<Form>(&compent)) {
                 write_guarantees(out, *form);
                 if (auto product = form_product(*form, ctx)) {
-                    out << ",\"product\":{\"kind\":";
-                    write_string(out, product->kind);
-                    out << ",\"order\":" << product->order << '}';
+                    out << ",\"product\":";
+                    write_product(out, *product);
                 }
             }
             auto definition = definitions[i];
