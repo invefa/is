@@ -119,6 +119,10 @@ class Codegen {
         return encode_index(Opcode::make_product, index, products.size(), span);
     }
 
+    Result<Instruction> encode(const lir::Uninitialized&, Span span) const {
+        return Instruction{Opcode::uninitialized, 0, span};
+    }
+
     Result<Instruction> encode(const lir::MakeSlice& op, Span span) const {
         return Instruction{Opcode::make_slice, op.lower | (op.upper << 1), span};
     }
@@ -142,7 +146,7 @@ class Codegen {
 
     Result<Instruction> encode(const lir::UnionAccess& op, Span span) const {
         constexpr Opcode operations[] = {Opcode::make_union, Opcode::read_union,
-                                          Opcode::write_union, Opcode::write_union_pointer};
+                                          Opcode::write_union, Opcode::address_union_member};
         auto opcode = operations[static_cast<std::size_t>(op.operation)];
         return Instruction{opcode, ArrayOperand{op.depth, op.member}.encode(), span};
     }
@@ -156,7 +160,10 @@ class Codegen {
     }
 
     Result<Instruction> encode(const lir::Initialized& op, Span span) const {
-        return encode_index(Opcode::initialized, op.slot, fn.slots, span);
+        auto address = encode(lir::Address{op.slot, op.depth, false, false}, span);
+        if (!address)
+            return address.error();
+        return Instruction{Opcode::initialized, address->operand, span};
     }
 
     Result<Instruction> encode(const lir::CloseLocal& op, Span span) const {

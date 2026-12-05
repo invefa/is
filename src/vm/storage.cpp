@@ -1,4 +1,5 @@
 #include "storage.hpp"
+#include <algorithm>
 #include <bit>
 
 namespace islang {
@@ -56,6 +57,27 @@ const VmWord* selected(const VmWord& word, std::span<const VmWord> indices) {
         result = &array->at(*index);
     }
     return result;
+}
+
+bool initialized(const VmWord& word) {
+    if (auto array = array_of(word); array && array->parts)
+        return std::ranges::all_of(array->elements, initialized);
+    return !std::holds_alternative<std::monostate>(word);
+}
+
+bool can_address(const VmWord& word, std::span<const VmWord> indices) {
+    const auto* part = &word;
+    for (const auto& item : indices) {
+        // A projection from an uninitialized value is checked when it is accessed.
+        if (std::holds_alternative<std::monostate>(*part))
+            return true;
+        auto array = array_of(*part);
+        auto index = array ? checked_index(item, array->size()) : std::nullopt;
+        if (!index)
+            return false;
+        part = &array->at(*index);
+    }
+    return true;
 }
 
 std::optional<VmArrayRef> slice_of(VmArrayRef array, const VmWord* lower, const VmWord* upper) {

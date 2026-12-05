@@ -49,7 +49,6 @@ enum class Opcode {
     make_union,
     read_union,
     write_union,
-    write_union_pointer,
     ret_union,
     bit_op,
     initialized,
@@ -57,7 +56,9 @@ enum class Opcode {
     call_indirect,
     ret_fn,
     make_closure,
-    span_stride
+    span_stride,
+    uninitialized,
+    address_union_member
 };
 
 struct Instruction {

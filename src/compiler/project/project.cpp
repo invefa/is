@@ -53,6 +53,7 @@ class Projection {
         bool        initialized;
         bool        possibly_initialized;
         bool        components{};
+        std::vector<std::size_t> path{};
     };
 
     using Locals = std::map<CompentRef, Local>;
@@ -202,13 +203,24 @@ class Projection {
             if (!ctx.writable(target.id))
                 return invalid(target.span, "cannot modify immutable region");
         }
-        emit({lir::StV{it->second.slot}, target.span});
+        const auto& storage = it->second;
+        if (!storage.path.empty()) {
+            push_storage_path(storage, target.span);
+            emit({lir::LdV{storage.slot}, target.span});
+            emit({lir::ArraySet{storage.path.size()}, target.span});
+        }
+        emit({lir::StV{storage.slot}, target.span});
         it->second.initialized = it->second.possibly_initialized = true;
         return std::monostate{};
     }
 
     void push_index(std::size_t position, Span span) {
         emit({lir::Push{Number{ValueType::usize, position}}, span});
+    }
+
+    void push_storage_path(const Local& storage, Span span) {
+        for (auto position : storage.path)
+            push_index(position, span);
     }
 
     lir::MakeProduct layout(const Tuple& tuple) const {
@@ -241,19 +253,13 @@ class Projection {
             emit({lir::ArrayGet{}, region.span});
             return std::monostate{};
         }
-        if (local->second.components) {
-            const auto& structure = type_as<Struct>(ctx[ctx.region_of(region.id)->type]);
-            for (auto field : structure.fields) {
-                auto place = ctx.find_field_place(region.id, field);
-                if (auto status = read({*place, region.span}); !status)
-                    return status;
-            }
-            emit({layout(structure), region.span});
-            return std::monostate{};
-        }
-        if (!local->second.initialized)
+        if (!initialized(region.id))
             return invalid(region.span, "read of uninitialized region");
         emit({lir::LdV{local->second.slot}, region.span});
+        for (auto position : local->second.path) {
+            push_index(position, region.span);
+            emit({lir::ArrayGet{}, region.span});
+        }
         return std::monostate{};
     }
 
@@ -381,7 +387,7 @@ class Projection {
             auto local = locals.find(region);
             if (local == locals.end())
                 return invalid(operand.span, "captured region has no instance in this frame");
-            if (local->second.components || !local->second.initialized)
+            if (local->second.components || !local->second.initialized || !local->second.path.empty())
                 return invalid(operand.span, "capture requires an initialized, directly stored region");
             closure.captures.push_back(local->second.slot);
         }
@@ -571,15 +577,36 @@ class Projection {
         return std::monostate{};
     }
 
+    void reserve_product(const Struct& structure, Span span) {
+        for (auto field : structure.fields) {
+            auto type = ctx.region_of(field)->type;
+            if (auto inner = type_if<Struct>(&ctx[type]))
+                reserve_product(*inner, span);
+            else
+                emit({lir::Uninitialized{}, span});
+        }
+        emit({layout(structure), span});
+    }
+
     Status statement(const Declare& op) {
         const auto& region = *ctx.region_of(op.region.id);
-        if (op.components) {
-            locals.insert_or_assign(op.region.id, Local{0, false, false, true});
-            return std::monostate{};
-        }
         if (!is_stored_value(isvm::type_representation(region.type, ctx)))
             return invalid(op.region.span, "local type has no runtime storage");
-        locals.insert_or_assign(op.region.id, Local{local_slot(), false, false});
+        Local storage{0, false, false, op.components};
+        const auto* field = std::get_if<FieldPlace>(&ctx[op.region.id]);
+        const auto parent = field ? locals.find(field->base) : locals.end();
+        if (parent != locals.end() && parent->second.components) {
+            storage.slot = parent->second.slot;
+            storage.path = parent->second.path;
+            storage.path.push_back(ctx.field_position(*field));
+        } else {
+            storage.slot = local_slot();
+            if (op.components) {
+                reserve_product(type_as<Struct>(ctx[region.type]), op.region.span);
+                emit({lir::StV{storage.slot}, op.region.span});
+            }
+        }
+        locals.insert_or_assign(op.region.id, std::move(storage));
         if (!op.initial)
             return std::monostate{};
         return statement(Assign{op.region, *op.initial});
@@ -588,11 +615,16 @@ class Projection {
     struct Place {
         EntRef root;
         std::vector<PlaceIndex> indices;
+        std::optional<ValueType> union_member{};
     };
 
     Place place_path(EntRef target) const {
         Place place{target, {}};
         auto& root = place.root;
+        if (const auto* member = std::get_if<UnionMember>(&ctx[root.id])) {
+            place.union_member = isvm::value_representation(member->member, ctx);
+            root = member->base;
+        }
         while (!locals.contains(root.id)) {
             auto projection = ctx.place_projection(root);
             if (!projection)
@@ -618,6 +650,14 @@ class Projection {
     }
 
     Status pointer_to(EntRef target, const Place& place) {
+        if (auto status = address_root(target, place); !status)
+            return status;
+        if (place.union_member)
+            emit({lir::UnionAccess{lir::UnionOp::address, *place.union_member}, target.span});
+        return std::monostate{};
+    }
+
+    Status address_root(EntRef target, const Place& place) {
         if (auto deref = std::get_if<Dereference>(&ctx[place.root.id])) {
             if (auto status = value(deref->pointer); !status)
                 return status;
@@ -627,39 +667,40 @@ class Projection {
                 emit({lir::OffsetAddress{place.indices.size()}, target.span});
             return std::monostate{};
         }
-        if (auto status = push_path(place, target.span); !status)
-            return status;
         bool writable = ctx.writable(target.id);
         bool is_static = ctx.region_of(place.root.id) && ctx.region_of(place.root.id)->is_static;
         std::size_t slot;
+        std::size_t depth = place.indices.size();
         if (is_static) {
             slot = static_slot(place.root.id);
         } else {
             auto local = locals.find(place.root.id);
-            if (local == locals.end() || !local->second.initialized || local->second.components)
-                return invalid(target.span, "address requires an initialized, directly stored region");
+            if (local == locals.end())
+                return invalid(target.span, "place has no storage in this frame");
             slot = local->second.slot;
+            depth += local->second.path.size();
+            push_storage_path(local->second, target.span);
         }
-        emit({lir::Address{slot, place.indices.size(), writable, is_static},
-                                target.span});
+        if (auto status = push_path(place, target.span); !status)
+            return status;
+        emit({lir::Address{slot, depth, writable, is_static}, target.span});
         return std::monostate{};
     }
 
     Status project_update(const Update& op, Span span) {
-        auto member = std::get_if<UnionMember>(&ctx[op.target.id]);
-        auto target = member ? member->base : op.target;
         auto kind = isvm::value_representation(op.target.id, ctx);
 
         // The pointer holds the resolved location while the right operand runs.
-        if (auto status = pointer_to(target); !status)
+        auto place = place_path(op.target);
+        if (locals.contains(place.root.id) && !initialized(place.root.id))
+            return invalid(op.target.span, "read of uninitialized region");
+        if (auto status = pointer_to(op.target, place); !status)
             return status;
         auto address = routine.slots++;
         auto result = routine.slots++;
         emit({lir::StV{address}, span});
         emit({lir::LdV{address}, span});
         emit({lir::ReadPointer{}, span});
-        if (member)
-            emit({lir::UnionAccess{lir::UnionOp::read, kind}, span});
         if (op.old_value) {
             emit({lir::StV{result}, span});
             emit({lir::LdV{result}, span});
@@ -673,30 +714,25 @@ class Projection {
             emit({lir::LdV{result}, span});
         }
         emit({lir::LdV{address}, span});
-        if (member)
-            emit({lir::UnionAccess{lir::UnionOp::write_pointer, kind}, span});
-        else
-            emit({lir::WritePointer{}, span});
+        emit({lir::WritePointer{}, span});
         emit({lir::LdV{result}, span});
         return std::monostate{};
     }
 
-    Status assign_union(EntRef target, const UnionMember& member) {
+    Status assign_union(EntRef target, const Place& place) {
         if (!ctx.writable(target.id))
             return invalid(target.span, "cannot modify immutable union region");
-        auto place = place_path(member.base);
-        auto type = isvm::value_representation(member.member, ctx);
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
-            if (auto status = pointer_to(member.base, place); !status)
+            if (auto status = pointer_to(target, place); !status)
                 return status;
-            emit({lir::UnionAccess{lir::UnionOp::write_pointer, type}, target.span});
+            emit({lir::WritePointer{}, target.span});
             return std::monostate{};
         }
         if (auto status = push_path(place, target.span); !status)
             return status;
         if (auto status = read(place.root); !status)
             return status;
-        emit({lir::UnionAccess{lir::UnionOp::write, type, place.indices.size()},
+        emit({lir::UnionAccess{lir::UnionOp::write, *place.union_member, place.indices.size()},
                                 target.span});
         return write(place.root);
     }
@@ -724,9 +760,9 @@ class Projection {
     }
 
     Status assign_to(const Assign& op) {
-        if (auto member = std::get_if<UnionMember>(&ctx[op.target.id]))
-            return assign_union(op.target, *member);
         auto place = place_path(op.target);
+        if (place.union_member)
+            return assign_union(op.target, place);
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
             if (!ctx.writable(op.target.id))
                 return invalid(op.target.span, "cannot modify immutable region");
@@ -761,7 +797,8 @@ class Projection {
         if (!local->second.possibly_initialized)
             return statement(Assign{op.target, op.source, true});
 
-        emit({lir::Initialized{local->second.slot}, op.target.span});
+        push_storage_path(local->second, op.target.span);
+        emit({lir::Initialized{local->second.slot, local->second.path.size()}, op.target.span});
         const auto initialize = reserve_block();
         const auto join = reserve_block();
         terminate({lir::Branch{join, initialize}, op.target.span});
@@ -775,7 +812,10 @@ class Projection {
     }
 
     bool initialized(CompentRef id) const {
-        const auto& local = locals.at(id);
+        auto entry = locals.find(id);
+        if (entry == locals.end())
+            return false;
+        const auto& local = entry->second;
         if (!local.components)
             return local.initialized;
 
@@ -797,15 +837,14 @@ class Projection {
 
     Status statement(const Finish& op) {
         auto instance = op.instance;
-        // Packed storage is addressable. Keep separate slots for a partial declaration.
+        // Keep the same storage root so addresses taken during construction stay valid.
         if (!initialized(instance.id))
             return std::monostate{};
-        if (auto status = read(instance); !status)
-            return status;
+        auto storage = locals.at(instance.id);
         forget_components(instance.id);
-        auto slot = local_slot();
-        locals.emplace(instance.id, Local{slot, true, true});
-        emit({lir::StV{slot}, instance.span});
+        storage.components = false;
+        storage.initialized = storage.possibly_initialized = true;
+        locals.emplace(instance.id, std::move(storage));
         return std::monostate{};
     }
 

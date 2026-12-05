@@ -12,6 +12,19 @@ Diag trap(Span span, std::string message) {
     return {DiagId::vm_error, span, std::move(message)};
 }
 
+std::variant<std::int64_t, Diag> read_union_member(const VmWord* word, ValueType type, Span span) {
+    auto storage = word ? std::get_if<VmUnion>(word) : nullptr;
+    auto bytes = representation_bytes(type);
+    if (!storage || bytes == 0)
+        return trap(span, "invalid union read");
+    if (storage->initialized < bytes)
+        return trap(span, "read of uninitialized union bytes");
+    auto scalar = storage->read(type);
+    if (!scalar)
+        return trap(span, "invalid union member representation");
+    return std::bit_cast<std::int64_t>(*scalar);
+}
+
 std::string_view mnemonic(Opcode op) {
     switch (op) {
         case Opcode::call:
@@ -102,8 +115,10 @@ std::string_view mnemonic(Opcode op) {
             return "union.read";
         case Opcode::write_union:
             return "union.write";
-        case Opcode::write_union_pointer:
-            return "union.write.pointer";
+        case Opcode::address_union_member:
+            return "union.address";
+        case Opcode::uninitialized:
+            return "uninitialized";
         case Opcode::ret_union:
             return "ret.union";
         case Opcode::ret_pointer:
@@ -150,7 +165,7 @@ void disassemble_routine(const VmFn& routine, std::ostream& output) {
             ins.opcode == Opcode::make_slice || ins.opcode == Opcode::close_local ||
             ins.opcode == Opcode::address || ins.opcode == Opcode::offset_address ||
             ins.opcode == Opcode::make_union || ins.opcode == Opcode::read_union ||
-            ins.opcode == Opcode::write_union || ins.opcode == Opcode::write_union_pointer)
+            ins.opcode == Opcode::write_union || ins.opcode == Opcode::address_union_member)
             output << ' ' << ins.operand;
         output << '\n';
     }
@@ -190,6 +205,8 @@ void render_array(const VmArray& array, const Artifact& artifact, std::ostream& 
             output << "<fn " << fn->index << '>';
         } else if (auto address = std::get_if<VmPointerRef>(&value)) {
             output << ((*address)->cell.expired() ? "<expired pointer>" : "<pointer>");
+        } else if (std::holds_alternative<std::monostate>(value)) {
+            output << "<uninitialized>";
         } else {
             auto scalar = std::get<std::int64_t>(value);
             auto type = array.type_at(i);
@@ -298,19 +315,31 @@ RunResult execute(const Artifact& artifact) {
             case Opcode::constant_bits:
                 stack.push_back(ins.operand);
                 break;
+            case Opcode::uninitialized:
+                stack.emplace_back(std::monostate{});
+                break;
+            case Opcode::initialized: {
+                auto operand = AddressOperand::decode(ins.operand);
+                if (ins.operand < 0 || operand.slot >= slots.size() || operand.depth > stack.size())
+                    return trap(ins.span, "invalid initialization check");
+                auto path = std::span<const VmWord>(stack).last(operand.depth);
+                const auto& slot = slots[operand.slot];
+                auto part = slot ? selected(slot->value, path) : nullptr;
+                const bool ready = part && initialized(*part);
+                stack.resize(stack.size() - operand.depth);
+                stack.emplace_back(static_cast<std::int64_t>(ready));
+                break;
+            }
             case Opcode::load:
             case Opcode::store:
-            case Opcode::initialized:
             case Opcode::close_local: {
                 if (ins.operand < 0 || static_cast<std::size_t>(ins.operand) >= slots.size())
                     return trap(ins.span, "invalid local slot");
                 auto& slot = slots[ins.operand];
-                if (ins.opcode == Opcode::initialized) {
-                    stack.emplace_back(static_cast<std::int64_t>(slot != nullptr));
-                } else if (ins.opcode == Opcode::close_local) {
+                if (ins.opcode == Opcode::close_local) {
                     slot.reset();
                 } else if (ins.opcode == Opcode::load) {
-                    if (!slot)
+                    if (!slot || std::holds_alternative<std::monostate>(slot->value))
                         return trap(ins.span, "read of uninitialized region");
                     stack.push_back(slot->value);
                 } else {
@@ -336,16 +365,10 @@ RunResult execute(const Artifact& artifact) {
             }
             case Opcode::read_union: {
                 auto type = ArrayOperand::decode(ins.operand).element;
-                auto storage = stack.empty() ? nullptr : std::get_if<VmUnion>(&stack.back());
-                auto bytes = representation_bytes(type);
-                if (!storage || bytes == 0)
-                    return trap(ins.span, "invalid union read");
-                if (storage->initialized < bytes)
-                    return trap(ins.span, "read of uninitialized union bytes");
-                auto scalar = storage->read(type);
-                if (!scalar)
-                    return trap(ins.span, "invalid union member representation");
-                stack.back() = std::bit_cast<std::int64_t>(*scalar);
+                auto result = read_union_member(stack.empty() ? nullptr : &stack.back(), type, ins.span);
+                if (auto error = std::get_if<Diag>(&result))
+                    return *error;
+                stack.back() = std::get<std::int64_t>(result);
                 break;
             }
             case Opcode::write_union: {
@@ -404,25 +427,37 @@ RunResult execute(const Artifact& artifact) {
                         return trap(ins.span, "expected pointer operand");
                     address = **parent;
                 } else {
-                    const auto& storage = operand.is_static ? statics : slots;
+                    auto& storage = operand.is_static ? statics : slots;
                     if (operand.slot >= storage.size())
                         return trap(ins.span, "invalid address slot");
-                    address = VmPointer{storage[operand.slot], {}, operand.writable};
+                    auto& slot = storage[operand.slot];
+                    if (!slot)
+                        store(slot, std::monostate{});
+                    address = VmPointer{slot, {}, operand.writable};
                 }
                 auto indices = stack.begin() + first + static_cast<std::size_t>(offset);
                 address.path.insert(address.path.end(), indices, indices + depth);
                 auto cell = address.cell.lock();
                 if (!cell)
                     return trap(ins.span, "address refers to a region outside its lifetime");
-                if (!selected(cell->value, address.path))
+                if (address.union_member || !can_address(cell->value, address.path))
                     return trap(ins.span, "address index out of bounds");
                 stack.resize(first);
                 stack.emplace_back(std::make_shared<const VmPointer>(std::move(address)));
                 break;
             }
+            case Opcode::address_union_member: {
+                auto pointer = stack.empty() ? nullptr : std::get_if<VmPointerRef>(&stack.back());
+                auto type = ArrayOperand::decode(ins.operand).element;
+                if (!pointer || !*pointer || (*pointer)->union_member || representation_bytes(type) == 0)
+                    return trap(ins.span, "invalid union member address");
+                auto address = **pointer;
+                address.union_member = type;
+                stack.back() = std::make_shared<const VmPointer>(std::move(address));
+                break;
+            }
             case Opcode::read_pointer:
-            case Opcode::write_pointer:
-            case Opcode::write_union_pointer: {
+            case Opcode::write_pointer: {
                 bool write = ins.opcode != Opcode::read_pointer;
                 if (stack.size() < static_cast<std::size_t>(1 + write))
                     return trap(ins.span, "missing pointer operand");
@@ -433,22 +468,30 @@ RunResult execute(const Artifact& artifact) {
                 auto cell = pointer->cell.lock();
                 if (!cell)
                     return trap(ins.span, "pointer refers to a region outside its lifetime");
+                auto member = pointer->union_member;
+                const auto selected_value = selected(cell->value, pointer->path);
+                if (!selected_value)
+                    return trap(ins.span, "invalid pointer location");
+                if (!initialized(*selected_value))
+                    return trap(ins.span, write ? "write through pointer requires an initialized place" :
+                                                  "read of uninitialized region through pointer");
                 if (write) {
                     if (!pointer->writable)
                         return trap(ins.span, "cannot modify immutable region through pointer");
                     const auto& value = stack[stack.size() - 2];
-                    auto updated = ins.opcode == Opcode::write_union_pointer
-                        ? update_union(cell->value, pointer->path, value,
-                                       ArrayOperand::decode(ins.operand).element)
+                    auto updated = member
+                        ? update_union(cell->value, pointer->path, value, *member)
                         : replace_element(cell->value, pointer->path, value);
                     if (!updated)
                         return trap(ins.span, "invalid pointer write");
                     cell->value = std::move(*updated);
                     stack.resize(stack.size() - 2);
+                } else if (member) {
+                    auto result = read_union_member(selected_value, *member, ins.span);
+                    if (auto error = std::get_if<Diag>(&result))
+                        return *error;
+                    stack.back() = std::get<std::int64_t>(result);
                 } else {
-                    auto selected_value = selected(cell->value, pointer->path);
-                    if (!selected_value)
-                        return trap(ins.span, "invalid pointer read");
                     stack.back() = *selected_value;
                 }
                 break;
@@ -461,7 +504,8 @@ RunResult execute(const Artifact& artifact) {
                     return trap(ins.span, "missing product component");
                 auto first = stack.end() - static_cast<std::ptrdiff_t>(parts.size());
                 for (std::size_t i = 0; i < parts.size(); ++i)
-                    if (!word_matches(first[i], parts[i]))
+                    if (!std::holds_alternative<std::monostate>(first[i]) &&
+                        !word_matches(first[i], parts[i]))
                         return trap(ins.span, "invalid product component");
                 auto product = VmArray{ValueType::unavailable, {first, stack.end()}, parts};
                 stack.erase(first, stack.end());
@@ -491,6 +535,8 @@ RunResult execute(const Artifact& artifact) {
                 if (!index)
                     return trap(ins.span, "array index out of bounds");
                 auto item = array->at(*index);
+                if (std::holds_alternative<std::monostate>(item))
+                    return trap(ins.span, "read of uninitialized region");
                 stack.pop_back();
                 stack.back() = std::move(item);
                 break;

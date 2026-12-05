@@ -22,7 +22,7 @@ struct VmFnRef {
     std::shared_ptr<const VmEnvironment> environment{};
 };
 
-using VmWord = std::variant<std::int64_t, VmArrayRef, VmPointerRef, VmUnion, VmFnRef>;
+using VmWord = std::variant<std::int64_t, VmArrayRef, VmPointerRef, VmUnion, VmFnRef, std::monostate>;
 
 struct VmArray {
     ValueType           element;

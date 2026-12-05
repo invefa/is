@@ -437,6 +437,10 @@ check(--run "use empty = let:(); empty = ();" 1 "cannot assign to a region witho
 check(--run "let mut a = [10,20]; let p = &a[1]; a = [0,40]; *p = 42; a[1]" 0 "42")
 check(--run "struct P { n:i32 }; let mut p = P{0}; let ref = &p; ref.n = 42; p.n" 0 "42")
 check(--run "let a = 0; let p = &a; *p = 3;" 1 "immutable region through pointer")
+check(--run "let a:i32; let p = &a; a = 42; let q = &*p; *q" 0 "42")
+check(--run "let a:i32; let p = &a; *p" 1 "read of uninitialized region through pointer")
+check(--run "let mut a:i32; let p = &a; *p = 42;" 1 "write through pointer requires an initialized place")
+check(--run "fn make():i32[1] { [42] } &make()[0]" 1 "address requires a place")
 check(--run "let p = { let local = 42; done &local; }; *p" 1 "outside its lifetime")
 check(--run "fn make():i32* { let n = 42; return &n; } let p = make(); *p" 1 "outside its lifetime")
 check(--run [=[
@@ -499,6 +503,21 @@ check(--run "use U = union { byte:u8, flag:bool }; let u = U{byte: 2}; u.flag" 1
 check(--run "use U = union { byte:u8, word:u16 }; let mut a = [U{word: 256}]; a[0].byte = 42; a[0].word" 0 "298")
 check(--run "use U = union { byte:u8, word:u16 }; const ({ let mut u:U; u.word = 256; u.byte = 42; u.word })" 0 "298")
 check(--run "use U = union { byte:u8, word:u16 }; let mut u = U{word: 256}; let p = &u; p.byte = 42; u.word" 0 "298")
+check(--run [=[
+union U { byte:u8, word:u16 }
+struct P { value:U }
+let mut values = [P{U{word: 256}}];
+let byte = &values[0].value.byte;
+let word = &values[0].value.word;
+*byte = 41u8;
+values[0].value.byte++;
+assert(*word == 298u16);
+values[0].value.word = 512u16;
+assert(*byte == 0u8);
+*(&*word) = 42u16;
+values[0].value.word
+]=] 0 "42")
+check(--run "union U { byte:u8, word:u16 } let u = U{byte: 1u8}; let p = &u.word; *p" 1 "uninitialized union bytes")
 check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")
 
 # Scoped initialization, local bindings and checked updates.
@@ -518,7 +537,19 @@ check(--run "struct P { x:i32, y:i32 }; let p=(P{x:20}); p.y=22; p.x+p.y" 0 "42"
 check(--run "struct Q { x:i32 }; struct P { x:i32, q:Q }; let p=P{x:1,q:Q{x:42}}; p.q.x" 0 "42")
 check(--run "struct Q { x:i32 }; struct P { x:i32, q:Q }; let p=P{x:1,q:Q{x:.x}}; p.q.x" 1 "read of uninitialized region")
 check(--run "use U = union { byte:u8 }; let b = U{byte: .byte}; b.byte" 1 "read of uninitialized union bytes")
-check(--run "struct P { x:i32 }; let p = P{x:20, let ptr = &_.x;};" 1 "address of a region under construction")
+check(--run [=[
+struct Coordinate { value:i32 }
+struct Point { coordinate:Coordinate, alias:i32* }
+let mut point = Point{
+    use whole = &_.coordinate;
+    use part = &_.coordinate.value;
+    _.coordinate.value = 20;
+    alias: part;
+    assert(whole.value == 20);
+};
+*point.alias = 42;
+point.coordinate.value
+]=] 0 "42")
 check(--run ".x" 1 "no construction subject")
 check(--run "let mut x=20; use { a=10,b=12 } in x+=a+b; x" 0 "42")
 check(--run "let mut x=20; use a=22 in x+=a; a" 1 "unknown name")

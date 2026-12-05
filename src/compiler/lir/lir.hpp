@@ -54,6 +54,8 @@ struct MakeProduct {
     std::vector<ValueType> parts;
 };
 
+struct Uninitialized {};
+
 struct MakeSlice {
     bool lower, upper;
 };
@@ -69,7 +71,7 @@ struct OffsetAddress {
     std::size_t depth;
 };
 
-enum class UnionOp { make, read, write, write_pointer };
+enum class UnionOp { make, read, write, address };
 
 struct UnionAccess {
     UnionOp     operation;
@@ -81,7 +83,7 @@ struct ReadPointer {};
 struct WritePointer {};
 
 struct Initialized {
-    std::size_t slot;
+    std::size_t slot, depth{};
 };
 
 struct CloseLocal {
@@ -119,7 +121,8 @@ struct UnwindStack {
 };
 
 using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, SpanStride, Drop,
-                        Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, MakeArray, MakeProduct, MakeSlice, Length,
+                        Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, MakeArray,
+                        MakeProduct, Uninitialized, MakeSlice, Length,
                         Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
                         ArrayGet, ArraySet>;
 

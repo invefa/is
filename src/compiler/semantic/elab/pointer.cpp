@@ -9,15 +9,10 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
         if (!operand)
             return operand.error();
         auto type = ctx.type_of_value(operand->id);
-        auto place = ctx.place_of(operand->id);
-        if (auto receiver = env.construction_subject();
-            receiver && place && place->root == receiver)
-            return Diag{DiagId::invalid_operation, operand->span,
-                        "cannot take the address of a region under construction"};
-        if (std::holds_alternative<UnionMember>(ctx[operand->id]))
-            return Diag{DiagId::invalid_operation, span, "address requires an independent region"};
-        if (!place || !type || !is_stored_value(isvm::type_representation(*type, ctx)))
-            return Diag{DiagId::invalid_operation, span, "address requires a stored region"};
+        if (!ctx.place_of(operand->id))
+            return Diag{DiagId::invalid_operation, operand->span, "address requires a place"};
+        if (!type || !is_stored_value(isvm::type_representation(*type, ctx)))
+            return Diag{DiagId::invalid_operation, operand->span, "place has no addressable storage"};
         auto pointer = ctx.intern_type(Pointer{*type});
         return ctx.add(Expr{pointer, Address{*operand}});
     }
