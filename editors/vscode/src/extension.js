@@ -30,35 +30,40 @@ function activate(context) {
         return undefined;
     };
 
-    function refresh() {
-        for (const document of vscode.workspace.textDocuments) {
-            if (document.languageId === islang) {
-                analysis.forget(document);
-                analysis.schedule(document);
-            }
+    function scheduleVisible(editors = vscode.window.visibleTextEditors) {
+        const active = vscode.window.activeTextEditor;
+        if (active) analysis.schedule(active.document, 0);
+        for (const editor of editors) {
+            if (editor !== active) analysis.schedule(editor.document, 0);
         }
+        analysis.trimCache();
+    }
+
+    function refresh() {
+        analysis.reset();
+        problems.clear();
+        scheduleVisible();
     }
 
     context.subscriptions.push(
         analysis, problems, tree, repaint, sources,
-        sources.onDidCreate(refresh),
-        sources.onDidChange(refresh),
-        sources.onDidDelete(refresh),
-        vscode.workspace.onDidSaveTextDocument(document => {
-            if (document.languageId === islang) {
-                refresh();
-            }
-        }),
+        sources.onDidCreate(uri => analysis.invalidateDependents(uri, true)),
+        sources.onDidChange(uri => analysis.invalidateDependents(uri)),
+        sources.onDidDelete(uri => analysis.invalidateDependents(uri)),
+        vscode.workspace.onDidSaveTextDocument(document => analysis.saved(document)),
         vscode.window.createTreeView("islang.analysis", { treeDataProvider: tree }),
         analysis.onDidChange(document => {
-            problems.update(document, analysis.peek(document));
+            const state = analysis.peek(document);
+            if (!state || state.status === "pending") return;
+            problems.update(document, state);
             // VS Code requests new tokens on edits. For a compiler/configuration change
             // an already analyzed document may also need repainting.
-            if (analysis.peek(document)?.status === "ready") {
+            if (state.status === "ready" &&
+                vscode.window.visibleTextEditors.some(editor => editor.document === document)) {
                 repaint.fire(undefined);
             }
         }),
-        vscode.workspace.onDidOpenTextDocument(document => analysis.schedule(document, 0)),
+        vscode.window.onDidChangeVisibleTextEditors(scheduleVisible),
         vscode.workspace.onDidChangeTextDocument(event => {
             if (event.document.languageId === islang && event.contentChanges.length) {
                 analysis.edit(event);
@@ -76,11 +81,9 @@ function activate(context) {
             }
         }),
         vscode.workspace.onDidGrantWorkspaceTrust(refresh),
-        vscode.window.onDidChangeActiveTextEditor(editor => {
+        vscode.window.onDidChangeActiveTextEditor(() => {
             tree.refresh();
-            if (editor) {
-                analysis.schedule(editor.document, 0);
-            }
+            scheduleVisible();
         }),
         vscode.languages.registerHoverProvider(selector, {
             async provideHover(document, position, token) {
@@ -158,10 +161,7 @@ function activate(context) {
         }),
     );
 
-    const visible = new Set(vscode.window.visibleTextEditors.map(editor => editor.document));
-    for (const document of vscode.workspace.textDocuments) {
-        analysis.schedule(document, visible.has(document) ? 0 : undefined);
-    }
+    scheduleVisible();
 }
 
 module.exports = { activate };

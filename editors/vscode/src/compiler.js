@@ -38,42 +38,32 @@ function analyze(executable, source, signal, sourcePath, overlays = []) {
         const chunks = [];
         let size = 0;
         let stderr = "";
-        let complete = false;
+        let stopped = false;
+        let failure;
 
-        const timer = setTimeout(() => {
-            finish(new Error("isc analysis timed out."));
-            child.kill();
-        }, timeoutMs);
-        const cancel = () => {
-            finish(null, null);
-            child.kill();
-        };
+        const timer = setTimeout(() => stop(new Error("isc analysis timed out.")), timeoutMs);
+        const cancel = () => stop();
         signal.addEventListener("abort", cancel, { once: true });
 
-        function finish(error, report) {
-            if (complete) {
-                return;
-            }
-            complete = true;
+        function stop(error) {
+            if (stopped) return;
+            stopped = true;
+            failure = error;
+            chunks.length = 0;
             clearTimeout(timer);
-            signal.removeEventListener("abort", cancel);
-            if (error) {
-                reject(error);
-            } else {
-                resolve(report);
-            }
+            child.kill();
         }
 
         child.on("error", error => {
-            finish(new Error(error.code === "ENOENT"
+            stop(new Error(error.code === "ENOENT"
                 ? "Could not find isc. Set islang.compilerPath or build isc in the workspace."
                 : "Could not start isc: " + error.message));
         });
         child.stdout.on("data", chunk => {
+            if (stopped) return;
             size += chunk.length;
             if (size > maxReportSize) {
-                finish(new Error("isc analysis report exceeded 24 MiB."));
-                child.kill();
+                stop(new Error("isc analysis report exceeded 24 MiB."));
                 return;
             }
             chunks.push(chunk);
@@ -86,18 +76,23 @@ function analyze(executable, source, signal, sourcePath, overlays = []) {
             // Process exit reports the reason if isc closed stdin early.
         });
         child.on("close", (code, exitSignal) => {
-            if (complete) {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", cancel);
+            // Keep the analysis slot occupied until the child and its pipes close.
+            if (stopped) {
+                if (failure) reject(failure);
+                else resolve(null);
                 return;
             }
             if (code !== 0) {
                 const reason = exitSignal ? "signal " + exitSignal : "exit code " + code;
-                finish(new Error("isc analysis failed (" + reason + "). " + stderr.trim()));
+                reject(new Error("isc analysis failed (" + reason + "). " + stderr.trim()));
                 return;
             }
             try {
-                finish(null, parseReport(Buffer.concat(chunks).toString("utf8")));
+                resolve(parseReport(Buffer.concat(chunks).toString("utf8")));
             } catch (error) {
-                finish(new Error("Could not read the isc analysis report: " + error.message));
+                reject(new Error("Could not read the isc analysis report: " + error.message));
             }
         });
 

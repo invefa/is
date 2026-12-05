@@ -729,6 +729,8 @@ async function run() {
     const privateDoc = await vscode.workspace.openTextDocument({
         language: "islang", content: privateSource,
     });
+    assert.deepEqual(vscode.languages.getDiagnostics(privateDoc.uri), []);
+    await vscode.window.showTextDocument(privateDoc);
     const privateError = await waitFor(() => vscode.languages.getDiagnostics(privateDoc.uri)
         .find(item => item.message === "member 'hidden' is private"));
     assert.equal(privateDoc.getText(privateError.range), "hidden");

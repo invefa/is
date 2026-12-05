@@ -4,11 +4,13 @@ const vscode = require("vscode");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { analyze } = require("./compiler");
+const { AnalysisQueue } = require("./analysis_queue");
 const { utf8Offsets } = require("./positions");
 const { mergeTokens, translateTokens } = require("./coloring");
 const { collectTokens } = require("./providers");
 
 const maxSourceSize = 1024 * 1024;
+const backgroundReports = 3;
 const debounceMs = 100;
 const retryMs = 500;
 const islang = "islang";
@@ -65,11 +67,19 @@ function fileKey(file) {
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
+function moduleKey(uri) {
+    return uri.scheme === "file" && path.extname(uri.fsPath).toLowerCase() === ".is"
+        ? fileKey(uri.fsPath) : undefined;
+}
+
 class Analysis {
     constructor(context) {
         this.context = context;
         this.jobs = new Map();
         this.coloring = new Map();
+        this.dependencies = new Map();
+        this.dirtyModules = new Set();
+        this.queue = new AnalysisQueue();
         this.changed = new vscode.EventEmitter();
         this.onDidChange = this.changed.event;
     }
@@ -77,23 +87,34 @@ class Analysis {
     overlays(document) {
         return vscode.workspace.textDocuments
             .filter(other => other !== document && other.isDirty && other.languageId === islang &&
-                other.uri.scheme === "file" && path.extname(other.uri.fsPath) === ".is")
+                moduleKey(other.uri))
             .map(other => ({ path: other.uri.fsPath, text: other.getText() }));
     }
 
-    invalidateDependents(document) {
-        if (document.uri.scheme !== "file" || path.extname(document.uri.fsPath) !== ".is") return;
-        const updated = fileKey(document.uri.fsPath);
-        for (const other of vscode.workspace.textDocuments) {
-            if (other === document) continue;
-            const job = this.jobs.get(other.uri.toString());
-            if (!job) continue;
-            const dependencies = job.state.report?.dependencies;
-            if (job.state.status === "ready" && dependencies &&
-                !dependencies.some(file => fileKey(file) === updated)) continue;
-            this.forget(other);
-            this.schedule(other);
+    invalidateDependents(uri, created = false) {
+        const updated = moduleKey(uri);
+        if (updated === undefined) return;
+        for (const document of vscode.workspace.textDocuments) {
+            const key = document.uri.toString();
+            const job = this.jobs.get(key);
+            const snapshot = this.dependencies.get(key);
+            if ((!job && !snapshot) || moduleKey(document.uri) === updated) continue;
+            if (job?.moduleChanges) {
+                job.moduleChanges.set(updated, created || job.moduleChanges.get(updated));
+                continue;
+            }
+            if (job?.state.status === "pending") continue;
+            if (!snapshot?.files.has(updated) && !(created && snapshot?.missing)) continue;
+            this.forget(document);
+            this.schedule(document);
         }
+    }
+
+    saved(document) {
+        const key = moduleKey(document.uri);
+        if (key === undefined) return;
+        this.dirtyModules.delete(key);
+        this.invalidateDependents(document.uri);
     }
 
     peek(document) {
@@ -101,7 +122,48 @@ class Analysis {
         return job?.version === document.version ? job.state : undefined;
     }
 
-    request(document, delay = 0, retry = false) {
+    async compile(document, source, signal) {
+        const executable = await compilerPath(this.context, document);
+        if (signal.aborted) return null;
+        const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
+        return analyze(executable, source, signal, sourcePath, this.overlays(document));
+    }
+
+    async analyzeDocument(document, job) {
+        if (!vscode.workspace.isTrusted) {
+            throw new Error("Workspace trust is required for compiler analysis.");
+        }
+        const source = document.getText();
+        if (Buffer.byteLength(source, "utf8") > maxSourceSize) {
+            throw new Error("isc analysis is limited to source files of 1 MiB.");
+        }
+        const key = document.uri.toString();
+        const changes = new Map();
+        job.moduleChanges = changes;
+        const report = await this.compile(document, source, job.controller.signal)
+            .finally(() => { job.moduleChanges = undefined; });
+        if (!report || this.jobs.get(key) !== job || document.version !== job.version) return;
+
+        const files = new Set((report.dependencies ?? []).map(fileKey));
+        const missing = report.diagnostics.some(item => item.stage === "module");
+        if ([...changes].some(([file, created]) => files.has(file) || (created && missing))) {
+            // A module changed while this report was reading its dependency graph.
+            this.forget(document);
+            this.schedule(document);
+            return;
+        }
+        const state = { status: "ready", version: job.version, report, offsets: utf8Offsets(source) };
+        const tokens = collectTokens(document, state);
+        const partial = report.diagnostics.some(item => item.stage !== "project" && item.severity !== "warning");
+        this.coloring.set(key, {
+            version: job.version, source,
+            tokens: partial ? mergeTokens(tokens, this.tokens(document)) : tokens,
+        });
+        this.dependencies.set(key, { files, missing });
+        job.state = state;
+    }
+
+    request(document, { delay = 0, retry = false, interactive = true } = {}) {
         if (document.languageId !== islang) {
             return Promise.resolve(null);
         }
@@ -109,6 +171,9 @@ class Analysis {
         const previous = this.jobs.get(key);
         if (previous?.version === document.version &&
             !(previous.state.status === "error" && (retry || Date.now() >= previous.retryAfter))) {
+            previous.interactive ||= interactive;
+            this.jobs.delete(key);
+            this.jobs.set(key, previous);
             if (!delay && previous.timer !== undefined) {
                 clearTimeout(previous.timer);
                 previous.start();
@@ -121,6 +186,7 @@ class Analysis {
             version: document.version,
             state: { status: "pending", version: document.version },
             controller: new AbortController(),
+            interactive,
         };
         job.promise = new Promise(resolve => { job.resolve = resolve; });
         this.jobs.set(key, job);
@@ -128,44 +194,28 @@ class Analysis {
         job.start = async () => {
             job.timer = undefined;
             try {
-                if (!vscode.workspace.isTrusted) {
-                    throw new Error("Workspace trust is required for compiler analysis.");
-                }
-                const source = document.getText();
-                if (Buffer.byteLength(source, "utf8") > maxSourceSize) {
-                    throw new Error("isc analysis is limited to source files of 1 MiB.");
-                }
-                const executable = await compilerPath(this.context, document);
-                const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
-                const report = await analyze(executable, source, job.controller.signal, sourcePath, this.overlays(document));
-                if (!report || this.jobs.get(key) !== job || document.version !== job.version) {
-                    return;
-                }
-                job.state = {
-                    status: "ready", version: job.version, report, offsets: utf8Offsets(source),
-                };
-                const tokens = collectTokens(document, job.state);
-                const partial = report.diagnostics.some(item =>
-                    item.stage !== "project" && item.severity !== "warning");
-                this.coloring.set(key, {
-                    version: job.version, source,
-                    tokens: partial ? mergeTokens(tokens, this.tokens(document)) : tokens,
-                });
+                await this.queue.run(job.controller.signal,
+                    () => job.interactive || vscode.window.activeTextEditor?.document === document,
+                    () => this.analyzeDocument(document, job));
             } catch (error) {
                 if (this.jobs.get(key) !== job) {
                     return;
                 }
                 job.state = { status: "error", version: job.version, message: error.message };
-                job.retryAfter = Date.now() + retryMs;
-                if (!retry && vscode.workspace.isTrusted && !error.message.includes("limited to")) {
+                const retryable = vscode.workspace.isTrusted &&
+                    !/limited to|timed out|exceeded 24 MiB|incompatible analysis report/.test(error.message);
+                job.retryAfter = retryable ? Date.now() + retryMs : Infinity;
+                if (!retry && retryable) {
                     job.retryTimer = setTimeout(() => {
                         if (this.jobs.get(key) === job && document.version === job.version) {
-                            void this.request(document, 0, true);
+                            void this.request(document, { retry: true, interactive });
                         }
                     }, retryMs);
                 }
             }
+            if (this.jobs.get(key) !== job) return;
             job.resolve(job.state);
+            this.trimCache(document);
             this.changed.fire(document);
         };
 
@@ -184,10 +234,10 @@ class Analysis {
         const controller = new AbortController();
         const cleanup = token.onCancellationRequested(() => controller.abort());
         try {
-            const executable = await compilerPath(this.context, document);
-            const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
-            const report = await analyze(executable, source, controller.signal, sourcePath, this.overlays(document));
-            return report ? { report, offsets: utf8Offsets(source) } : undefined;
+            return await this.queue.run(controller.signal, () => true, async () => {
+                const report = await this.compile(document, source, controller.signal);
+                return report ? { report, offsets: utf8Offsets(source) } : undefined;
+            });
         } catch (error) {
             // A completion probe is speculative. Keep the existing analysis if it fails.
             return undefined;
@@ -197,7 +247,22 @@ class Analysis {
     }
 
     schedule(document, delay = debounceMs) {
-        void this.request(document, delay);
+        void this.request(document, { delay, interactive: false });
+    }
+
+    trimCache(current) {
+        const visible = new Set(vscode.window.visibleTextEditors.map(editor => editor.document.uri.toString()));
+        const keep = current?.uri.toString();
+        const hidden = [...this.jobs].filter(([key, job]) =>
+            !visible.has(key) && job.state.status !== "pending");
+        let excess = hidden.length - backgroundReports;
+        for (const [key, job] of hidden) {
+            if (excess <= 0) break;
+            if (key === keep || job.state.status === "error" && job.retryTimer !== undefined) continue;
+            this.jobs.delete(key);
+            this.coloring.delete(key);
+            excess--;
+        }
     }
 
     tokens(document) {
@@ -215,14 +280,23 @@ class Analysis {
                 tokens: translateTokens(cache.tokens, contentChanges, cache.source, source),
             });
         }
-        this.schedule(document);
-        this.invalidateDependents(document);
+        if (this.jobs.has(key) || this.dependencies.has(key) ||
+            vscode.window.visibleTextEditors.some(editor => editor.document === document)) {
+            this.schedule(document);
+        }
+        const module = moduleKey(document.uri);
+        if (module !== undefined && document.isDirty) this.dirtyModules.add(module);
+        this.invalidateDependents(document.uri);
     }
 
     close(document) {
         this.forget(document);
-        this.coloring.delete(document.uri.toString());
-        this.invalidateDependents(document);
+        const key = document.uri.toString();
+        this.coloring.delete(key);
+        this.dependencies.delete(key);
+        const module = moduleKey(document.uri);
+        if (module !== undefined && (this.dirtyModules.delete(module) || document.isDirty))
+            this.invalidateDependents(document.uri);
     }
 
     forget(document) {
@@ -238,7 +312,7 @@ class Analysis {
         job.resolve(null);
     }
 
-    dispose() {
+    reset() {
         for (const job of this.jobs.values()) {
             clearTimeout(job.timer);
             clearTimeout(job.retryTimer);
@@ -247,6 +321,12 @@ class Analysis {
         }
         this.jobs.clear();
         this.coloring.clear();
+        this.dependencies.clear();
+    }
+
+    dispose() {
+        this.reset();
+        this.dirtyModules.clear();
         this.changed.dispose();
     }
 }

@@ -65,6 +65,12 @@ class Problems {
         this.published = current;
     }
 
+    clear() {
+        this.collection.clear();
+        this.byDocument.clear();
+        this.published.clear();
+    }
+
     dispose() {
         this.collection.dispose();
     }

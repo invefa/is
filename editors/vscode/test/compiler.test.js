@@ -6,6 +6,7 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const { analyze } = require("../src/compiler");
+const { AnalysisQueue } = require("../src/analysis_queue");
 const { mergeTokens, translateTokens } = require("../src/coloring");
 const { declaredKinds } = require("../src/declared_kinds");
 const { signatureInfo, signatureText } = require("../src/signature");
@@ -18,6 +19,31 @@ const executable = process.env.ISLANG_TEST_ISC || path.resolve(
 function report(source, sourcePath) {
     return analyze(executable, source, new AbortController().signal, sourcePath);
 }
+
+test("analysis waits for the running task, prioritizes interaction and discards canceled work", async () => {
+    const queue = new AnalysisQueue();
+    const starts = [];
+    const controller = new AbortController();
+    const canceled = new AbortController();
+    let release;
+    const untilClosed = new Promise(resolve => { release = resolve; });
+    const run = (name, interactive, signal = new AbortController().signal, result = name) =>
+        queue.run(signal, () => interactive, () => {
+            starts.push(name);
+            return result;
+        });
+    const running = run("running", false, controller.signal, untilClosed);
+    const background = run("background", false);
+    const dropped = run("canceled", true, canceled.signal);
+    const interaction = run("interaction", true);
+    canceled.abort();
+    controller.abort();
+    assert.equal(await dropped, null);
+    assert.deepEqual(starts, ["running"]);
+    release(null);
+    assert.deepEqual(await Promise.all([running, background, interaction]), [null, "background", "interaction"]);
+    assert.deepEqual(starts, ["running", "interaction", "background"]);
+});
 
 test("reports contextual keywords and generated names in a redirected DSL body", async () => {
     const source = [
