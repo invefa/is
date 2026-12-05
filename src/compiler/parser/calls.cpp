@@ -91,17 +91,22 @@ Result<ParsentRef> Parser::lexical_input() {
         return Diag{DiagId::expected_token, tokens[bounds.end].span,
                     "expected '" + std::string(bounds.expected) + "' to balance lexical input"};
     advance();
+    std::vector<Span> operators{marker, token.span};
     advance(); // {
     LexicalInput input;
     while (index < bounds.end) {
         const auto begin = token.span.begin;
-        if (lexical_escape(index))
+        if (lexical_escape(index)) {
+            operators.push_back(token.span);
             advance();
+            operators.push_back(token.span);
+        }
         input.tokens.push_back({token.kind, std::string(token.text), {begin, token.span.end}, token.line});
         advance();
     }
     advance(); // }
-    return node(marker.begin, std::move(input), {marker, previous()});
+    operators.push_back(previous());
+    return node(marker.begin, std::move(input), std::move(operators));
 }
 
 bool Parser::starts_external(ParsentRef callee) const {

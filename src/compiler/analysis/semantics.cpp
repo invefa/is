@@ -450,6 +450,8 @@ public:
             return result;
         }
         if (auto scope = std::get_if<Scope>(&compent)) {
+            if (scope->captured)
+                return {"scope", {}};
             CompentDescription result{"scope", type(scope->body.result), {{"result type", scope->body.result}}};
             if (scope->body.tail)
                 result.links.emplace_back("tail", scope->body.tail->id);
@@ -537,7 +539,10 @@ public:
         if (std::holds_alternative<Concept>(compent))
             return {"concept", {}};
         const auto& form = std::get<Form>(compent);
-        auto constraint = [&](CompentRef ref) {
+        const auto* body = std::get_if<FormBody>(&form.body);
+        const auto* syntax = body ? std::get_if<parser::Form>(&(*body->source)[body->definition].as)
+                                  : nullptr;
+        auto constraint = [&](CompentRef ref, std::optional<parser::ParsentRef> written) {
             if (auto parameter = std::get_if<ParameterReference>(&ctx[ref]))
                 return parameter->name;
             if (auto kind = constraint_kind(ref, ctx)) {
@@ -545,11 +550,13 @@ public:
                     return std::string(keyword);
                 return "::Kinds::" + std::string(kind_member(*kind));
             }
+            if (written && (std::holds_alternative<Patt>(ctx[ref]) ||
+                            std::holds_alternative<Concept>(ctx[ref])))
+                return std::string(source_text((*body->source)[*written].span));
+            if (const auto* patt = std::get_if<Patt>(&ctx[ref]))
+                return std::string(patt->lexical ? "patt$" : "patt");
             return type(ref);
         };
-        const parser::Form* syntax = nullptr;
-        if (auto body = std::get_if<FormBody>(&form.body))
-            syntax = std::get_if<parser::Form>(&(*body->source)[body->definition].as);
         std::string signature = "form<";
         for (std::size_t i = 0; i < form.parameters.size(); ++i) {
             if (i != 0)
@@ -560,7 +567,8 @@ public:
                     signature += '!';
                 signature += ": ";
             }
-            signature += constraint(form.parameters[i]);
+            signature += constraint(form.parameters[i],
+                syntax ? std::optional{syntax->parameters[i].constraint} : std::nullopt);
             if (form.repeated == i)
                 signature += " ...";
         }
@@ -569,7 +577,7 @@ public:
         signature += ">";
         if (form.result) {
             signature += ": ";
-            signature += constraint(*form.result);
+            signature += constraint(*form.result, syntax ? syntax->result : std::nullopt);
         }
         return {"form", std::move(signature)};
     }
@@ -641,8 +649,11 @@ public:
             write_links(out, description.links);
             auto id = CompentRef{i};
             const auto& compent = ctx[id];
-            if (auto expr = std::get_if<Expr>(&compent))
+            if (auto expr = std::get_if<Expr>(&compent)) {
                 write_expression_preview(out, id, *expr);
+                if (std::holds_alternative<Length>(expr->as))
+                    out << ",\"projection\":\"length\"";
+            }
             auto value_type = ctx.type_of_value(id);
             if (auto region = ctx.region_of(id))
                 value_type = region->type;

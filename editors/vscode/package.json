@@ -2,7 +2,7 @@
   "name": "islang",
   "displayName": "islang",
   "description": "Syntax highlighting and compiler analysis for islang.",
-  "version": "0.11.4",
+  "version": "0.11.5",
   "publisher": "invefa",
   "icon": "assets/icon.png",
   "engines": {
@@ -62,6 +62,14 @@
         "id": "islangConstscope",
         "superType": "keyword",
         "description": "Name of a retained compile-time scope."
+      },
+      {
+        "id": "islangLexicalMarker",
+        "description": "Dollar marker of a lexical pattern, argument or token."
+      },
+      {
+        "id": "islangLexicalToken",
+        "description": "Token matched literally in a lexical pattern or passed as an escaped token."
       }
     ],
     "semanticTokenScopes": [
@@ -73,6 +81,8 @@
           "islangConcept": ["entity.name.type.islang"],
           "islangPattern": ["variable.other.enummember.islang"],
           "islangConstscope": ["storage.modifier.islang"],
+          "islangLexicalMarker": ["keyword.control.lexical.islang"],
+          "islangLexicalToken": ["constant.character.escape.lexical.islang"],
           "number": ["constant.numeric.integer.islang"]
         }
       }
@@ -99,7 +109,8 @@
       {
         "language": "islang",
         "scopeName": "source.islang",
-        "path": "./syntaxes/islang.tmLanguage.json"
+        "path": "./syntaxes/islang.tmLanguage.json",
+        "unbalancedBracketScopes": ["constant.character.escape.lexical.islang"]
       }
     ],
     "commands": [

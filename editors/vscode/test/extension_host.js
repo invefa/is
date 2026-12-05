@@ -139,6 +139,36 @@ async function checkExamples() {
         return hovers.flatMap(hover => hover.contents).map(item => item.value ?? item)
             .join("\n").replaceAll("&nbsp;", " ");
     };
+    const dsl = await open("examples/comptime/lexical_dsl.iss");
+    const dslSource = dsl.getText();
+    const dslTokens = await tokensByName(dsl);
+    const hasDslToken = (name, type) => dslTokens.some(([text, tokenType]) =>
+        text === name && tokenType === type);
+    assert.equal(dslTokens.filter(([name, type]) => name === "$" && type === "islangLexicalMarker").length, 7);
+    assert.ok(hasDslToken("}", "islangLexicalToken"));
+    assert.ok(hasDslToken("len", "property"));
+    assert.ok(hasDslToken("P", "parameter"));
+    const formHover = await hoverAt(dsl, dslSource.indexOf("\nfor n") + 1);
+    assert.match(formHover, /P!:\s*\(patt\$/);
+    assert.doesNotMatch(formHover, /type #/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("P!:")), /Lexical pattern parameter/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("items.len")), /items: i32\[2\]/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("items.len") + 6), /Length member/);
+    const escape = dslSource.lastIndexOf("$}") + 1;
+    assert.match(await hoverAt(dsl, escape), /without using it as a delimiter/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("for<${") + 5), /Lexical argument/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("{\n    total += n")), /Scope/);
+
+    const unapplied = await vscode.workspace.openTextDocument({
+        language: "islang", content: "form Apply<P: (patt$ _ as input)> { P::input }",
+    });
+    const input = unapplied.getText().lastIndexOf("input");
+    assert.match(await hoverAt(unapplied, input), /lexical capture/i);
+    const captured = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
+        unapplied.uri, unapplied.positionAt(input));
+    assert.ok(captured.some(link =>
+        (link.targetSelectionRange ?? link.range).start.character === unapplied.getText().indexOf("input")));
+
     const missing = shortCircuit.getText().indexOf("make");
     assert.match(await hoverAt(shortCircuit, missing), /Member unavailable/);
     assert.match(await hoverAt(shortCircuit, shortCircuit.getText().indexOf("a.x") + 2), /not checked/);
@@ -163,7 +193,7 @@ async function checkExamples() {
     const structuralTokens = await tokensByName(structural);
     const patternExample = await open("examples/composite/patterns.iss");
     const exampleTokens = await tokensByName(patternExample);
-    for (const text of ["use patt struct", "let patt [", "patt sum ("]) {
+    for (const text of ["use patt struct", "let patt [", "patt |str, Sample|"]) {
         const offset = patternExample.getText().indexOf(text);
         assert.ok(offset >= 0);
         const line = patternExample.positionAt(offset).line;
@@ -233,11 +263,14 @@ async function checkExamples() {
     const formTokens = await tokensByName(types);
     for (const [name, type, count] of [
         ["Pair", "struct", 1], ["A", "typeParameter", 2], ["B", "typeParameter", 2],
-        ["first", "property", 1], ["second", "property", 1], ["T", "typeParameter", 2],
+        ["first", "property", 1], ["second", "property", 1], ["T", "typeParameter", 6],
         ["N", "parameter", 2], ["Literal", "keyword", 1], ["Type", "keyword", 5],
     ]) {
         assert.equal(formTokens.filter(token => token[0] === name && token[1] === type).length,
             count, JSON.stringify(formTokens));
+    }
+    for (const variant of ["none", "some", "ok", "err"]) {
+        assert.ok(formTokens.some(([name, type]) => name === variant && type === "enumMember"));
     }
 
     const primitive = await open("examples/isprim/field_access.isp");

@@ -1,7 +1,7 @@
 "use strict";
 
 const declarations = new Set(["binding", "export", "module"]);
-const scopes = new Set(["file", "scope", "scoped binding", "constscope", "space", "struct", "union"]);
+const scopes = new Set(["file", "scope", "scoped binding", "constscope", "space", "struct", "union", "form body"]);
 const typeKinds = new Set(["type", "basetype", "tuple", "array", "slice", "pointer", "sum", "sumtype", "fnproto", "fntype"]);
 const patternRoles = {
     "pattern field": "Field selector",
@@ -47,6 +47,8 @@ function declaredKinds(syntax, resolved, entities = []) {
             const known = resolved.get(key(member.selection));
             if (known) {
                 target = known;
+            } else if (target?.captures) {
+                target = target.captures.get(member.label);
             } else if (target?.kind === "enum" && target.variants?.includes(member.label)) {
                 target = { kind: "enum variant" };
             } else if (target?.kind === "space" || target?.kind === "enum") {
@@ -110,6 +112,25 @@ function declaredKinds(syntax, resolved, entities = []) {
         return { owner, path: parts.map(part => part.label), leaf: parts.at(-1) };
     }
 
+    function lexicalCaptures(node) {
+        while (node?.kind === "group") node = nodes[node.children[0]];
+        if (node?.label !== "Lexical pattern") return undefined;
+
+        const captures = new Map();
+        const pending = [...node.children];
+        while (pending.length) {
+            const child = nodes[pending.pop()];
+            if (child.kind === "pattern capture" || child.kind === "pattern index capture") {
+                captures.set(child.label, {
+                    kind: "lexical capture", declaration: child.selection,
+                    definition: child.range,
+                });
+            }
+            for (const id of child.children) pending.push(id);
+        }
+        return captures;
+    }
+
     function visit(node, env, deferred, fields = false) {
         const children = node.children.map(id => nodes[id]);
         if (hasDeclarationTarget(node)) {
@@ -136,10 +157,12 @@ function declaredKinds(syntax, resolved, entities = []) {
                     continue;
                 }
                 const declaration = nodes[child.children[0]];
-                const kind = form ? declaration.label : "region";
+                const captures = form ? lexicalCaptures(declaration) : undefined;
+                const kind = captures ? "space" : form ? declaration.label : "region";
                 const target = {
                     kind, declaration: child.selection, definition: child.range,
                     parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter",
+                    captures,
                 };
                 visit(declaration, env, form || deferred);
                 target.guarantees = form ? entity(declaration, env)?.guarantees : undefined;

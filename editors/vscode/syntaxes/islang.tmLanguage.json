@@ -95,7 +95,18 @@
         },
         {
           "name": "keyword.control.pattern.islang",
-          "match": "\\bpatt\\b\\$?"
+          "match": "\\bpatt\\b"
+        },
+        {
+          "match": "(\\$)([()\\[\\]}$])",
+          "captures": {
+            "1": { "name": "keyword.control.lexical.islang" },
+            "2": { "name": "constant.character.escape.lexical.islang" }
+          }
+        },
+        {
+          "name": "keyword.control.lexical.islang",
+          "match": "\\$"
         },
         {
           "name": "keyword.control.operator.pattern.islang",
@@ -185,7 +196,7 @@
               "include": "#signature-groups"
             },
             {
-              "match": "(?<![\\p{XID_Continue}_:])([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*:(?!:))",
+              "match": "(?<![\\p{XID_Continue}_:])([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=!?[ \\t]*:(?!:))",
               "captures": {
                 "1": {
                   "name": "variable.parameter.islang"
@@ -222,7 +233,7 @@
               "include": "#signature-groups"
             },
             {
-              "match": "(?<![\\p{XID_Continue}_:])([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=[ \\t]*:(?!:))",
+              "match": "(?<![\\p{XID_Continue}_:])([\\p{XID_Start}_][\\p{XID_Continue}_]*)(?=!?[ \\t]*:(?!:))",
               "captures": {
                 "1": {
                   "name": "variable.parameter.islang"

@@ -8,15 +8,22 @@ function signatureParts(text, opening) {
     const parameters = [];
     let part = start + 1;
     let separator = "";
-    let quoted = false;
+    let quoted = "";
     for (let i = part; i < text.length; i++) {
         const character = text[i];
-        if (quoted && character === "\\") {
+        if (quoted) {
+            if (character === "\\") i++;
+            else if (character === quoted) quoted = "";
+            continue;
+        }
+        if (character === '"' || character === "'") {
+            quoted = character;
+            continue;
+        }
+        if (character === "$" && text[i + 1] && "$(){}[]<>,;".includes(text[i + 1])) {
             i++;
             continue;
         }
-        if (character === '"') quoted = !quoted;
-        if (quoted || character === '"') continue;
         if (!delimiters.length && (character === closing || character === "," || character === ";")) {
             const spelling = text.slice(part, i).trim();
             if (spelling) parameters.push({ spelling, separator });
@@ -36,8 +43,8 @@ function signatureParts(text, opening) {
 }
 
 function formatTerm(text) {
-    return text.trim().replace(/"(?:[^"\\]|\\.)*"|(?<!:):(?!:)\s*|[,;]\s*/g,
-        part => part.startsWith('"') ? part : part[0] + " ");
+    return text.trim().replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\$[:;,]|(?<!:):(?!:)\s*|[,;]\s*/g,
+        part => /^[:;,]/.test(part) ? part[0] + " " : part);
 }
 
 function signatureInfo(entity, definition) {
@@ -53,7 +60,7 @@ function signatureInfo(entity, definition) {
     const source = declared?.parameters.length === semantic?.parameters.length ? declared : semantic ?? declared;
     const parameters = source.parameters.map((parameter, index) => {
         const actual = semantic?.parameters[index]?.spelling;
-        const specific = /^(\p{XID_Continue}+):(?!=|:)/u.exec(parameter.spelling);
+        const specific = /^(\p{XID_Continue}+!?):(?!=|:)/u.exec(parameter.spelling);
         return {
             separator: parameter.separator || (index ? "," : ""),
             name: specific?.[1],

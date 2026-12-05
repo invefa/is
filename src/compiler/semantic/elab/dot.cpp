@@ -88,12 +88,15 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
     if (auto name = std::get_if<parser::Name>(&rhs.as); name && name->text == "len" &&
         (has_type<Array>(ctx[*type]) || has_type<Slice>(ctx[*type]))) {
         if (lhs->id == *type) {
-            if (auto array = type_if<Array>(&ctx[*type]))
-                return ctx.intern_literal(Number{ValueType::usize,
-                                                 static_cast<std::uint64_t>(array->extent)});
+            if (auto array = type_if<Array>(&ctx[*type])) {
+                auto result = ctx.intern_literal(Number{ValueType::usize,
+                                                        static_cast<std::uint64_t>(array->extent)});
+                record(rhs.span, result, OccurrenceRole::reference);
+                return result;
+            }
         } else {
             auto result = ctx.add(Expr{ctx.basetype(ValueType::usize), Length{read_value(*lhs)}});
-            record(rhs.span, result, OccurrenceRole::expression);
+            record(rhs.span, result, OccurrenceRole::reference);
             return result;
         }
     }

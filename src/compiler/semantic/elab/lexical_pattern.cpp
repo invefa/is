@@ -131,8 +131,11 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
             captured.exports.emplace_back(capture.name.text, capture.value.id, capture.name.span);
         }
     }
-    if (trace)
+    if (trace) {
         trace->lexical_fragments.insert_or_assign({span.begin, span.end}, std::move(syntax_fragments));
+        for (const auto& capture : captured.exports)
+            record(*capture.declaration, capture.target, OccurrenceRole::member);
+    }
     return ctx.add(std::move(captured));
 }
 
@@ -169,6 +172,8 @@ Result<CompentRef> Elaborator::redirect_scope(const parser::RedirectScope& redir
     block.label.reset();
     redirected_scopes.push_back(range);
     auto result = elaborate_scope(block, local, range, nullptr);
+    if (result)
+        record(range, *result, OccurrenceRole::expression);
     redirected_scopes.pop_back();
     return result;
 }

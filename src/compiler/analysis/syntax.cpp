@@ -141,6 +141,11 @@ class SyntaxTree {
         parent.child(scope.tail);
     }
 
+    void braces(Node& node, std::size_t open) {
+        node.operators.push_back({open, open + 1});
+        node.operators.push_back({node.span.end - 1, node.span.end});
+    }
+
     Node describe(ParsentRef ref) {
         const auto& syntax = parsent[ref];
         Node node{syntax.span, {}};
@@ -317,6 +322,8 @@ class SyntaxTree {
                 node.child(item.initial);
             } else if constexpr (std::is_same_v<T, Scope>) {
                 node.kind = item.in_bindings ? "scoped binding" : "scope";
+                if (syntax.body_start)
+                    braces(node, *syntax.body_start);
                 scope(node, item);
             } else if constexpr (std::is_same_v<T, Struct>) {
                 node.kind = "struct";
@@ -329,6 +336,8 @@ class SyntaxTree {
                 scope(node, item.body);
             } else if constexpr (std::is_same_v<T, ConstScope>) {
                 node.kind = "constscope";
+                if (syntax.body_start)
+                    braces(node, *syntax.body_start);
                 scope(node, item.body);
             } else if constexpr (std::is_same_v<T, Enum>) {
                 node.kind = "enum";
@@ -400,8 +409,15 @@ class SyntaxTree {
                     constraint_child(node, *item.result);
                 if (auto ref = std::get_if<ParsentRef>(&item.body))
                     node.child(*ref);
-                else
-                    scope(node, std::get<Scope>(item.body));
+                else {
+                    const auto start = *syntax.body_start;
+                    const auto& contents = std::get<Scope>(item.body);
+                    Node body{{contents.label ? parsent[*contents.label].span.begin : start,
+                               syntax.span.end}, "form body"};
+                    braces(body, start);
+                    scope(body, contents);
+                    node.child(add(std::move(body)));
+                }
             } else if constexpr (std::is_same_v<T, ExternalApplication>) {
                 node.kind = "external application";
                 auto normalized = trace.external_calls.find({syntax.span.begin, syntax.span.end});
@@ -413,14 +429,34 @@ class SyntaxTree {
                 }
             } else if constexpr (std::is_same_v<T, LexicalInput>) {
                 node.kind = "lexical input";
+                // The outer braces and their marker remain on the input. Each escaped
+                // token gets its own source range and operators for inspection.
+                if (node.operators.size() > 3) {
+                    for (std::size_t i = 2; i + 1 < node.operators.size() - 1; i += 2) {
+                        const auto marker = node.operators[i];
+                        const auto quoted = node.operators[i + 1];
+                        node.child(add({{marker.begin, quoted.end}, "lexical token", {}, {}, {},
+                                        {}, {marker, quoted}}));
+                    }
+                    node.operators.erase(node.operators.begin() + 2, node.operators.end() - 1);
+                }
                 if (auto fragments = trace.lexical_fragments.find({syntax.span.begin, syntax.span.end});
                     fragments != trace.lexical_fragments.end())
                     node.append(fragments->second);
             } else if constexpr (std::is_same_v<T, LexicalPattern>) {
                 node.kind = "pattern";
                 node.label = "Lexical pattern";
-                for (const auto& part : item.items)
+                auto marker = node.operators.begin() + 2;
+                for (const auto& part : item.items) {
                     node.child(part.pattern);
+                    if (part.token) {
+                        const auto quote = *marker++;
+                        const auto quoted = part.token->span;
+                        node.child(add({{quote.begin, quoted.end}, "lexical token", part.token->spelling,
+                                        {}, {}, {}, {quote, quoted}}));
+                    }
+                }
+                node.operators.resize(2);
             } else if constexpr (std::is_same_v<T, RedirectScope>) {
                 node.kind = "redirect scope";
                 node.child(item.operand);

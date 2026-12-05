@@ -11,6 +11,7 @@ const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
     "variable", "parameter", "typeParameter", "macro", "keyword",
     "islangBuiltinOperator", "islangConst", "islangConcept", "islangPattern", "number", "islangConstscope",
+    "islangLexicalMarker", "islangLexicalToken",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
@@ -34,6 +35,7 @@ function tokenType(entity, role) {
     if (role === "parameter") {
         return "parameter";
     }
+    if (entity.projection === "length") return "property";
     if (constantName(entity)) {
         return "islangConst";
     }
@@ -63,6 +65,7 @@ function tokenType(entity, role) {
         case "space": return "namespace";
         case "constscope": return "islangConstscope";
         case "field position":
+        case "lexical capture":
         case "guaranteed member": return "property";
         case "region": return /^(static|inherited) /.test(entity.detail) ? "property" : "variable";
         default: return "variable";
@@ -100,8 +103,8 @@ function collectTokens(document, state) {
             }
         }
     }
-    for (const item of semantics?.occurrences ?? []) {
-        if (!isName(item) || item.instantiated) {
+    for (const item of state.sourceOccurrences) {
+        if (!isName(item)) {
             continue;
         }
         const key = item.range.join(":");
@@ -115,7 +118,7 @@ function collectTokens(document, state) {
         names.get(key).push({ ...item, entity });
     }
     for (const [key, group] of names) {
-        if (group.every(item => item.entity.kind === group[0].entity.kind)) {
+        if (!group[0].instantiated && group.every(item => item.entity.kind === group[0].entity.kind)) {
             resolved.set(key, group[0].entity);
         }
     }
@@ -136,7 +139,10 @@ function collectTokens(document, state) {
                     parameter: hint.entity.parameter };
             }
         }
-        if (!names.has(key) || hint.entity.parameter === "typeParameter") {
+        const group = names.get(key);
+        const ambiguous = group && group[0].instantiated &&
+            group.some(item => tokenType(item.entity, item.role) !== tokenType(group[0].entity, group[0].role));
+        if (!group || hint.entity.parameter || ambiguous) {
             names.set(key, [hint]);
         }
     }
@@ -172,10 +178,12 @@ function collectTokens(document, state) {
             (node.kind === "binary" || node.kind === "assignment" || expressionPattern);
         const patternKeyword = (node.kind === "pattern" || node.kind === "pattern application") &&
             (spelling === "patt" || spelling === "pattern");
-        const type = patternKeyword || (expressionPattern && spelling === "expr")
-            ? "keyword" : "islangBuiltinOperator";
-        if ((type === "keyword" || builtinSpellings.has(spelling) || angleOperator) &&
-            start >= (operators.at(-1)?.end ?? 0)) {
+        const marker = spelling === "$" && (node.kind === "lexical input" ||
+            node.kind === "lexical token" || node.label === "Lexical pattern");
+        const type = marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
+            patternKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
+                builtinSpellings.has(spelling) || angleOperator ? "islangBuiltinOperator" : undefined;
+        if (type && start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type, modifiers: [] });
         }
     }

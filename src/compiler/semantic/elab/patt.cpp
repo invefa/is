@@ -575,6 +575,8 @@ Result<CompentRef> Elaborator::apply_patt(const parser::PattApplication& syntax,
             std::move(staging.statements)));
     for (const auto& capture : result->captures) {
         const auto origin = capture.source == source ? std::optional{capture.name.span} : std::nullopt;
+        if (origin && (origin->begin < span.begin || span.end < origin->end))
+            record(*origin, capture.value.id, OccurrenceRole::member);
         bindings.exports.emplace_back(capture.name.text, capture.value.id, origin);
         if (std::holds_alternative<Region>(ctx[capture.value.id]))
             bindings.initialization.emplace_back(EntRef{capture.value.id, origin.value_or(span)});

@@ -8,6 +8,7 @@ const os = require("node:os");
 const { analyze } = require("../src/compiler");
 const { mergeTokens, translateTokens } = require("../src/coloring");
 const { declaredKinds } = require("../src/declared_kinds");
+const { signatureInfo, signatureText } = require("../src/signature");
 const { documentOffsets, utf8Offsets } = require("../src/positions");
 
 const executable = process.env.ISLANG_TEST_ISC || path.resolve(
@@ -46,6 +47,33 @@ test("reports contextual keywords and generated names in a redirected DSL body",
     const interrupted = await report(source.replace("let local = value", "let local = "));
     assert.ok(interrupted.diagnostics.length);
     assert.deepEqual(interrupted.semantics.contextualKeywords, [[keyword, keyword + 4]]);
+});
+
+test("reports lexical constraints and individual delimiters in a form and its argument", async () => {
+    const source = [
+        "form Pick<P!: (patt$ _ as value $} {...} as body)> {",
+        "    @_ { let local = P::value; @_ P::body; }",
+        "}",
+        "Pick<${ 42 $} { assert(true); } }>;",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const form = semantics.entities.find(item => item.kind === "form" && item.detail.includes("P!:"));
+    assert.equal(signatureText(signatureInfo(form), "Pick"),
+        "form Pick<P!: (patt$ _ as value $} {...} as body)>");
+    const tokens = syntax.nodes.filter(node => node.kind === "lexical token");
+    assert.deepEqual(tokens.map(node => source.slice(...node.range)), ["$}", "$}"]);
+    const scope = syntax.nodes.find(node => node.kind === "scope" &&
+        source.slice(...node.range).startsWith("{ assert"));
+    assert.deepEqual(scope.operators.map(span => source.slice(...span)), ["{", "}"]);
+    assert.ok(semantics.occurrences.some(item => item.role === "expression" &&
+        source.slice(...item.range) === "{ assert(true); }"));
+
+    const hints = declaredKinds(syntax, new Map());
+    const member = source.indexOf("P::value") + 3;
+    const declaration = source.indexOf("as value") + 3;
+    assert.deepEqual(hints.get(`${member}:${member + 5}`).entity.declaration,
+        [declaration, declaration + 5]);
 });
 
 test("tracks a module first imported while elaborating a lexical argument", async () => {
