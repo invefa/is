@@ -74,8 +74,10 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
     target.label = *compent;
     const auto& syntax = parsent[*label];
     auto retained = std::get_if<parser::Retain>(&syntax.as);
-    target.label_span = retained ? parsent[retained->operand].span : parsent[*label].span;
-    record(*target.label_span, *compent, OccurrenceRole::binding);
+    const auto& operand = retained ? parsent[retained->operand] : syntax;
+    target.label_span = operand.span;
+    record(*target.label_span, *compent, OccurrenceRole::binding, {},
+           std::holds_alternative<parser::Name>(operand.as));
     return std::monostate{};
 }
 
@@ -115,8 +117,9 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
         }
         const auto& syntax = parsent[label];
         auto retained = std::get_if<parser::Retain>(&syntax.as);
-        auto reference = retained ? parsent[retained->operand].span : parsent[label].span;
-        record(reference, *target->label, OccurrenceRole::reference, target->label_span);
+        const auto& operand = retained ? parsent[retained->operand] : syntax;
+        record(operand.span, *target->label, OccurrenceRole::reference, target->label_span,
+               std::holds_alternative<parser::Name>(operand.as));
         return target;
     }
     if (different_stage)

@@ -37,9 +37,9 @@ bool Elaborator::is_form_instantiation(Span range) const {
 }
 
 void Elaborator::record(Span range, CompentRef compent, OccurrenceRole role,
-                         std::optional<Span> declaration) const {
+                         std::optional<Span> declaration, bool colorable) const {
     if (trace)
-        trace->occurrences.push_back({range, compent, role, declaration, is_form_instantiation(range)});
+        trace->occurrences.push_back({range, compent, role, declaration, is_form_instantiation(range), colorable});
 }
 
 Result<CompentRef> Elaborator::elaborate_compent(parser::ParsentRef ref, const semantic::LexicalScope& env,

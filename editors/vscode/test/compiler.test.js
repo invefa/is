@@ -645,9 +645,10 @@ test("reports composite value types, field owners and slice operators", async ()
 
 test("resolves bare and computed exit targets to their label declarations", async () => {
     const source = [
-        "form Label<T: const>: ::Kinds::Name => @selected;",
+        "form Label<T: patt _>: ::Kinds::Name => @selected;",
         "let literal = @outer { done:outer 42; };",
         'let computed = @(Label<"entry">) { done:Label<"entry"> 42; };',
+        'let nested = @(Label<Label<"nested">>) { done:@(Label<Label<"nested">>) 42; };',
     ].join("\n");
     const { diagnostics, semantics } = await report(source);
     assert.deepEqual(diagnostics, []);
@@ -658,6 +659,14 @@ test("resolves bare and computed exit targets to their label declarations", asyn
         item.range[0] === source.lastIndexOf('Label<"entry">') &&
         source.slice(...item.range) === 'Label<"entry">');
     assert.equal(source.slice(...calculated.declaration.range), '(Label<"entry">)');
+    assert.equal(calculated.colorable, false);
+    const labelBinding = semantics.occurrences.find(item => item.role === "binding" &&
+        source.slice(...item.range) === '(Label<"entry">)');
+    assert.equal(labelBinding.colorable, false);
+    const formReferences = semantics.occurrences.filter(item => item.role === "reference" &&
+        source.slice(...item.range) === "Label" && semantics.entities[item.target].kind === "form");
+    assert.equal(formReferences.length, 6);
+    assert.ok(formReferences.every(item => item.colorable !== false));
 });
 
 test("analyzes initializer subjects, scoped bindings and unary inversion", async () => {

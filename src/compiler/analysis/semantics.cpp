@@ -727,7 +727,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         return std::tuple(item.range.begin, item.range.end, item.role, item.compent,
                           item.declaration.has_value(),
                           item.declaration ? item.declaration->begin : 0,
-                          item.declaration ? item.declaration->end : 0, item.instantiated);
+                          item.declaration ? item.declaration->end : 0, item.instantiated, item.colorable);
     };
     std::sort(occurrences.begin(), occurrences.end(), [&](const auto& a, const auto& b) {
         return key(a) < key(b);
@@ -766,6 +766,8 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         }
         if (item.instantiated)
             out << ",\"instantiated\":true";
+        if (!item.colorable)
+            out << ",\"colorable\":false";
         auto binding = item.declaration;
         if (!binding && (item.role == OccurrenceRole::parameter || item.role == OccurrenceRole::member ||
                          item.role == OccurrenceRole::binding))

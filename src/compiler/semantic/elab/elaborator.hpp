@@ -124,7 +124,7 @@ class Elaborator {
 
     bool is_form_instantiation(Span range) const;
     void record(Span range, CompentRef compent, OccurrenceRole role,
-                std::optional<Span> declaration = {}) const;
+                std::optional<Span> declaration = {}, bool colorable = true) const;
     void record_type_path(Span range, CompentRef type, const semantic::LexicalScope& env) const;
     Result<CompentRef> eval_constant(EntRef value);
     EvaluationResult<CompentRef> evaluate_value(EntRef value);

@@ -109,7 +109,7 @@ function collectTokens(document, state) {
         }
     }
     for (const item of state.sourceOccurrences) {
-        if (!isName(item)) {
+        if (!isName(item) || item.colorable === false) {
             continue;
         }
         const key = item.range.join(":");

@@ -118,6 +118,15 @@ async function checkExamples() {
     )), JSON.stringify(captureHovers));
     assert.deepEqual(vscode.languages.getDiagnostics(patterns.uri), []);
 
+    const labels = await open("tests/language/control.iss");
+    const labelTokens = await tokensByName(labels);
+    const labelText = labels.getText();
+    for (const [start, count] of [["assert(@(KeepName<@calculated>", 2], ["assert(@(KeepName<KeepName<@nested>", 4]]) {
+        const line = labels.positionAt(labelText.indexOf(start)).line;
+        const calls = labelTokens.filter(([name, type, row]) => row === line && name === "KeepName" && type === "macro");
+        assert.equal(calls.length, count, JSON.stringify(labelTokens.filter(([, , row]) => row === line)));
+    }
+
     const concepts = await open("examples/comptime/concepts.iss");
     const conceptTokens = await tokensByName(concepts);
     assert.ok(conceptTokens.some(([name, type]) => name === "ValidCalculation" && type === "islangConcept"));

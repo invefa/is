@@ -24,6 +24,7 @@ struct Occurrence {
     OccurrenceRole role;
     std::optional<Span> declaration;
     bool           instantiated{};
+    bool           colorable{true};
 };
 
 using Occurrences = std::vector<Occurrence>;
