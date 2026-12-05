@@ -15,3 +15,14 @@ for n in [20, 22] {
     total += n;
 };
 assert(total == 42);
+
+// The braced lexical argument contains both the collection and the loop body.
+total = 0;
+for<${ n in [20, 22] {
+    total += n;
+} }>;
+assert(total == 42);
+
+// The escaped closing brace belongs to the DSL input.
+form BeforeClose<P: (patt$ _ as value $})>: const => const P::value;
+assert_const<BeforeClose<${ (20 + 22) $} }> == 42>;
