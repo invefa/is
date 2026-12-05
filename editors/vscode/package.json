@@ -2,7 +2,7 @@
   "name": "islang",
   "displayName": "islang",
   "description": "Syntax highlighting and compiler analysis for islang.",
-  "version": "0.11.7",
+  "version": "0.11.8",
   "publisher": "invefa",
   "icon": "assets/icon.png",
   "engines": {

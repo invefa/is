@@ -111,6 +111,20 @@ test("reports highlight categories at the selector, quoted token and matched inp
     assert.deepEqual(ambiguous.semantics.contextualHighlights, []);
 });
 
+test("the for example accepts empty integer-indexed arrays and rejects unsupported collections", async () => {
+    const source = await fs.readFile(path.resolve(__dirname, "../../../examples/comptime/lexical_dsl.iss"),
+        "utf8");
+    const empty = await report(source + "\nlet empty: i32[0] = []; for x in empty {};");
+    assert.deepEqual(empty.diagnostics, []);
+    for (const suffix of [
+        "for item in 42 {};",
+        "enum Slot { one } let keyed: i32[Slot] = [42]; for item in keyed {};",
+    ]) {
+        const rejected = await report(source + "\n" + suffix);
+        assert.ok(rejected.diagnostics.some(item => item.message === "fragment does not match lexical pattern"));
+    }
+});
+
 test("tracks a module first imported while elaborating a lexical argument", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "islang-lexical-overlay-"));
     try {

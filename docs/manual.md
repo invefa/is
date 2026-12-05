@@ -1467,8 +1467,15 @@ patt |i32, str|
 
 生成代码用 `@_ P::body` 展开捕获的块时，块保留调用处的词法绑定，同时可引用生成作用域中计算名称建立的绑定。块内控制转移按展开后的位置确定目标。这样可以通过 `form` 和 `while` 定义 `for`，循环变量从名称捕获得到，循环体可使用 `continue`、`break` 和外层的 `done`。
 
+[词法 DSL 示例](../examples/comptime/lexical_dsl.iss) 将长模式赋名为 `ForSyntax`，再由 `form<P!: ForSyntax>` 引用。模式里的 `_ as collection: Collection` 在匹配时要求集合是整数下标的数组或切片，对应循环体的 `usize` 下标。
+
 ~~~is
-use Apply = form<P!: (patt$ _ as n: ::Kinds::Name #[highlight(keyword)] $from _ as input {...} as body)> {
+use ApplySyntax = patt$
+    _ as n: ::Kinds::Name
+    #[highlight(keyword)] $from
+    _ as input: i32
+    {...} as body;
+use Apply = form<P!: ApplySyntax> {
     @_ {
         let (P::n)! = P::input;
         @_ P::body;

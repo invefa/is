@@ -1,4 +1,17 @@
-use for = form<P!: (patt$ _ as name: ::Kinds::Name #[highlight(keyword)] $in _ as collection {...} as body)> {
+use ::Kinds::Name;
+
+concept Collection<C: patt _> {
+    C => patt (let | : _),
+    (type C) <=> patt (_[(_ as: usize)] | _[]),
+}
+
+use ForSyntax = patt$
+    _ as name: Name
+    #[highlight(keyword)] $in
+    _ as collection: Collection
+    {...} as body;
+
+use for = form<P!: ForSyntax> {
     @_ {
         let items = P::collection;
         let mut index: usize = 0;
@@ -18,7 +31,8 @@ assert(total == 42);
 
 // The braced lexical argument contains both the collection and the loop body.
 total = 0;
-for<${ n in [20, 22] {
+let readings = [20, 22];
+for<${ n in readings[..] {
     total += n;
 } }>;
 assert(total == 42);

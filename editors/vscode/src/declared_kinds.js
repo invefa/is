@@ -112,8 +112,10 @@ function declaredKinds(syntax, resolved, entities = []) {
         return { owner, path: parts.map(part => part.label), leaf: parts.at(-1) };
     }
 
-    function lexicalCaptures(node) {
+    function lexicalCaptures(node, env) {
         while (node?.kind === "group") node = nodes[node.children[0]];
+        if (node?.kind === "name" && !node.builtin)
+            return lookup(env, node.label)?.lexicalPattern;
         if (node?.label !== "Lexical pattern") return undefined;
 
         const captures = new Map();
@@ -137,6 +139,7 @@ function declaredKinds(syntax, resolved, entities = []) {
             const entity = binding(node, env, fields);
             const target = { kind: "binding", ...entity, declaration: node.selection,
                 definition: node.range };
+            target.lexicalPattern = lexicalCaptures(children[0], env);
             for (const child of children) visit(child, env, deferred);
             env.bindings.set(node.label, target);
             if (deferred) {
@@ -157,7 +160,7 @@ function declaredKinds(syntax, resolved, entities = []) {
                     continue;
                 }
                 const declaration = nodes[child.children[0]];
-                const captures = form ? lexicalCaptures(declaration) : undefined;
+                const captures = form ? lexicalCaptures(declaration, env) : undefined;
                 const kind = captures ? "space" : form ? declaration.label : "region";
                 const target = {
                     kind, declaration: child.selection, definition: child.range,

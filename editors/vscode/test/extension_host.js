@@ -149,9 +149,10 @@ async function checkExamples() {
     assert.ok(hasDslToken("len", "property"));
     assert.ok(hasDslToken("P", "parameter"));
     const formHover = await hoverAt(dsl, dslSource.indexOf("\nfor n") + 1);
-    assert.match(formHover, /P!:\s*\(patt\$/);
+    assert.match(formHover, /P!:\s*ForSyntax/);
     assert.doesNotMatch(formHover, /type #/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("P!:")), /Lexical pattern parameter/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("P::collection") + 3), /as collection: Collection/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("items.len")), /items: i32\[2\]/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("items.len") + 6), /Length member/);
     const escape = dslSource.lastIndexOf("$}") + 1;
@@ -172,7 +173,7 @@ async function checkExamples() {
         /Highlight category/);
 
     const unapplied = await vscode.workspace.openTextDocument({
-        language: "islang", content: "form Apply<P: (patt$ _ as input)> { P::input }",
+        language: "islang", content: "use Syntax = patt$ _ as input; form Apply<P: Syntax> { P::input }",
     });
     const input = unapplied.getText().lastIndexOf("input");
     assert.match(await hoverAt(unapplied, input), /lexical capture/i);

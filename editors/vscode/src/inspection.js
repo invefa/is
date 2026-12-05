@@ -527,6 +527,10 @@ function hover(document, position, state) {
     if (detailed && instantiated)
         contents[0].appendText(distinct.size > 1 ? " Resolutions from form applications." :
             " Resolved at form application.");
+    if (hint?.entity.kind === "lexical capture") {
+        const declaration = hoverDeclared(document, state, hint, config, detailed);
+        contents.unshift(...declaration.contents);
+    }
     if (distinct.size > contents.length) {
         const more = new vscode.MarkdownString();
         more.appendText((distinct.size - contents.length) + " more entities at this source position.");
