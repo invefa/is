@@ -94,6 +94,7 @@ struct Slice {
 
 struct Pointer {
     CompentRef target;
+    bool writable{};
     bool operator==(const Pointer&) const = default;
 };
 

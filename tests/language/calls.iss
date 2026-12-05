@@ -20,7 +20,7 @@ assert(other(4, 2) == combine(4; 2));
 assert(combine(4)(2) == 42);
 assert((4->combine)(2) == other(4, 2));
 
-fn select(state:i32*):Combine {
+fn select(state:mut i32*):Combine {
     *state = 1;
     fn(left:i32): (fn(i32):i32) {
         assert(*state == 2);

@@ -344,6 +344,9 @@ Result<ParsentRef> Parser::type_operand() {
 
 Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
     auto begin = token.span.begin;
+    std::optional<Span> mutable_target;
+    if (take("mut"))
+        mutable_target = previous();
     auto lhs   = primary(allow_struct_init);
     if (!lhs)
         return lhs.error();
@@ -394,9 +397,17 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
             lhs = parse_braced_init(*lhs, begin, previous());
             if (!lhs)
                 return lhs.error();
-        } else if (token.text == "*" && token.span.begin == end && pointer_suffix()) {
+        } else if ((token.text == "*" && token.span.begin == end && pointer_suffix()) ||
+                   (token.text == "mut" && tokens[index + 1].text == "*")) {
+            const auto result_mut = take("mut") ? std::optional{previous()} : std::nullopt;
+            const auto star = token.span;
             advance();
-            lhs = node(begin, Pointer{*lhs}, {previous()});
+            if (mutable_target)
+                lhs = node(begin, MutableTarget{*lhs}, {*mutable_target});
+            lhs = make_pointer(*lhs, begin, {star});
+            mutable_target.reset();
+            if (result_mut)
+                lhs = node(begin, MutableTarget{*lhs}, {*result_mut});
         } else if (take("[")) {
             lhs = parse_subscript(*lhs, begin, previous());
             if (!lhs)
@@ -408,6 +419,8 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
         } else
             break;
     }
+    if (mutable_target)
+        return node(begin, MutableTarget{*lhs}, {*mutable_target});
     return lhs;
 }
 
@@ -472,7 +485,7 @@ ParsentRef Parser::apply_unary(Token op, ParsentRef operand, std::size_t begin, 
         return prefix ? node(begin, LogicalNot{operand}, std::move(operators))
                       : node(begin, Solve{operand}, std::move(operators));
     if (op.text == "*" && !prefix)
-        return node(begin, Pointer{operand}, std::move(operators));
+        return make_pointer(operand, begin, std::move(operators));
     if (op.text == "*" || op.text == "&")
         return node(begin, Indirect{operand, op.text == "&"}, std::move(operators));
     return node(begin, Unary{operand, std::string(op.text)}, std::move(operators));
@@ -551,6 +564,20 @@ Result<ParsentRef> Parser::dot(ParsentRef lhs, std::size_t begin, Span op) {
     return node(begin, Dot{lhs, *rhs}, {op});
 }
 
+ParsentRef Parser::make_pointer(ParsentRef target, std::size_t begin, std::vector<Span> operators) {
+    auto inner = target;
+    while (const auto* group = std::get_if<Group>(&parsent[inner].as)) {
+        if (!group->inner)
+            break;
+        inner = *group->inner;
+    }
+    if (const auto* mut = std::get_if<MutableTarget>(&parsent[inner].as)) {
+        operators.insert(operators.begin(), parsent[inner].operators.front());
+        return node(begin, Pointer{mut->operand, true}, std::move(operators));
+    }
+    return node(begin, Pointer{target}, std::move(operators));
+}
+
 bool Parser::pointer_suffix() const {
     const auto& next = tokens[index + 1];
     auto after = next.text;
@@ -558,6 +585,6 @@ bool Parser::pointer_suffix() const {
            after == "]" || after == ")" || after == "}" || after == ";" ||
            after == "," || after == "=" || after == ">" || after == "=>" || after == "<=>" ||
            after == "|" || after == "{" ||
-           after == "in" || after == "as";
+           after == "in" || after == "as" || after == "mut";
 }
 } // namespace islang::parser

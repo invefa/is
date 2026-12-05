@@ -437,6 +437,13 @@ check(--run "use empty = let:(); empty = ();" 1 "cannot assign to a region witho
 check(--run "let mut a = [10,20]; let p = &a[1]; a = [0,40]; *p = 42; a[1]" 0 "42")
 check(--run "struct P { n:i32 }; let mut p = P{0}; let ref = &p; ref.n = 42; p.n" 0 "42")
 check(--run "let a = 0; let p = &a; *p = 3;" 1 "immutable region through pointer")
+check(--run "let mut a = 0; let p: i32* = &a;" 1 "incompatible region initializer")
+check(--run "let a = 0; let p: mut i32* = &a;" 1 "incompatible region initializer")
+check(--run "let a = 0; let mut p = &a; let q = &p; **q = 3;" 1 "immutable region through pointer")
+check(--run "let mut a = 0; let p = &a; let q = &p; *q = &a;" 1 "immutable region through pointer")
+check(--run "struct S { x: i32 }; let s = S{42}; let p = &s; p.x = 0;" 1 "immutable region through pointer")
+check(--run "use Bad = i32 mut*;" 1 "mut must qualify the target of a pointer")
+check(--run "use Bad = mut*^i32;" 1 "mut must qualify the target of a pointer")
 check(--run "let a:i32; let p = &a; a = 42; let q = &*p; *q" 0 "42")
 check(--run "let a:i32; let p = &a; *p" 1 "read of uninitialized region through pointer")
 check(--run "let mut a:i32; let p = &a; *p = 42;" 1 "write through pointer requires an initialized place")
@@ -485,7 +492,7 @@ check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "mat
 check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(as x) => x, _ => 0 }" 0 "42")
 check(--run [=[
 use E = enum { absent, value(i32) };
-fn pick(count:i32*):E {
+fn pick(count:mut i32*):E {
     *count = *count + 1;
     E::value(42)
 }
@@ -547,8 +554,8 @@ let mut point = Point{
     alias: part;
     assert(whole.value == 20);
 };
-*point.alias = 42;
-point.coordinate.value
+point.coordinate.value = 42;
+*point.alias
 ]=] 0 "42")
 check(--run ".x" 1 "no construction subject")
 check(--run "let mut x=20; use { a=10,b=12 } in x+=a+b; x" 0 "42")
@@ -571,7 +578,7 @@ check(--run "let mut x=20; x^++ + ++^x" 0 "42")
 check(--run "let mut x=21; x += x++; x" 0 "42")
 check(--run "let mut a=[19,21]; let mut i=0; a[i++] += { a[1]++; 1 }; a[0]+a[1]" 0 "42")
 check(--run [=[
-fn identity(p:i32[2]*, state:i32*):i32[2]* {
+fn identity(p:mut i32[2]*, state:mut i32*):mut i32[2]* {
     *state = 1;
     p
 }

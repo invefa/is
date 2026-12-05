@@ -48,7 +48,7 @@ use ScopedType = use Inner = i32 in const Inner;
 let scoped_typed:ScopedType = 42;
 assert(scoped_typed == 42);
 
-fn touch(counter:i32*):bool {
+fn touch(counter:mut i32*):bool {
     *counter += 1;
     true
 }

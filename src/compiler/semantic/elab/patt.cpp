@@ -423,7 +423,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::tuple)});
     if (pattern.op == PattOp::nominal && any(pattern.parts.front()))
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, nominal_shape()});
-    if (pattern.op == PattOp::pointer_type && any(pattern.parts.front()))
+    if (pattern.op == PattOp::pointer_type && !pattern.writable && any(pattern.parts.front()))
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, pointer_shape()});
     if (pattern.op == PattOp::sum && pattern.parts.empty() && pattern.unordered)
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, sum_shape()});

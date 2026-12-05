@@ -67,7 +67,7 @@ Result<ParsentRef> Parser::parse_patt(bool match_arm) {
 Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
                                        bool before_fn_body) {
     const auto begin = token.span.begin;
-    const auto writable = type_suffix && take("mut") ? std::optional{previous()} : std::nullopt;
+    auto writable = type_suffix && take("mut") ? std::optional{previous()} : std::nullopt;
     const bool implicit = token.text == "as";
     Result<ParsentRef> part = implicit ? node(begin, PattTerm{PattSyntax::any})
                                       : pattern_atom(match_arm, before_fn_body);
@@ -99,7 +99,7 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         part = node(begin, std::move(span), std::move(operators));
     }
     if (!implicit && type_suffix) {
-        part = pattern_type_suffix(*part, match_arm);
+        part = pattern_type_suffix(*part, match_arm, &writable);
         if (!part)
             return part.error();
     }
@@ -401,7 +401,8 @@ Result<ParsentRef> Parser::pattern_initializers(std::size_t begin, ParsentRef ty
     return node(begin, std::move(term), std::move(operators));
 }
 
-Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm) {
+Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm,
+                                               std::optional<Span>* writable) {
     const auto begin = parsent[base].span.begin;
     std::vector<ParsentRef> bounds;
     auto finish_bounds = [&] {
@@ -409,13 +410,26 @@ Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm) 
             base = node(begin, PattTerm{PattSyntax::array_type, {base, *it}});
         bounds.clear();
     };
+    auto target_mut = writable ? *writable : std::nullopt;
+    bool modified_pointer = false;
     for (;;) {
-        if (token.text == "*" && token.span.begin == previous().end) {
+        if ((token.text == "*" && token.span.begin == previous().end) ||
+            (token.text == "mut" && tokens[index + 1].text == "*")) {
             finish_bounds();
+            const auto result_mut = take("mut") ? std::optional{previous()} : std::nullopt;
+            std::vector<Span> operators{token.span};
+            if (target_mut)
+                operators.insert(operators.begin(), *target_mut);
             advance();
-            base = node(begin, PattTerm{PattSyntax::pointer_type, {base}}, {previous()});
+            PattTerm pointer{PattSyntax::pointer_type, {base}};
+            pointer.writable = target_mut.has_value();
+            base = node(begin, std::move(pointer), std::move(operators));
+            modified_pointer = true;
+            target_mut = result_mut;
             continue;
         }
+        if (modified_pointer && target_mut)
+            break;
         if (token.text != "[" && !(token.text == "^" && tokens[index + 1].text == "["))
             break;
         const auto reversed = take("^");
@@ -442,6 +456,13 @@ Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm) 
             std::reverse(bounds.begin() + first, bounds.end());
     }
     finish_bounds();
+    if (modified_pointer) {
+        if (target_mut)
+            return Diag{DiagId::invalid_operation, *target_mut,
+                        "mut must qualify the target of a pointer"};
+        if (writable)
+            writable->reset();
+    }
     return base;
 }
 

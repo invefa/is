@@ -191,8 +191,10 @@ std::string Isprim::type_spelling(CompentRef type, unsigned depth) const {
         auto value = type_spelling(element, depth + 1);
         return value.empty() ? value : "(" + value + ")" + suffix;
     };
-    if (auto pointer = type_if<islang::Pointer>(&compent))
-        return decorate(pointer->target, "*");
+    if (auto pointer = type_if<islang::Pointer>(&compent)) {
+        auto target = decorate(pointer->target, "*");
+        return pointer->writable && !target.empty() ? "mut " + target : target;
+    }
     if (auto slice = type_if<islang::Slice>(&compent))
         return decorate(slice->element, "[]");
     if (auto array = type_if<islang::Array>(&compent)) {
@@ -1130,7 +1132,10 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Type>) {
             return "type " + operand(item.type);
         } else if constexpr (std::is_same_v<T, Pointer>) {
-            return operand(item.operand) + "*";
+            return item.writable ? "mut (" + expression(item.operand) + ")*"
+                                 : operand(item.operand) + "*";
+        } else if constexpr (std::is_same_v<T, MutableTarget>) {
+            return "mut " + operand(item.operand);
         } else if constexpr (std::is_same_v<T, Indirect>) {
             return std::string(item.address ? "&(" : "*(") + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, Unary>) {
@@ -1567,7 +1572,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     if (term && term->kind != Syntax::any && term->kind != Syntax::exact)
                         base = "(" + base + ")";
                     if (item.kind == Syntax::pointer_type)
-                        return base + "*";
+                        return item.writable ? "mut (" + base + ")*" : base + "*";
                     return base + "[" + (item.kind == Syntax::array_type ? expression(item.parts[1]) : "") + "]";
                 }
                 case Syntax::expr: {

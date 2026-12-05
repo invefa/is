@@ -25,6 +25,6 @@ let bits = Bits{
 assert(bits.word == 298u32);
 
 let mut row = [10, 20, 30];
-let matrix: i32[3]*[2] = [&row, &row];
+let matrix: mut i32[3]*[2] = [&row, &row];
 matrix[1]^*[2] = 42;
 assert(matrix[0]^*[2] == 42);

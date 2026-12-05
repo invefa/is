@@ -71,6 +71,7 @@ class Parser {
     Result<Assignment> parse_assignment(ParsentRef lhs, Token op, bool allow_struct_init = true);
     Result<ParsentRef> dot(ParsentRef lhs, std::size_t begin, Span op);
     bool pointer_suffix() const;
+    ParsentRef make_pointer(ParsentRef target, std::size_t begin, std::vector<Span> operators);
 
     Result<ParsentRef> select_space(ParsentRef base, Span op);
     Result<ParsentRef> qualify(ParsentRef base);
@@ -97,7 +98,8 @@ class Parser {
     Result<ParsentRef> external_application(ParsentRef callee, std::size_t begin);
     Result<ParsentRef> pattern_item(bool match_arm, bool type_suffix = true,
                                     bool before_fn_body = false);
-    Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm);
+    Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm,
+                                          std::optional<Span>* writable = nullptr);
     Result<ParsentRef> pattern_expr(int minimum = 1);
     bool tuple_pattern_components() const;
     bool take_unordered_pattern();

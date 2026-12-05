@@ -7,7 +7,7 @@
 #include <span>
 
 namespace islang {
-enum class PlaceAccess { immutable, writable, pointer };
+enum class PlaceAccess { immutable, writable };
 
 struct PlaceInfo {
     CompentRef root;

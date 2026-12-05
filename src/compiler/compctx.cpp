@@ -67,8 +67,18 @@ std::string Compctx::describe_type(CompentRef id, std::span<const std::string_vi
         }
         return '(' + alternatives + ')';
     }
-    if (auto pointer = type_if<Pointer>(&compent))
-        return describe(pointer->target) + '*';
+    if (auto pointer = type_if<Pointer>(&compent)) {
+        auto target = describe(pointer->target);
+        if (!pointer->writable)
+            return target + '*';
+        if (has_type<Pointer>((*this)[pointer->target]) && target.ends_with('*')) {
+            target.insert(target.size() - 1, " mut");
+            return target + '*';
+        }
+        if (has_type<FnType>((*this)[pointer->target]) || target.find('*') != std::string::npos)
+            target = '(' + target + ')';
+        return "mut " + target + '*';
+    }
     if (auto slice = type_if<Slice>(&compent))
         return describe(slice->element) + "[]";
     if (auto array = type_if<Array>(&compent)) {
@@ -239,8 +249,9 @@ std::optional<PlaceInfo> Compctx::place_of(CompentRef id) const {
             auto access = region->access == RegionAccess::writable ? PlaceAccess::writable
                                                                   : PlaceAccess::immutable;
             return PlaceInfo{id, access};
-        } else if (std::holds_alternative<Dereference>(entity)) {
-            return PlaceInfo{id, PlaceAccess::pointer};
+        } else if (const auto* dereference = std::get_if<Dereference>(&entity)) {
+            const auto& pointer = type_as<Pointer>((*this)[*type_of_value(dereference->pointer.id)]);
+            return PlaceInfo{id, pointer.writable ? PlaceAccess::writable : PlaceAccess::immutable};
         } else {
             return {};
         }
@@ -522,7 +533,9 @@ public:
             } else if constexpr (std::is_same_v<T, Slice>) {
                 return compare(a.element, b.element);
             } else if constexpr (std::is_same_v<T, Pointer>) {
-                return compare(a.target, b.target);
+                if (auto result = compare(a.target, b.target); result != 0)
+                    return result;
+                return a.writable <=> b.writable;
             } else if constexpr (std::is_same_v<T, Enum>) {
                 if (auto result = names(a.members, b.members); result != 0)
                     return result;

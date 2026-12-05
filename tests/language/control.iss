@@ -30,7 +30,7 @@ assert(choice == 42);
 assert(visits == 2);
 assert((while(false) 1 / 0 else 42) == 42);
 
-fn tick(n:i32*) { *n += 1; *n }
+fn tick(n:mut i32*) { *n += 1; *n }
 let mut ticks = 0;
 use retained = const if (true) {{ tick(&ticks) }} else { 0 };
 assert(ticks == 0);

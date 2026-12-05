@@ -385,6 +385,9 @@ class SyntaxTree {
                 node.child(item.base);
                 node.child(item.lower);
                 node.child(item.upper);
+            } else if constexpr (std::is_same_v<T, MutableTarget>) {
+                node.kind = "mutable target";
+                node.child(item.operand);
             } else if constexpr (std::is_same_v<T, Pointer> || std::is_same_v<T, Indirect>) {
                 if constexpr (std::is_same_v<T, Pointer>)
                     node.kind = "pointer type";

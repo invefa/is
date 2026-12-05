@@ -32,7 +32,7 @@ let inferred: Local = _{ count: 42 };
 assert(read(inferred) == 42);
 
 let mut effects = 0;
-fn ping(target: i32*): () {
+fn ping(target: mut i32*): () {
     *target += 1;
 }
 assert(read(Local{ _.empty = ping(&effects) }) == 0);

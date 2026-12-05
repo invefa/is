@@ -89,6 +89,11 @@ struct Slice {
 
 struct Pointer {
     ParsentRef operand;
+    bool writable{};
+};
+
+struct MutableTarget {
+    ParsentRef operand;
 };
 
 struct Indirect {
@@ -390,7 +395,7 @@ struct Enum {
 
 using AstNodeAs =
     std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, CharacterLiteral, Group, Binary, Conditional, Match, While, Exit,
-                 Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, Indirect, ArrayInit, Type, BarList, Fn,
+                 Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, MutableTarget, Indirect, ArrayInit, Type, BarList, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
                  Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept,
                  ExternalApplication, LexicalInput, LexicalPattern, RedirectScope>;

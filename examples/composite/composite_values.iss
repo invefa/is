@@ -17,8 +17,8 @@ assert(view[0].x == 20);
 assert(points[1].x == 40);
 
 let mut left = [20, 0];
-let right = [0, 22];
-let rows: i32[2]*[2] = [&left, &right];
+let mut right = [0, 22];
+let rows: mut i32[2]*[2] = [&left, &right];
 // Both forms dereference a row pointer before indexing the row.
 rows[0]^*[1] = (*rows[1])[1];
 assert(left[0] + left[1] == 42);

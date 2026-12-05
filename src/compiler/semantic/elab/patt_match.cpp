@@ -1050,7 +1050,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         }
         case PattOp::pointer_type: {
             const auto* pointer = type_if<Pointer>(&ctx[subject.id]);
-            if (runtime || !pointer)
+            if (runtime || !pointer || (pattern.writable && !pointer->writable))
                 return unmatched;
             return match_patt(pattern.parts.front(), {pointer->target, span}, false, {}, captures);
         }

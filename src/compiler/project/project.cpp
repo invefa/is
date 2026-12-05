@@ -765,7 +765,7 @@ class Projection {
             return assign_union(op.target, place);
         if (std::holds_alternative<Dereference>(ctx[place.root.id])) {
             if (!ctx.writable(op.target.id))
-                return invalid(op.target.span, "cannot modify immutable region");
+                return invalid(op.target.span, "cannot modify immutable region through pointer");
             if (auto status = pointer_to(op.target, place); !status)
                 return status;
             emit({lir::WritePointer{}, op.target.span});

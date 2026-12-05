@@ -9,11 +9,12 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
         if (!operand)
             return operand.error();
         auto type = ctx.type_of_value(operand->id);
-        if (!ctx.place_of(operand->id))
+        auto place = ctx.place_of(operand->id);
+        if (!place)
             return Diag{DiagId::invalid_operation, operand->span, "address requires a place"};
         if (!type || !is_stored_value(isvm::type_representation(*type, ctx)))
             return Diag{DiagId::invalid_operation, operand->span, "place has no addressable storage"};
-        auto pointer = ctx.intern_type(Pointer{*type});
+        auto pointer = ctx.intern_type(Pointer{*type, place->may_write()});
         return ctx.add(Expr{pointer, Address{*operand}});
     }
     auto operand = runtime_value(syntax.operand, env);
@@ -30,7 +31,7 @@ Result<CompentRef> Elaborator::elaborate_pointer(const parser::Pointer& syntax, 
     auto target = elaborate_type(syntax.operand, env);
     if (!target)
         return target.error();
-    return ctx.intern_type(Pointer{*target});
+    return ctx.intern_type(Pointer{*target, syntax.writable});
 }
 
 } // namespace islang

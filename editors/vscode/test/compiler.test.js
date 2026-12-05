@@ -621,6 +621,7 @@ test("reports composite value types, field owners and slice operators", async ()
         "use T = (count:i32, ready:bool);",
         "let record:T = (42, true); let n = record.count;",
         "let a = [20,42]; let view:i32[] = a[1..]; let p:i32* = &a[1];",
+        "let mut cell = 0; let mut writable = &cell; let nested = &writable;",
         "use E = enum { none, value(i32) };",
         "use Bits = union { byte:u8, word:u32 };",
         "let bits = Bits{byte: 1}; let byte = bits.byte;",
@@ -635,6 +636,8 @@ test("reports composite value types, field owners and slice operators", async ()
     assert.equal(entityFor("byte", "reference").ownerType, "Bits");
     assert.equal(entityFor("payload", "reference").valueType, "i32");
     assert.equal(entityFor("p", "binding").valueType, "i32*");
+    assert.equal(entityFor("writable", "binding").valueType, "mut i32*");
+    assert.equal(entityFor("nested", "binding").valueType, "mut i32 mut**");
     assert.equal(entityFor("view", "binding").valueType, "i32[]");
     const slice = syntax.nodes.find(item => item.kind === "slice");
     assert.deepEqual(slice.operators.map(span => source.slice(...span)), ["[", "..", "]"]);

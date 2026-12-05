@@ -41,6 +41,7 @@ struct Relocate {
     void operator()(Tuple& x) const { (*this)(x.parts); }
     void operator()(Slice& x) const { (*this)(x.base, x.lower, x.upper); }
     void operator()(Pointer& x) const { (*this)(x.operand); }
+    void operator()(MutableTarget& x) const { (*this)(x.operand); }
     void operator()(Indirect& x) const { (*this)(x.operand); }
     void operator()(Subscript& x) const { (*this)(x.base, x.index); }
     void operator()(ArrayInit::Entry& x) const { (*this)(x.value, x.key); }

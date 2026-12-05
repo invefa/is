@@ -221,3 +221,34 @@ use patt (as Selected) = ... = Indexed;
 assert(place_checks == 0);
 Selected = 42;
 assert(place_checks == 1 && places[0] == 42);
+
+
+use ReadPointer = i32*;
+use WritePointer = mut i32*;
+use WriteSlot = i32 mut**;
+use WriteBoth = mut i32 mut**;
+assert_const<const ReadPointer != WritePointer>;
+assert_const<const (*^mut*^mut i32) == WriteBoth>;
+assert_const<const (*^(mut*^mut i32)) == WriteBoth>;
+assert_const<concept { WriteBoth <=> patt mut i32 mut**, WriteBoth <=> patt _* }!>;
+assert_const<!concept { ReadPointer <=> patt mut _* }!>;
+assert_const<const (true^!^!) == !(!true)>;
+assert_const<(!^!^true) == true!!>;
+
+let first_target = 1;
+let second_target = 2;
+let mut read_pointer: ReadPointer = &first_target;
+let write_slot: WriteSlot = &read_pointer;
+*write_slot = &second_target;
+assert(**write_slot == 2);
+assert_const<concept { *write_slot <=> patt mut _ = ..., **write_slot <=> patt _ = ... }!>;
+assert_const<!concept { **write_slot <=> patt mut _ = ... }!>;
+
+let mut write_target = 20;
+let mut write_pointer: WritePointer = &write_target;
+let write_both: WriteBoth = &write_pointer;
+**write_both += 21;
+let frozen_pointer = &write_target;
+let read_slot: mut i32** = &frozen_pointer;
+**read_slot += 1;
+assert(write_target == 42);

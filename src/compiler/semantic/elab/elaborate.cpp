@@ -190,6 +190,9 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_bar_list(ref, *list, env);
     if (auto type = std::get_if<parser::Type>(&node.as))
         return elaborate_type_expression(*type, env);
+    if (std::holds_alternative<parser::MutableTarget>(node.as))
+        return Diag{DiagId::invalid_operation, node.operators.front(),
+                    "mut must qualify the target of a pointer; use 'let mut' for pointer storage"};
     if (auto pointer = std::get_if<parser::Pointer>(&node.as))
         return elaborate_pointer(*pointer, env);
     if (auto indirect = std::get_if<parser::Indirect>(&node.as))
