@@ -1,4 +1,4 @@
-#isprim(script)
+#isprim(scope)
 #sugar([field_owner_omission, let_type_omission, use_constraint_omission])
 
 use Point: ::Kinds::Struct = struct {

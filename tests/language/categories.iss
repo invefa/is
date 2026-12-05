@@ -71,7 +71,7 @@ assert_const<!concept { Signature <=> AnyPrototype }!>;
 assert_const<!concept { Increment <=> AnySignature }!>;
 assert_const<!concept { EmptySignature <=> patt fn(i32, ...): _ }!>;
 assert_const<!concept { Proto <=> patt fn(_: _ ...): bool }!>;
-assert_const<!concept { PartialProto <=> patt fn((_: ::Kinds::Name): _ ...) }!>;
+assert_const<!concept { PartialProto <=> patt fn((as: ::Kinds::Name): _ ...) }!>;
 assert(match 5 { (AnySignature | AnyFunction) | _ => 42 } == 42);
 form PatternResult<>: patt _ { done patt true; }
 assert_const<concept { true <=> PatternResult<> }!>;
@@ -117,8 +117,8 @@ form NamedBlock<>: const @finish { done:@finish 42; }
 form ComputedBlock<>: const @(End!) { done:End 42; }
 assert_const<NamedBlock<> == ComputedBlock<>>;
 
-use Alternative: patt = patt (_: struct | _: enum);
-use patt _: struct as Captured = Record;
+use Alternative: patt = patt (as: struct | as: enum);
+use patt as Captured: struct = Record;
 assert_const<concept { Captured <=> Alternative, Choice <=> Alternative }!>;
 let value: i32 = use N: const = 42 in N;
 assert(value == 42);

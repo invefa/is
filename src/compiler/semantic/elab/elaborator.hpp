@@ -175,6 +175,7 @@ class Elaborator {
         std::vector<PattCapture> captures;
     };
     using PattNames = std::map<std::string, Span, std::less<>>;
+    PattNames guaranteed_patt_names(CompentRef pattern, bool repeated = false) const;
     enum class PattDomain { entity, value };
     Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                      std::optional<CompentRef> enumeration = {},

@@ -74,6 +74,9 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         auto result = std::move(alternatives.back());
         alternatives.pop_back();
         for (auto it = alternatives.rbegin(); it != alternatives.rend(); ++it) {
+            if (result.captures.size() != it->captures.size())
+                return Diag{DiagId::invalid_operation, span,
+                            "runtime pattern alternatives must capture the same names"};
             auto test = *it->condition;
             if (result.condition)
                 result.condition = select(Compctx::bool_type, test, boolean(true, span),
@@ -83,8 +86,10 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     return item.name.text == capture.name.text;
                 });
                 auto type = ctx.type_of_value(capture.value.id);
-                if (other == it->captures.end() || !type ||
-                    type != ctx.type_of_value(other->value.id))
+                if (other == it->captures.end())
+                    return Diag{DiagId::invalid_operation, span,
+                                "runtime pattern alternatives must capture the same names"};
+                if (!type || type != ctx.type_of_value(other->value.id))
                     return Diag{DiagId::invalid_operation, span,
                                 "pattern alternatives have incompatible capture types"};
                 capture.value = select(*type, test, other->value, capture.value);

@@ -29,12 +29,12 @@ Status Parser::file_control(bool& has_sugars) {
         if (controls.isprim)
             return Diag{DiagId::duplicate_binding, directive.span, "duplicate isprim control"};
         controls.restricted = true;
-        if (take("script"))
+        if (take("scope") || take("script"))
             controls.isprim = FileMode::script;
-        else if (take("module"))
+        else if (take("space") || take("module"))
             controls.isprim = FileMode::module;
         else
-            return expected("expected script or module in isprim control");
+            return expected("expected scope or space in isprim control");
         if (*controls.isprim == FileMode::script && !assignment && take(",")) {
             auto label = control_label();
             if (!label)

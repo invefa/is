@@ -71,9 +71,9 @@ double(n)
 
 ## 编译器控制项与原语源码
 
-编译器控制项使用 `#`。开放的 `#名称(参数)` 必须独占一行。封闭的 `#[名称(参数)]` 可以与目标写在同一行。两种形态由各控制项定义各自的有效范围。文件级单参数控制项也接受 `#[名称 = 参数]`，例如 `#[isprim = module]`。控制项各自规定目标和有效位置。
+编译器控制项使用 `#`。开放的 `#名称(参数)` 必须独占一行。封闭的 `#[名称(参数)]` 可以与目标写在同一行。两种形态由各控制项定义各自的有效范围。文件级单参数控制项也接受 `#[名称 = 参数]`，例如 `#[isprim = space]`。控制项各自规定目标和有效位置。
 
-`#isprim(script)` 和 `#isprim(module)` 位于文件头，分别选用脚本和模块语义。脚本可用 `#isprim(script, @out)` 给隐式顶层 scope 加标记。isprim 在展开后仍需退出原脚本顶层时会写出这个标记。旧的 `// isprim module` 文件头仍可辨别模块。
+`#isprim(scope)` 和 `#isprim(space)` 位于文件头，分别选用脚本和模块语义。脚本可用 `#isprim(scope, @out)` 给隐式顶层 scope 加标记。isprim 在展开后仍需退出原脚本顶层时会写出这个标记。仍可读取旧的 `script`、`module` 参数及 `// isprim module` 文件头。
 
 ### 语法糖开关
 
@@ -96,7 +96,7 @@ double(n)
 | `array_initializer_colon` | 保留数组键的简写 `key: value`，原语使用 `key => value` |
 | `boundary_expansion` | 保留列表或构造位置的后置 `!` 展开 |
 | `member_expansion` | 保留 `name!: T` 或 `_!: T` 的成员转发 |
-| `pattern_capture_omission` | 将 `_ as n` 和 `_: C as n` 写为 `as n` 和 `as n: C` |
+| `pattern_capture_omission` | 省略 `P as name: C` 中的通配描述、捕获名或空指称，例如 `as n`、`as n: C` 和 `P as: C` |
 | `enum_variant_call` | 允许 `E::number(1)` 或调用变体别名 |
 | `fn_result_omission`、`form_result_omission` | 保留可推导的结果类型或结果指称 |
 | `constructor_type_omission` | 保留可推导类型的 `_{...}` |
@@ -906,7 +906,7 @@ assert(x.alias == y.value);
 
 ### 静态字段
 
-`static name:T = initial` 在结构类型上建立独立的存储，初值必须是标量常量。`static mut` 允许改写。构造实例时，位置参数只对应实例字段。`S::total` 和通过 S 的实例访问 `x.total` 都得到同一个静态域。静态指派的前件提供类型，执行时只访问静态域。静态内容是运行时状态，每次运行从初值开始。
+当前 `static name:T = initial` 是结构类型内的声明，在结构类型上建立独立的存储，初值必须是标量常量。`static mut` 允许改写。构造实例时，位置参数只对应实例字段。`S::total` 和通过 S 的实例访问 `x.total` 都得到同一个静态域。静态指派的前件提供类型，执行时只访问静态域。静态内容是运行时状态，每次运行从初值开始。
 
 ~~~is
 struct S {
@@ -1192,6 +1192,15 @@ assert(const A != B);
 assert(const A == Alias);
 ~~~
 
+## 作用域与文件顶层
+
+| 位置 | 可以写的内容与结果 |
+| --- | --- |
+| `{ ... }`、`.iss` 顶层 | 建立局部绑定和 region，可执行运行时语句。尾表达式或 `done` 可交付运行时结果 |
+| `const { ... }` | 在本地建立编译期绑定，执行编译期操作。尾件或 `done` 可交付实体。局部 `let` 先只形成 region 描述，外部接纳时才建立存储。无法在编译期写入已存在的运行时 region |
+| `space { ... }`、`.is` 顶层 | 构造带成员的命名环境，接受声明与导入。通过 `pub` 提供可见成员。执行通过成员的初始化或使用发生。space 没有尾结果 |
+| `.isp` 顶层 | `#isprim(scope)` 选用脚本的 scope，`#isprim(space)` 选用模块的 space |
+
 ## 模式与 concept
 
 `patt` 构造可赋名、传递和由泛式交付的编译期实体。匹配检查已经得到的语义对象。实体位可以匹配类型、region 或 scope 等 compent，值位匹配带类型的值。模式里的引用在构造处解析。
@@ -1224,7 +1233,7 @@ assert(const A == Alias);
 
 `P as name: C` 是带捕获和指称的完整形态。描述位 `P` 匹配对象，`C` 可以是类型、模式或 concept 泛式。`_` 在描述位表示通配，在名称位表示省略捕获，在指称位表示省略约束。`as name` 展开为 `_ as name: _`，`P as: C` 展开为 `P as _: C`。在描述位组合已有的子模式会带出它的捕获，放在指称位时只使用它的判定结果。
 
-任意一条成功路径上的捕获名必须唯一。择一模式的各项须提供同一组名字，运行时还要求相应捕获类型一致。模式通过后才交付捕获。后面的子模式可以引用已经捕获的实体。例如 `[as N, N, ..?]` 选取两个不同位置上的相等项。`@:N` 可以取得完整的捕获实体，`as: N` 把 `N` 当作指称。已有命名模式的捕获替换当前作用域中的绑定时，诊断指向使用位置。
+任意一条成功路径上的捕获名必须唯一。编译期择一只导出第一个成功项的捕获，各候选可交付不同的名字。若同一模式的多条路径需要在运行时合并，各路径须交付相同的名字和对应的类型。择一之后的子模式只能引用每个候选都捕获的名称。模式通过后才交付捕获。独立的 `...` 和 `..?` 只跳过余项。需要逐项捕获时，写带 `as` 的重复项。后面的子模式可以引用已经捕获的实体。例如 `[as N, N, ..?]` 选取两个不同位置上的相等项。`@:N` 可以取得完整的捕获实体，`as: N` 把 `N` 当作指称。已有命名模式的捕获替换当前作用域中的绑定时，诊断指向使用位置。
 
 ~~~is
 use Scope = patt { ... };
@@ -1349,11 +1358,11 @@ assert(Callable(41) == 42);
 | region 与枚举变体 | `patt let` 匹配 region，包括枚举变体的 region。可用枚举类型或具名变体验证所属枚举与变体 |
 | 表达式的运算结构 | `patt: (_ + _)`、`patt: ((_) . (_))`、`patt: (_[_])` 分别检查加法、字段指派和下标 |
 
-isprim 将关键词指称写成显式类别模式，例如 `S: patt struct`。类型指称可直接写成 `x: i32`。严格输出补全 `P as name: C` 的三个槽。`P: C as name: D` 保留两次指称检查，展开为 `(P as _: C) as name: D`。
+isprim 将关键词指称写成显式类别模式，例如 `S: patt struct`。类型指称可直接写成 `x: i32`。严格输出补全 `P as name: C` 的三个槽。单独检查指称写 `P as: C`。若需要两次检查，可以写 `(P as: C) as name: D`。在 `field: P`、`let: P` 和签名中，冒号分隔结构槽位。
 
 ### 模式应用与模式解构
 
-`patt P = subject` 交付一个 space，每个捕获成为公开绑定。`use patt P = subject` 导入该 space。`let patt P = subject` 等价于 `use let=(patt P = subject)`，以捕获值初始化新 region。用于 `let` 的运行时前件求值一次，模式必须对前件类型保证成功。
+`patt P = subject` 交付一个 space，每个捕获成为公开绑定。要为单个结果赋名，可写 `use Flag = (patt (bool as FlagType | i32 as IntType) = bool)::FlagType;`。`use patt P = subject` 导入该 space。`let patt P = subject` 等价于 `use let=(patt P = subject)`，以捕获值初始化新 region。用于 `let` 的运行时前件求值一次，模式必须对前件类型保证成功。
 
 ~~~is
 use Value = 42;
@@ -1550,7 +1559,7 @@ assert_const<Bump<41> == 42>;
 
 `form F<>: struct { ... }` 中的花括号是泛式体。块式泛式的结果指称如果需要写完整的构造表达式，可以用括号定界，例如 `form F<>: (struct { value: i32 }) { ... }`。
 
-可用 `patt (_: struct | _: enum)` 组合类别，也可用 `patt let: i32` 在类别上加结构要求。检查 constscope 本身时，用 `@const { ... }` 保留构造，或用 `@:Plan` 取得直接绑定。普通引用 `Plan` 会取得构造结果。
+可用 `patt (as: struct | as: enum)` 组合类别，也可用 `patt let: i32` 在类别上加结构要求。检查 constscope 本身时，用 `@const { ... }` 保留构造，或用 `@:Plan` 取得直接绑定。普通引用 `Plan` 会取得构造结果。
 
 实参按实体解释。普通算术写法提供一个表达式，如果形参要求 `literal`，可以通过 `F<const 20 + 22>` 显式求出字面量。块式泛式可以用尾置实体或直接 `done` 交付结果。未交付实体时得到空 pack `<>`，空结果指称可以写 `: <>`，展开为 `: patt <>`。编译器检查实参数量，并按各自的指称检查实参与结果的类别或值类型。编译期可以传入或构造一个运行时调用表达式，等到把它放在运行时值位才执行。
 

@@ -1350,8 +1350,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return operand;
                 }
                 case Syntax::constraint: {
-                    const auto separator = retain(Sugar::pattern_capture_omission) ? ": " : " as _: ";
-                    return description(item.parts.front()) + separator + qualifier(*item.operand);
+                    return description(item.parts.front()) + " as _: " + qualifier(*item.operand);
                 }
                 case Syntax::capture: {
                     auto subject = item.parts.front();
@@ -1589,7 +1588,7 @@ std::string Isprim::render_file() const {
 std::string Isprim::file(bool module) const {
     emitted_sugars.clear();
     auto output = render_file();
-    std::string header = module ? "#isprim(module" : "#isprim(script";
+    std::string header = module ? "#isprim(space" : "#isprim(scope";
     if (parsent.root.label)
         header += ", " + expression(*parsent.root.label);
     header += ")\n";

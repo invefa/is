@@ -64,7 +64,7 @@ file(WRITE "${case_dir}/root_exit.iss" [=[
 #[export(c)] fn increment(x: i32): i32 => x + 1;
 use n = 41 in done increment(n);
 ]=])
-check(0 "#isprim[(]script[)].*@_ [{]" --emit-prim "${case_dir}/root_exit.iss")
+check(0 "#isprim[(]scope[)].*@_ [{]" --emit-prim "${case_dir}/root_exit.iss")
 file(WRITE "${case_dir}/root_exit.isp" "${result}")
 check(0 "^42\n$" --run "${case_dir}/root_exit.isp")
 
@@ -101,7 +101,7 @@ endif()
 check(2 "Unknown or duplicate syntax sugar" --emit-prim --sugar missing "${example}")
 
 file(WRITE "${case_dir}/closed.isp" [=[
-#[isprim = script]
+#[isprim = scope]
 #[sugar = [named_region]]
 let x:i32 = 42i32;
 x
@@ -110,25 +110,25 @@ check(0 "^42\n$" --run "${case_dir}/closed.isp")
 
 file(WRITE "${case_dir}/undeclared.isp" "let x:i32 = 42i32;\nx\n")
 check(1 "named_region requires #sugar" --run "${case_dir}/undeclared.isp")
-file(WRITE "${case_dir}/bad_let.isp" "#isprim(script)\nuse x = let:_ = 42i32;\nx\n")
+file(WRITE "${case_dir}/bad_let.isp" "#isprim(scope)\nuse x = let:_ = 42i32;\nx\n")
 check(1 "let_type_omission requires #sugar" --run "${case_dir}/bad_let.isp")
-file(WRITE "${case_dir}/bad_use.isp" "#isprim(script)\nuse x := 42i32;\nx\n")
+file(WRITE "${case_dir}/bad_use.isp" "#isprim(scope)\nuse x := 42i32;\nx\n")
 check(1 "use_constraint_omission requires #sugar" --run "${case_dir}/bad_use.isp")
 string(REPLACE "box.Box::value" "box._::value" bad_field "${primitive}")
 file(WRITE "${case_dir}/bad_field.isp" "${bad_field}")
 check(1 "field_owner_omission requires #sugar" --run "${case_dir}/bad_field.isp")
 
-file(WRITE "${case_dir}/bad_header.isp" "#isprim(script)\n#sugar([unknown])\n42i32\n")
+file(WRITE "${case_dir}/bad_header.isp" "#isprim(scope)\n#sugar([unknown])\n42i32\n")
 check(1 "unknown syntax sugar 'unknown'" --run "${case_dir}/bad_header.isp")
-file(WRITE "${case_dir}/late_header.isp" "use x = 42i32;\n#isprim(script)\nx\n")
+file(WRITE "${case_dir}/late_header.isp" "use x = 42i32;\n#isprim(scope)\nx\n")
 check(1 "file control must appear in the file header" --run "${case_dir}/late_header.isp")
-file(WRITE "${case_dir}/unbraced_if.isp" "#isprim(script)\nif (true) 42i32 else { 0i32 }\n")
+file(WRITE "${case_dir}/unbraced_if.isp" "#isprim(scope)\nif (true) 42i32 else { 0i32 }\n")
 check(1 "unbraced_if_arm requires #sugar" --run "${case_dir}/unbraced_if.isp")
 file(WRITE "${case_dir}/unbraced_if.isp"
-  "#isprim(script)\n#sugar([unbraced_if_arm])\nif (true) 42i32 else { 0i32 }\n")
+  "#isprim(scope)\n#sugar([unbraced_if_arm])\nif (true) 42i32 else { 0i32 }\n")
 check(0 "^42\n$" --run "${case_dir}/unbraced_if.isp")
 file(WRITE "${case_dir}/shorthand.isp" [=[
-#isprim(script)
+#isprim(scope)
 #sugar([export_shorthand, named_entity])
 #[export(c)] fn increment(x: i32): i32 { x + 1i32 }
 increment(41i32)
@@ -136,7 +136,7 @@ increment(41i32)
 check(0 "^42\n$" --run "${case_dir}/shorthand.isp")
 
 file(WRITE "${case_dir}/field_only.isp" [=[
-#isprim(script)
+#isprim(scope)
 #sugar([field_access])
 use value := 42i32;
 value
@@ -144,14 +144,14 @@ value
 check(1 "use_constraint_omission requires #sugar" --run "${case_dir}/field_only.isp")
 
 file(WRITE "${case_dir}/result.isp" [=[
-#isprim(script)
+#isprim(scope)
 use Point = struct { use x: ::Kinds::Region = let:i32; };
 use make = fn() { Point{ _.Point::x = 42i32; } };
 make().Point::x
 ]=])
 check(1 "fn_result_omission requires #sugar" --run "${case_dir}/result.isp")
 file(READ "${case_dir}/result.isp" inferred_result)
-string(REPLACE "#isprim(script)" "#isprim(script)\n#sugar([fn_result_omission])"
+string(REPLACE "#isprim(scope)" "#isprim(scope)\n#sugar([fn_result_omission])"
        inferred_result "${inferred_result}")
 file(WRITE "${case_dir}/result.isp" "${inferred_result}")
 check(0 "^42\n$" --run "${case_dir}/result.isp")
@@ -213,5 +213,5 @@ check(0 "#sugar\\(\\[numeric_separator\\]\\).*1_000i32" --emit-prim --sugar nume
   "${case_dir}/grouped_number.iss")
 file(WRITE "${case_dir}/grouped_number.isp" "${result}")
 check(0 "^1000\n$" --run "${case_dir}/grouped_number.isp")
-file(WRITE "${case_dir}/grouped_number.isp" "#isprim(script)\n1_000i32\n")
+file(WRITE "${case_dir}/grouped_number.isp" "#isprim(scope)\n1_000i32\n")
 check(1 "numeric_separator requires #sugar" --run "${case_dir}/grouped_number.isp")

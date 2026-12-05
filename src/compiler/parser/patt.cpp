@@ -117,23 +117,8 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
     } else if (writable) {
         return expected("expected '= ...' after writable place pattern");
     }
-    auto qualify = [&](bool sugar = false) -> Status {
-        if (take(":")) {
-            auto colon = previous();
-            if (sugar)
-                use_sugar(Sugar::pattern_capture_omission, colon);
-            if (take("_"))
-                return std::monostate{};
-            auto category = category_constraint(false, true);
-            auto constraint = category ? Result<ParsentRef>{*category} : postfix(false);
-            if (!constraint)
-                return constraint.error();
-            part = node(begin, PattTerm{PattSyntax::constraint, {*part}, *constraint}, {colon});
-        }
-        return std::monostate{};
-    };
-    if (auto status = qualify(true); !status)
-        return status.error();
+    if (token.text == ":")
+        return expected("write 'as:' before a pattern constraint");
     if (!take("as"))
         return part;
     auto marker = previous();
@@ -146,9 +131,15 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
             return named.error();
         capture = std::move(*named);
     }
-    if (token.text == ":") {
-        if (auto status = qualify(); !status)
-            return status.error();
+    if (take(":")) {
+        const auto colon = previous();
+        if (!take("_")) {
+            auto category = category_constraint(false, true);
+            auto constraint = category ? Result<ParsentRef>{*category} : postfix(false);
+            if (!constraint)
+                return constraint.error();
+            part = node(begin, PattTerm{PattSyntax::constraint, {*part}, *constraint}, {colon});
+        }
     } else {
         use_sugar(Sugar::pattern_capture_omission, marker);
     }

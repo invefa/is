@@ -35,7 +35,7 @@ concept FitsI32<X: patt _> { X => i32 };
 use tracked: FitsI32 = original;
 assert_const<concept { tracked => FitsI32 }!>;
 assert_const<!concept { i32 => FitsI32 }!>;
-assert_const<concept { 42 <=> i32, 42 => patt (_: i32) }!>;
+assert_const<concept { 42 <=> i32, 42 => patt (as: i32) }!>;
 
 use a_name = 42;
 assert_const<concept { @a_name <=> patt @a_name }!>;
@@ -43,7 +43,7 @@ use patt (as A, as B, ...) = (i32, bool, str);
 assert_const<concept { A <=> i32, B <=> bool }!>;
 assert_const<!concept { (i32, bool, str) <=> patt (as one, as two) }!>;
 
-use Pair = patt: (as a: i32, _: i32 as b);
+use Pair = patt: (as a: i32, as b: i32);
 let mut calls = 0;
 fn pair() {
     calls += 1;
@@ -105,7 +105,7 @@ assert_const<concept { Built <=> i32 }!>;
 assert((let patt (as p, as q) = (20, 22) in p + q) == 42);
 
 use pair_array = [20, 22];
-use patt [as first, _: i32 as second] = pair_array;
+use patt [as first, as second: i32] = pair_array;
 assert_const<first + second == 42>;
 assert_const<!concept { pair_array <=> patt [as only] }!>;
 assert_const<!concept { i32[2] <=> patt [...] }!>;
@@ -179,10 +179,10 @@ use selected_make = SelectMaker<Factory>;
 assert(selected_make(41) == 42);
 
 
-use patt (_: i32 as twice_checked: const) = 42;
+use patt ((as: i32) as twice_checked: const) = 42;
 assert_const<twice_checked == 42>;
-assert_const<!concept { 42 <=> patt (_: bool as blocked: const) }!>;
-assert_const<!concept { (20 + 22) <=> patt (_: i32 as blocked: const) }!>;
+assert_const<!concept { 42 <=> patt ((as: bool) as blocked: const) }!>;
+assert_const<!concept { (20 + 22) <=> patt ((as: bool) as blocked: const) }!>;
 
 enum CaptureChoice { checked(i32), missing }
 use expected_payload = 42;
@@ -300,7 +300,7 @@ assert_const<!concept { bool* <=> patt i32* }!>;
 let pointee_value = 42;
 let pointer_value = &pointee_value;
 assert_const<!concept { pointer_value <=> AnyPointer }!>;
-assert_const<concept { Meter <=> patt ((...): type), () <=> ::Kinds::Tuple }!>;
+assert_const<concept { Meter <=> patt ((...) as: type), () <=> ::Kinds::Tuple }!>;
 assert_const<!concept { (42, true) <=> ::Kinds::Tuple }!>;
 
 use patt [as chosen, 1, ..?] = [1, 2, 3];
@@ -361,7 +361,7 @@ space MixedPatternSubject {
     pub use TargetType = i32;
     pub use Element = 42;
 };
-use patt space { use TargetType = (as CapturedType); use Element = (_: CapturedType as Checked); } =
+use patt space { use TargetType = (as CapturedType); use Element = (as Checked: CapturedType); } =
     MixedPatternSubject;
 assert_const<Checked == 42>;
 use patt [as Same, Same, ..?] = [1, 2, 2];
@@ -620,3 +620,25 @@ assert_const<ConstructorFirst + ConstructorSecond == 42>;
 form KeyedArray<> { let items: i32[3] = [2 => 20, 0 | 1 => 22]; done items; };
 use patt let: _ = (_ { (as ArrayFirst); (as ArraySecond) }) = KeyedArray<>;
 assert_const<ArrayFirst + ArraySecond == 42>;
+
+use PickType = patt (i32 as IntType | bool as BoolType);
+use IntResult = patt PickType = i32;
+use BoolType = (patt PickType = bool)::BoolType;
+use (patt PickType = bool)::{BoolType as RenamedBool};
+assert_const<concept { IntResult::IntType <=> i32, BoolType <=> bool, RenamedBool <=> BoolType }!>;
+assert_const<!concept { IntResult::BoolType => type }!>;
+
+use PickValue = patt (20 as left | 22 as right);
+use FromSubpattern = patt <PickValue, as tag> = <22, i32>;
+assert_const<FromSubpattern::right == 22>;
+assert_const<!concept { FromSubpattern::left => i32 }!>;
+use FirstHit = patt (as first | as second) = 42;
+assert_const<FirstHit::first == 42>;
+assert_const<!concept { FirstHit::second => i32 }!>;
+
+use CheckPacked = patt <(i32 as Ints | bool as Bools) ..., Ints, Bools>;
+use Packed = patt CheckPacked = <i32, <i32>, <>>;
+assert_const<concept { Packed::Ints <=> <i32>, Packed::Bools <=> <> }!>;
+use CollectTypes = patt <(i32 as NestedInts | bool as NestedBools) ...>;
+use NestedPacked = patt <CollectTypes, NestedInts, NestedBools> = < <bool>, <>, <bool>>;
+assert_const<concept { NestedPacked::NestedInts <=> <>, NestedPacked::NestedBools <=> <bool> }!>;

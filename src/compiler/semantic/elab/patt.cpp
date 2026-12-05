@@ -3,6 +3,26 @@
 #include <functional>
 
 namespace islang {
+Elaborator::PattNames Elaborator::guaranteed_patt_names(CompentRef ref, bool repeated) const {
+    const auto& pattern = std::get<Patt>(ctx[ref]);
+    PattNames names;
+    if (pattern.capture)
+        names.emplace(pattern.capture->text, pattern.capture->span);
+    for (std::size_t i = 0; i < pattern.parts.size(); ++i) {
+        const bool packed = repeated || std::ranges::binary_search(pattern.repeats, i);
+        auto child = guaranteed_patt_names(pattern.parts[i], packed);
+        if (pattern.op == PattOp::either && !repeated && i != 0)
+            std::erase_if(names, [&](const auto& entry) { return !child.contains(entry.first); });
+        else
+            names.merge(child);
+        if (i < pattern.tuple_indices.size() && pattern.tuple_indices[i]) {
+            auto selector = guaranteed_patt_names(*pattern.tuple_indices[i], packed);
+            names.merge(selector);
+        }
+    }
+    return names;
+}
+
 Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                               std::optional<CompentRef> enumeration, PattDomain domain) {
     PattNames names;
@@ -118,17 +138,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                 return value.error();
             if (kind == Syntax::exact && std::holds_alternative<Patt>(ctx[*value]) &&
                 !std::holds_alternative<parser::KindKeyword>(parsent[*syntax.operand].as)) {
-                auto collect = [&](auto&& self, CompentRef ref) -> void {
-                    const auto& child = std::get<Patt>(ctx[ref]);
-                    if (child.capture)
-                        names.try_emplace(child.capture->text, child.capture->span);
-                    for (auto part : child.parts)
-                        self(self, part);
-                    for (auto selector : child.tuple_indices)
-                        if (selector)
-                            self(self, *selector);
-                };
-                collect(collect, *value);
+                auto guaranteed = guaranteed_patt_names(*value);
+                names.merge(guaranteed);
                 return *value;
             }
             auto variant = std::get_if<EnumVariant>(&ctx[*value]);
@@ -351,6 +362,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     }
 
     pattern.repeats = syntax.repeats;
+    // A later pattern can only refer to captures guaranteed by every alternative.
     const auto prior = kind == Syntax::either ? names : PattNames{};
     for (std::size_t i = 0; i < syntax.parts.size(); ++i) {
         auto branch_names = prior;
@@ -372,8 +384,12 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         auto child = elaborate_patt(syntax.parts[i], env, kind == Syntax::either ||
             kind == Syntax::capture || kind == Syntax::constraint ? enumeration :
             std::nullopt, captures, child_domain, sum_child);
-        if (kind == Syntax::either && i == 0)
-            names = std::move(branch_names);
+        if (kind == Syntax::either) {
+            if (i == 0)
+                names = std::move(branch_names);
+            else
+                std::erase_if(names, [&](const auto& entry) { return !branch_names.contains(entry.first); });
+        }
         if (!child)
             return child.error();
         if (kind == Syntax::bindings && syntax.binding_constraints[i]) {
@@ -381,6 +397,15 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             if (!constraint)
                 return constraint.error();
             child = ctx.add(Patt{PattOp::constraint, {*child}, *constraint});
+        }
+        if (std::ranges::binary_search(pattern.repeats, i)) {
+            // Repetition exports a pack for every capture, even for an unselected alternative.
+            auto repeated = guaranteed_patt_names(*child, true);
+            names.merge(repeated);
+            if (!pattern.tuple_indices.empty() && pattern.tuple_indices.back()) {
+                auto selector = guaranteed_patt_names(*pattern.tuple_indices.back(), true);
+                names.merge(selector);
+            }
         }
         pattern.parts.push_back(*child);
         pattern.depends_on_capture |= std::get<Patt>(ctx[*child]).depends_on_capture;
@@ -489,11 +514,8 @@ Status Elaborator::validate_patt(CompentRef id, Span span) const {
             if (!inner)
                 return inner.error();
             if (pattern.op == PattOp::either) {
-                if (i == 0)
-                    names = std::move(*inner);
-                else if (names != *inner)
-                    return Diag{DiagId::invalid_operation, span,
-                                "pattern alternatives must capture the same names"};
+                // Keep the union for collision checks with siblings outside the choice.
+                names.insert(inner->begin(), inner->end());
                 continue;
             }
             for (auto name : *inner)

@@ -124,7 +124,7 @@ if(NOT status EQUAL 0 OR exact_capture MATCHES "#sugar" OR
    NOT exact_capture MATCHES "42i32 as exact")
   message(FATAL_ERROR "an exact capture should not emit an unused sugar directive")
 endif()
-file(WRITE "${case_dir}/capture_options.iss" "use patt _: i32 as value = 42i32;")
+file(WRITE "${case_dir}/capture_options.iss" "use patt as value: i32 = 42i32;")
 execute_process(COMMAND "${PROGRAM}" --emit-prim --sugar pattern_capture_omission
   "${case_dir}/capture_options.iss" RESULT_VARIABLE status OUTPUT_VARIABLE short_capture)
 if(NOT status EQUAL 0 OR NOT short_capture MATCHES "#sugar.*pattern_capture_omission" OR
@@ -179,7 +179,7 @@ if(NOT status EQUAL 0 OR NOT result STREQUAL "()\n")
 endif()
 
 file(WRITE "${case_dir}/positional_requires_sugar.isp" [=[
-#isprim(script)
+#isprim(scope)
 use Sample = struct { use value = let mut:i32; };
 use value = Sample{42i32};
 ]=])
