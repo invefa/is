@@ -1382,6 +1382,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             };
             switch (item.kind) {
                 case Syntax::any: return "_";
+                case Syntax::place:
+                    return (item.writable ? "mut " : "") + description(item.parts.front()) + " = ...";
                 case Syntax::span: {
                     auto result = expression(item.parts[0]) +
                         (item.operation == "..=" ? "..=" : "..") + expression(item.parts[1]);

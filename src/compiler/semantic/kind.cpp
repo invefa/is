@@ -35,6 +35,7 @@ constexpr KindName kind_names[]{
     {"kind", "Kind", Kind::kind},
     {"pattern", "Pattern", Kind::pattern, "patt"},
     {"concept", "Concept", Kind::concept_, "concept"},
+    {"place", "Place", Kind::place},
 };
 
 // Classification for diagnostics and isprim uses patterns decidable without elaboration.

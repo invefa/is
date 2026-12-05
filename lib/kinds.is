@@ -30,3 +30,4 @@ pub use Type = patt type;
 pub use Construct = patt _ { ... };
 
 pub use Expr = patt: _;
+pub use Place = patt _ = ...;

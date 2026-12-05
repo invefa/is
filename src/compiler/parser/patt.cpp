@@ -67,6 +67,7 @@ Result<ParsentRef> Parser::parse_patt(bool match_arm) {
 Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
                                        bool before_fn_body) {
     const auto begin = token.span.begin;
+    const auto writable = type_suffix && take("mut") ? std::optional{previous()} : std::nullopt;
     const bool implicit = token.text == "as";
     Result<ParsentRef> part = implicit ? node(begin, PattTerm{PattSyntax::any})
                                       : pattern_atom(match_arm, before_fn_body);
@@ -101,6 +102,20 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         part = pattern_type_suffix(*part, match_arm);
         if (!part)
             return part.error();
+    }
+    if (type_suffix && token.text == "=" && tokens[index + 1].text == "...") {
+        std::vector<Span> operators;
+        if (writable)
+            operators.push_back(*writable);
+        operators.push_back(token.span);
+        advance();
+        operators.push_back(token.span);
+        advance();
+        PattTerm place{PattSyntax::place, {*part}};
+        place.writable = writable.has_value();
+        part = node(begin, std::move(place), std::move(operators));
+    } else if (writable) {
+        return expected("expected '= ...' after writable place pattern");
     }
     auto qualify = [&](bool sugar = false) -> Status {
         if (take(":")) {
@@ -165,7 +180,8 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
             const auto text = tokens[i].text;
             if (depth == 0 && text == ")")
                 break;
-            if (depth == 0 && sums == 0 && (text == "," || text == "..." ||
+            const bool gap = text == "..." && tokens[i - 1].text != "=";
+            if (depth == 0 && sums == 0 && (text == "," || gap ||
                 (text == ".." && tokens[i + 1].text == "?"))) {
                 components = true;
                 break;

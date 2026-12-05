@@ -208,7 +208,7 @@ struct Group {
 enum class PattSyntax {
     any, exact, constraint, capture, either, tuple, pack, array, structure, variant, scope, constscope,
     region, literal, bindings, array_type, slice_type, pointer_type, expr, expr_operation, name_binding,
-    signature, nominal, sum, concept_structure, pattern, construction, category, pattern_structure, span
+    signature, nominal, sum, concept_structure, pattern, construction, category, pattern_structure, span, place
 };
 
 struct PattTerm {

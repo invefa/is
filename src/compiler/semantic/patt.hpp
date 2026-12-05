@@ -10,7 +10,7 @@ namespace parser { struct Parsent; }
 enum class PattOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
                        region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
-                       construction, pattern_structure, span, lexical };
+                       construction, pattern_structure, span, lexical, place };
 
 struct SpanPattern {
     Number first, last;

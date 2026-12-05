@@ -540,6 +540,14 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             return PattMatch{};
         case PattOp::lexical:
             return Diag{DiagId::invalid_operation, span, "lexical pattern requires a token input"};
+        case PattOp::place: {
+            if (runtime)
+                return unmatched;
+            const auto place = ctx.place_of(subject.id);
+            if (!place || (pattern.writable && place->access != PlaceAccess::writable))
+                return unmatched;
+            return match_patt(pattern.parts.front(), subject, false, {}, captures);
+        }
         case PattOp::span: {
             const auto& bounds = *pattern.span;
             const auto type = ctx.value_basetype(subject.id);

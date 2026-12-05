@@ -249,7 +249,7 @@ class SyntaxTree {
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
                     "Pattern category", "Constructor pattern", "Keyword category", "Pattern structure",
-                    "Span pattern",
+                    "Span pattern", "Place pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (trace.sum_patterns.contains(ref))
@@ -258,6 +258,8 @@ class SyntaxTree {
                     node.label = std::string(kind_spelling(*item.binding_kind)) + " binding pattern";
                 if (item.signature_kind)
                     node.label = std::string(kind_spelling(*item.signature_kind)) + " signature pattern";
+                if (item.kind == PattSyntax::place && item.writable)
+                    node.label = "Writable place pattern";
                 if (!item.operation.empty() && item.kind != PattSyntax::pattern_structure)
                     node.label = "Expression pattern " + item.operation;
                 if (item.kind == PattSyntax::construction) {

@@ -94,7 +94,8 @@ Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const
             if (!*result)
                 return fail(i + 1);
         } else if (ctx.is_type(*right) && !ctx.is_type(subject.id)) {
-            if (ctx.place_of(subject.id) || ctx.type_of_value(subject.id) != *right)
+            if (std::holds_alternative<Region>(ctx[subject.id]) || ctx.place_of(subject.id) ||
+                ctx.type_of_value(subject.id) != *right)
                 return fail(i + 1);
         } else if (subject.id != *right) {
             return fail(i + 1);

@@ -1323,6 +1323,7 @@ assert(Callable(41) == 42);
 | tuple、array | `patt ((...) as: type)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
 | expr、construct、Kind | `patt: _`、`patt _ { ... }` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
+| place | `patt _ = ...` 或 `::Kinds::Place`，检查实体是否能提供存储位置 |
 | sumtype | `::Kinds::SumType` 或 `patt \|..?\| as: type`，匹配归并后仍有多个备选的匿名和类型 |
 | slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`patt ()` |
 | region 与枚举变体 | `patt let` 匹配 region，包括枚举变体的 region。可用枚举类型或具名变体验证所属枚举与变体 |
@@ -1397,6 +1398,8 @@ assert_const<concept { Pending <=> patt _ { ... } }!>;
 `patt _*` 匹配指针类型，`patt (as T)*` 捕获它的目标类型。`patt _*[3]` 匹配有三个指针元素的定长数组类型，`patt _[3]*` 匹配指向三元素定长数组的指针类型。
 
 `patt: _` 检查表达式 compent，包括 literal、值构造、闭包和位置表达式。`Point::x` 取得 region 描述，`point.Point::x` 构造位置表达式。值位读取这个位置，赋值左侧使用这个位置。直接 region 引用、字段选择、可定位的下标和解引用都能提供 place。place 的类型、可写性和存储生存期沿定位路径取得。保留位置表达式用于匹配时，操作数不会因此求值。
+
+`patt _ = ...` 观察实体是否具有 place 能力，`...` 省略赋值右件。`::Kinds::Place` 直接引用这个模式。左件可以继续检查或捕获原实体，例如 `patt (as Position) = ...`。`patt mut _ = ...` 要求编译期已知可写，写权限要在运行时确定的指针解引用仍可以满足 `Place`。匹配无需读取位置内容，也不会执行索引等操作数。
 
 ```islang
 use Add = patt: ((as lhs) + (as rhs));

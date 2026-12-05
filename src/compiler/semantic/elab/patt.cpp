@@ -46,6 +46,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     };
     switch (kind) {
         case Syntax::any: break;
+        case Syntax::place: pattern.op = PattOp::place; break;
         case Syntax::span: {
             auto scalar = [&](parser::ParsentRef ref) -> Result<Number> {
                 auto value = runtime_value(ref, env);

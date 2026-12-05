@@ -1,4 +1,5 @@
 use ::Kinds::BaseType;
+use ::Kinds::Place;
 
 use Cell: let = let mut: i32 = 20;
 use Alias: let = Cell;
@@ -178,3 +179,45 @@ assert_const<concept {
     ExplicitUnit<> <=> (),
     EmptyScope <=> patt <>,
 }!>;
+
+use PlaceDescription = patt (_ = ...);
+use WritablePlace = patt mut _ = ...;
+use I32Place = patt (_ as: i32) = ...;
+fn temporary_array(): i32[1] { [42] }
+let mut places = [20];
+let mut bits = Bits{word: 42};
+let mut place_checks = 0;
+use Indexed = places[place_checks++];
+use TemporaryIndex = temporary_array()[0];
+use SliceIndex = places[..][0];
+use Indirect = *(&object.value);
+assert_const<concept {
+    places <=> Place,
+    object.value <=> Place,
+    object.value <=> ::Kinds::Expr,
+    bits.word <=> Place,
+    bits.word <=> WritablePlace,
+    Indexed <=> PlaceDescription,
+    Indexed <=> I32Place,
+    Indexed <=> WritablePlace,
+    Indirect <=> Place,
+    Cell <=> Place,
+    Cell <=> ::Kinds::Region,
+}!>;
+assert_const<!concept { object.value <=> WritablePlace }!>;
+assert_const<!concept { Indirect <=> WritablePlace }!>;
+assert_const<!concept { TemporaryIndex <=> Place }!>;
+assert_const<!concept { SliceIndex <=> Place }!>;
+assert_const<!concept { Choice::ready <=> Place }!>;
+assert_const<!concept { Record::value <=> Place }!>;
+assert_const<!concept { Record::value <=> i32 }!>;
+assert_const<!concept { 42 <=> Place }!>;
+form KeepPlace<P: Place>: Place => P;
+use field: Place = KeepPlace<object.value>;
+assert(field == 42);
+use PlaceOrLiteral = patt (_ = ... | 42);
+assert_const<concept { Indexed <=> PlaceOrLiteral, 42 <=> PlaceOrLiteral }!>;
+use patt (as Selected) = ... = Indexed;
+assert(place_checks == 0);
+Selected = 42;
+assert(place_checks == 1 && places[0] == 42);

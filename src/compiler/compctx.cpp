@@ -234,6 +234,8 @@ std::optional<PlaceInfo> Compctx::place_of(CompentRef id) const {
         } else if (const auto* member = std::get_if<UnionMember>(&entity)) {
             id = member->base.id;
         } else if (const auto* region = std::get_if<Region>(&entity)) {
+            if (region->access == RegionAccess::inherited)
+                return {};
             auto access = region->access == RegionAccess::writable ? PlaceAccess::writable
                                                                   : PlaceAccess::immutable;
             return PlaceInfo{id, access};

@@ -344,6 +344,8 @@ async function checkLanguageColors() {
             "use array = const [20,22];",
             "use alias = array;",
             "let mut state = fixed;",
+            "use Location: ::Kinds::Place = state;",
+            "use LocationPattern = patt mut _ = ...;",
             "state += alias[0];",
             "form Id<T: ::Kinds::Type>: ::Kinds::Type => T;",
             "use Scalar = Id<i32>;",
@@ -370,7 +372,13 @@ async function checkLanguageColors() {
         assert.equal(count(name, "islangConst"), expected, JSON.stringify(tokens));
     }
     assert.equal(count("dynamic", "variable"), 2, JSON.stringify(tokens));
-    assert.equal(count("state", "variable"), 3, JSON.stringify(tokens));
+    assert.equal(count("state", "variable"), 4, JSON.stringify(tokens));
+    assert.equal(count("Place", "keyword"), 1);
+    const place = document.positionAt(document.getText().indexOf("= ...") + 2);
+    const placeHover = await vscode.commands.executeCommand("vscode.executeHoverProvider", document.uri, place);
+    const placeDescription = placeHover.flatMap(item => item.contents)
+        .map(content => content.value ?? content).join("\n").replaceAll("&nbsp;", " ");
+    assert.match(placeDescription, /Writable place pattern/);
     for (const spelling of ["+", "+=", ">", ">>", ">>=", "<<", "<<=", ">=", "<="]) {
         assert.equal(count(spelling, "islangBuiltinOperator"), 1, JSON.stringify(tokens));
     }

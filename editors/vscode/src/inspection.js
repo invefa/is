@@ -302,7 +302,8 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         node.kind === "concept" && spelling === "=>" ? "Fit requirement" :
         node.kind === "concept" && spelling === "<=>" ? "Exact requirement" :
         node.kind === "pattern" &&
-            ["Sum type pattern", "Pattern category", "Constructor pattern"].includes(node.label) ? node.label :
+            ["Sum type pattern", "Pattern category", "Constructor pattern",
+                "Place pattern", "Writable place pattern"].includes(node.label) ? node.label :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
     section(result, operation ?? "Operator");
     const targetRange = ["binding", "export"].includes(node.kind) ? node.selection : node.range;
