@@ -1,3 +1,5 @@
+use ::Kinds::BaseType;
+
 use Cell: let = let mut: i32 = 20;
 use Alias: let = Cell;
 Alias += 22;
@@ -26,12 +28,11 @@ use Verdict: concept = concept {
     Bits <=> union,
     Numbers <=> space,
     Cell <=> let,
-    Cell <=> ::Primitive::Region,
     Computed <=> const,
     Scalar <=> type,
     Increment <=> fn,
     Irrefutable <=> patt,
-    Choice::ready <=> ::Primitive::EnumVariant,
+    Choice::ready <=> let,
 };
 assert_const<Verdict!>;
 assert_const<concept { Increment => fn }!>;
@@ -124,15 +125,13 @@ assert(value == 42);
 
 let object: Record = Record{42};
 use Field: ::Kinds::Expr = object.value;
-assert_const<concept { Field <=> ::Primitive::FieldPlace }!>;
-assert_const<!concept { Field <=> ::Primitive::Region }!>;
+assert_const<concept { Field <=> patt: ((_) . (Record::value)) }!>;
 assert_const<!concept { Field <=> ::Kinds::Region }!>;
 assert_const<concept { Record::value <=> ::Kinds::Region }!>;
 assert(Field == 42);
 
 {
     use Kinds = 1;
-    use Primitive = 2;
     use Number: const = 42;
     use NumberType: type = i32;
     assert_const<concept { Number <=> const, NumberType <=> type }!>;
@@ -140,12 +139,21 @@ assert(Field == 42);
 
 assert_const<concept {
     i32 <=> patt type,
-    i32 <=> ::Kinds::BaseType,
+    i8 <=> BaseType, i16 <=> BaseType, i32 <=> BaseType, i64 <=> BaseType, isize <=> BaseType,
+    u8 <=> BaseType, u16 <=> BaseType, u32 <=> BaseType, u64 <=> BaseType, usize <=> BaseType,
+    f32 <=> BaseType, f64 <=> BaseType, bool <=> BaseType, char <=> BaseType, str <=> BaseType,
+    (type (loop {})) <=> BaseType,
     Record <=> patt struct,
     Choice <=> patt enum,
     (i32 | str) <=> ::Kinds::SumType,
     (<>) <=> patt <>,
 }!>;
+assert_const<!concept { () <=> BaseType }!>;
+assert_const<!concept { 42 <=> BaseType }!>;
+assert_const<!concept { Record <=> BaseType }!>;
+assert_const<!concept { (type i32) <=> BaseType }!>;
+form Basic<T: BaseType>: BaseType => T;
+assert_const<concept { Basic<char> <=> char }!>;
 assert_const<!concept { (i32 | i32) <=> ::Kinds::SumType }!>;
 form EmptyForm<> {}
 form EmptyExit<>: <> { done; }

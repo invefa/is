@@ -159,7 +159,7 @@ Result<Elaborator::Constructed> Elaborator::complete_construction_value(
         return Constructed{value.id};
     }
     const bool expression = std::holds_alternative<Expr>(compent) ||
-                            fits_kind(value.id, Kind::construct, ctx) ||
+                            (compent_shape(value.id, ctx) & aggregate_shape(Kind::construct)) ||
                             ((std::holds_alternative<UnionMember>(compent) ||
                               std::holds_alternative<ArrayIndex>(compent)) && !ctx.place_of(value.id));
     if (position == ConstructUse::result && (ctx.is_literal(value.id) || !expression))

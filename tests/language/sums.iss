@@ -6,7 +6,7 @@ assert_const<const Expanded == ((str | bool) | i32 | i32)>;
 assert_const<concept { Answer <=> ::Kinds::Type }!>;
 use Marked = type i32 | str;
 assert_const<const Marked != Answer>;
-assert_const<!concept { Marked <=> ::Primitive::Sum }!>;
+assert_const<!concept { Marked <=> ::Kinds::SumType }!>;
 assert((40 | 2) == 42);
 assert_const<(const |32u32, 8u32, 2u32|) == 42u32>;
 assert(|(32 | 8), 2| == 42);

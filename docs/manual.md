@@ -1278,7 +1278,7 @@ assert_const<!CanMake<Empty>!>;
 
 ### 类别指称与 Kinds
 
-`::Kinds` 是预导入的 space，成员是可以赋名和复用的类别模式。实际定义见[类别库](../lib/kinds.is)。同一个 compent 可以满足多个类别，例如 literal 同时属于 Expr，fntype 同时属于 Type。`::Primitive` 提供更底层的形态模式，例如 `BaseType`。`Construct` 由 `patt _ { ... }` 定义。
+`::Kinds` 是预导入的 space，成员是可以赋名和复用的类别模式。实际定义见[类别库](../lib/kinds.is)。同一个 compent 可以满足多个类别，例如 literal 同时属于 Expr，fntype 同时属于 Type。`BaseType` 用择一模式匹配内置整数、浮点、`bool`、`char`、`str` 和无正常结果的类型。`Construct` 由 `patt _ { ... }` 定义。
 
 指称位根据右侧决定检查对象的类别、结构或值类型。`F: fn` 检查函数 compent，`F: fn(i32): i32` 检查 `F` 在值位是否适合这个签名，`S: patt fn(...)` 检查函数类型 compent。通过指称的绑定保留原对象的身份。
 
@@ -1318,10 +1318,9 @@ assert(Callable(41) == 42);
 | fntype、fnproto | `patt fn(...)`、`patt fn(_: _ ...)`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
 | expr、construct、Kind | `patt: _`、`patt _ { ... }` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
 | sumtype | `::Kinds::SumType` 或 `patt \|..?\| as: type`，匹配归并后仍有多个备选的匿名和类型 |
-| slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`::Primitive::Unit` |
-| 枚举变体、独立 region、结构体字段位置 | `::Primitive::EnumVariant`、`::Primitive::Region`、`::Primitive::FieldPlace` |
-| 普通计算、数组下标、联合体成员访问、解引用 | `::Primitive::Computation`、`::Primitive::ArrayIndex`、`::Primitive::UnionMember`、`::Primitive::Dereference` |
-| 复合值构造 | `::Primitive::StructInit`、`::Primitive::InstanceInit`、`::Primitive::TupleInit`、`::Primitive::ArrayInit`、`::Primitive::EnumInit`、`::Primitive::UnionInit` |
+| slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`patt ()` |
+| region 与枚举变体 | `patt let` 匹配 region，包括枚举变体的 region。可用枚举类型或具名变体验证所属枚举与变体 |
+| 表达式的运算结构 | `patt: (_ + _)`、`patt: ((_) . (_))`、`patt: (_[_])` 分别检查加法、字段指派和下标 |
 
 isprim 将关键词指称写成显式类别模式，例如 `S: patt struct`。类型指称可直接写成 `x: i32`。严格输出补全 `P as name: C` 的三个槽。`P: C as name: D` 保留两次指称检查，展开为 `(P as _: C) as name: D`。
 

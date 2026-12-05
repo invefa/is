@@ -267,7 +267,8 @@ Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
     }();
     if (!prelude)
         return prelude.error();
-    bind_primitive_patterns(module.ctx, builtins);
+    // The prelude uses the type keyword in patterns before Kinds is available.
+    module.ctx.register_kind(Kind::type, Patt{.op = PattOp::shape, .shapes = aggregate_shape(Kind::type)});
     semantic::LexicalScope prelude_scope{&builtins};
     Elaborator prelude_elab(*prelude, module.ctx, nullptr, nullptr, builtins, nullptr,
                             module.native_exports);

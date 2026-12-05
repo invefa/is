@@ -8,9 +8,12 @@ pub use Concept = patt concept;
 pub use Kind = Pattern;
 pub use Name = patt use _ = _;
 pub use Space = patt space;
-pub use BaseType = ::Primitive::BaseType;
-pub use Base = BaseType;
-pub use Basetype = BaseType;
+use Never = type (loop {});
+pub use BaseType = patt (
+    i8 | i16 | i32 | i64 | isize |
+    u8 | u16 | u32 | u64 | usize |
+    f32 | f64 | bool | char | str | Never
+);
 pub use Struct = patt struct;
 pub use Tuple = patt ((...) as: type);
 pub use Pack = patt <...>;

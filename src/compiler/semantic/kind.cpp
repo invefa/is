@@ -36,6 +36,17 @@ constexpr KindName kind_names[]{
     {"pattern", "Pattern", Kind::pattern, "patt"},
     {"concept", "Concept", Kind::concept_, "concept"},
 };
+
+// Classification for diagnostics and isprim uses patterns decidable without elaboration.
+bool matches_category(const Patt& pattern, CompentRef id, std::uint64_t shape, const Compctx& ctx) {
+    if (pattern.op == PattOp::exact)
+        return pattern.operand == id;
+    if (pattern.op == PattOp::either)
+        return std::ranges::any_of(pattern.parts, [&](auto part) {
+            return matches_category(std::get<Patt>(ctx[part]), id, shape, ctx);
+        });
+    return (pattern.category_mask() & shape) != 0;
+}
 } // namespace
 
 std::optional<Kind> kind_reference(const parser::Parsent& source, parser::ParsentRef ref) {
@@ -58,11 +69,6 @@ std::optional<Kind> kind_reference(const parser::Parsent& source, parser::Parsen
     return {};
 }
 
-bool fits_kind(CompentRef id, Kind kind, const Compctx& ctx) {
-    const auto& pattern = std::get<Patt>(ctx[ctx.kind_pattern(kind)]);
-    return (pattern.shapes & compent_shape(id, ctx)) != 0;
-}
-
 std::optional<Kind> constraint_kind(CompentRef id, const Compctx& ctx) {
     if (auto pattern = std::get_if<Patt>(&ctx[id]))
         return pattern->category;
@@ -71,14 +77,15 @@ std::optional<Kind> constraint_kind(CompentRef id, const Compctx& ctx) {
 
 std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
     constexpr Kind selectors[]{
-        Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region, Kind::constscope, Kind::space,
-        Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form, Kind::structure,
-        Kind::enumeration, Kind::union_, Kind::sumtype, Kind::array, Kind::tuple, Kind::pack,
-        Kind::basetype, Kind::type,
-        Kind::expr,
+        Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region,
+        Kind::constscope, Kind::space, Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form,
+        Kind::structure, Kind::enumeration, Kind::union_, Kind::sumtype, Kind::array, Kind::tuple,
+        Kind::pack, Kind::basetype, Kind::type, Kind::expr,
     };
+    const auto shape = compent_shape(id, ctx);
     for (auto kind : selectors)
-        if (fits_kind(id, kind, ctx))
+        if (const auto* pattern = std::get_if<Patt>(&ctx[ctx.kind_pattern(kind)]);
+            pattern && matches_category(*pattern, id, shape, ctx))
             return kind;
     return {};
 }
@@ -119,12 +126,11 @@ Status bind_kinds(Compctx& ctx, semantic::LexicalScope& builtins, CompentRef def
         if (member == kinds.exports.end())
             return Diag{DiagId::invalid_operation, {}, "missing prelude kind " + std::string(item.member)};
         const auto* pattern = std::get_if<Patt>(&ctx[member->target]);
-        const auto mask = pattern ? pattern->category_mask() : 0;
-        if (!mask)
+        if (!pattern)
             return Diag{DiagId::invalid_operation, {},
-                        "prelude kind " + std::string(item.member) + " requires a shape pattern"};
+                        "prelude kind " + std::string(item.member) + " requires a pattern"};
         if (ctx.kind_pattern(item.kind) != member->target)
-            member->target = ctx.register_kind(item.kind, Patt{.op = PattOp::shape, .shapes = mask});
+            member->target = ctx.register_kind(item.kind, *pattern);
         member->declaration.reset();
         member->retained_name.reset();
     }

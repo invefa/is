@@ -103,28 +103,4 @@ std::uint64_t compent_shape(CompentRef id, const Compctx& ctx) {
     return exact;
 }
 
-void bind_primitive_patterns(Compctx& ctx, semantic::LexicalScope& builtins) {
-    Space primitives;
-    const std::pair<std::string_view, std::uint64_t> shapes[]{
-        {"BaseType", shape<BaseType>}, {"Base", shape<BaseType>}, {"Basetype", shape<BaseType>},
-        {"Unit", shape<Unit>}, {"Name", shape<Name>},
-        {"Space", shape<Space>}, {"Struct", shape<Struct>}, {"Tuple", shape<Tuple>},
-        {"Pack", shape<Pack>}, {"Array", shape<Array>}, {"Slice", shape<Slice>}, {"Pointer", pointer_shape()},
-        {"SumType", shape<SumType>}, {"Sum", shape<SumType>},
-        {"Enum", shape<Enum>}, {"EnumVariant", shape<EnumVariant>}, {"Union", shape<Union>}, {"Nominal", shape<Nominal>},
-        {"FnType", shape<FnType>}, {"FnProto", shape<FnProto>}, {"Fn", shape<Fn>},
-        {"Form", shape<Form>}, {"Pattern", shape<Patt>}, {"Concept", shape<Concept>}, {"Computation", shape<Expr>},
-        {"Region", shape<Region>}, {"FieldPlace", shape<FieldPlace>}, {"ArrayIndex", shape<ArrayIndex>},
-        {"UnionMember", shape<UnionMember>}, {"Dereference", shape<Dereference>},
-        {"StructInit", shape<StructInit>}, {"InstanceInit", shape<InstanceInit>},
-        {"TupleInit", shape<TupleInit>}, {"ArrayInit", shape<ArrayInit>},
-        {"EnumInit", shape<EnumInit>}, {"UnionInit", shape<UnionInit>},
-    };
-    primitives.exports.emplace_back("Type",
-        ctx.register_kind(Kind::type, Patt{PattOp::shape, {}, {}, {}, shape<Type>}));
-    for (const auto& [name, mask] : shapes)
-        primitives.exports.emplace_back(std::string(name), ctx.add(
-            Patt{PattOp::shape, {}, {}, {}, mask}));
-    builtins.bindings.emplace_back("Primitive", ctx.add(std::move(primitives)));
-}
 } // namespace islang
