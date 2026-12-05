@@ -68,6 +68,13 @@
     "language": {
       "patterns": [
         {
+          "match": "(#[ \\t]*\\[[ \\t]*highlight\\b)[ \\t]*\\([ \\t]*(keyword)(?=[ \\t]*\\)[ \\t]*\\])",
+          "captures": {
+            "1": { "name": "keyword.control.directive.islang" },
+            "2": { "name": "keyword.control.islang" }
+          }
+        },
+        {
           "name": "keyword.control.directive.islang",
           "match": "#(?:[ \\t]*\\[)?[ \\t]*(?:allow|export|highlight|isprim|legacy_pattern|sugar)\\b"
         },
