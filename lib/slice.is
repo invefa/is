@@ -1,0 +1,53 @@
+use Types = mod "types";
+
+pub fn get<T>(values: T[], index: usize): Types::Option<T> {
+    use Optional = Types::Option<T>;
+    if index < values.len {
+        Optional::some(values[index])
+    } else {
+        Optional::none()
+    }
+}
+
+pub fn first<T>(values: T[]): Types::Option<T> {
+    get<T>(values, 0usize)
+}
+
+pub fn last<T>(values: T[]): Types::Option<T> {
+    use Optional = Types::Option<T>;
+    if values.len == 0usize {
+        Optional::none()
+    } else {
+        Optional::some(values[values.len - 1usize])
+    }
+}
+
+fn position_when<T>(values: T[], predicate: fn(T): bool, expected: bool): Types::Option<usize> {
+    use Index = Types::Option<usize>;
+    let mut index: usize = 0;
+    while index < values.len {
+        if predicate(values[index]) == expected { return Index::some(index); };
+        index += 1usize;
+    };
+    Index::none()
+}
+
+pub fn position<T>(values: T[], predicate: fn(T): bool): Types::Option<usize> {
+    position_when<T>(values, predicate, true)
+}
+
+pub fn any<T>(values: T[], predicate: fn(T): bool): bool {
+    use Index = Types::Option<usize>;
+    match position_when<T>(values, predicate, true) {
+        Index::some(_) => true,
+        Index::none() => false,
+    }
+}
+
+pub fn all<T>(values: T[], predicate: fn(T): bool): bool {
+    use Index = Types::Option<usize>;
+    match position_when<T>(values, predicate, false) {
+        Index::some(_) => false,
+        Index::none() => true,
+    }
+}

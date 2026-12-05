@@ -1,6 +1,8 @@
 pub use min = fn(a:i32, b:i32):i32 => if(a < b) a else b;
 pub use max = fn(a:i32, b:i32):i32 => if(a > b) a else b;
 
+pub use abs = fn(value: i32): i32 => if(value < 0) -value else value;
+
 pub use clamp = fn(value:i32, lower:i32, upper:i32):i32 {
     assert(lower <= upper);
     value->max(lower)->min(upper)
@@ -18,6 +20,13 @@ pub use gcd = fn(a:i32, b:i32):i32 {
         y = remainder;
     };
     x
+};
+
+pub use lcm = fn(a: i32, b: i32): i32 {
+    assert(a >= 0);
+    assert(b >= 0);
+    if (a == 0 || b == 0) { return 0; };
+    (a / gcd(a, b)) * b
 };
 
 pub use ceil_div = fn(value:i32, divisor:i32):i32 {

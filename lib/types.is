@@ -4,3 +4,7 @@ pub use Pair = form<A: ::Kinds::Type, B: ::Kinds::Type>: ::Kinds::Type => struct
 };
 
 pub use ArrayOf = form<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type => T[N];
+
+pub form Option<T: type>: type => enum { none, some(T) };
+
+pub form Result<T: type, E: type>: type => enum { ok(T), err(E) };

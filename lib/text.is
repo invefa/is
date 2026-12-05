@@ -2,3 +2,19 @@ pub use is_empty = fn(value:str):bool => value == "";
 
 pub use or_else = fn(value:str, fallback:str):str =>
     if(value->is_empty) fallback else value;
+
+pub fn is_ascii_digit(value: char): bool {
+    match value { '0'..='9' => true, _ => false }
+}
+
+pub fn is_ascii_alpha(value: char): bool {
+    match value { 'A'..='Z' | 'a'..='z' => true, _ => false }
+}
+
+pub fn is_ascii_alphanumeric(value: char): bool {
+    is_ascii_alpha(value) || is_ascii_digit(value)
+}
+
+pub fn is_ascii_whitespace(value: char): bool {
+    match value { ' ' | '\t'..='\r' => true, _ => false }
+}

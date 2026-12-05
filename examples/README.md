@@ -47,6 +47,7 @@ ctest --preset gcc -R '^examples$'
 ## 模块和原语
 
 - [批处理计划](library/batch_plan.iss) 调用三个模块的整数算法、文本操作和类型泛式。参见[源码库说明](../lib/README.md#运行示例)。
+- [切片查询](library/slice_queries.iss) 查找切片中的首个 ASCII 数字，并用 `Option` 和 `Result` 表达查询结果。
 - [手写 isprim](isprim/field_access.isp) 在文件头显式允许字段所属类型、let 类型和 use 指称的省略。用 `--emit-prim` 和 `--emit-prim --sugar readable` 可以对照展开结果。
 
 ## 诊断示例
