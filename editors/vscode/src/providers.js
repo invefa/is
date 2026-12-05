@@ -37,11 +37,8 @@ function constantName(entity) {
 }
 
 function tokenType(entity, role) {
-    if (entity.parameter) {
-        return entity.parameter;
-    }
-    if (role === "parameter") {
-        return "parameter";
+    if (!entity.formParameter || !entity.kind) {
+        if (entity.parameter || role === "parameter") return entity.parameter ?? "parameter";
     }
     if (entity.projection === "length") return "property";
     if (constantName(entity)) {
@@ -136,7 +133,7 @@ function collectTokens(document, state) {
         .map(probe => probe.range.join(":")));
     for (const [key, hint] of state.declared) {
         if (!names.has(key) && missing.has(key)) continue;
-        if (hint.entity.kind === "kind") {
+        if (hint.entity.kind === "kind" && !hint.entity.formParameter) {
             names.set(key, [hint]);
             continue;
         }
@@ -148,9 +145,17 @@ function collectTokens(document, state) {
             }
         }
         const group = names.get(key);
+        const formParameter = hint.entity.formParameter;
+        if (formParameter && group?.[0].instantiated && hint.role === "reference") {
+            for (const item of group) {
+                if (item.entity.parameter) item.entity = { ...item.entity, formParameter: true };
+            }
+        }
         const ambiguous = group && group[0].instantiated &&
             group.some(item => tokenType(item.entity, item.role) !== tokenType(group[0].entity, group[0].role));
-        if (!group || hint.entity.parameter || ambiguous) {
+        const preferHint = formParameter ? hint.role === "parameter" || !group?.[0].instantiated :
+            hint.entity.parameter;
+        if (!group || preferHint || ambiguous) {
             names.set(key, [hint]);
         }
     }

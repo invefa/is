@@ -147,11 +147,18 @@ async function checkExamples() {
     assert.equal(dslTokens.filter(([name, type]) => name === "$" && type === "islangLexicalMarker").length, 14);
     assert.ok(hasDslToken("}", "islangLexicalToken"));
     assert.ok(hasDslToken("len", "property"));
-    assert.ok(hasDslToken("P", "parameter"));
+    for (const spelling of ["P!:", "P::collection", "P::name", "P::body"]) {
+        const offset = dslSource.indexOf(spelling);
+        assert.ok(offset >= 0, spelling);
+        const line = dsl.positionAt(offset).line;
+        assert.deepEqual(dslTokens.filter(([name, , row]) => name === "P" && row === line),
+            [["P", "namespace", line]], spelling);
+    }
     const formHover = await hoverAt(dsl, dslSource.indexOf("\nfor n") + 1);
     assert.match(formHover, /P!:\s*ForSyntax/);
     assert.doesNotMatch(formHover, /type #/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("P!:")), /Lexical pattern parameter/);
+    assert.match(await hoverAt(dsl, dslSource.indexOf("P::name")), /Lexical pattern parameter/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("P::collection") + 3), /as collection: Collection/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("items.len")), /items: i32\[2\]/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("items.len") + 6), /Length member/);
@@ -173,8 +180,18 @@ async function checkExamples() {
         /Highlight category/);
 
     const unapplied = await vscode.workspace.openTextDocument({
-        language: "islang", content: "use Syntax = patt$ _ as input; form Apply<P: Syntax> { P::input }",
+        language: "islang",
+        content: [
+            "use Syntax = patt$ _ as input: ::Kinds::Name;",
+            "form Apply<P: Syntax> { let (P::input)! = 42; }",
+            "form Describe<S: (patt struct), U: patt _> { <S, U> }",
+        ].join("\n"),
     });
+    const unappliedTokens = await tokensByName(unapplied);
+    for (const [name, type, line] of [["P", "namespace", 1], ["S", "struct", 2], ["U", "parameter", 2]]) {
+        assert.deepEqual(unappliedTokens.filter(token => token[0] === name),
+            [[name, type, line], [name, type, line]]);
+    }
     const input = unapplied.getText().lastIndexOf("input");
     assert.match(await hoverAt(unapplied, input), /lexical capture/i);
     const captured = await vscode.commands.executeCommand("vscode.executeDefinitionProvider",
@@ -275,9 +292,9 @@ async function checkExamples() {
     const types = await open("lib/types.is");
     const formTokens = await tokensByName(types);
     for (const [name, type, count] of [
-        ["Pair", "struct", 1], ["A", "typeParameter", 2], ["B", "typeParameter", 2],
-        ["first", "property", 1], ["second", "property", 1], ["T", "typeParameter", 6],
-        ["N", "parameter", 2], ["Literal", "keyword", 1], ["Type", "keyword", 5],
+        ["Pair", "struct", 1], ["A", "type", 2], ["B", "type", 2],
+        ["first", "property", 1], ["second", "property", 1], ["T", "type", 6],
+        ["N", "islangConst", 2], ["Literal", "keyword", 1], ["Type", "keyword", 5],
     ]) {
         assert.equal(formTokens.filter(token => token[0] === name && token[1] === type).length,
             count, JSON.stringify(formTokens));
@@ -330,6 +347,9 @@ async function checkLanguageColors() {
             "state += alias[0];",
             "form Id<T: ::Kinds::Type>: ::Kinds::Type => T;",
             "use Scalar = Id<i32>;",
+            "form Keep<X: type>: type => X;",
+            "struct Packet { value: i32 };",
+            "use Kept = Keep<Packet>;",
             "assert(state > fixed);",
             "assert_const<const Id<i32> == Id<Id<i32>>>;",
             "let mut bits = 8;",
@@ -356,6 +376,8 @@ async function checkLanguageColors() {
     assert.equal(count("<", "islangBuiltinOperator"), 0, JSON.stringify(tokens));
     assert.equal(count("fit", "type"), 2, JSON.stringify(tokens));
     assert.equal(count("is", "variable"), 2, JSON.stringify(tokens));
+    assert.equal(count("X", "type"), 1, "Declaration follows the form parameter constraint");
+    assert.equal(count("X", "struct"), 1, "Body reference follows the instantiated entity");
 }
 
 async function checkInspection() {

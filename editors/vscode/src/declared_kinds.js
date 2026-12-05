@@ -133,6 +133,18 @@ function declaredKinds(syntax, resolved, entities = []) {
         return captures;
     }
 
+    function parameterKind(node, env) {
+        while (node.kind === "group" ||
+            (node.kind === "pattern" && (!node.label || node.label === "Keyword category") &&
+                node.children.length === 1)) {
+            node = nodes[node.children[0]];
+        }
+        if (node.kind === "kind") return node.label;
+        const constraint = entity(node, env);
+        if (constraint?.kind === "kind") return constraint.detail;
+        return undefined;
+    }
+
     function visit(node, env, deferred, fields = false) {
         const children = node.children.map(id => nodes[id]);
         if (hasDeclarationTarget(node)) {
@@ -160,15 +172,14 @@ function declaredKinds(syntax, resolved, entities = []) {
                     continue;
                 }
                 const declaration = nodes[child.children[0]];
-                const captures = form ? lexicalCaptures(declaration, env) : undefined;
-                const kind = captures ? "space" : form ? declaration.label : "region";
+                const captures = form ? lexicalCaptures(declaration, local) : undefined;
+                const kind = captures ? "space" : form ? parameterKind(declaration, local) : "region";
                 const target = {
                     kind, declaration: child.selection, definition: child.range,
-                    parameter: form && typeKinds.has(kind) ? "typeParameter" : "parameter",
-                    captures,
+                    parameter: "parameter", formParameter: form, captures,
                 };
-                visit(declaration, env, form || deferred);
-                target.guarantees = form ? entity(declaration, env)?.guarantees : undefined;
+                visit(declaration, form ? local : env, form || deferred);
+                target.guarantees = form ? entity(declaration, local)?.guarantees : undefined;
                 local.bindings.set(child.label, target);
                 hint(child.selection, target, "parameter");
             }

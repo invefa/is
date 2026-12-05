@@ -79,6 +79,18 @@ class SyntaxTree {
         parent.child(ref);
     }
 
+    void computed_binding(Node& parent, const Declaration& declaration) {
+        const auto name = *declaration.computed_name;
+        const auto target = declaration.target;
+        Node node{{parsent[name].span.begin, parsent[target].span.end}, "computed binding", {}, {}, {name}};
+        if (declaration.constraint && declaration.constraint->term)
+            constraint_child(node, *declaration.constraint->term);
+        node.child(target);
+        if (declaration.binding_operator)
+            node.operators.push_back(*declaration.binding_operator);
+        parent.child(add(std::move(node)));
+    }
+
     void write_node(std::ostream& out, const Node& node, std::span<const std::size_t> indices) const {
         out << "{\"kind\":";
         write_string(out, node.kind);
@@ -123,7 +135,9 @@ class SyntaxTree {
                         named_child(parent, kind, *statement.label, statement.target,
                                     statement.binding_operator,
                                     statement.constraint ? statement.constraint->term : std::nullopt);
-                    } else
+                    } else if (statement.computed_name)
+                        computed_binding(parent, statement);
+                    else
                         parent.child(statement.target);
                 } else if constexpr (std::is_same_v<T, Import>) {
                     auto ref = add({parsent[statement.space].span, "import", {}, {},
@@ -346,10 +360,16 @@ class SyntaxTree {
                 scope(node, item.body);
             } else if constexpr (std::is_same_v<T, Enum>) {
                 node.kind = "enum";
-                for (const auto& entry : item.body.statements)
-                    if (const auto* variant = std::get_if<Declaration>(&entry); variant && variant->label)
+                for (const auto& entry : item.body.statements) {
+                    const auto* variant = std::get_if<Declaration>(&entry);
+                    if (!variant)
+                        continue;
+                    if (variant->label)
                         named_child(node, "variant", *variant->label, variant->target, variant->binding_operator,
                                     variant->constraint ? variant->constraint->term : std::nullopt);
+                    else if (variant->computed_name)
+                        computed_binding(node, *variant);
+                }
             } else if constexpr (std::is_same_v<T, Tuple>) {
                 node.kind = item.pack ? "pack" : "tuple";
                 for (const auto& part : item.parts) {

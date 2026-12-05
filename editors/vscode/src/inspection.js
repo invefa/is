@@ -38,7 +38,8 @@ const operatorKinds = new Map([
     ["scope", "Scope"], ["redirect scope", "Expand captured scope"],
     ["lexical input", "Lexical argument"], ["lexical token", "Literal lexical token"],
     ["highlight category", "Highlight category"],
-    ["binding", "Name binding"], ["export", "Exported binding"], ["region", "Region initialization"],
+    ["binding", "Name binding"], ["computed binding", "Computed name binding"],
+    ["export", "Exported binding"], ["region", "Region initialization"],
 ]);
 
 function range(document, state, span) {
