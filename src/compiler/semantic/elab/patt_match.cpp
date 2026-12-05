@@ -595,6 +595,12 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             }
             return PattMatch{true, select(Compctx::bool_type, test(start, from), check_end, no), {}};
         }
+        case PattOp::expression:
+            if (!runtime && !(compent_shape(subject.id, ctx) & pattern.shapes))
+                return unmatched;
+            if (pattern.parts.empty())
+                return PattMatch{};
+            return match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures);
         case PattOp::pattern_structure: {
             if (runtime || !std::holds_alternative<Patt>(ctx[subject.id]))
                 return unmatched;
@@ -737,8 +743,10 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             return match_patt(pattern.parts.front(), {ctx.region_of(region)->type, span}, false, {}, captures);
         }
         case PattOp::pack:
-        case PattOp::tuple: {
+        case PattOp::tuple:
+        case PattOp::tuple_type: {
             const bool pack = pattern.op == PattOp::pack;
+            const bool type_pattern = pattern.op == PattOp::tuple_type;
             if (pack && (runtime || !std::holds_alternative<Pack>(ctx[subject.id])))
                 return unmatched;
             if (subject.id == Compctx::unit ||
@@ -749,6 +757,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (!type || (!pack && !has_type<Tuple>(ctx[*type])))
                 return unmatched;
             const bool direct_type = subject.id == *type;
+            if (!pack && (type_pattern != direct_type || (type_pattern && runtime)))
+                return unmatched;
             const bool init = std::holds_alternative<TupleInit>(ctx[subject.id]);
             if (!direct_type && !init && !runtime)
                 return unmatched;
@@ -1054,7 +1064,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             std::vector<std::optional<Span>> declarations;
             std::optional<CompentRef> result;
             auto tail_mode = parser::ParameterTail::none;
-            if (*pattern.signature_kind == Kind::form) {
+            if (pattern.signature_kind == Kind::form) {
                 const auto* form = std::get_if<Form>(&ctx[subject.id]);
                 if (!form)
                     return unmatched;
@@ -1070,7 +1080,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 }
             } else {
                 auto type = subject.id;
-                if (*pattern.signature_kind == Kind::fnproto) {
+                if (pattern.signature_kind == Kind::fnproto ||
+                    (!pattern.signature_kind && std::holds_alternative<FnProto>(ctx[subject.id]))) {
                     const auto* proto = std::get_if<FnProto>(&ctx[subject.id]);
                     if (!proto)
                         return unmatched;
@@ -1078,7 +1089,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     labels = proto->names;
                     declarations = proto->declarations;
                     result = proto->result_proto;
-                } else if (*pattern.signature_kind == Kind::fn) {
+                } else if (pattern.signature_kind == Kind::fn) {
                     const auto* fn = std::get_if<Fn>(&ctx[subject.id]);
                     if (!fn)
                         return unmatched;

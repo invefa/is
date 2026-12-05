@@ -99,6 +99,7 @@ class Parser {
                                     bool before_fn_body = false);
     Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm);
     Result<ParsentRef> pattern_expr(int minimum = 1);
+    bool tuple_pattern_components() const;
     bool take_unordered_pattern();
     Result<ParsentRef> pattern_atom(bool match_arm, bool before_fn_body = false);
     Result<ParsentRef> pattern_signature(std::size_t begin, bool form);

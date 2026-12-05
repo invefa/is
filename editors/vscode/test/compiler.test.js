@@ -750,9 +750,9 @@ test("warns at the legacy payload capture without changing its binding", async (
 
 test("reports pattern captures and keeps failed destructuring atomic", async () => {
     const source = [
-        "use Pair = patt (as good: i32, as next: i32);",
+        "use Pair = patt: (as good: i32, as next: i32);",
         "let patt Pair = (20, 22);",
-        "use patt (as partial, 0) = (42, 1);",
+        "use patt: (as partial, 0) = (42, 1);",
         "good + next",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
@@ -839,7 +839,7 @@ test("reports the inner keyword of a pattern category", async () => {
 test("indexes constructor pattern field references and input captures", async () => {
     const source = [
         "struct Point { x: i32 };",
-        "use Init = patt Point { _.Point::x = as Input; ... };",
+        "use Init = patt: (Point { _.Point::x = as Input; ... });",
         "use patt Init = Point{x: 42};",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
@@ -853,7 +853,7 @@ test("indexes constructor pattern field references and input captures", async ()
 });
 
 test("indexes both delimiters of sum constructions and sum patterns", async () => {
-    const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?| as: type;";
+    const source = "use Reading = |i32, str|;\nuse HasText = patt |str, ..?|;";
     const { diagnostics, syntax } = await report(source);
     assert.deepEqual(diagnostics, []);
     const sum = syntax.nodes.find(node => node.kind === "sum");
@@ -867,7 +867,7 @@ test("distinguishes array key lists, bitwise lists and captures from named patte
         "enum E { first, second, third };",
         "let values: i32[E] = [|first, second|: 2, _ => 3];",
         "use Flag = |1, 2|;",
-        "use N = patt (as captured, _);",
+        "use N = patt: (as captured, _);",
         "use captured = 0;",
         "use patt N = (20, 22);",
         "captured",

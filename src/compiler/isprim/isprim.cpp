@@ -1439,6 +1439,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return "type " + expression(item.parts.front());
                 case Syntax::either:
                 case Syntax::sum: {
+                    if (item.kind == Syntax::sum && item.unordered && item.parts.empty())
+                        return "|...|";
                     auto items = join(item.parts, ", ", [&](auto part) {
                         auto text = expression(part);
                         const auto* pattern = std::get_if<PattTerm>(&parsent[part].as);
@@ -1449,10 +1451,10 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     if (items.empty())
                         return "sum ()";
                     auto text = sum_list(std::move(items));
-                    return item.kind == Syntax::sum ? text + " as _: type" : text;
+                    return item.kind == Syntax::sum && !item.unordered ? text + " as _: type" : text;
                 }
                 case Syntax::signature: {
-                    const auto kind = *item.signature_kind;
+                    const auto kind = item.signature_kind;
                     const auto form = kind == Kind::form;
                     std::string out = form ? "form<" : "fn(";
                     for (std::size_t i = 0; i < item.fields.size(); ++i) {
@@ -1568,9 +1570,15 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         return base + "*";
                     return base + "[" + (item.kind == Syntax::array_type ? expression(item.parts[1]) : "") + "]";
                 }
-                case Syntax::expr:
-                    return item.parts.empty() ? ": _" :
-                        ": (" + expression(item.parts.front()) + ")";
+                case Syntax::expr: {
+                    if (item.parts.empty())
+                        return ": _";
+                    auto inner = item.parts.front();
+                    const auto* pattern = std::get_if<PattTerm>(&parsent[inner].as);
+                    if (pattern && pattern->kind == Syntax::tuple)
+                        return ": " + expression(inner);
+                    return ": (" + expression(inner) + ")";
+                }
                 case Syntax::expr_operation: {
                     auto grouped = [&](ParsentRef part) {
                         auto text = expression(part);

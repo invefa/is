@@ -43,7 +43,7 @@ use patt (as A, as B, ...) = (i32, bool, str);
 assert_const<concept { A <=> i32, B <=> bool }!>;
 assert_const<!concept { (i32, bool, str) <=> patt (as one, as two) }!>;
 
-use Pair = patt (as a: i32, _: i32 as b);
+use Pair = patt: (as a: i32, _: i32 as b);
 let mut calls = 0;
 fn pair() {
     calls += 1;
@@ -57,7 +57,7 @@ x += 22;
 assert(x == 42);
 assert(calls == 2);
 
-use Pick = patt ((0, as n) | (as n, 0));
+use Pick = patt (:(0, as n) | :(as n, 0));
 fn pick(value: (i32, i32)) {
     match value {
         Pick => n,
@@ -383,6 +383,17 @@ assert_const<!concept { MatchingSpace <=> patt space { use hidden = _; ..? } }!>
 
 use CallableType = fn(i32): bool;
 use CallableProto = fn(x: i32): bool;
+assert_const<concept {
+    CallableType <=> patt fn(...),
+    CallableProto <=> patt fn(...),
+    CallableType <=> patt fn(...): bool,
+    CallableProto <=> patt fn(...): bool,
+    CallableType <=> patt fn(_ ...): _,
+    CallableProto <=> patt fn(_: _ ...): _,
+}!>;
+assert_const<!concept { CallableProto <=> patt fn(_ ...): _ }!>;
+assert_const<!concept { CallableType <=> patt fn(_: _ ...): _ }!>;
+assert_const<!concept { CallableProto <=> patt fn(...): i32 }!>;
 use patt fn((as InputType)): (as OutputType) = CallableType;
 use patt fn(x: InputType): OutputType = CallableProto;
 assert_const<concept { InputType <=> i32, OutputType <=> bool }!>;
@@ -401,7 +412,7 @@ use Wrapped = type i32;
 use patt type (as WrappedBase) = Wrapped;
 assert_const<concept { WrappedBase <=> i32 }!>;
 assert_const<concept { |i32, bool| <=> patt |bool, i32| as: type }!>;
-assert_const<concept { |i32, bool| <=> patt |bool, ..?| as: type }!>;
+assert_const<concept { |i32, bool| <=> patt |bool, ..?| }!>;
 assert_const<concept { |i32, bool| <=> patt (|bool, i32|) as _: type }!>;
 assert_const<concept { |i32, bool| <=> patt (bool | i32) as: type }!>;
 assert_const<concept { |i32, bool| <=> patt |(i32 | str), bool| as: type }!>;
@@ -410,10 +421,39 @@ assert_const<concept { i32 <=> patt |str, i32| }!>;
 assert_const<concept { (i32, bool) <=> patt (|str, i32|, bool) }!>;
 assert_const<!concept { |i32, bool| <=> patt |bool| as: type }!>;
 assert_const<!concept { |i32, bool| <=> patt (i32 | bool) }!>;
-assert_const<!concept { |i32, i32| <=> patt |..?| as: type }!>;
+assert_const<!concept { |i32, i32| <=> patt |...| }!>;
 use patt |bool, as OtherAlternative| as: type = |i32, bool|;
 assert_const<concept { OtherAlternative <=> i32 }!>;
 assert_const<concept { |i32, bool| <=> patt sum (bool, i32) }!>;
+assert_const<concept { |str, i32| <=> patt |...| }!>;
+assert_const<!concept { |str, i32| <=> patt |i32, i32, ..?| }!>;
+use patt |as FirstType, ..?| = |str, i32|;
+use patt |as OtherType, i32, ..?| = |i32, str|;
+assert_const<concept { FirstType <=> i32, OtherType <=> str }!>;
+use LaterField = struct { z: i32 };
+use EarlierField = struct { a: i32 };
+use patt |as FirstStruct, ..?| = LaterField | EarlierField;
+use LongArray = i32[3];
+use ShortArray = i32[1];
+use patt |as FirstArray, ..?| = LongArray | ShortArray;
+assert_const<concept { FirstStruct <=> EarlierField, FirstArray <=> ShortArray }!>;
+use FirstNominal = type i32;
+use SecondNominal = type i32;
+use patt |as FirstIdentity, ..?| = SecondNominal | FirstNominal;
+assert_const<concept { FirstIdentity <=> FirstNominal }!>;
+
+use TupleType = (i32, bool);
+use TupleValue = (42, true);
+use patt (as FirstElementType, ...) = TupleType;
+use patt: (as FirstElementValue, ...) = TupleValue;
+assert_const<FirstElementValue == 42>;
+assert_const<concept {
+    TupleType <=> patt (...),
+    FirstElementType <=> i32,
+    TupleValue <=> patt: (42, true),
+}!>;
+assert_const<!concept { TupleType <=> patt: (...) }!>;
+assert_const<!concept { TupleValue <=> patt (...) }!>;
 
 struct InitializerPoint {
     x: i32,
@@ -421,10 +461,10 @@ struct InitializerPoint {
     use horizontal = x;
 };
 
-use Constructor = patt _ { ... };
-use FirstInput = patt InitializerPoint { _.InitializerPoint::x = as First; ... };
-use ExactInput = patt InitializerPoint { _.horizontal = 20; };
-use ExplicitY = patt InitializerPoint { ...; _.InitializerPoint::y = 22; };
+use Constructor = patt: (_ { ... });
+use FirstInput = patt: (InitializerPoint { _.InitializerPoint::x = as First; ... });
+use ExactInput = patt: (InitializerPoint { _.horizontal = 20; });
+use ExplicitY = patt: (InitializerPoint { ...; _.InitializerPoint::y = 22; });
 use PositionalInit = InitializerPoint{20};
 use NamedInit = InitializerPoint{horizontal: 20};
 use PrimitiveInit = InitializerPoint{_.InitializerPoint::x = 20;};
@@ -566,7 +606,7 @@ use patt patt (as InnerValue) as: i32 = Inner;
 assert_const<const InnerType == i32>;
 assert_const<InnerValue == 42>;
 
-use Results = patt (as FromFirst, as FromSecond) = (20, 22);
+use Results = patt: (as FromFirst, as FromSecond) = (20, 22);
 use Results;
 assert_const<FromFirst + FromSecond == 42>;
 let mut Applications = 0;

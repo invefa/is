@@ -175,11 +175,13 @@ class Elaborator {
         std::vector<PattCapture> captures;
     };
     using PattNames = std::map<std::string, Span, std::less<>>;
+    enum class PattDomain { entity, value };
     Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
-                                          std::optional<CompentRef> enumeration = {});
+                                     std::optional<CompentRef> enumeration = {},
+                                     PattDomain domain = PattDomain::entity);
     Result<CompentRef> elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
-                                          std::optional<CompentRef> enumeration, PattNames& names,
-                                          bool sum_structure = false);
+                                     std::optional<CompentRef> enumeration, PattNames& names,
+                                     PattDomain domain, bool sum_structure = false);
     Status validate_patt(CompentRef pattern, Span span) const;
     Result<PattMatch> match_patt(CompentRef pattern, EntRef subject, bool runtime = false,
                                        std::optional<CompentRef> variant = {},

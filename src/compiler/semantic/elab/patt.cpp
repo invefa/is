@@ -4,17 +4,17 @@
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
-                                                 std::optional<CompentRef> enumeration) {
+                                              std::optional<CompentRef> enumeration, PattDomain domain) {
     PattNames names;
-    return elaborate_patt(ref, env, enumeration, names);
+    return elaborate_patt(ref, env, enumeration, names, domain);
 }
 
 Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                  std::optional<CompentRef> enumeration,
-                                                 PattNames& names, bool sum_structure) {
+                                                 PattNames& names, PattDomain domain, bool sum_structure) {
     const auto& node = parsent[ref];
     if (auto group = std::get_if<parser::Group>(&node.as))
-        return elaborate_patt(*group->inner, env, enumeration, names, sum_structure);
+        return elaborate_patt(*group->inner, env, enumeration, names, domain, sum_structure);
     const auto& syntax = std::get<parser::PattTerm>(node.as);
     using Syntax = parser::PattSyntax;
     const auto kind = sum_structure && syntax.kind == Syntax::either ? Syntax::sum : syntax.kind;
@@ -161,11 +161,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                 while (const auto* group = std::get_if<parser::Group>(&parsent[subject].as))
                     subject = *group->inner;
                 const auto* term = std::get_if<parser::PattTerm>(&parsent[subject].as);
-                if (term && constraint_kind(*constraint, ctx) == Kind::type) {
+                if (term && constraint_kind(*constraint, ctx) == Kind::type)
                     sum_child = term->kind == Syntax::either;
-                    if (term->kind == Syntax::tuple && term->parts.empty() && !term->gaps.empty())
-                        return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::tuple)});
-                }
             }
             break;
         }
@@ -184,7 +181,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         case Syntax::pattern_structure: pattern.op = PattOp::pattern_structure; break;
         case Syntax::pack:
         case Syntax::tuple:
-            pattern.op = kind == Syntax::pack ? PattOp::pack : PattOp::tuple;
+            pattern.op = kind == Syntax::pack ? PattOp::pack :
+                domain == PattDomain::entity ? PattOp::tuple_type : PattOp::tuple;
             for (const auto& selector : syntax.tuple_selectors)
                 pattern.fields.push_back(selector.name
                     ? Patt::Field{selector.name->text, {}, selector.name->span} : Patt::Field{});
@@ -336,15 +334,18 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         case Syntax::slice_type: pattern.op = PattOp::slice_type; break;
         case Syntax::pointer_type: pattern.op = PattOp::pointer_type; break;
         case Syntax::expr: {
-            auto category = ctx.add(Patt{PattOp::shape, {}, {}, {}, expr_shape()});
+            Patt expression{.op = PattOp::expression, .shapes = expr_shape()};
             if (syntax.parts.empty())
-                return category;
-            auto inner = elaborate_patt(syntax.parts.front(), env, {}, names);
+                return ctx.add(std::move(expression));
+            auto inner = elaborate_patt(syntax.parts.front(), env, {}, names, PattDomain::value);
             if (!inner)
                 return inner.error();
-            const auto dependent = std::get<Patt>(ctx[*inner]).depends_on_capture;
-            return ctx.add(Patt{.op = PattOp::constraint, .parts = {*inner}, .operand = category,
-                .depends_on_capture = dependent});
+            const auto& part = std::get<Patt>(ctx[*inner]);
+            if (auto mask = part.category_mask(); mask && (mask & expression.shapes) == mask)
+                return *inner;
+            expression.parts.push_back(*inner);
+            expression.depends_on_capture = part.depends_on_capture;
+            return ctx.add(std::move(expression));
         }
         case Syntax::expr_operation: pattern.op = PattOp::expr_operation; break;
     }
@@ -357,7 +358,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         if (!syntax.tuple_selectors.empty()) {
             std::optional<CompentRef> index;
             if (auto selector = syntax.tuple_selectors[i].pattern) {
-                auto child = elaborate_patt(*selector, env, {}, captures);
+                auto child = elaborate_patt(*selector, env, {}, captures, PattDomain::entity);
                 if (!child)
                     return child.error();
                 index = *child;
@@ -365,9 +366,12 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
             }
             pattern.tuple_indices.push_back(index);
         }
+        const auto child_domain = kind == Syntax::sum || sum_child || kind == Syntax::signature ||
+            kind == Syntax::array_type || kind == Syntax::pointer_type || kind == Syntax::slice_type ||
+            kind == Syntax::nominal ? PattDomain::entity : domain;
         auto child = elaborate_patt(syntax.parts[i], env, kind == Syntax::either ||
             kind == Syntax::capture || kind == Syntax::constraint ? enumeration :
-            std::nullopt, captures, sum_child);
+            std::nullopt, captures, child_domain, sum_child);
         if (kind == Syntax::either && i == 0)
             names = std::move(branch_names);
         if (!child)
@@ -391,7 +395,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     const auto any = [&](CompentRef part) { return std::get<Patt>(ctx[part]).op == PattOp::any; };
     if (pattern.op == PattOp::signature) {
         const auto count = pattern.fields.size();
-        const auto kind = *pattern.signature_kind;
+        const auto kind = pattern.signature_kind;
         const bool any_parameters = count == 0 ? !pattern.gaps.empty() :
             pattern.repeats.size() == count &&
             std::ranges::all_of(pattern.fields, [](const auto& field) {
@@ -405,13 +409,18 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         // wildcard requires that a result constraint exists.
         const bool any_result = pattern.parts.size() == count ||
             (kind != Kind::form && any(pattern.parts.back()));
-        if (any_parameters && any_result)
-            return ctx.add(Patt{.op = PattOp::signature, .shapes = aggregate_shape(kind)});
+        if (any_parameters && any_result) {
+            auto shapes = kind ? aggregate_shape(*kind) :
+                aggregate_shape(Kind::fntype) | aggregate_shape(Kind::fnproto);
+            return ctx.add(Patt{.op = PattOp::signature, .shapes = shapes});
+        }
     }
     if (pattern.op == PattOp::name_binding && std::ranges::all_of(pattern.parts, any))
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::name)});
     if (pattern.op == PattOp::pack && pattern.parts.empty() && !pattern.gaps.empty())
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::pack)});
+    if (pattern.op == PattOp::tuple_type && pattern.parts.empty() && !pattern.gaps.empty())
+        return ctx.add(Patt{PattOp::shape, {}, {}, {}, aggregate_shape(Kind::tuple)});
     if (pattern.op == PattOp::nominal && any(pattern.parts.front()))
         return ctx.add(Patt{PattOp::shape, {}, {}, {}, nominal_shape()});
     if (pattern.op == PattOp::pointer_type && any(pattern.parts.front()))
@@ -552,7 +561,8 @@ Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, seman
 Result<CompentRef> Elaborator::apply_patt(const parser::PattApplication& syntax,
                                         const semantic::LexicalScope& env, bool runtime) {
     const auto span = parsent[syntax.pattern].span;
-    auto pattern = elaborate_patt(syntax.pattern, env);
+    auto pattern = elaborate_patt(syntax.pattern, env, {},
+                                  runtime ? PattDomain::value : PattDomain::entity);
     if (!pattern)
         return pattern.error();
     if (auto status = validate_patt(*pattern, span); !status)

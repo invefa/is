@@ -164,6 +164,39 @@ bool Parser::take_unordered_pattern() {
     return true;
 }
 
+bool Parser::tuple_pattern_components() const {
+    unsigned depth = 0;
+    unsigned sums = 0;
+    bool expects_item = true;
+    for (auto i = index; i < tokens.size() && tokens[i].kind != TokenKind::end; ++i) {
+        const auto text = tokens[i].text;
+        if (depth == 0 && text == ")")
+            return false;
+        const bool gap = text == "..." && tokens[i - 1].text != "=";
+        if (depth == 0 && sums == 0 && (text == "," || gap ||
+            (text == ".." && tokens[i + 1].text == "?")))
+            return true;
+        if (text == "(" || text == "[" || text == "{")
+            ++depth;
+        else if (depth && (text == ")" || text == "]" || text == "}"))
+            --depth;
+        else if (text == "<" && angle_closes[i])
+            i = *angle_closes[i];
+        else if (depth == 0 && text == "|") {
+            if (expects_item)
+                ++sums;
+            else if (sums != 0)
+                --sums;
+            else
+                expects_item = true;
+            continue;
+        }
+        if (depth == 0)
+            expects_item = text == "," || text == ":" || text == "=" || text == "type";
+    }
+    return false;
+}
+
 Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bool match_arm,
                                            std::optional<Span> sum_open) {
     const bool tuple = term.kind == PattSyntax::tuple;
@@ -171,48 +204,27 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
     const bool pack = term.kind == PattSyntax::pack;
     const auto close = sum_open ? "|" : pack ? ">" : tuple || term.kind == PattSyntax::sum ||
         term.kind == PattSyntax::expr_operation ? ")" : structure ? "}" : "]";
-    bool components = !tuple;
-    if (tuple) {
-        unsigned depth = 0;
-        unsigned sums = 0;
-        bool expects_item = true;
-        for (auto i = index; i < tokens.size() && tokens[i].kind != TokenKind::end; ++i) {
-            const auto text = tokens[i].text;
-            if (depth == 0 && text == ")")
-                break;
-            const bool gap = text == "..." && tokens[i - 1].text != "=";
-            if (depth == 0 && sums == 0 && (text == "," || gap ||
-                (text == ".." && tokens[i + 1].text == "?"))) {
-                components = true;
-                break;
-            }
-            if (text == "(" || text == "[" || text == "{")
-                ++depth;
-            else if (depth && (text == ")" || text == "]" || text == "}"))
-                --depth;
-            else if (text == "<" && angle_closes[i])
-                i = *angle_closes[i];
-            else if (depth == 0 && text == "|") {
-                if (expects_item)
-                    ++sums;
-                else if (sums != 0)
-                    --sums;
-                else
-                    expects_item = true;
-                continue;
-            }
-            if (depth == 0)
-                expects_item = text == "," || text == ":" || text == "=" || text == "type";
-        }
-    }
+    const bool components = !tuple || tuple_pattern_components();
     while (sum_open || token.text != close) {
         if (take_unordered_pattern()) {
             if (!term.gaps.empty())
                 return expected("unordered pattern cannot contain ordered gaps");
+            if (sum_open) {
+                if (term.parts.empty())
+                    return expected("sum pattern with no candidates requires '|...|'");
+                if (token.text != close)
+                    return expected("unordered rest must be last in a sum pattern");
+                term.kind = PattSyntax::sum;
+            }
             term.unordered = true;
             break;
         }
         if (take("...")) {
+            if (sum_open && term.parts.empty() && token.text == close) {
+                term.kind = PattSyntax::sum;
+                term.unordered = true;
+                break;
+            }
             if (sum_open || term.kind == PattSyntax::sum)
                 return Diag{DiagId::expected_token, previous(),
                             "write '..?' for extra sum alternatives"};
@@ -438,6 +450,8 @@ Result<ParsentRef> Parser::pattern_expr(int minimum) {
     Result<ParsentRef> left = [&]() -> Result<ParsentRef> {
         if (!take("("))
             return pattern_item(false, false);
+        if (token.text == ")" || tuple_pattern_components())
+            return pattern_sequence(begin, PattTerm{PattSyntax::tuple}, false);
         auto part = pattern_expr();
         if (!part)
             return part.error();
@@ -580,8 +594,14 @@ Result<ParsentRef> Parser::pattern_signature(std::size_t begin, bool form) {
         advance();
         body = true;
     }
-    term.signature_kind = form ? Kind::form : body ? Kind::fn :
-                          named ? Kind::fnproto : Kind::fntype;
+    if (form)
+        term.signature_kind = Kind::form;
+    else if (body)
+        term.signature_kind = Kind::fn;
+    else if (named)
+        term.signature_kind = Kind::fnproto;
+    else if (!term.fields.empty() || term.gaps.empty())
+        term.signature_kind = Kind::fntype;
     return node(begin, std::move(term));
 }
 
@@ -736,6 +756,13 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
             return node(begin, PattTerm{PattSyntax::expr}, {marker});
         if (!take("("))
             return expected("expected '_' or '(' after expression pattern marker");
+        const auto opening = previous();
+        if (token.text == ")" || tuple_pattern_components()) {
+            auto term = pattern_sequence(opening.begin, PattTerm{PattSyntax::tuple}, false);
+            if (!term)
+                return term.error();
+            return node(begin, PattTerm{PattSyntax::expr, {*term}}, {marker});
+        }
         auto term = pattern_expr();
         if (!term)
             return term.error();

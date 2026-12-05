@@ -49,7 +49,7 @@ Result<CompentRef> Elaborator::elaborate_match(const parser::Match& syntax, cons
         if (uncovered.empty())
             return Diag{DiagId::invalid_operation, arm_span, "unreachable match arm"};
         auto pattern = elaborate_patt(arm.pattern, env, enumeration ? std::optional{type} :
-                                        std::nullopt);
+                                        std::nullopt, PattDomain::value);
         if (!pattern)
             return pattern.error();
         if (auto status = validate_patt(*pattern, arm_span); !status)

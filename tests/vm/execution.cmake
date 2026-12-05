@@ -460,7 +460,7 @@ check(--run "use E = enum { a, b }; match E::a() { a => 42 }" 1 "non-exhaustive 
 check(--run "use E = enum { a, b }; use Alias = E::a; match E::a() { a => 0, Alias => 42, _ => 1 }" 1 "duplicate match variant")
 check(--run "use Invalid = patt (as x, as x);" 1 "duplicate pattern capture")
 check(--run "use Invalid = patt ((0, as x) | (1, as y));" 1 "pattern alternatives must capture the same names")
-check(--run "use patt (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
+check(--run "use patt: (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
 check(--run "let patt (0, as x) = (42, 1);" 1 "let pattern must match every value of the type")
 check(--run "use S: patt { ... } = 42;" 1 "binding does not match its pattern")
 check(--run "use Invalid = patt { _ };" 1 "expected '{ ... }' scope pattern")
@@ -683,6 +683,8 @@ check(--run "enum E { a }; enum F { z }; let x: i32[E] = [a => 1]; x[F::z()]" 1
 check(--run "enum E { a }; let x: i32[E] = [a => 1]; x[0]" 1
   "array index requires a variant or value of enum")
 check(--run "use P = patt |i32, ...|;" 1 "for extra sum alternatives")
+check(--run "use P = patt |..?|;" 1 "sum pattern with no candidates")
+check(--run "use P = patt |i32, ..?, ...|;" 1 "unordered rest must be last")
 check(--run "struct S { x: i32, use alias = x; }; use P = patt S { _.x = _; _.S::alias = _; };" 1 "constructor pattern names the same field twice")
 check(--run "struct S { x: i32 }; struct T { y: i32 }; use P = patt S { _.T::y = _; };" 1 "constructor pattern target must be a field of its struct type")
 check(--run "match 5 { fn(...) | fn(...) { ... } => 0, _ => 42 }" 1 "match pattern cannot match the subject type")

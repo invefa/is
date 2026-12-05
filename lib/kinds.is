@@ -14,20 +14,20 @@ pub use BaseType = patt (
     f32 | f64 | bool | char | str | ()!
 );
 pub use Struct = patt struct;
-pub use Tuple = patt ((...) as: type);
+pub use Tuple = patt (...);
 pub use Pack = patt <...>;
 pub use Array = patt _[_];
 pub use Enum = patt enum;
 pub use Union = patt union;
-pub use SumType = patt |..?| as: type;
-pub use FnType = patt fn(...);
-pub use FnProto = patt fn(_: _ ...);
+pub use SumType = patt |...|;
+pub use FnType = patt fn(_ ...): _;
+pub use FnProto = patt fn(_: _ ...): _;
 pub use Fn = patt fn;
 pub use Form = patt form;
 
 pub use Type = patt type;
 
-pub use Construct = patt _ { ... };
+pub use Construct = patt: (_ { ... });
 
 pub use Expr = patt: _;
 pub use Place = patt _ = ...;

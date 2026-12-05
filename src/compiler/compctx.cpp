@@ -450,6 +450,114 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
     return owner;
 }
 
+namespace {
+class TypeOrder {
+    const Compctx& ctx;
+
+    template<class Range, class Compare>
+    static std::strong_ordering sequence(const Range& lhs, const Range& rhs, Compare compare) {
+        return std::lexicographical_compare_three_way(lhs.begin(), lhs.end(), rhs.begin(), rhs.end(),
+                                                      compare);
+    }
+
+    std::strong_ordering types(const std::vector<CompentRef>& lhs,
+                              const std::vector<CompentRef>& rhs) const {
+        return sequence(lhs, rhs, [&](auto a, auto b) { return compare(a, b); });
+    }
+
+    std::strong_ordering fields(const std::vector<CompentRef>& lhs,
+                               const std::vector<CompentRef>& rhs) const {
+        return sequence(lhs, rhs, [&](auto a, auto b) {
+            const auto& left = *ctx.region_of(a);
+            const auto& right = *ctx.region_of(b);
+            auto order = compare(left.type, right.type);
+            return order != 0 ? order : left.access <=> right.access;
+        });
+    }
+
+    static std::strong_ordering names(const Bindings& lhs, const Bindings& rhs) {
+        return sequence(lhs, rhs, [](const auto& a, const auto& b) { return a.name <=> b.name; });
+    }
+
+    static std::size_t base_order(ValueType type) {
+        const auto numeric = std::ranges::find(numeric_types, type);
+        if (numeric != numeric_types.end())
+            return static_cast<std::size_t>(numeric - numeric_types.begin());
+        constexpr std::array non_numeric{ValueType::boolean, ValueType::character,
+                                         ValueType::str, ValueType::never};
+        return numeric_types.size() + static_cast<std::size_t>(
+            std::ranges::find(non_numeric, type) - non_numeric.begin());
+    }
+
+public:
+    explicit TypeOrder(const Compctx& context) : ctx(context) {}
+
+    std::strong_ordering compare(CompentRef lhs, CompentRef rhs) const {
+        if (lhs == rhs)
+            return std::strong_ordering::equal;
+        const auto& left = std::get<Type>(ctx[lhs]).as;
+        const auto& right = std::get<Type>(ctx[rhs]).as;
+        if (auto order = left.index() <=> right.index(); order != 0)
+            return order;
+        auto order = std::visit([&]<class T>(const T& a) -> std::strong_ordering {
+            const auto& b = std::get<T>(right);
+            if constexpr (std::is_same_v<T, BaseType>) {
+                return base_order(a.type) <=> base_order(b.type);
+            } else if constexpr (std::is_same_v<T, Struct>) {
+                if (auto result = fields(a.fields, b.fields); result != 0)
+                    return result;
+                if (auto result = fields(a.static_regions, b.static_regions); result != 0)
+                    return result;
+                return names(a.members, b.members);
+            } else if constexpr (std::is_same_v<T, Tuple>) {
+                if (auto result = types(a.parts, b.parts); result != 0)
+                    return result;
+                return names(a.members, b.members);
+            } else if constexpr (std::is_same_v<T, Array>) {
+                if (auto result = compare(a.element, b.element); result != 0)
+                    return result;
+                if (auto result = a.index_enum.has_value() <=> b.index_enum.has_value(); result != 0)
+                    return result;
+                return a.index_enum ? compare(*a.index_enum, *b.index_enum) : a.extent <=> b.extent;
+            } else if constexpr (std::is_same_v<T, Slice>) {
+                return compare(a.element, b.element);
+            } else if constexpr (std::is_same_v<T, Pointer>) {
+                return compare(a.target, b.target);
+            } else if constexpr (std::is_same_v<T, Enum>) {
+                if (auto result = names(a.members, b.members); result != 0)
+                    return result;
+                return sequence(a.variants, b.variants, [&](const auto& x, const auto& y) {
+                    return compare(std::get<EnumVariant>(ctx[x.target]).payload,
+                                   std::get<EnumVariant>(ctx[y.target]).payload);
+                });
+            } else if constexpr (std::is_same_v<T, Union>) {
+                if (auto result = fields(a.regions, b.regions); result != 0)
+                    return result;
+                return names(a.members, b.members);
+            } else if constexpr (std::is_same_v<T, SumType>) {
+                return sequence(a.variants, b.variants, [&](auto x, auto y) {
+                    return compare(std::get<EnumVariant>(ctx[x]).payload,
+                                   std::get<EnumVariant>(ctx[y]).payload);
+                });
+            } else if constexpr (std::is_same_v<T, FnType>) {
+                if (auto result = types(a.parameters, b.parameters); result != 0)
+                    return result;
+                if (auto result = compare(a.result, b.result); result != 0)
+                    return result;
+                return std::pair{a.tail, a.repeated} <=> std::pair{b.tail, b.repeated};
+            } else if constexpr (std::is_same_v<T, Nominal>) {
+                return compare(a.underlying, b.underlying);
+            } else {
+                static_assert(std::is_same_v<T, Unit>);
+                return std::strong_ordering::equal;
+            }
+        }, left);
+        // Distinct identities with equivalent ordering keys retain their construction order.
+        return order != 0 ? order : lhs <=> rhs;
+    }
+};
+} // namespace
+
 CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
     std::vector<CompentRef> alternatives;
     for (auto type : types) {
@@ -460,7 +568,8 @@ CompentRef Compctx::intern_sum(std::span<const CompentRef> types) {
             alternatives.push_back(type);
         }
     }
-    std::ranges::sort(alternatives);
+    const TypeOrder order(*this);
+    std::ranges::sort(alternatives, [&](auto lhs, auto rhs) { return order.compare(lhs, rhs) < 0; });
     alternatives.erase(std::unique(alternatives.begin(), alternatives.end()), alternatives.end());
     if (alternatives.size() == 1)
         return alternatives.front();

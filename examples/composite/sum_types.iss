@@ -1,6 +1,6 @@
 use Reading = |i32, str|;
 use WithStatus = Reading | bool;
-use HasText = patt |str, ..?| as: type;
+use HasText = patt |str, ..?|;
 
 fn read(ok: bool): Reading {
     if ok { 42 } else { "unavailable" }
