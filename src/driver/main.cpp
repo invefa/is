@@ -16,7 +16,8 @@
 
 namespace {
 constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-prim|--analyze] "
-                       "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--] FILE|-\n";
+                       "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--] FILE|-\n"
+                       "       isc --analysis-server\n";
 
 std::optional<islang::parser::Sugars> select_sugars(std::string_view option) {
     using namespace islang::parser;
@@ -41,11 +42,12 @@ std::optional<islang::parser::Sugars> select_sugars(std::string_view option) {
     }
 }
 
+bool read_count(std::string_view text, std::size_t& value) {
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    return error == std::errc{} && end == text.data() + text.size();
+}
+
 bool read_overlays(std::string_view& input, islang::SourceOverlays& overlays) {
-    auto count = [](std::string_view text, std::size_t& value) {
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-        return error == std::errc{} && end == text.data() + text.size();
-    };
     for (;;) {
         const auto line = input.find('\n');
         if (line == std::string_view::npos)
@@ -57,8 +59,8 @@ bool read_overlays(std::string_view& input, islang::SourceOverlays& overlays) {
         const auto separator = header.find(' ');
         std::size_t name_size{}, content_size{};
         if (separator == std::string_view::npos ||
-            !count(header.substr(0, separator), name_size) ||
-            !count(header.substr(separator + 1), content_size) ||
+            !read_count(header.substr(0, separator), name_size) ||
+            !read_count(header.substr(separator + 1), content_size) ||
             !name_size || name_size > input.size() || content_size > input.size() - name_size)
             return false;
         const auto name = input.substr(0, name_size);
@@ -72,8 +74,63 @@ bool read_overlays(std::string_view& input, islang::SourceOverlays& overlays) {
     }
 }
 
+int serve_analysis() {
+#ifdef _WIN32
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1 || _setmode(_fileno(stdout), _O_BINARY) == -1)
+        return 1;
+#endif
+    std::ios::sync_with_stdio(false);
+    std::cin.tie(nullptr);
+    islang::AnalysisSession session;
+    std::cout << "islang-analysis 1\n" << std::flush;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const auto separator = line.find(' ');
+        const auto operation = std::string_view(line).substr(0, separator);
+        if (separator == std::string::npos)
+            break;
+        const auto sizes = std::string_view(line).substr(separator + 1);
+        if (operation == "inspect") {
+            std::size_t snapshot{};
+            if (!read_count(sizes, snapshot))
+                break;
+            session.inspect(snapshot, std::cout);
+        } else if (operation == "edit" || operation == "probe") {
+            const auto split = sizes.find(' ');
+            std::size_t path_size{}, payload_size{};
+            if (split == std::string_view::npos || !read_count(sizes.substr(0, split), path_size) ||
+                !read_count(sizes.substr(split + 1), payload_size) ||
+                path_size > 32768 || payload_size > 32 * 1024 * 1024)
+                break;
+            std::string path_bytes(path_size, '\0'), payload(payload_size, '\0');
+            if (!std::cin.read(path_bytes.data(), path_bytes.size()) ||
+                !std::cin.read(payload.data(), payload.size()) || path_bytes.find('\0') != std::string::npos)
+                break;
+            auto path = islang::source_path(path_bytes);
+            std::string_view source = payload;
+            islang::SourceOverlays overlays;
+            if (!read_overlays(source, overlays))
+                break;
+            if (operation == "edit")
+                session.edit(source, std::move(path), std::move(overlays), std::cout);
+            else
+                session.probe(source, std::move(path), std::move(overlays), std::cout);
+        } else {
+            break;
+        }
+        if (!(std::cout << std::flush))
+            return 1;
+    }
+    if (std::cin.eof() && line.empty())
+        return 0;
+    std::cerr << "Invalid analysis request frame\n";
+    return 2;
+}
+
 int run(std::span<const std::string> args) {
     const auto argc = args.size();
+    if (argc == 2 && args[1] == "--analysis-server")
+        return serve_analysis();
     std::size_t      index = 1;
     std::string_view mode;
     if (argc > index) {

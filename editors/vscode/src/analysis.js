@@ -3,7 +3,7 @@
 const vscode = require("vscode");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { analyze } = require("./compiler");
+const { CompilerSession } = require("./compiler_session");
 const { AnalysisQueue } = require("./analysis_queue");
 const { utf8Offsets } = require("./positions");
 const { mergeTokens, translateTokens } = require("./coloring");
@@ -80,6 +80,7 @@ class Analysis {
         this.dependencies = new Map();
         this.dirtyModules = new Set();
         this.queue = new AnalysisQueue();
+        this.compiler = new CompilerSession();
         this.changed = new vscode.EventEmitter();
         this.onDidChange = this.changed.event;
     }
@@ -122,11 +123,11 @@ class Analysis {
         return job?.version === document.version ? job.state : undefined;
     }
 
-    async compile(document, source, signal) {
+    async compile(document, source, signal, detail = false) {
         const executable = await compilerPath(this.context, document);
         if (signal.aborted) return null;
         const sourcePath = document.uri.scheme === "file" ? document.uri.fsPath : undefined;
-        return analyze(executable, source, signal, sourcePath, this.overlays(document));
+        return this.compiler.read(executable, source, signal, sourcePath, this.overlays(document), detail);
     }
 
     async analyzeDocument(document, job) {
@@ -235,7 +236,7 @@ class Analysis {
         const cleanup = token.onCancellationRequested(() => controller.abort());
         try {
             return await this.queue.run(controller.signal, () => true, async () => {
-                const report = await this.compile(document, source, controller.signal);
+                const report = await this.compile(document, source, controller.signal, true);
                 return report ? { report, offsets: utf8Offsets(source) } : undefined;
             });
         } catch (error) {
@@ -244,6 +245,24 @@ class Analysis {
         } finally {
             cleanup.dispose();
         }
+    }
+
+    details(document, state) {
+        if (!state.report.editor || !state.report.syntax) return Promise.resolve(state);
+        const job = this.jobs.get(document.uri.toString());
+        if (job?.state !== state) return Promise.resolve(undefined);
+        job.details ??= this.queue.run(job.controller.signal, () => true, async () => {
+            const source = document.getText();
+            const report = await this.compile(document, source, job.controller.signal, state.report);
+            if (!report || this.peek(document) !== state) return undefined;
+            const full = { ...state, report };
+            collectTokens(document, full);
+            return full;
+        }).catch(() => {
+            job.details = undefined;
+            return undefined;
+        });
+        return job.details;
     }
 
     schedule(document, delay = debounceMs) {
@@ -322,6 +341,7 @@ class Analysis {
         this.jobs.clear();
         this.coloring.clear();
         this.dependencies.clear();
+        void this.compiler.reset();
     }
 
     dispose() {

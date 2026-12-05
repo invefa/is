@@ -105,7 +105,7 @@ function collectTokens(document, state) {
     const resolved = new Map();
     const parameters = new Set();
     for (const entity of semantics?.entities ?? []) {
-        if (entity.kind === "fn") {
+        if (entity?.kind === "fn") {
             for (const link of entity.links.filter(link => link.name.startsWith("parameter "))) {
                 parameters.add(link.target);
             }

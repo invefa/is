@@ -11,6 +11,7 @@ add_library(islang_compiler STATIC
   compiler/compctx.cpp
 
   compiler/source/sources.cpp
+  compiler/source/parse_cache.cpp
 
   compiler/lexer/lexer.cpp
   compiler/lexer/location.cpp

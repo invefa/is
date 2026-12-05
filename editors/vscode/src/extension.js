@@ -30,6 +30,12 @@ function activate(context) {
         return undefined;
     };
 
+    const detailed = async (document, token) => {
+        const state = await ready(document, token);
+        const result = state && await analysis.details(document, state);
+        return token.isCancellationRequested ? undefined : result;
+    };
+
     function scheduleVisible(editors = vscode.window.visibleTextEditors) {
         const active = vscode.window.activeTextEditor;
         if (active) analysis.schedule(active.document, 0);
@@ -87,13 +93,13 @@ function activate(context) {
         }),
         vscode.languages.registerHoverProvider(selector, {
             async provideHover(document, position, token) {
-                const state = await ready(document, token);
+                const state = await detailed(document, token);
                 return state && providers.hover(document, position, state);
             },
         }),
         vscode.languages.registerCompletionItemProvider(selector, {
             async provideCompletionItems(document, position, token) {
-                const state = await ready(document, token);
+                const state = await detailed(document, token);
                 if (!state) return [];
                 const items = completions(document, position, state);
                 if (token.isCancellationRequested) return items;
@@ -113,14 +119,19 @@ function activate(context) {
         }, ".", ":"),
         vscode.languages.registerSignatureHelpProvider(selector, {
             async provideSignatureHelp(document, position, token) {
-                const state = await ready(document, token);
+                const state = await detailed(document, token);
                 return state && signatureHelp(document, position, state);
             },
         }, "(", "<", ",", ";"),
         vscode.languages.registerDefinitionProvider(selector, {
             async provideDefinition(document, position, token) {
                 const state = await ready(document, token);
-                return state && providers.definitions(document, position, state);
+                if (!state) return undefined;
+                const locations = providers.definitions(document, position, state);
+                if (locations.length || !state.report.editor) return locations;
+                const detail = await analysis.details(document, state);
+                return detail && !token.isCancellationRequested
+                    ? providers.definitions(document, position, detail) : undefined;
             },
         }),
         vscode.languages.registerDocumentSymbolProvider(selector, {

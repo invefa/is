@@ -4,5 +4,5 @@
 
 namespace islang::analysis {
 void write_semantics(std::ostream& out, const Module& module, SemanticTrace& trace,
-                     const Sources& sources);
+                     const Sources& sources, bool editor = false);
 } // namespace islang::analysis

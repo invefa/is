@@ -1,4 +1,5 @@
 #include "sources.hpp"
+#include "parse_cache.hpp"
 #include "compiler/parser/parser.hpp"
 #include <algorithm>
 #include <fstream>
@@ -16,7 +17,8 @@ fs::path source_path(std::string_view utf8) {
     return fs::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
-Sources::Sources(std::string_view text, fs::path path, bool recover, SourceOverlays snapshots) {
+Sources::Sources(std::string_view text, fs::path path, bool recover, SourceOverlays snapshots, ParseCache* cache)
+    : parse_cache(cache) {
     for (auto& [name, content] : snapshots) {
         std::error_code error;
         auto canonical = fs::weakly_canonical(name, error);
@@ -39,8 +41,10 @@ void Sources::parse_file(std::size_t index, bool recover) const {
     auto& file = files[index];
     file.first_node = syntax->nodes.size();
     file.controls.restricted = file.path.extension() == ".isp";
-    auto root = parse_into(file.text, file.origin, *syntax, recover ? &parse_errors : nullptr,
-                           &file.controls);
+    auto* diagnostics = recover ? &parse_errors : nullptr;
+    auto root = parse_cache && index != 0
+        ? parse_cache->parse(file.text, file.origin, *syntax, diagnostics, file.controls)
+        : parse_into(file.text, file.origin, *syntax, diagnostics, &file.controls);
     file.end_node = syntax->nodes.size();
     if (!root) {
         file.error = root.error();

@@ -634,12 +634,17 @@ public:
         out << ']';
     }
 
-    void write(std::ostream& out, const SemanticTrace& trace) const {
+    void write(std::ostream& out, const SemanticTrace& trace, const std::vector<bool>& relevant) const {
         const auto& evaluations = trace.evaluations;
+        const bool editor = !relevant.empty();
         out << '[';
         for (std::size_t i = 0; i < ctx.size(); ++i) {
             if (i != 0)
                 out << ',';
+            if (editor && !relevant[i]) {
+                out << "null";
+                continue;
+            }
             auto description = describe(CompentRef{i});
             out << "{\"kind\":";
             write_string(out, description.kind);
@@ -650,7 +655,8 @@ public:
             auto id = CompentRef{i};
             const auto& compent = ctx[id];
             if (auto expr = std::get_if<Expr>(&compent)) {
-                write_expression_preview(out, id, *expr);
+                if (!editor)
+                    write_expression_preview(out, id, *expr);
                 if (std::holds_alternative<Length>(expr->as))
                     out << ",\"projection\":\"length\"";
             }
@@ -666,10 +672,10 @@ public:
             }
             if (std::holds_alternative<Literal>(compent) || trace.materialized_values.contains(id))
                 out << ",\"constexpr\":true";
-            if (auto value = evaluations.find(id); value != evaluations.end() && value->second) {
+            if (auto value = evaluations.find(id); !editor && value != evaluations.end() && value->second) {
                 out << ",\"constant\":";
                 write_string(out, value_spelling(*value->second));
-            } else if (auto literal = std::get_if<Literal>(&compent)) {
+            } else if (auto literal = std::get_if<Literal>(&compent); !editor && literal) {
                 out << ",\"constant\":";
                 write_string(out, value_spelling(literal->value));
             }
@@ -684,7 +690,7 @@ public:
                     owner = base;
             } else if (auto variant = std::get_if<EnumVariant>(&compent))
                 owner = variant->owner;
-            if (owner) {
+            if (owner && !editor) {
                 out << ",\"ownerType\":";
                 write_string(out, type(*owner));
             }
@@ -702,7 +708,7 @@ public:
                 else if (auto member = std::get_if<UnionMember>(&compent))
                     definition = definitions[number(member->member)];
             }
-            if (definition) {
+            if (definition && !editor) {
                 out << ",\"definition\":";
                 write_definition(out, sources.containing(*definition), *definition, bodies);
             }
@@ -714,7 +720,7 @@ public:
 } // namespace
 
 void write_semantics(std::ostream& out, const Module& module, SemanticTrace& trace,
-                     const Sources& sources) {
+                     const Sources& sources, bool editor) {
     auto& occurrences = trace.occurrences;
     occurrences.insert(occurrences.end(), trace.pattern_fields.begin(), trace.pattern_fields.end());
     auto key = [](const Occurrence& item) {
@@ -735,14 +741,16 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     write_links(out, module.bindings);
     out << ",\"occurrences\":";
     auto end = sources.entry().text.size();
-    auto shapes = binding_sources(sources);
-    auto bodies = definition_bodies(sources);
+    auto shapes = editor ? std::map<std::size_t, Span>{} : binding_sources(sources);
+    auto bodies = editor ? DefinitionBodies{} : definition_bodies(sources);
     std::map<std::size_t, Span> used_shapes;
     out << '[';
     bool first = true;
     for (const auto& item : occurrences) {
         if (item.range.end > end)
             break;
+        if (editor && (item.role == OccurrenceRole::expression || item.role == OccurrenceRole::definition))
+            continue;
         if (!first)
             out << ',';
         first = false;
@@ -841,9 +849,44 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     }
     out << '}';
     out << ",\"entities\":";
-    CompentDescriptions(module.ctx, sources, occurrences, bodies).write(out, trace);
+    std::vector<bool> relevant;
+    if (editor) {
+        relevant.resize(module.ctx.size());
+        std::vector<CompentRef> pending;
+        const auto add = [&](CompentRef id) {
+            if (!relevant[number(id)]) {
+                relevant[number(id)] = true;
+                pending.push_back(id);
+            }
+        };
+        add(module.entry.result);
+        for (const auto& binding : module.bindings)
+            add(binding.target);
+        for (const auto& item : occurrences)
+            if (item.range.end <= end && item.role != OccurrenceRole::expression &&
+                item.role != OccurrenceRole::definition)
+                add(item.compent);
+        for (const auto& redirected : trace.redirected_bindings)
+            if (redirected.scope.end <= end)
+                for (const auto& [name, target] : redirected.names)
+                    add(target);
+        for (std::size_t i = 0; i < pending.size(); ++i) {
+            const auto& value = module.ctx[pending[i]];
+            if (auto space = std::get_if<Space>(&value))
+                for (const auto& member : space->exports)
+                    add(member.target);
+            if (auto enumeration = type_if<Enum>(&value))
+                for (const auto& member : enumeration->members)
+                    add(member.target);
+        }
+    }
+    CompentDescriptions(module.ctx, sources, occurrences, bodies).write(out, trace, relevant);
 
     out << ",\"primitives\":[";
+    if (editor) {
+        out << "]}";
+        return;
+    }
     parser::Isprim isprim(*module.syntax, &module.ctx, &trace);
     const auto& text = sources.entry().text;
     first = true;

@@ -7,6 +7,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const { analyze } = require("../src/compiler");
 const { AnalysisQueue } = require("../src/analysis_queue");
+const { CompilerSession } = require("../src/compiler_session");
 const { mergeTokens, translateTokens } = require("../src/coloring");
 const { declaredKinds } = require("../src/declared_kinds");
 const { signatureInfo, signatureText } = require("../src/signature");
@@ -43,6 +44,82 @@ test("analysis waits for the running task, prioritizes interaction and discards 
     release(null);
     assert.deepEqual(await Promise.all([running, background, interaction]), [null, "background", "interaction"]);
     assert.deepEqual(starts, ["running", "interaction", "background"]);
+});
+
+test("editing reports omit the entity graph details until inspection", async () => {
+    const session = new CompilerSession();
+    const sourcePath = path.resolve(__dirname, "../../../tests/language/patterns.iss");
+    const source = await fs.readFile(sourcePath, "utf8");
+    const signal = new AbortController().signal;
+    try {
+        const editor = await session.read(executable, source, signal, sourcePath, []);
+        assert.ok(editor.editor);
+        assert.ok(editor.semantics.entities.includes(null));
+        assert.ok(editor.semantics.occurrences.every(item =>
+            item.role !== "definition" && item.role !== "expression"));
+        const details = await session.read(executable, source, signal, sourcePath, [], editor);
+        assert.deepEqual(details, await report(source, sourcePath));
+        assert.ok(JSON.stringify(editor).length < JSON.stringify(details).length / 2);
+    } finally {
+        await session.dispose();
+    }
+});
+
+test("a shared module retains correct spans after the entry moves and sees unsaved edits", async () => {
+    const session = new CompilerSession();
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "islang-analysis-session-"));
+    const module = path.join(directory, "data.is");
+    const firstPath = path.join(directory, "first.iss");
+    const secondPath = path.join(directory, "second.iss");
+    const source = "use mod data; data::build(42).value";
+    const updated = "// A different source origin: 字\n" + source;
+    const signal = new AbortController().signal;
+    try {
+        await fs.writeFile(module, [
+            "pub struct Item { value: i32 }",
+            "use Pattern = patt$ #[highlight(keyword)] $from _ as input: i32;",
+            "form Parse<P: Pattern>: i32 => P::input;",
+            "pub fn build(value: i32): Item { Item{Parse<${ from value }>} }",
+        ].join("\n"));
+        const first = await session.read(executable, source, signal, firstPath, []);
+        const second = await session.read(executable, updated, signal, secondPath, []);
+        assert.deepEqual(first.diagnostics, []);
+        assert.deepEqual(second.diagnostics, []);
+        assert.ok(first.snapshot < second.snapshot);
+        const details = await session.read(executable, updated, signal, secondPath, [], second);
+        assert.deepEqual(details, await report(updated, secondPath));
+
+        const overlays = [{ path: module, text: "pub use renamed = 42;" }];
+        const replacement = await session.read(executable, updated, signal, secondPath, overlays);
+        assert.ok(replacement.diagnostics.some(item => item.message.includes("unknown member 'build'")));
+        const probe = await session.read(executable, source, signal, firstPath, [], true);
+        assert.deepEqual(probe, await report(source, firstPath));
+        const replacementDetails = await session.read(executable, updated, signal, secondPath, overlays, replacement);
+        assert.deepEqual(replacementDetails, await analyze(executable, updated, signal, secondPath, overlays));
+    } finally {
+        await session.dispose();
+        await fs.rm(directory, { recursive: true, force: true });
+    }
+});
+
+test("canceling a worker allows a new snapshot to be checked and inspected", async () => {
+    const session = new CompilerSession();
+    const signal = new AbortController().signal;
+    try {
+        const first = await session.read(executable, "let first = 1; first", signal, undefined, []);
+        assert.ok(first.editor);
+        const controller = new AbortController();
+        const discarded = session.read(executable, "let stale = 2; stale", controller.signal, undefined, []);
+        controller.abort();
+        assert.equal(await discarded, null);
+        const source = "let latest = 3; latest";
+        const latest = await session.read(executable, source, signal, undefined, []);
+        assert.ok(latest.editor);
+        const details = await session.read(executable, source, signal, undefined, [], first);
+        assert.deepEqual(details, await report(source));
+    } finally {
+        await session.dispose();
+    }
 });
 
 test("reports contextual keywords and generated names in a redirected DSL body", async () => {

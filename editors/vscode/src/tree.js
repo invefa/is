@@ -59,12 +59,17 @@ class AnalysisTree {
                 }
             }
             result.push(this.item("Entities", semantics.bindings.length + " top-level bindings",
-                "symbol-namespace", () => [
-                    this.entityNode(document, state, "Entry result", semantics.entryType, []),
-                    ...semantics.bindings.map(link => this.entityNode(
-                        document, state, link.name, link.target, [], rootBindings.get(link.name),
-                    )),
-                ],
+                "symbol-namespace", async () => {
+                    const full = await this.analysis.details(document, state);
+                    if (!full?.report.semantics) return [];
+                    const { entryType, bindings } = full.report.semantics;
+                    return [
+                        this.entityNode(document, full, "Entry result", entryType, []),
+                        ...bindings.map(link => this.entityNode(
+                            document, full, link.name, link.target, [], rootBindings.get(link.name),
+                        )),
+                    ];
+                },
             ));
         }
         if (diagnostics.length) {

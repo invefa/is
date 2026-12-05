@@ -9,6 +9,7 @@
 #include <set>
 
 namespace islang {
+class ParseCache;
 struct SourceFile {
     std::filesystem::path   path;
     std::string             text;
@@ -44,6 +45,7 @@ class Sources {
     mutable std::map<parser::ParsentRef, Result<ModuleImport>> imports;
     mutable std::set<std::size_t>                loading;
     SourceOverlays                               overlays;
+    ParseCache*                                 parse_cache;
     mutable std::vector<Diag>                    parse_errors;
 
     void parse_file(std::size_t index, bool recover) const;
@@ -51,7 +53,7 @@ class Sources {
 
 public:
     Sources(std::string_view text, std::filesystem::path path = {}, bool recover = false,
-            SourceOverlays overlays = {});
+            SourceOverlays overlays = {}, ParseCache* parse_cache = nullptr);
     Sources(const Sources&) = delete;
     Sources& operator=(const Sources&) = delete;
 
