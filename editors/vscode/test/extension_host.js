@@ -144,7 +144,7 @@ async function checkExamples() {
     const dslTokens = await tokensByName(dsl);
     const hasDslToken = (name, type) => dslTokens.some(([text, tokenType]) =>
         text === name && tokenType === type);
-    assert.equal(dslTokens.filter(([name, type]) => name === "$" && type === "islangLexicalMarker").length, 7);
+    assert.equal(dslTokens.filter(([name, type]) => name === "$" && type === "islangLexicalMarker").length, 14);
     assert.ok(hasDslToken("}", "islangLexicalToken"));
     assert.ok(hasDslToken("len", "property"));
     assert.ok(hasDslToken("P", "parameter"));
@@ -158,6 +158,18 @@ async function checkExamples() {
     assert.match(await hoverAt(dsl, escape), /without using it as a delimiter/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("for<${") + 5), /Lexical argument/);
     assert.match(await hoverAt(dsl, dslSource.indexOf("{\n    total += n")), /Scope/);
+    for (const [category, spelling, style] of [
+        ["keyword", "on", "islangLexicalKeyword"],
+        ["type", "Reading", "type"],
+        ["variant", "ready", "enumMember"],
+        ["operator", "->", "islangBuiltinOperator"],
+        ["function", "notify", "function"],
+    ]) {
+        assert.ok(hasDslToken(category, style), "Missing color for " + category);
+        assert.equal(dslTokens.filter(([name, tokenType]) => name === spelling && tokenType === style).length, 2);
+    }
+    assert.match(await hoverAt(dsl, dslSource.indexOf("highlight(variant)") + "highlight(".length),
+        /Highlight category/);
 
     const unapplied = await vscode.workspace.openTextDocument({
         language: "islang", content: "form Apply<P: (patt$ _ as input)> { P::input }",

@@ -12,9 +12,17 @@ const tokenTypes = [
     "variable", "parameter", "typeParameter", "macro", "keyword",
     "islangBuiltinOperator", "islangConst", "islangConcept", "islangPattern", "number", "islangConstscope",
     "islangLexicalMarker", "islangLexicalToken",
+    "islangLexicalKeyword",
 ];
 const tokenModifiers = ["declaration", "readonly"];
 const legend = new vscode.SemanticTokensLegend(tokenTypes, tokenModifiers);
+const lexicalHighlights = new Map([
+    ["keyword", "islangLexicalKeyword"],
+    ["type", "type"],
+    ["function", "function"],
+    ["variant", "enumMember"],
+    ["operator", "islangBuiltinOperator"],
+]);
 
 const builtinSpellings = new Set([
     "+", "-", "*", "/", "%", "++", "--", "==", "!=",
@@ -170,7 +178,7 @@ function collectTokens(document, state) {
     }
     const source = document.getText();
     const operators = [];
-    for (const { start, end, node } of state.syntaxOperators) {
+    for (const { start, end, span, node } of state.syntaxOperators) {
         const spelling = source.slice(start, end);
         const expressionPattern = node.kind === "pattern" &&
             node.label?.startsWith("Expression pattern");
@@ -178,11 +186,13 @@ function collectTokens(document, state) {
             (node.kind === "binary" || node.kind === "assignment" || expressionPattern);
         const patternKeyword = (node.kind === "pattern" || node.kind === "pattern application") &&
             (spelling === "patt" || spelling === "pattern");
+        const style = node.kind === "highlight category" || span[0] !== node.range[0]
+            ? lexicalHighlights.get(node.highlight) : undefined;
         const marker = spelling === "$" && (node.kind === "lexical input" ||
             node.kind === "lexical token" || node.label === "Lexical pattern");
-        const type = marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
+        const type = style ?? (marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
             patternKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
-                builtinSpellings.has(spelling) || angleOperator ? "islangBuiltinOperator" : undefined;
+                builtinSpellings.has(spelling) || angleOperator ? "islangBuiltinOperator" : undefined);
         if (type && start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type, modifiers: [] });
         }
@@ -203,11 +213,16 @@ function collectTokens(document, state) {
         }
     }
     numbers.sort((a, b) => a.start - b.start);
-    const keywords = (semantics?.contextualKeywords ?? []).map(span => {
-        const [start, end] = documentOffsets(state.offsets, span);
-        return { start, end, type: "keyword", modifiers: [] };
-    });
-    return mergeTokens(numbers, mergeTokens(keywords, mergeTokens(result, operators)));
+    const highlights = semantics?.contextualHighlights ??
+        semantics?.contextualKeywords?.map(range => ({ range, category: "keyword" })) ?? [];
+    const contextual = [];
+    for (const { range, category } of highlights) {
+        const type = lexicalHighlights.get(category);
+        if (!type) continue;
+        const [start, end] = documentOffsets(state.offsets, range);
+        contextual.push({ start, end, type, modifiers: [] });
+    }
+    return mergeTokens(contextual, mergeTokens(numbers, mergeTokens(result, operators)));
 }
 
 function semanticTokens(document, tokens) {

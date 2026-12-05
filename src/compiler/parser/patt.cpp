@@ -15,12 +15,17 @@ Result<ParsentRef> Parser::lexical_pattern(Token keyword) {
     while (token.kind != TokenKind::end && index != angle_end && token.text != ")" &&
            token.text != ">" && token.text != ";" && token.text != "," && token.text != "=" &&
            token.text != "=>" && token.text != "}") {
-        bool highlight = false;
+        std::optional<LexicalPattern::Style> highlight;
         if (take("#")) {
-            if (!take("[") || !take("highlight") || !take("(") || !take("keyword") ||
-                !take(")") || !take("]"))
-                return expected("expected '#[highlight(keyword)]' before a lexical token");
-            highlight = true;
+            if (!take("[") || !take("highlight") || !take("("))
+                return expected("expected '#[highlight(category)]' before a lexical token");
+            const auto kind = parse_highlight(token.text);
+            if (!kind)
+                return expected("expected highlight category: keyword, type, function, variant, or operator");
+            highlight = LexicalPattern::Style{*kind, token.span};
+            advance();
+            if (!take(")") || !take("]"))
+                return expected("expected ')]' after highlight category");
         }
         if (take("$")) {
             operators.push_back(previous());

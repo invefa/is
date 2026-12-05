@@ -37,6 +37,7 @@ const operatorKinds = new Map([
     ["fn", "Function body"], ["form", "Form body"], ["form body", "Form body"],
     ["scope", "Scope"], ["redirect scope", "Expand captured scope"],
     ["lexical input", "Lexical argument"], ["lexical token", "Literal lexical token"],
+    ["highlight category", "Highlight category"],
     ["binding", "Name binding"], ["export", "Exported binding"], ["region", "Region initialization"],
 ]);
 
@@ -319,6 +320,11 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
         return new vscode.Hover(result, location);
     }
     const source = document.getText(range(document, state, node.range));
+    if (node.kind === "highlight category") {
+        sourceCode(result, "#[highlight(" + spelling + ")]");
+        result.appendText("Uses this theme category for the matched token.");
+        return new vscode.Hover(result, location);
+    }
     if (node.kind === "lexical token") {
         sourceCode(result, source);
         result.appendText(node.label ? "Matches this token in the lexical argument." :

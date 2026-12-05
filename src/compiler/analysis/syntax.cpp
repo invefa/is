@@ -20,6 +20,7 @@ struct Node {
     std::optional<Product>   product{};
     std::vector<Span>        operators{};
     bool                     builtin{};
+    std::optional<Highlight> highlight{};
 
     void child(std::optional<ParsentRef> ref) {
         if (ref)
@@ -93,6 +94,10 @@ class SyntaxTree {
         }
         if (node.builtin)
             out << ",\"builtin\":true";
+        if (node.highlight) {
+            out << ",\"highlight\":";
+            write_string(out, highlight_spelling(*node.highlight));
+        }
         if (node.product) {
             out << ",\"product\":";
             write_product(out, *node.product);
@@ -452,8 +457,16 @@ class SyntaxTree {
                     if (part.token) {
                         const auto quote = *marker++;
                         const auto quoted = part.token->span;
-                        node.child(add({{quote.begin, quoted.end}, "lexical token", part.token->spelling,
-                                        {}, {}, {}, {quote, quoted}}));
+                        Node token{{quote.begin, quoted.end}, "lexical token", part.token->spelling,
+                                   {}, {}, {}, {quote, quoted}};
+                        if (part.highlight) {
+                            const auto style = *part.highlight;
+                            Node selector{style.span, "highlight category", {}, {}, {}, {}, {style.span}};
+                            selector.highlight = style.kind;
+                            token.highlight = style.kind;
+                            node.child(add(std::move(selector)));
+                        }
+                        node.child(add(std::move(token)));
                     }
                 }
                 node.operators.resize(2);

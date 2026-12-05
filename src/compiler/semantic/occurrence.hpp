@@ -2,6 +2,7 @@
 #include "compent_ref.hpp"
 #include "base/value.hpp"
 #include "compiler/lexer/location.hpp"
+#include "compiler/syntax/highlight.hpp"
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -65,7 +66,8 @@ struct SemanticTrace {
     std::set<std::pair<std::size_t, std::size_t>> unused_scoped_regions;
     std::set<std::pair<std::size_t, std::size_t>> used_scoped_regions;
     Occurrences pattern_fields;
-    std::set<std::pair<std::size_t, std::size_t>> contextual_keywords;
+    // A null style means applications requested conflicting colors at this range.
+    std::map<std::pair<std::size_t, std::size_t>, std::optional<Highlight>> contextual_highlights;
     std::map<std::pair<std::size_t, std::size_t>, std::vector<parser::ParsentRef>> lexical_fragments;
     struct RedirectedBindings {
         Span scope;

@@ -786,13 +786,27 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
     out << ']';
     out << ",\"contextualKeywords\":[";
     first = true;
-    for (const auto& [begin, finish] : trace.contextual_keywords) {
-        if (finish > end)
+    for (const auto& [range, highlight] : trace.contextual_highlights) {
+        if (range.second > end || highlight != Highlight::keyword)
             continue;
         if (!first)
             out << ',';
         first = false;
-        write_span(out, {begin, finish});
+        write_span(out, {range.first, range.second});
+    }
+    out << "],\"contextualHighlights\":[";
+    first = true;
+    for (const auto& [range, highlight] : trace.contextual_highlights) {
+        if (range.second > end || !highlight)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        out << "{\"range\":";
+        write_span(out, {range.first, range.second});
+        out << ",\"category\":";
+        write_string(out, highlight_spelling(*highlight));
+        out << '}';
     }
     out << "],\"redirectedBindings\":[";
     first = true;

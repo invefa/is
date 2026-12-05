@@ -76,6 +76,41 @@ test("reports lexical constraints and individual delimiters in a form and its ar
         [declaration, declaration + 5]);
 });
 
+test("reports highlight categories at the selector, quoted token and matched input", async () => {
+    const source = [
+        "form Route<P: (patt$ #[highlight(keyword)] $on #[highlight(type)] $Reading",
+        "    #[highlight(variant)] $ready #[highlight(function)] $notify #[highlight(operator)] $}",
+        ")>: const => 42;",
+        "assert_const<Route<${ on Reading ready notify $} }> == 42>;",
+    ].join("\n");
+    const { diagnostics, semantics, syntax } = await report(source);
+    assert.deepEqual(diagnostics, []);
+    const expected = [
+        ["on", "keyword"], ["Reading", "type"], ["ready", "variant"],
+        ["notify", "function"], ["}", "operator"],
+    ];
+    const styled = items => items.map(({ range, category }) => [source.slice(...range), category]);
+    assert.deepEqual(styled(semantics.contextualHighlights), expected);
+    assert.deepEqual(
+        syntax.nodes.filter(node => node.kind === "lexical token" && node.highlight)
+            .map(node => [node.label, node.highlight]), expected);
+    const categories = syntax.nodes.filter(node => node.kind === "highlight category");
+    assert.deepEqual(styled(categories.map(node => ({ range: node.range, category: node.highlight }))),
+        expected.map(([, category]) => [category, category]));
+
+    const invalid = await report(source.replace("highlight(variant)", "highlight(unknown)"));
+    assert.ok(invalid.diagnostics.some(item => item.message.includes("expected highlight category")));
+
+    const ambiguous = await report([
+        "form A<P: (patt$ #[highlight(type)] $item)>: const => 1;",
+        "form B<P: (patt$ #[highlight(function)] $item)>: const => 2;",
+        "form Apply<F: form>: const => F<${ item }>;",
+        "assert_const<Apply<A> == 1 && Apply<B> == 2>;",
+    ].join("\n"));
+    assert.deepEqual(ambiguous.diagnostics, []);
+    assert.deepEqual(ambiguous.semantics.contextualHighlights, []);
+});
+
 test("tracks a module first imported while elaborating a lexical argument", async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), "islang-lexical-overlay-"));
     try {

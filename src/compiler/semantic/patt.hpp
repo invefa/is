@@ -24,7 +24,7 @@ struct LexicalMatcher {
     struct Item {
         std::optional<parser::Lexeme> token;
         std::optional<CompentRef> pattern;
-        bool keyword{};
+        std::optional<Highlight> highlight;
     };
     std::vector<Item> items;
 };

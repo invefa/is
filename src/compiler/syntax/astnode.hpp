@@ -1,4 +1,5 @@
 #pragma once
+#include "highlight.hpp"
 #include "report/diag.hpp"
 #include "base/control.hpp"
 #include "base/value.hpp"
@@ -154,10 +155,14 @@ struct LexicalInput {
 };
 
 struct LexicalPattern {
+    struct Style {
+        Highlight kind;
+        Span span;
+    };
     struct Item {
         std::optional<Lexeme> token;
         std::optional<ParsentRef> pattern;
-        bool keyword{};
+        std::optional<Style> highlight{};
     };
     std::vector<Item> items;
 };

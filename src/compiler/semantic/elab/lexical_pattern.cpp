@@ -46,7 +46,8 @@ Result<CompentRef> Elaborator::elaborate_lexical_pattern(const parser::LexicalPa
                 return status.error();
             part = *result;
         }
-        matcher->items.push_back({entry.token, part, entry.keyword});
+        matcher->items.push_back({entry.token, part,
+            entry.highlight ? std::optional{entry.highlight->kind} : std::nullopt});
     }
     return ctx.add(Patt{.op = PattOp::lexical, .lexical = std::move(matcher)});
 }
@@ -64,8 +65,14 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
             if (consumed == input.size() || input[consumed].spelling != entry.token->spelling)
                 return Diag{DiagId::expected_token, at,
                             "expected lexical token '" + entry.token->spelling + "'"};
-            if (trace && entry.keyword)
-                trace->contextual_keywords.emplace(at.begin, at.end);
+            if (trace && entry.highlight) {
+                // An escaped input token's span also contains its leading dollar.
+                const auto begin = at.end - input[consumed].spelling.size();
+                auto [style, inserted] = trace->contextual_highlights.try_emplace(
+                    std::pair{begin, at.end}, entry.highlight);
+                if (!inserted && style->second != entry.highlight)
+                    style->second.reset();
+            }
             ++consumed;
             continue;
         }

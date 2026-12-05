@@ -1013,7 +1013,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, LexicalPattern>) {
             return "patt$ " + join(item.items, " ", [&](const auto& part) {
                 if (part.token)
-                    return std::string(part.keyword ? "#[highlight(keyword)] " : "") + "$" +
+                    return (part.highlight
+                        ? "#[highlight(" + std::string(highlight_spelling(part.highlight->kind)) + ")] "
+                        : std::string{}) + "$" +
                            part.token->spelling;
                 return expression(*part.pattern);
             });

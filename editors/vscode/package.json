@@ -2,7 +2,7 @@
   "name": "islang",
   "displayName": "islang",
   "description": "Syntax highlighting and compiler analysis for islang.",
-  "version": "0.11.6",
+  "version": "0.11.7",
   "publisher": "invefa",
   "icon": "assets/icon.png",
   "engines": {
@@ -70,6 +70,11 @@
       {
         "id": "islangLexicalToken",
         "description": "Token matched literally in a lexical pattern or passed as an escaped token."
+      },
+      {
+        "id": "islangLexicalKeyword",
+        "superType": "keyword",
+        "description": "Keyword highlighted by a lexical pattern."
       }
     ],
     "semanticTokenScopes": [
@@ -83,6 +88,7 @@
           "islangConstscope": ["storage.modifier.islang"],
           "islangLexicalMarker": ["keyword.control.lexical.islang"],
           "islangLexicalToken": ["constant.character.escape.lexical.islang"],
+          "islangLexicalKeyword": ["keyword.control.islang"],
           "number": ["constant.numeric.integer.islang"]
         }
       }
