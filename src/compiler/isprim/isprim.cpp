@@ -1137,7 +1137,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, MutableTarget>) {
             return "mut " + operand(item.operand);
         } else if constexpr (std::is_same_v<T, Indirect>) {
-            return std::string(item.address ? "&(" : "*(") + expression(item.operand) + ")";
+            const auto prefix = !item.address ? "*(" : item.writable ? "&mut (" : "&(";
+            return prefix + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, Unary>) {
             return item.op + "(" + expression(item.operand) + ")";
         } else if constexpr (std::is_same_v<T, LogicalNot>) {

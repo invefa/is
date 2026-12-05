@@ -191,12 +191,13 @@ function collectTokens(document, state) {
             (node.kind === "binary" || node.kind === "assignment" || expressionPattern);
         const patternKeyword = (node.kind === "pattern" || node.kind === "pattern application") &&
             (spelling === "patt" || spelling === "pattern");
+        const addressKeyword = node.kind === "mutable address" && spelling === "mut";
         const style = node.kind === "highlight category" || span[0] !== node.range[0]
             ? lexicalHighlights.get(node.highlight) : undefined;
         const marker = spelling === "$" && (node.kind === "lexical input" ||
             node.kind === "lexical token" || node.label === "Lexical pattern");
         const type = style ?? (marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
-            patternKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
+            patternKeyword || addressKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
                 builtinSpellings.has(spelling) || angleOperator ? "islangBuiltinOperator" : undefined);
         if (type && start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type, modifiers: [] });

@@ -30,10 +30,11 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
             operators.push_back(token.span);
             advance();
         }
+        const bool writable_address = take_address_mut(op, operators);
         auto operand = postfix(allow_struct_init);
         if (!operand)
             return operand.error();
-        return apply_unary(op, *operand, begin, !reversed, std::move(operators));
+        return apply_unary(op, *operand, begin, !reversed, std::move(operators), writable_address);
     }
     if (token.text == "<") {
         const auto close = angle_closes[index];
@@ -388,7 +389,9 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
             advance();
             auto op = token;
             advance();
-            lhs = apply_unary(op, *lhs, begin, true, {marker, op.span});
+            std::vector<Span> operators{marker, op.span};
+            const bool writable_address = take_address_mut(op, operators);
+            lhs = apply_unary(op, *lhs, begin, true, std::move(operators), writable_address);
         } else if (token.text == "->" || token.text == "^") {
             lhs = parse_call_sugar(*lhs, begin);
             if (!lhs)
@@ -477,8 +480,15 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
     return lhs;
 }
 
+bool Parser::take_address_mut(Token op, std::vector<Span>& operators) {
+    if (op.text != "&" || !take("mut"))
+        return false;
+    operators.push_back(previous());
+    return true;
+}
+
 ParsentRef Parser::apply_unary(Token op, ParsentRef operand, std::size_t begin, bool prefix,
-                       std::vector<Span> operators) {
+                               std::vector<Span> operators, bool writable_address) {
     if (is_update(op.text))
         return node(begin, Update{operand, op.text == "++", prefix}, std::move(operators));
     if (op.text == "!")
@@ -487,7 +497,7 @@ ParsentRef Parser::apply_unary(Token op, ParsentRef operand, std::size_t begin, 
     if (op.text == "*" && !prefix)
         return make_pointer(operand, begin, std::move(operators));
     if (op.text == "*" || op.text == "&")
-        return node(begin, Indirect{operand, op.text == "&"}, std::move(operators));
+        return node(begin, Indirect{operand, op.text == "&", writable_address}, std::move(operators));
     return node(begin, Unary{operand, std::string(op.text)}, std::move(operators));
 }
 

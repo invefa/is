@@ -65,7 +65,7 @@ let cell = rows^[{ order = order * 10 + 2; 2 }; { order = order * 10 + 1; 1 }];
 assert(cell == 42);
 assert(order == 12);
 let saved = rows[1][..];
-let ptr = &rows;
+let ptr = &mut rows;
 (*ptr)[1;2] = 100;
 assert(rows[1;2] == 100);
 assert(saved[2] == 42);
@@ -73,7 +73,7 @@ assert(saved[1..2].len == 1usize);
 
 let mut points = [Point{20}, Point{22}];
 let mut point_index = 0;
-let point_list = &points;
+let point_list = &mut points;
 (*point_list)[point_index++].horizontal += points[1].x;
 assert(points[0].x == 42 && point_index == 1);
 const folded_update = ({

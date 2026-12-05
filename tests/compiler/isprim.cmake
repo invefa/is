@@ -277,7 +277,8 @@ endif()
 
 file(READ "${case_dir}/tests/language/categories.isp" categories)
 foreach(expected IN ITEMS "use Cell: patt let =" "use Computed: patt const _ =" "<=> patt struct"
-                          "form<T: patt struct>:(patt concept)" "use Signature: ::Kinds::FnType")
+                          "form<T: patt struct>:(patt concept)" "use Signature: ::Kinds::FnType"
+                          "&(write_target)" "&mut (write_target)")
   string(FIND "${categories}" "${expected}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "missing expected category in isprim: ${expected}")

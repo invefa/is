@@ -485,6 +485,9 @@ async function checkTokenHover() {
         "}",
         "use Short = Vector<i32, 2>;",
         "use Long = Vector<i32, 7>;",
+        "let mut cell = 42;",
+        "let ro = &cell;",
+        "let rw = cell^&mut;",
     ].join("\n");
     const doc = await vscode.workspace.openTextDocument({ content: text, language: "islang" });
     const hover = async (line, column) => {
@@ -526,6 +529,13 @@ async function checkTokenHover() {
         assert.match(result.content, /Form application/);
         assert.ok(result.content.includes("i32[" + size + "]"), result.content);
     }
+    const readOnly = await hover(10, doc.lineAt(10).text.indexOf("&"));
+    assert.match(readOnly.content, /Take a read-only address[\s\S]*i32\*/);
+    const mutableAddress = await hover(11, doc.lineAt(11).text.indexOf("mut"));
+    assert.equal(mutableAddress.token, "mut");
+    assert.match(mutableAddress.content, /Take a mutable address[\s\S]*mut i32\*/);
+    assert.ok((await tokensByName(doc)).some(([name, type, line]) =>
+        name === "mut" && type === "keyword" && line === 11));
 }
 
 async function checkCategoryAndVariantHover() {

@@ -99,6 +99,7 @@ struct MutableTarget {
 struct Indirect {
     ParsentRef operand;
     bool       address;
+    bool       writable{};
 };
 
 struct Subscript {

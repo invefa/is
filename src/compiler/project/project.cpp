@@ -437,7 +437,7 @@ class Projection {
         if (auto change = std::get_if<Update>(&expr))
             return project_update(*change, span);
         if (auto address = std::get_if<Address>(&expr))
-            return pointer_to(address->place);
+            return pointer_to(address->place, place_path(address->place), address->writable);
         if (auto match = std::get_if<Match>(&expr))
             return body(match->program, span, true);
         if (auto component = std::get_if<EnumComponent>(&expr)) {
@@ -645,19 +645,15 @@ class Projection {
         return std::monostate{};
     }
 
-    Status pointer_to(EntRef target) {
-        return pointer_to(target, place_path(target));
-    }
-
-    Status pointer_to(EntRef target, const Place& place) {
-        if (auto status = address_root(target, place); !status)
+    Status pointer_to(EntRef target, const Place& place, bool writable = true) {
+        if (auto status = address_root(target, place, writable); !status)
             return status;
         if (place.union_member)
             emit({lir::UnionAccess{lir::UnionOp::address, *place.union_member}, target.span});
         return std::monostate{};
     }
 
-    Status address_root(EntRef target, const Place& place) {
+    Status address_root(EntRef target, const Place& place, bool writable) {
         if (auto deref = std::get_if<Dereference>(&ctx[place.root.id])) {
             if (auto status = value(deref->pointer); !status)
                 return status;
@@ -665,9 +661,11 @@ class Projection {
                 return status;
             if (!place.indices.empty())
                 emit({lir::OffsetAddress{place.indices.size()}, target.span});
+            if (!writable)
+                emit({lir::ReadOnlyAddress{}, target.span});
             return std::monostate{};
         }
-        bool writable = ctx.writable(target.id);
+        writable = writable && ctx.writable(target.id);
         bool is_static = ctx.region_of(place.root.id) && ctx.region_of(place.root.id)->is_static;
         std::size_t slot;
         std::size_t depth = place.indices.size();

@@ -61,7 +61,8 @@ class Parser {
     Result<ParsentRef> expression(int minimum = 1, bool allow_struct_init = true,
                                   bool allow_assignment = true);
     ParsentRef apply_unary(Token op, ParsentRef operand, std::size_t begin, bool prefix,
-                           std::vector<Span> operators);
+                           std::vector<Span> operators, bool writable_address = false);
+    bool take_address_mut(Token op, std::vector<Span>& operators);
     static bool is_update(std::string_view op);
     static bool is_prefix(std::string_view op);
     static bool is_postfix(std::string_view op);

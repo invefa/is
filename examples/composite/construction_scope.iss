@@ -13,7 +13,7 @@ let mut p = Point{
 assert(p.y == 42);
 assert(p.scale == 2);
 
-let pointer = &p;
+let pointer = &mut p;
 pointer.y++;
 assert(p.y == 43);
 
@@ -25,6 +25,6 @@ let bits = Bits{
 assert(bits.word == 298u32);
 
 let mut row = [10, 20, 30];
-let matrix: mut i32[3]*[2] = [&row, &row];
+let matrix: mut i32[3]*[2] = [&mut row, &mut row];
 matrix[1]^*[2] = 42;
 assert(matrix[0]^*[2] == 42);

@@ -392,7 +392,8 @@ class SyntaxTree {
                 if constexpr (std::is_same_v<T, Pointer>)
                     node.kind = "pointer type";
                 else
-                    node.kind = item.address ? "address" : "dereference";
+                    node.kind = !item.address ? "dereference" :
+                        item.writable ? "mutable address" : "address";
                 node.child(item.operand);
             } else if constexpr (std::is_same_v<T, Subscript>) {
                 node.kind = "subscript";

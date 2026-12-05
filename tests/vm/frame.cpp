@@ -1,4 +1,5 @@
 #include "compiler/compiler.hpp"
+#include <algorithm>
 #include <iostream>
 
 int main() {
@@ -37,5 +38,20 @@ int main() {
     result = execute(indexed_scalar);
     error = std::get_if<Diag>(&result);
     if (!error || error->span.begin != 7 || error->message != "expected array operand")
+        return 1;
+
+    auto readdressed = compile("let mut x = 42; let p = &mut x; let read = &*p; *read");
+    if (!readdressed || !std::ranges::any_of(readdressed->entry.instream, [](const auto& ins) {
+            return ins.opcode == Opcode::read_only_address;
+        }))
+        return 1;
+
+    Artifact read_only_address{
+        {1, {{Opcode::constant, 0, {}}, {Opcode::store, 0, {}}, {Opcode::constant, 42, {}},
+             {Opcode::address, AddressOperand{0, 0, true, false}.encode(), {}},
+             {Opcode::read_only_address, 0, {}}, {Opcode::write_pointer, 0, {9, 10}}}}};
+    result = execute(read_only_address);
+    error = std::get_if<Diag>(&result);
+    if (!error || error->span.begin != 9 || error->message != "cannot modify immutable region through pointer")
         return 1;
 }

@@ -53,23 +53,23 @@ fn touch(counter:mut i32*):bool {
     true
 }
 let mut touches = 0;
-let short_circuited = false && (let touch(&touches) as ready);
+let short_circuited = false && (let touch(&mut touches) as ready);
 assert(!short_circuited);
 assert(ready);
 assert(touches == 1);
-let chosen = if (false) (let touch(&touches) as unused_arm) else true;
+let chosen = if (false) (let touch(&mut touches) as unused_arm) else true;
 assert(chosen);
 assert(touches == 1);
-let skipped_initial = let skipped = touch(&touches) in 42;
+let skipped_initial = let skipped = touch(&mut touches) in 42;
 let scoped_wide: i64 = use Unused = i64 in 42;
 assert(skipped_initial == 42 && touches == 1);
 assert(scoped_wide == 42i64);
-let shared_initial = let shared = touch(&touches) in shared && shared;
+let shared_initial = let shared = touch(&mut touches) in shared && shared;
 assert(shared_initial && touches == 2);
-let mixed_initial = let { used = touch(&touches), idle = touch(&touches) } in used;
+let mixed_initial = let { used = touch(&mut touches), idle = touch(&mut touches) } in used;
 assert(mixed_initial && touches == 3);
 use DeferredInitial = const {
-    let local = touch(&touches);
+    let local = touch(&mut touches);
     { local && local }
 };
 assert(touches == 3);

@@ -71,6 +71,8 @@ struct OffsetAddress {
     std::size_t depth;
 };
 
+struct ReadOnlyAddress {};
+
 enum class UnionOp { make, read, write, address };
 
 struct UnionAccess {
@@ -123,7 +125,7 @@ struct UnwindStack {
 using Op = std::variant<Push, LdV, StV, LdStatic, StStatic, BinOp, Compare, SpanStride, Drop,
                         Assert, FnValue, FnCall, IndirectCall, MarkStack, UnwindStack, MakeArray,
                         MakeProduct, Uninitialized, MakeSlice, Length,
-                        Address, OffsetAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
+                        Address, OffsetAddress, ReadOnlyAddress, UnionAccess, ReadPointer, WritePointer, CloseLocal, Initialized,
                         ArrayGet, ArraySet>;
 
 struct Lir {

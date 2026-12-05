@@ -621,7 +621,7 @@ test("reports composite value types, field owners and slice operators", async ()
         "use T = (count:i32, ready:bool);",
         "let record:T = (42, true); let n = record.count;",
         "let a = [20,42]; let view:i32[] = a[1..]; let p:i32* = &a[1];",
-        "let mut cell = 0; let mut writable = &cell; let nested = &writable;",
+        "let mut cell = 0; let mut writable = &mut cell; let nested = writable^&mut;",
         "use E = enum { none, value(i32) };",
         "use Bits = union { byte:u8, word:u32 };",
         "let bits = Bits{byte: 1}; let byte = bits.byte;",
@@ -649,7 +649,7 @@ test("analyzes initializer subjects, scoped bindings and unary inversion", async
         "let mut p = Point{x:20, .y = _.x + 22};",
         "const d = 1 in p.y += d;",
         "let mut row = [20,42];",
-        "let rows = [&row]; rows[0]^*[1]++;",
+        "let rows = [&mut row]; rows[0]^*[1]++;",
         "p.y",
     ].join("\n");
     const { diagnostics, syntax, semantics } = await report(source);

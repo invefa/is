@@ -69,6 +69,7 @@ struct Length {
 
 struct Address {
     EntRef place;
+    bool   writable;
 };
 
 struct Assert {

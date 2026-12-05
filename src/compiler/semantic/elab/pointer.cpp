@@ -14,8 +14,10 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
             return Diag{DiagId::invalid_operation, operand->span, "address requires a place"};
         if (!type || !is_stored_value(isvm::type_representation(*type, ctx)))
             return Diag{DiagId::invalid_operation, operand->span, "place has no addressable storage"};
-        auto pointer = ctx.intern_type(Pointer{*type, place->may_write()});
-        return ctx.add(Expr{pointer, Address{*operand}});
+        if (syntax.writable && !place->may_write())
+            return Diag{DiagId::invalid_operation, operand->span, "mutable address requires a writable place"};
+        auto pointer = ctx.intern_type(Pointer{*type, syntax.writable});
+        return ctx.add(Expr{pointer, Address{*operand, syntax.writable}});
     }
     auto operand = runtime_value(syntax.operand, env);
     if (!operand)

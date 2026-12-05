@@ -35,7 +35,7 @@ let mut effects = 0;
 fn ping(target: mut i32*): () {
     *target += 1;
 }
-assert(read(Local{ _.empty = ping(&effects) }) == 0);
+assert(read(Local{ _.empty = ping(&mut effects) }) == 0);
 assert(effects == 1);
 
 fn read_pair(value: Reading): i32 => match value {

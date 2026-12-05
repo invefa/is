@@ -103,6 +103,8 @@ std::string_view mnemonic(Opcode op) {
             return "address";
         case Opcode::offset_address:
             return "address.offset";
+        case Opcode::read_only_address:
+            return "address.readonly";
         case Opcode::read_pointer:
             return "pointer.read";
         case Opcode::write_pointer:
@@ -454,6 +456,17 @@ RunResult execute(const Artifact& artifact) {
                 auto address = **pointer;
                 address.union_member = type;
                 stack.back() = std::make_shared<const VmPointer>(std::move(address));
+                break;
+            }
+            case Opcode::read_only_address: {
+                auto pointer = stack.empty() ? nullptr : std::get_if<VmPointerRef>(&stack.back());
+                if (!pointer || !*pointer)
+                    return trap(ins.span, "expected pointer operand");
+                if ((*pointer)->writable) {
+                    auto address = **pointer;
+                    address.writable = false;
+                    stack.back() = std::make_shared<const VmPointer>(std::move(address));
+                }
                 break;
             }
             case Opcode::read_pointer:

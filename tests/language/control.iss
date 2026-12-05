@@ -32,7 +32,7 @@ assert((while(false) 1 / 0 else 42) == 42);
 
 fn tick(n:mut i32*) { *n += 1; *n }
 let mut ticks = 0;
-use retained = const if (true) {{ tick(&ticks) }} else { 0 };
+use retained = const if (true) {{ tick(&mut ticks) }} else { 0 };
 assert(ticks == 0);
 assert(retained == 1);
 assert(retained == 2);

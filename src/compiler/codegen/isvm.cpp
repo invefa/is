@@ -144,6 +144,10 @@ class Codegen {
         return Instruction{Opcode::offset_address, static_cast<std::int64_t>(op.depth), span};
     }
 
+    Result<Instruction> encode(const lir::ReadOnlyAddress&, Span span) const {
+        return Instruction{Opcode::read_only_address, 0, span};
+    }
+
     Result<Instruction> encode(const lir::UnionAccess& op, Span span) const {
         constexpr Opcode operations[] = {Opcode::make_union, Opcode::read_union,
                                           Opcode::write_union, Opcode::address_union_member};

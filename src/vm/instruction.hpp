@@ -58,7 +58,8 @@ enum class Opcode {
     make_closure,
     span_stride,
     uninitialized,
-    address_union_member
+    address_union_member,
+    read_only_address
 };
 
 struct Instruction {

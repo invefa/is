@@ -30,7 +30,7 @@ fn select(state:mut i32*):Combine {
 }
 
 let mut state = 0;
-let dynamic = (select(&state))(
+let dynamic = (select(&mut state))(
     { assert(state == 1); state = 2; 4 }
 )(
     { assert(state == 3); state = 4; 2 }
