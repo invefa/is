@@ -97,7 +97,12 @@ struct SemanticTrace {
         std::vector<std::string> names;
         bool operator==(const ListExpansion&) const = default;
     };
-    std::map<std::size_t, std::vector<std::pair<std::string, bool>>> member_expansions;
+    struct ForwardedMember {
+        std::string name;
+        bool relative;
+        bool exported;
+    };
+    std::map<std::size_t, std::vector<ForwardedMember>> member_expansions;
     struct FieldExpansion {
         std::string type;
         std::vector<std::string> fields;

@@ -161,3 +161,47 @@ assert(Escaped::Inner::item == 22 && space_calls == 1);
     item = 0;
     assert(Inner::item == 22);
 };
+
+// Visibility blocks splice declarations into the surrounding binding list.
+space Spliced {
+    pub {
+        use First = 20;
+        pub { use Second = First + 22; }
+        !pub { use Hidden = Second; }
+    }
+    pub use Last = Hidden;
+}
+assert_const<Spliced::Second == 42>;
+assert_const<Spliced::Last == 42>;
+
+form! Install<> {
+    pub {
+        pub static let shared = 20;
+        let part = 22;
+        pub use answer = shared + part;
+    }
+}
+space Installed {
+    Install!<>;
+    pub use alias = part;
+}
+assert(Installed::shared + Installed::alias == 42);
+assert(Installed::answer == 42);
+
+form! Fields<> {
+    pub pub let first:i32;
+    pub let second:i32 = 22;
+}
+struct Record {
+    Fields!<>;
+    pub { third:i32 = 1 }
+}
+let record = Record{first: 19};
+assert(record.first + record.second + record.third == 42);
+
+let mut splice_order = 0;
+use step1 = splice_order = 4;
+use step2 = splice_order = splice_order * 10 + 2;
+form! RunSteps<> { pub { @step1; @step2; } }
+RunSteps!<>;
+assert(splice_order == 42);

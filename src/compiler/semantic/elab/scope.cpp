@@ -49,14 +49,9 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
                 SemTree discarded;
                 return expand(ref, env, falls_through ? scope : discarded);
             }
-            auto term = ref;
-            while (const auto* group = std::get_if<parser::Group>(&parsent[term].as)) {
-                if (!group->inner)
-                    break;
-                term = *group->inner;
-            }
-            if (const auto* application = std::get_if<parser::FormApplication>(&parsent[term].as);
-                application && application->explicit_expansion) {
+            if (const auto term = expanding_statement(ref)) {
+                const auto& node = parsent[*term];
+                const auto& application = std::get<parser::FormApplication>(node.as);
                 semantic::LexicalScope caller = env;
                 SemTree injected;
                 FormExpansion expansion{caller, injected, falls_through};
@@ -64,14 +59,14 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
                 for (auto lexical = static_cast<const semantic::LexicalScope*>(&env); lexical; lexical = lexical->parent)
                     if (auto* exit = lexical->exit_target)
                         exits.emplace_back(exit, *exit);
-                auto result = apply_form(*application, caller, parsent[term].span, nullptr, {}, &expansion);
+                auto result = apply_form(application, caller, node.span, nullptr, {}, &expansion);
                 if (!result) {
                     for (auto& [exit, saved] : exits)
                         *exit = saved;
                     return result.error();
                 }
                 if (const auto type = ctx.type_of_value(*result); type && expansion.falls_through) {
-                    injected.statements.emplace_back(DoStmt{read_value({*result, parsent[term].span})});
+                    injected.statements.emplace_back(DoStmt{read_value({*result, node.span})});
                     expansion.falls_through = *type != Compctx::never_type;
                 }
                 env.bindings = std::move(caller.bindings);

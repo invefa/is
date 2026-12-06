@@ -229,3 +229,76 @@ let value = member_access::Record{42};
 check(member_patterns.iss 0 "^42\n$")
 check(member_denied.iss 1 "member 'hidden' is private")
 check(member_positional_denied.iss 1 "positional initializer cannot access private struct field")
+
+file(WRITE "${case_dir}/visibility.is" [=[
+form! Install<> {
+    pub {
+        pub static let stored = 20;
+        let hidden = 22;
+        pub use answer = stored + hidden;
+    }
+}
+Install!<>;
+form! AddVariant<> { pub pub use injected = let:(); }
+pub enum Status {
+    !pub { hidden; detail(i32); }
+    visible;
+    AddVariant!<>;
+}
+form! AddMember<> { pub pub let injected:i32; }
+pub union Payload {
+    !pub { hidden:i64; }
+    visible:i32;
+    let named:i32;
+    AddMember!<>;
+}
+space Additions { pub use imported = 42; }
+form! ImportMembers<> { pub pub use Additions; }
+ImportMembers!<>;
+form! AddFields<> { pub pub let injected:i32; pub let hidden:i32 = 22; }
+pub struct Record {
+    AddFields!<>;
+    pub { value:i32 = 20 }
+}
+struct Source { pub forwarded:i32 = 42 }
+pub struct Out {
+    pub { embedded!: Source }
+}
+]=])
+file(WRITE "${case_dir}/visibility_ok.iss" [=[
+use mod visibility;
+assert(visibility::answer == 42);
+assert(visibility::stored == 20);
+let record = visibility::Record{injected: 22};
+assert(record.injected + record.value == 42);
+assert(match visibility::Status::visible() { visible => true, _ => false });
+assert(match visibility::Status::injected() { injected => true, _ => false });
+assert(visibility::Payload{visible: 42}.injected == 42);
+assert(visibility::Payload{named: 42}.visible == 42);
+let forwarded = visibility::Out{};
+assert(forwarded.forwarded == 42);
+assert(visibility::imported == 42);
+42
+]=])
+check(visibility_ok.iss 0 "^42\n$")
+execute_process(COMMAND "${PROGRAM}" --emit-prim -o "${case_dir}/visibility_core.is"
+  "${case_dir}/visibility.is" RESULT_VARIABLE emitted ERROR_VARIABLE error)
+if(NOT emitted EQUAL 0)
+  message(FATAL_ERROR "visibility isprim emission failed: ${error}")
+endif()
+file(READ "${case_dir}/visibility_ok.iss" visibility_consumer)
+string(REPLACE "use mod visibility;" "use visibility = mod visibility_core;"
+  visibility_consumer "${visibility_consumer}")
+file(WRITE "${case_dir}/visibility_primitive.iss" "${visibility_consumer}")
+check(visibility_primitive.iss 0 "^42\n$")
+foreach(member IN ITEMS hidden Status::hidden Payload::hidden Record::hidden)
+  file(WRITE "${case_dir}/visibility_hidden.iss"
+    "use mod visibility;\nuse Leaked = visibility::${member};\n")
+  check(visibility_hidden.iss 1 "member 'hidden' is private")
+endforeach()
+
+file(WRITE "${case_dir}/capture_hidden.iss" [=[
+use Captures = patt <as !pub secret, as visible> = <1, 2>;
+use Leaked = Captures::secret;
+]=])
+check(capture_hidden.iss 1 "no member named 'secret'|unknown member 'secret'|has no member 'secret'")

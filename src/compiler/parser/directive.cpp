@@ -124,7 +124,7 @@ Status Parser::export_control(Scope& body) {
             return expected("expected a named fn after export ABI");
         const auto label = tokens[fn_index + 1];
         const auto first = body.statements.size();
-        auto declaration = statement_contents(body, false, false, false);
+        auto declaration = prefixed_statement(body, false, false, false, {});
         if (!declaration)
             return declaration.error();
         const auto* binding = body.statements.size() == first + 1

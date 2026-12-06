@@ -80,19 +80,6 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         branch && mode == Construction::constscope)
         return construct_conditional(*branch, env, node.span, position);
 
-    if (mode == Construction::form) {
-        // A form can deliver a runtime conditional. Explicit const selects a construction branch.
-        auto compent = resolve_compent(ref, env);
-        if (!compent)
-            return compent.error();
-        if (position == ConstructUse::effect) {
-            auto result = eval_constant(*compent);
-            if (!result)
-                return result.error();
-        }
-        return Constructed{compent->id};
-    }
-
     std::optional<CompentRef> nested_result;
     if (auto nested = std::get_if<parser::ConstScope>(&node.as)) {
         // A directly evaluated constscope shares lexical access to compile-time labels.
@@ -103,6 +90,20 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         if (!result || (result->exit && (result->exit->destination || ignores_done)))
             return result;
         nested_result = result->compent;
+    }
+
+    if (mode == Construction::form) {
+        // A form can deliver a runtime conditional. Explicit const selects a construction branch.
+        auto compent = nested_result ? Result<EntRef>{EntRef{*nested_result, node.span}}
+                                     : resolve_compent(ref, env);
+        if (!compent)
+            return compent.error();
+        if (position == ConstructUse::effect) {
+            auto result = eval_constant(*compent);
+            if (!result)
+                return result.error();
+        }
+        return Constructed{compent->id};
     }
 
     auto resolved = [&]() -> Result<CompentRef> {
@@ -196,13 +197,23 @@ void Elaborator::admit_form_regions(ConstructionFrame& frame, EntRef value) {
     if (!expansion.falls_through || frame.regions.empty())
         return;
     const auto needed = needed_local_regions(SemTree{.tail = value}, frame.regions);
-    for (auto region : frame.regions)
-        if (needed.contains(region.id) && adopt_region(region.id))
+    for (auto region : frame.regions) {
+        if (!needed.contains(region.id))
+            continue;
+        if (expansion.members) {
+            if (expansion.members->space)
+                expansion.members->initialization.emplace_back(region);
+        } else if (adopt_region(region.id)) {
             declare_region(expansion.program, region, ctx.region_of(region.id)->initial);
+        }
+    }
 }
 
 Status Elaborator::emit_form_statement(ConstructionFrame& frame, EntRef value) {
     auto& expansion = *frame.expansion;
+    if (expansion.members)
+        return Diag{DiagId::invalid_operation, value.span,
+                    "cannot inject a runtime statement into a member list"};
     const auto type = ctx.type_of_value(value.id);
     if (!type) {
         if (const auto* name = std::get_if<Name>(&ctx[value.id]); name && !name->spelling.empty())
@@ -237,11 +248,15 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         }
         return construct_expression(ref, local, frame.mode, position);
     };
-    auto inject = [&](const Binding& binding, Span span, bool replace) -> Status {
+    auto inject = [&](Binding binding, Span span, bool replace, bool exported,
+                      bool constructed = false, bool is_static = false) -> Status {
         if (!frame.expansion)
             return Diag{DiagId::invalid_operation, span, "pub injection requires a statement application of form!"};
         auto& bindings = frame.expansion->caller.bindings;
         auto previous = std::ranges::find(bindings, binding.name, &Binding::name);
+        if (frame.expansion->members && previous != bindings.end())
+            return Diag{DiagId::duplicate_binding, span, "duplicate injected member '" + binding.name + "'"};
+        binding.private_module = exported ? std::nullopt : frame.expansion->caller.composite_module;
         if (previous == bindings.end())
             bindings.push_back(binding);
         else if (replace)
@@ -251,23 +266,36 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
                         "injected binding conflicts with '" + binding.name + "'; use ':=' to replace"};
         if (trace && std::ranges::find(frame.expansion->published, binding.name) == frame.expansion->published.end())
             frame.expansion->published.push_back(binding.name);
+        if (frame.expansion->members)
+            frame.expansion->members->bindings.push_back({std::move(binding), exported, constructed, is_static});
         return std::monostate{};
+    };
+    auto admit_injected_space = [&](const Space& exports) {
+        auto& expansion = *frame.expansion;
+        if (expansion.members) {
+            if (expansion.members->space)
+                expansion.members->initialization.insert(expansion.members->initialization.end(),
+                    exports.initialization.begin(), exports.initialization.end());
+        } else if (expansion.falls_through) {
+            admit_space(exports, expansion.program);
+        }
     };
     for (const auto& item : block.statements) {
         if (auto include = std::get_if<parser::Import>(&item)) {
-            if (block.form_exports && include->exported) {
+            if (include->injected) {
                 const auto location = parsent[include->space].span;
                 if (!frame.expansion)
                     return Diag{DiagId::invalid_operation, location,
                                 "pub injection requires a statement application of form!"};
                 Space exports;
-                if (auto status = import(*include, local, &exports); !status)
+                auto exposed = *include;
+                exposed.exported = true;
+                if (auto status = import(exposed, local, &exports); !status)
                     return status.error();
                 for (const auto& binding : exports.exports)
-                    if (auto status = inject(binding, location, false); !status)
+                    if (auto status = inject(binding, location, false, include->exported); !status)
                         return status.error();
-                if (frame.expansion->falls_through)
-                    admit_space(exports, frame.expansion->program);
+                admit_injected_space(exports);
                 continue;
             }
             if (auto status = import(*include, local); !status)
@@ -276,7 +304,7 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         }
         if (auto expr = std::get_if<parser::DoStmt>(&item)) {
             const auto& syntax = parsent[expr->value];
-            if (expr->exported) {
+            if (expr->injected) {
                 if (!frame.expansion)
                     return Diag{DiagId::invalid_operation, syntax.span,
                                 "pub injection requires a statement application of form!"};
@@ -313,9 +341,9 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         const auto* syntax = std::get_if<parser::Declaration>(&item);
         if (!syntax)
             return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
-        if (syntax->is_static)
+        if (syntax->is_static && !(syntax->injected && frame.expansion))
             return Diag{DiagId::invalid_operation, parsent[syntax->target].span,
-                        "static declaration requires a runtime scope"};
+                        "static declaration requires a runtime scope or form! injection"};
         auto decl = resolve_binding(*syntax, local);
         if (!decl)
             return decl.error();
@@ -329,7 +357,8 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             return binding;
         if (auto status = establish_binding(*decl, binding->compent, local, retained != nullptr); !status)
             return status.error();
-        if (created && created->contains(binding->compent)) {
+        const bool constructed = created && created->contains(binding->compent);
+        if (constructed) {
             const EntRef region{binding->compent, parsent[decl->target].span};
             frame.regions.push_back(region);
             if (warnings && frame.mode == Construction::constscope && decl->unowned_region_warning)
@@ -339,18 +368,25 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             for (const auto& step : value->initialization)
                 if (const auto* region = std::get_if<EntRef>(&step))
                     frame.regions.push_back(*region);
-        if (block.form_exports && decl->exported && decl->label && decl->label->text != "_") {
+        if (decl->injected && decl->label && decl->label->text != "_") {
+            const EntRef value{binding->compent, parsent[decl->target].span};
+            if (decl->is_static) {
+                if (!constructed || !ctx.region_of(value.id))
+                    return Diag{DiagId::invalid_operation, value.span,
+                                "static declaration requires a newly constructed region"};
+                if (frame.expansion->falls_through &&
+                    (!frame.expansion->members || frame.expansion->members->space))
+                    if (auto status = promote_static_region(value, frame.expansion->members != nullptr); !status)
+                        return status.error();
+            }
             const bool replace = decl->binding_operator && decl->constraint.has_value();
             if (auto status = inject(*find_binding(local.bindings, decl->label->text), decl->label->span,
-                                     replace); !status)
+                                     replace, decl->exported, constructed, decl->is_static); !status)
                 return status.error();
-            if (frame.expansion->falls_through) {
-                const EntRef value{binding->compent, parsent[decl->target].span};
-                if (const auto* space = std::get_if<Space>(&ctx[value.id]))
-                    admit_space(*space, frame.expansion->program);
-                else
-                    admit_form_regions(frame, value);
-            }
+            if (const auto* space = std::get_if<Space>(&ctx[value.id]))
+                admit_injected_space(*space);
+            else
+                admit_form_regions(frame, value);
         }
     }
     if (block.tail)

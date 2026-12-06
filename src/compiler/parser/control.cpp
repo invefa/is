@@ -82,11 +82,12 @@ Result<ParsentRef> Parser::scope_block(std::size_t begin, std::optional<ParsentR
 }
 
 Result<Scope> Parser::block(bool braced, bool members,
-                    std::vector<Diag>* diagnostics, bool form_exports) {
+                    std::vector<Diag>* diagnostics, bool form_exports, MemberSyntax member_syntax) {
     struct Restore { bool& flag; bool saved; ~Restore() { flag = saved; } };
     const Restore policy{allow_unowned_region, allow_unowned_region};
     Scope body;
     body.form_exports = form_exports;
+    body.member_syntax = member_syntax;
     while (token.kind != TokenKind::end && !(braced && token.text == "}")) {
         const auto start = index;
         const auto nodes = parsent.nodes.size();

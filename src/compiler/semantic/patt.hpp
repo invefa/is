@@ -62,6 +62,7 @@ struct Patt {
     std::size_t identity{};
     std::optional<SpanPattern> span{};
     std::shared_ptr<const LexicalMatcher> lexical{};
+    bool capture_exported{true};
 
     std::uint64_t category_mask() const {
         return !writable && parts.empty() ? shapes : 0;
@@ -90,6 +91,7 @@ struct PattKey {
     std::optional<SpanPattern> span;
     std::vector<std::pair<std::string, std::optional<std::size_t>>> lexical;
 
+    bool capture_exported;
     auto operator<=>(const PattKey&) const = default;
 };
 

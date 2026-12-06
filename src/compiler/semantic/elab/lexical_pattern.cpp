@@ -36,10 +36,11 @@ bool placeholder(const parser::Parsent& syntax, parser::ParsentRef ref) {
 Result<CompentRef> Elaborator::elaborate_lexical_pattern(const parser::LexicalPattern& syntax,
     const semantic::LexicalScope& env) {
     auto matcher = std::make_shared<LexicalMatcher>();
+    PattNames names;
     for (const auto& entry : syntax.items) {
         std::optional<CompentRef> part;
         if (entry.pattern) {
-            auto result = elaborate_patt(*entry.pattern, env);
+            auto result = elaborate_patt(*entry.pattern, env, {}, names, PattDomain::entity);
             if (!result)
                 return result.error();
             if (auto status = validate_patt(*result, parsent[*entry.pattern].span); !status)
@@ -90,6 +91,7 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
     std::span<const parser::Lexeme> input, const semantic::LexicalScope& env, Span span,
     std::size_t& consumed) {
     Space captured;
+    std::vector<PattCapture> captures;
     std::vector<parser::ParsentRef> syntax_fragments;
     consumed = 0;
     for (std::size_t i = 0; i < matcher.items.size(); ++i) {
@@ -160,16 +162,22 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
         }();
         if (!subject)
             return subject.error();
-        auto match = match_patt(*entry.pattern, {*subject, range}, false);
+        auto match = match_patt(*entry.pattern, {*subject, range}, false, {}, captures);
         if (!match)
             return match.error();
         if (!match->possible)
             return Diag{DiagId::invalid_operation, range, "fragment does not match lexical pattern"};
         for (const auto& capture : match->captures) {
-            if (lookup(captured.exports, capture.name.text))
+            if (std::ranges::any_of(captures, [&](const auto& previous) {
+                    return previous.name.text == capture.name.text;
+                }))
                 return Diag{DiagId::duplicate_binding, range,
                             "duplicate lexical capture '" + capture.name.text + "'"};
-            captured.exports.emplace_back(capture.name.text, capture.value.id, capture.name.span);
+            captures.push_back(capture);
+            if (capture.exported)
+                captured.exports.emplace_back(capture.name.text, capture.output().id, capture.name.span);
+            else
+                record(capture.name.span, capture.value.id, OccurrenceRole::binding);
         }
     }
     if (trace) {

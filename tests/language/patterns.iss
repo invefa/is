@@ -716,3 +716,28 @@ use MatchExit = const {
     0
 };
 assert_const<MatchExit == 42>;
+
+use HiddenCapture = patt <as !pub seed, seed as kept> = <42, 42>;
+assert_const<HiddenCapture::kept == 42>;
+assert_const<!concept { HiddenCapture => patt space { use seed = _; ... } }!>;
+
+use HiddenRepeat = patt <(as !pub items) ..., as last> = <42>;
+assert_const<HiddenRepeat::last == 42>;
+assert_const<!concept { HiddenRepeat => patt space { use items = _; ... } }!>;
+use HiddenMany = patt <(as !pub items) ...> = <i32, bool>;
+assert_const<concept { HiddenMany => patt space {} }!>;
+use MixedCapture = patt <(i32 as !pub Types | bool as Types) ...> = <i32, bool, i32>;
+assert_const<concept { MixedCapture::Types => patt <bool> }!>;
+
+use PrivateShape = patt i32 as !pub item;
+assert_const<concept { PrivateShape => patt patt i32 as !pub item }!>;
+assert_const<!concept { PrivateShape => patt patt i32 as item }!>;
+
+fn choose_with_hidden_captures(x: i32): i32 {
+    match [x, 22] {
+        [20 as !pub left, as result] | [as result, 22 as !pub right] => result,
+        _ => 0,
+    }
+}
+assert(choose_with_hidden_captures(20) == 22);
+assert(choose_with_hidden_captures(42) == 42);

@@ -74,17 +74,28 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         auto result = std::move(alternatives.back());
         alternatives.pop_back();
         for (auto it = alternatives.rbegin(); it != alternatives.rend(); ++it) {
-            if (result.captures.size() != it->captures.size())
+            if (std::ranges::count_if(result.captures, &PattCapture::exported) !=
+                std::ranges::count_if(it->captures, &PattCapture::exported))
                 return Diag{DiagId::invalid_operation, span,
                             "runtime pattern alternatives must capture the same names"};
             auto test = *it->condition;
             if (result.condition)
                 result.condition = select(Compctx::bool_type, test, boolean(true, span),
                                           *result.condition);
-            for (auto& capture : result.captures) {
-                auto other = std::ranges::find_if(it->captures, [&](const auto& item) {
-                    return item.name.text == capture.name.text;
+            const auto counterpart = [&](const auto& capture) {
+                return std::ranges::find_if(it->captures, [&](const auto& item) {
+                    return item.name.text == capture.name.text && item.exported == capture.exported;
                 });
+            };
+            std::erase_if(result.captures, [&](const auto& capture) {
+                if (capture.exported)
+                    return false;
+                const auto other = counterpart(capture);
+                const auto type = ctx.type_of_value(capture.value.id);
+                return other == it->captures.end() || !type || type != ctx.type_of_value(other->value.id);
+            });
+            for (auto& capture : result.captures) {
+                auto other = counterpart(capture);
                 auto type = ctx.type_of_value(capture.value.id);
                 if (other == it->captures.end())
                     return Diag{DiagId::invalid_operation, span,
@@ -165,12 +176,14 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         if (!pattern.repeats.empty()) {
             if (pattern.unordered)
                 return Diag{DiagId::invalid_operation, span, "unordered pattern cannot contain repetition"};
-            using CaptureOrigins = std::map<std::string,
-                std::pair<parser::Name, std::shared_ptr<const parser::Parsent>>>;
+            using CaptureOrigins = std::map<std::string, PattCapture>;
             auto gather = [&](auto&& self, CompentRef ref, CaptureOrigins& names) -> void {
                 const auto& child = std::get<Patt>(ctx[ref]);
-                if (child.capture)
-                    names.try_emplace(child.capture->text, *child.capture, child.capture_source);
+                if (child.capture) {
+                    auto entry = names.try_emplace(child.capture->text,
+                        PattCapture{*child.capture, {}, child.capture_source, child.capture_exported}).first;
+                    entry->second.exported |= child.capture_exported;
+                }
                 for (auto part : child.parts)
                     self(self, part, names);
                 for (auto selector : child.tuple_indices)
@@ -183,31 +196,49 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 gather(gather, pattern.parts[item], names);
                 if (pattern.tuple_indices.size() > item && pattern.tuple_indices[item])
                     gather(gather, *pattern.tuple_indices[item], names);
-                for (const auto& [name, origin] : names) {
-                    std::vector<EntRef> values;
-                    for (std::size_t i = 0; i < size; ++i)
-                        for (const auto& capture : occurrences[i].captures)
-                            if (capture.name.text == name)
-                                values.push_back(capture.value);
-                    CompentRef id = Compctx::unit;
+                auto pack = [&](std::vector<EntRef> values) -> Result<EntRef> {
                     if (!runtime) {
                         Pack pack;
                         for (auto value : values)
                             pack.parts.push_back(value.id);
-                        id = ctx.intern_pack(std::move(pack));
-                    } else if (!values.empty()) {
-                        Tuple tuple;
-                        for (auto& value : values) {
-                            auto type = ctx.type_of_value(value.id);
-                            if (!type)
-                                return Diag{DiagId::invalid_operation, span, "repeated runtime captures require typed values"};
-                            tuple.parts.push_back(*type);
-                            value = read_value(value);
-                        }
-                        auto type = ctx.intern_type(std::move(tuple));
-                        id = ctx.add(TupleInit{type, std::move(values)});
+                        return EntRef{ctx.intern_pack(std::move(pack)), span};
                     }
-                    result.captures.push_back({origin.first, {id, span}, origin.second});
+                    if (values.empty())
+                        return EntRef{Compctx::unit, span};
+                    Tuple tuple;
+                    for (auto& value : values) {
+                        auto type = ctx.type_of_value(value.id);
+                        if (!type)
+                            return Diag{DiagId::invalid_operation, span, "repeated runtime captures require typed values"};
+                        tuple.parts.push_back(*type);
+                        value = read_value(value);
+                    }
+                    auto type = ctx.intern_type(std::move(tuple));
+                    return EntRef{ctx.add(TupleInit{type, std::move(values)}), span};
+                };
+                for (const auto& [name, origin] : names) {
+                    std::vector<EntRef> values;
+                    std::vector<EntRef> published;
+                    for (std::size_t i = 0; i < size; ++i)
+                        for (const auto& capture : occurrences[i].captures)
+                            if (capture.name.text == name) {
+                                values.push_back(capture.value);
+                                if (capture.exported)
+                                    published.push_back(capture.output());
+                            }
+                    const bool exported = values.empty() ? origin.exported : !published.empty();
+                    const bool separate_output = exported && !std::ranges::equal(values, published, {}, &EntRef::id, &EntRef::id);
+                    auto internal = pack(std::move(values));
+                    if (!internal)
+                        return internal.error();
+                    PattCapture capture{origin.name, *internal, origin.source, exported};
+                    if (separate_output) {
+                        auto output = pack(std::move(published));
+                        if (!output)
+                            return output.error();
+                        capture.exported_value = *output;
+                    }
+                    result.captures.push_back(std::move(capture));
                 }
                 return std::monostate{};
             };
@@ -657,7 +688,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             auto description = subject.id;
             const auto& outer = std::get<Patt>(ctx[description]);
             const auto label = outer.capture ? outer.capture->text : "_";
-            if (label != (pattern.operation.empty() ? "_" : pattern.operation))
+            if (label != (pattern.operation.empty() ? "_" : pattern.operation) ||
+                outer.capture_exported != pattern.capture_exported)
                 return unmatched;
             if (outer.op == PattOp::capture)
                 description = outer.parts.front();
@@ -746,7 +778,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (!result || !result->possible)
                 return result;
             auto matched = std::move(result).value();
-            matched.captures.push_back({*pattern.capture, subject, pattern.capture_source});
+            matched.captures.push_back({*pattern.capture, subject, pattern.capture_source, pattern.capture_exported});
             return matched;
         }
         case PattOp::either: {

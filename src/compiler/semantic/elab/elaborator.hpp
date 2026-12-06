@@ -169,6 +169,19 @@ class Elaborator {
                                                 ConceptProbeMode mode, ConceptMembers* members = nullptr);
     Result<CompentRef> evaluate_concept(CompentRef id, Span span);
     std::set<CompentRef> active_concepts;
+    struct FormMember {
+        Binding binding;
+        bool exported{};
+        bool constructed_region{};
+        bool is_static{};
+    };
+    struct FormMembers {
+        bool space;
+        std::vector<FormMember> bindings{};
+        std::vector<SpaceStep> initialization{};
+    };
+    std::optional<parser::ParsentRef> expanding_statement(parser::ParsentRef ref) const;
+    Result<FormMembers> expand_form_members(parser::ParsentRef ref, semantic::LexicalScope& env, bool space);
     struct FormExpansion {
         semantic::LexicalScope& caller;
         SemTree& program;
@@ -177,6 +190,7 @@ class Elaborator {
         std::vector<std::string> published{};
         std::size_t statements{};
         bool transfers_control{};
+        FormMembers* members{};
     };
     Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,
                                      const ConceptMembers* evidence = nullptr,
@@ -186,6 +200,10 @@ class Elaborator {
         parser::Name name;
         EntRef       value;
         std::shared_ptr<const parser::Parsent> source;
+        bool exported{true};
+        std::optional<EntRef> exported_value{};
+
+        EntRef output() const { return exported_value.value_or(value); }
     };
     struct PattMatch {
         bool possible = true;

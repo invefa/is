@@ -110,6 +110,7 @@ double(n)
 | --- | --- |
 | `named_entity`、`anonymous_constructor_form`、`named_region`、`const_binding` | 具名构造、匿名构造泛式、具名 `let`、`const name = expr;` |
 | `binding_list`、`scoped_binding`、`postposed_binding` | 多项绑定、`in` 绑定、`use` 或 `let` 的后置 `as` 赋名 |
+| `visibility_block` | `pub { ... }` 或 `!pub { ... }` 将前缀依次拼到各语句前，沿用所在作用域 |
 | `inferred_binding_name` | 从 `use mod a;`、`use mod "lib/a.is";` 或 `use S::item;` 取得绑定名 |
 | `implicit_subject`、`field_initializer`、`field_declaration`、`inline_type_binding` | 构造体内的 `.field`、`field: expr` 初值、字段声明简写及 region 类型位的具名结构声明 |
 | `positional_initializer` | `S{a, b}` 按字段声明顺序提供初值 |
@@ -1372,7 +1373,7 @@ region 模式的 `mut?` 接受只读与可写，`(= P)?` 接受省略初值，�
 
 `patt space { use (as N) = (as E); ... }` 可观察公开成员的 name 和直接目标。原语写出 `pub use`，匹配仅按公开成员排序。
 
-`patt P = subject` 交付一个 space，每个捕获成为公开绑定。要为单个结果赋名，可写 `use Flag = (patt (bool as FlagType | i32 as IntType) = bool)::FlagType;`。`use patt P = subject` 导入该 space。`let patt P = subject` 等价于 `use let=(patt P = subject)`，以捕获值初始化新 region。用于 `let` 的运行时前件求值一次，模式必须对前件类型保证成功。
+`patt P = subject` 交付一个 space，捕获默认成为公开绑定。`P as !pub name: C` 将捕获限制在匹配过程内，后续子模式可以引用该名称。模式结果、导入语句和 `match` 分支体只接收公开捕获。要为单个结果赋名，可写 `use Flag = (patt (bool as FlagType | i32 as IntType) = bool)::FlagType;`。`use patt P = subject` 导入该 space。`let patt P = subject` 等价于 `use let=(patt P = subject)`，以捕获值初始化新 region。用于 `let` 的运行时前件求值一次，模式必须对前件类型保证成功。
 
 ~~~is
 use Value = 42;
@@ -1575,7 +1576,21 @@ assert_const<Bump<41> == 42>;
 
 ### 非卫生泛式
 
-`form! name<...> { ... }` 在应用处解析泛式体中尚未解引用成功的名称。`@name` 显式在调用处解析。`@@name` 交付调用处的 name 实体。`use` 左件保留名称以建立绑定。用作语句时，`pub @v;` 直接取得调用方绑定的操作并在该处执行。顶层 `pub use` 给调用方引入绑定，`:=` 可显式替换同名绑定。带 `@_` 的体继承调用处的退出目标。
+`form! name<...> { ... }` 在应用处解析泛式体中尚未解引用成功的名称。`@name` 显式在调用处解析。`@@name` 交付调用处的 name 实体。`use` 左件保留名称以建立绑定。用作语句时，`pub @v;` 直接取得调用方绑定的操作并在该处执行。顶层第一个 `pub` 给调用方注入一条语句。调用方支持公开成员时，`pub pub use` 的第二个 `pub` 公开注入的绑定。普通作用域中可用 `:=` 显式替换同名绑定。带 `@_` 的体继承调用处的退出目标。 泛式体的普通标签也可由内部直接求值的 constscope 访问。例如 `form F<x!: i32> @out { const @_ { done:@out x + 1; } }` 在编译期向泛式体交付 `x + 1`。
+
+~~~islang
+form! Install<> {
+    pub { pub static let x = 20; let y = 22; }
+}
+space Values {
+    Install!<>;
+    pub use total = x + y;
+}
+assert(Values::x == 20);
+assert(Values::total == 42);
+~~~
+
+`pub { ... }` 按原顺序给各条语句拼接一个 `pub`，因此这里分别注入公开的 `x` 和私有的 `y`。块沿用所在作用域。成员列表也可直接使用 `pub { ... }`，例如 `struct Point { pub { x:i32; y:i32; } }`。`!pub` 显式保留私有成员，可写在默认公开的 enum 变体或 union 成员短写前，也可写成 `!pub { ... }`。
 
 ### 应用、词法环境和身份
 

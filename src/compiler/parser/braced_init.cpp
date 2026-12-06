@@ -14,6 +14,8 @@ bool Parser::starts_binding() const {
         return true;
     if (token.kind == TokenKind::end)
         return false;
+    if (token.text == "!" && tokens[index + 1].text == "pub")
+        return true;
     auto word = tokens[index + (token.text == "form" && tokens[index + 1].text == "!" ? 2 : 1)].kind == TokenKind::word;
     if (token.text == "let") {
         const auto start = index + (tokens[index + 1].text == "mut" ? 2 : 1);

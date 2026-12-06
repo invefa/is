@@ -224,6 +224,35 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
                                         : "unsupported struct construction statement"};
     };
     std::vector<CompentRef> regions;
+    auto add_region = [&](CompentRef id, bool is_static, Span where) -> Status {
+        if (is_static && union_type)
+            return invalid(where);
+        auto initial = std::get<Region>(ctx[id]).initial;
+        if (initial) {
+            if (union_type)
+                return Diag{DiagId::invalid_initializer, initial->span,
+                            "union region initializers require a selected member"};
+            const auto value_type = isvm::value_representation(initial->id, ctx);
+            if (!is_stored_value(value_type) || (is_static && !is_scalar(value_type)))
+                return Diag{DiagId::invalid_initializer, initial->span,
+                            "unsupported constant field initializer"};
+            auto value = eval_constant(*initial);
+            if (!value)
+                return value.error();
+            ctx.set_region_initial(id, EntRef{*value, initial->span});
+        }
+        if (is_static) {
+            if (!initial)
+                return Diag{DiagId::invalid_initializer, where,
+                            "static region requires a scalar constant initializer"};
+            ctx.set_static(id);
+            static_regions->push_back(id);
+        } else {
+            ctx.inherit_region_access(id);
+            regions.push_back(id);
+        }
+        return std::monostate{};
+    };
     std::set<std::string> explicit_names;
     std::set<std::string> expanded_names;
     for (const auto& item : block.statements)
@@ -239,6 +268,20 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
             continue;
         }
 
+        if (const auto* expr = std::get_if<parser::DoStmt>(&item)) {
+            if (auto form = expanding_statement(expr->value)) {
+                auto expanded = expand_form_members(*form, local, false);
+                if (!expanded)
+                    return expanded.error();
+                for (const auto& member : expanded->bindings)
+                    if (member.constructed_region && adopt_region(member.binding.target))
+                        if (auto status = add_region(member.binding.target, member.is_static,
+                                                     parsent[*form].span); !status)
+                            return status.error();
+                continue;
+            }
+        }
+
         auto decl = std::get_if<parser::Declaration>(&item);
         if (!decl)
             return invalid(span);
@@ -250,31 +293,9 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
         if (!*effect)
             continue;
 
-        auto id      = (**effect).id;
-        auto initial = std::get<Region>(ctx[id]).initial;
-        if (initial) {
-            if (union_type)
-                return Diag{DiagId::invalid_initializer, initial->span,
-                            "union region initializers require a selected member"};
-            const auto value_type = isvm::value_representation(initial->id, ctx);
-            if (!is_stored_value(value_type) || (decl->is_static && !is_scalar(value_type)))
-                return Diag{DiagId::invalid_initializer, initial->span,
-                            "unsupported constant field initializer"};
-            auto value = eval_constant(*initial);
-            if (!value)
-                return value.error();
-            ctx.set_region_initial(id, EntRef{*value, initial->span});
-        }
-        if (decl->is_static) {
-            if (!initial)
-                return Diag{DiagId::invalid_initializer, parsent[decl->target].span,
-                            "static region requires a scalar constant initializer"};
-            ctx.set_static(id);
-            static_regions->push_back(id);
-        } else {
-            ctx.inherit_region_access(id);
-            regions.push_back(id);
-        }
+        const auto id = (**effect).id;
+        if (auto status = add_region(id, decl->is_static, (**effect).span); !status)
+            return status.error();
         if (decl->expand_members) {
             const auto location = decl->label->span;
             const auto type = ctx.region_of(id)->type;
@@ -283,7 +304,7 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
                 return Diag{DiagId::invalid_operation, location, "member expansion requires a struct field of struct type"};
             const auto fields = structure->fields;
             const auto members = structure->members;
-            std::vector<std::pair<std::string, bool>> expansion;
+            std::vector<SemanticTrace::ForwardedMember> expansion;
             for (const auto& member : members) {
                 if (!member_visible(member, location) ||
                     explicit_names.contains(member.name) || lookup(local.bindings, member.name))
@@ -301,10 +322,11 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
                     for (auto field : std::views::reverse(path))
                         target = ctx.field_place(target, field);
                 }
+                const bool exported = decl->exported && !member.private_module;
                 local.bindings.emplace_back(member.name, target, member.declaration, std::nullopt, false,
-                    decl->exported && !member.private_module ? std::nullopt : local.composite_module);
+                    exported ? std::nullopt : local.composite_module);
                 expanded_names.insert(member.name);
-                expansion.emplace_back(member.name, relative);
+                expansion.push_back({member.name, relative, exported});
             }
             const auto& syntax = parsent[*std::get<parser::Let>(parsent[decl->target].as).type].as;
             if (trace && form_definitions.empty() &&

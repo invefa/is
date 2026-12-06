@@ -93,7 +93,8 @@ class Parser {
     bool labeled_block(std::size_t offset = 0) const { return labeled_block_open(offset).has_value(); }
     Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
     Result<Scope> block(bool braced, bool members = false,
-                        std::vector<Diag>* diagnostics = nullptr, bool form_exports = false);
+                        std::vector<Diag>* diagnostics = nullptr, bool form_exports = false,
+                        MemberSyntax member_syntax = MemberSyntax::ordinary);
     Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true);
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
@@ -163,7 +164,17 @@ class Parser {
                                    const bool& uses_subject);
 
     Result<bool> statement(Scope& body, bool braced, bool members, bool operand = false);
-    Result<bool> statement_contents(Scope& body, bool braced, bool members, bool operand);
+    struct VisibilityPrefix {
+        std::optional<bool> exported{};
+        bool injected{};
+    };
+    Result<bool> statement(Scope& body, bool braced, bool members, bool operand,
+                           VisibilityPrefix visibility);
+    Result<bool> prefixed_statement(Scope& body, bool braced, bool members, bool operand,
+                                    VisibilityPrefix visibility);
+    Result<bool> statement_contents(Scope& body, bool braced, bool members, bool operand,
+                                    VisibilityPrefix visibility);
+    Result<bool> enum_variant(Scope& body, bool exported);
     Result<ParsentRef> postposed_operand(Scope& parsed);
     Result<ParsentRef> region_form(std::size_t begin);
     Result<ParsentRef> region_after_name(std::size_t begin, bool mut, Scope* enclosing = nullptr);
@@ -174,10 +185,11 @@ class Parser {
     Result<BindingConstraint> binding_constraint();
     Status declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported = false,
                             bool is_static = false, std::optional<std::size_t> binding_begin = {},
-                            bool operand = false);
+                            bool operand = false, bool injected = false);
     Status finish_binding(Scope& body, std::size_t first, std::size_t start, bool exported,
                           bool operand, bool demand_regions = false);
-    Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand);
+    Result<bool> postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand,
+                                  bool exported, bool injected);
 
     bool starts_control(std::string_view control) const;
     Status close_control(bool closed, bool assignment);

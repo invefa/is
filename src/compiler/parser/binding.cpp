@@ -4,10 +4,15 @@
 
 namespace islang::parser {
 Result<bool> Parser::statement(Scope& body, bool braced, bool members, bool operand) {
+    return statement(body, braced, members, operand, {});
+}
+
+Result<bool> Parser::statement(Scope& body, bool braced, bool members, bool operand,
+                                VisibilityPrefix visibility) {
     std::vector<Statement> bindings;
     const auto first = body.statements.size();
     auto enclosing = std::exchange(expression_bindings, &bindings);
-    auto result = statement_contents(body, braced, members, operand);
+    auto result = prefixed_statement(body, braced, members, operand, visibility);
     expression_bindings = enclosing;
     if (result && !bindings.empty())
         body.statements.insert(body.statements.begin() + first,
@@ -16,8 +21,46 @@ Result<bool> Parser::statement(Scope& body, bool braced, bool members, bool oper
     return result;
 }
 
-Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, bool operand) {
+Result<bool> Parser::prefixed_statement(Scope& body, bool braced, bool members, bool operand,
+                                         VisibilityPrefix visibility) {
+    if (body.member_syntax == MemberSyntax::enum_variants && (take(",") || take(";")))
+        return true;
+    const auto prefix_index = index;
+    const auto prefix_start = token.span.begin;
+    while (token.text == "pub" || (token.text == "!" && tokens[index + 1].text == "pub")) {
+        const bool positive = !take("!");
+        advance();
+        if (body.form_exports && positive && !visibility.injected && !visibility.exported)
+            visibility.injected = true;
+        else
+            visibility.exported = positive;
+    }
+    if (index != prefix_index && take("{")) {
+        if (operand)
+            return expected("visibility block requires a statement list");
+        use_sugar(Sugar::visibility_block, {prefix_start, previous().end});
+        while (token.kind != TokenKind::end && token.text != "}") {
+            auto result = statement(body, true, members, false, visibility);
+            if (!result)
+                return result.error();
+            if (!*result)
+                return expected("visibility block requires statements");
+        }
+        if (!take("}"))
+            return expected("expected '}' after visibility block");
+        if (!take(";") && members)
+            take(",");
+        return true;
+    }
+
+    return statement_contents(body, braced, members, operand, visibility);
+}
+
+Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, bool operand,
+                                         VisibilityPrefix visibility) {
     if (token.text == "#") {
+        if (visibility.exported || visibility.injected)
+            return expected("visibility requires a statement");
         if (starts_control("allow") && !operand) {
             if (auto status = allow_control(); !status)
                 return status.error();
@@ -33,12 +76,17 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     }
     const auto first = body.statements.size();
     const auto start = token.span.begin;
-    bool exported = take("pub");
+    const bool exported = visibility.exported.value_or(false);
+    const bool injected = visibility.injected;
+    auto add_binding = [&](auto binding) {
+        binding.injected = injected;
+        body.statements.emplace_back(std::move(binding));
+    };
     const bool destructure_region = token.text == "let";
     const bool mutable_pattern = destructure_region && tokens[index + 1].text == "mut";
     if ((token.text == "use" || destructure_region) &&
         is_patt_keyword(tokens[index + (mutable_pattern ? 2 : 1)].text)) {
-        if (exported || members)
+        if (members)
             return expected("destructuring requires a scope");
         advance();
         if (mutable_pattern)
@@ -57,8 +105,8 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         auto application = node(keyword.begin, PattApplication{*pattern, *subject}, {keyword, equal});
         if (destructure_region)
             application = node(start, Let{mutable_pattern, {}, application});
-        body.statements.emplace_back(Import{application, false});
-        if (auto status = finish_binding(body, first, start, false, operand); !status)
+        add_binding(Import{application, exported});
+        if (auto status = finish_binding(body, first, start, exported || injected, operand); !status)
             return status.error();
         return true;
     }
@@ -85,9 +133,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         auto value = parameters ? nest_form(begin, std::move(*parameters),
                                              kind_term(kind, label->span.end), *fn) : *fn;
         auto constraint = binding_kind(parameters ? "form" : kind, begin);
-        body.statements.emplace_back(Declaration{std::move(*label), value, exported, false, {}, constraint});
+        add_binding(Declaration{std::move(*label), value, exported, false, {}, constraint});
         if (take("in")) {
-            auto status = single_statement_scope(body, first, start, exported, operand);
+            auto status = single_statement_scope(body, first, start, exported || injected, operand);
             if (!status)
                 return status.error();
         } else if (!operand && !take(";") && !block_body && token.kind != TokenKind::end && token.text != "}") {
@@ -110,10 +158,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (!target)
             return target.error();
         auto constraint = binding_kind("literal", label->span.end);
-        body.statements.emplace_back(
-            Declaration{std::move(label).value(), *target, exported, false, equal, constraint});
+        add_binding(Declaration{std::move(label).value(), *target, exported, false, equal, constraint});
         if (take("in")) {
-            auto status = single_statement_scope(body, first, start, exported, operand);
+            auto status = single_statement_scope(body, first, start, exported || injected, operand);
             if (!status)
                 return status.error();
         } else if (!operand) {
@@ -138,8 +185,8 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             std::optional<Name> label;
             const auto* bare = std::get_if<Name>(&parsent[*target].as);
             if (!postposed && bare && !bare->builtin) {
-                body.statements.emplace_back(Import{*target, exported, *bare});
-                if (auto status = finish_binding(body, first, start, exported, operand); !status)
+                add_binding(Import{*target, exported, *bare});
+                if (auto status = finish_binding(body, first, start, exported || injected, operand); !status)
                     return status.error();
                 return true;
             }
@@ -159,16 +206,16 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             if (label) {
                 if (!postposed)
                     use_sugar(Sugar::inferred_binding_name, label->span);
-                body.statements.emplace_back(Declaration{std::move(label), *target, exported,
+                add_binding(Declaration{std::move(label), *target, exported,
                     false, {}, postposed ? std::nullopt : std::optional{BindingConstraint{}}});
             } else {
-                body.statements.emplace_back(Import{*target, exported});
+                add_binding(Import{*target, exported});
             }
-            if (auto status = finish_binding(body, first, start, exported, operand); !status)
+            if (auto status = finish_binding(body, first, start, exported || injected, operand); !status)
                 return status.error();
             return true;
         }
-        if (auto status = declaration_list(body, false, false, exported, false, start, operand); !status)
+        if (auto status = declaration_list(body, false, false, exported, false, start, operand, injected); !status)
             return status.error();
         return true;
     }
@@ -185,9 +232,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (!form)
             return form.error();
         const auto constraint = binding_kind("form", begin);
-        body.statements.emplace_back(Declaration{std::move(*label), *form, exported, false, {}, constraint});
+        add_binding(Declaration{std::move(*label), *form, exported, false, {}, constraint});
         if (take("in")) {
-            auto status = single_statement_scope(body, first, start, exported, operand);
+            auto status = single_statement_scope(body, first, start, exported || injected, operand);
             if (!status)
                 return status.error();
             return true;
@@ -230,9 +277,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             target = nest_form(begin, std::move(*parameters),
                                kind_term(std::string(constructor), label->span.end), target);
         const auto constraint = binding_kind(parameters ? "form" : std::string(constructor), begin);
-        body.statements.emplace_back(Declaration{std::move(*label), target, exported, false, {}, constraint});
+        add_binding(Declaration{std::move(*label), target, exported, false, {}, constraint});
         if (take("in")) {
-            auto status = single_statement_scope(body, first, start, exported, operand);
+            auto status = single_statement_scope(body, first, start, exported || injected, operand);
             if (!status)
                 return status.error();
         } else if (!operand && !take(";") && constructor == "type" &&
@@ -242,6 +289,8 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         return true;
     }
     if (token.text == "let") {
+        const bool region_exported =
+            visibility.exported.value_or(body.member_syntax == MemberSyntax::union_fields);
         const auto start_of_region = index + (tokens[index + 1].text == "mut" ? 2 : 1);
         const auto& next = tokens[start_of_region];
         const bool computed = computed_binding(start_of_region);
@@ -249,11 +298,11 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             next.text != "{" &&
             !(next.kind == TokenKind::word &&
               (tokens[start_of_region + 1].text == ":" || tokens[start_of_region + 1].text == "=")))
-            return postposed_region(body, first, start, operand);
+            return postposed_region(body, first, start, operand, region_exported, injected);
         if (computed || next.kind == TokenKind::word || next.text == "{") {
             use_sugar(Sugar::named_region, token.span);
             advance();
-            if (auto status = declaration_list(body, true, false, exported, false, start, operand); !status)
+            if (auto status = declaration_list(body, true, false, region_exported, false, start, operand, injected); !status)
                 return status.error();
             return true;
         }
@@ -261,10 +310,15 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     if (take("static")) {
         if (take("let"))
             use_sugar(Sugar::named_region, previous());
-        if (auto status = declaration_list(body, true, members, exported, true); !status)
+        if (auto status = declaration_list(body, true, members, exported, true, {}, operand, injected); !status)
             return status.error();
         return true;
     }
+    if (body.member_syntax == MemberSyntax::enum_variants && is_name(token) &&
+        (tokens[index + 1].text == "(" || tokens[index + 1].text == "," ||
+         tokens[index + 1].text == ";" || tokens[index + 1].text == "}"))
+        return enum_variant(body, visibility.exported.value_or(true));
+    const bool field_exported = visibility.exported.value_or(body.member_syntax == MemberSyntax::union_fields);
     if (members && is_name(token) && tokens[index + 1].text == "!" &&
         tokens[index + 2].text == ":") {
         auto label = take_name();
@@ -275,7 +329,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (!type)
             return type.error();
         auto region = node(label.span.begin, Let{true, *type, {}});
-        body.statements.emplace_back(Declaration{label, region, exported, false, {},
+        add_binding(Declaration{label, region, field_exported, false, {},
             binding_kind("region", start), true});
         if (!take(",") && token.text != "}")
             if (auto status = terminate_statement("field declaration"); !status)
@@ -287,13 +341,13 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         token.text != "let")
     {
         use_sugar(Sugar::field_declaration, token.span);
-        if (auto status = declaration_list(body, true, true, exported); !status)
+        if (auto status = declaration_list(body, true, true, field_exported); !status)
             return status.error();
         return true;
     }
-    if (exported) {
-        if (!body.form_exports || operand)
-            return expected("expected a binding or named constructor after pub");
+    if (visibility.exported || injected) {
+        if (visibility.exported || operand)
+            return expected("visibility requires a binding or named constructor");
         auto value = expression(1, true, false);
         if (!value)
             return value.error();
@@ -328,7 +382,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return false;
         } else if (token.text == ";") {
             if (std::holds_alternative<Let>(parsent[*lhs].as))
-                body.statements.emplace_back(Declaration{std::nullopt, *lhs});
+                add_binding(Declaration{std::nullopt, *lhs});
             else
                 body.statements.emplace_back(DoStmt{*lhs});
         } else {
@@ -524,7 +578,7 @@ bool Parser::computed_binding(std::size_t start) const {
 
 Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields, bool exported,
                         bool is_static, std::optional<std::size_t> binding_begin,
-                        bool operand) {
+                        bool operand, bool injected) {
     auto first = body.statements.size();
     bool grouped = !implicit_fields && take("{");
     if (grouped)
@@ -566,7 +620,8 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
         body.statements.emplace_back(
             Declaration{std::move(label), *value, exported, is_static, binding_operator, constraint,
                         false, computed, regions && binding_begin && !allow_unowned_region
-                            ? std::optional{Span{*binding_begin, *binding_begin + 3}} : std::nullopt});
+                            ? std::optional{Span{*binding_begin, *binding_begin + 3}} : std::nullopt,
+                        injected});
         if (implicit_fields && take(","))
             return std::monostate{};
         if (!take(","))
@@ -582,7 +637,7 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
     }
     if (!implicit_fields && take("in"))
         return single_statement_scope(body, first, binding_begin.value_or(previous().begin),
-                                      exported, operand, regions);
+                                      exported || injected, operand, regions);
     if (operand)
         return std::monostate{};
     if (grouped) {
@@ -603,7 +658,8 @@ Status Parser::finish_binding(Scope& body, std::size_t first, std::size_t start,
     return std::monostate{};
 }
 
-Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand) {
+Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_t start, bool operand,
+                                      bool exported, bool injected) {
     use_sugar(Sugar::postposed_binding, token.span);
     advance(); // let
     auto mut = take("mut");
@@ -624,10 +680,10 @@ Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_
     }
     const auto target = node(start, std::move(region));
     const auto constraint = binding_kind("region", start);
-    body.statements.emplace_back(Declaration{std::move(*label), target, false, false,
+    body.statements.emplace_back(Declaration{std::move(*label), target, exported, false,
         {}, constraint, false, {}, allow_unowned_region
-            ? std::nullopt : std::optional{Span{start, start + 3}}});
-    if (auto status = finish_binding(body, first, start, false, operand, true); !status)
+            ? std::nullopt : std::optional{Span{start, start + 3}}, injected});
+    if (auto status = finish_binding(body, first, start, exported || injected, operand, true); !status)
         return status.error();
     return true;
 }

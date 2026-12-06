@@ -109,3 +109,8 @@ use CloseToken = $};
 use MatchClose = patt$ $};
 use Accepted = patt MatchClose = CloseToken;
 assert_const<concept { Accepted => space }!>;
+
+use Same = patt$ _ as !pub seed $then seed as result;
+use Matched = patt Same = ${42 then 42};
+assert_const<Matched::result == 42>;
+assert_const<!concept { Matched => patt space { use seed = _; ... } }!>;

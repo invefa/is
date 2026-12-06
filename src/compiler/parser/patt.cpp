@@ -138,6 +138,13 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         return part;
     auto marker = previous();
     Name capture{"_", {marker.end, marker.end}};
+    const bool capture_exported = !(token.text == "!" && tokens[index + 1].text == "pub");
+    if (!capture_exported) {
+        advance();
+        advance();
+        if (token.text == "_" || token.text == ":")
+            return expected("expected a capture name after '!pub'");
+    }
     if (token.text == ":")
         use_sugar(Sugar::pattern_capture_omission, marker);
     else {
@@ -158,7 +165,9 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
     } else {
         use_sugar(Sugar::pattern_capture_omission, marker);
     }
-    return node(begin, PattTerm{PattSyntax::capture, {*part}, {}, std::move(capture)}, {marker});
+    PattTerm captured{PattSyntax::capture, {*part}, {}, std::move(capture)};
+    captured.capture_exported = capture_exported;
+    return node(begin, std::move(captured), {marker});
 }
 
 bool Parser::take_unordered_pattern() {
@@ -729,6 +738,13 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         if (!take("as"))
             return expected("expected 'as' in pattern structure");
         PattTerm term{PattSyntax::pattern_structure, {*description}};
+        if (token.text == "!" && tokens[index + 1].text == "pub") {
+            advance();
+            advance();
+            term.capture_exported = false;
+            if (token.text == "_" || token.text == ":")
+                return expected("expected a capture name after '!pub'");
+        }
         if (token.text != ":") {
             auto label = name();
             if (!label)

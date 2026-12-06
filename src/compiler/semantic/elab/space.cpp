@@ -55,6 +55,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         std::vector<EntRef>        regions{};
     };
     std::deque<parser::Declaration> computed_declarations;
+    std::vector<std::optional<parser::ParsentRef>> expansions(block.statements.size());
     std::vector<Member> declarations;
     declarations.reserve(block.statements.size());
     auto register_member = [&](const parser::Declaration& declaration, std::size_t position) -> Status {
@@ -82,6 +83,11 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         if (std::holds_alternative<parser::Import>(item) ||
             std::holds_alternative<parser::Export>(item))
             continue;
+        if (const auto* expr = std::get_if<parser::DoStmt>(&item)) {
+            expansions[i] = expanding_statement(expr->value);
+            if (expansions[i])
+                continue;
+        }
         auto decl = std::get_if<parser::Declaration>(&item);
         if (decl && decl->computed_name)
             continue;
@@ -125,6 +131,26 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
             }
         }
         for (std::size_t i = 0; i < block.statements.size(); ++i) {
+            if (expansions[i]) {
+                auto expanded = expand_form_members(*expansions[i], local, true);
+                if (!expanded) {
+                    if (!diagnostics)
+                        return expanded.error();
+                    diagnostics->push_back(expanded.error());
+                    continue;
+                }
+                const auto begin = result.exports.size();
+                for (auto& member : expanded->bindings) {
+                    if (member.exported)
+                        result.exports.push_back(std::move(member.binding));
+                    else
+                        result.private_members.emplace(member.binding.name,
+                            member.binding.declaration.value_or(parsent[*expansions[i]].span));
+                }
+                exports[i] = {begin, result.exports.size()};
+                initialization[i] = std::move(expanded->initialization);
+                continue;
+            }
             const auto* decl = std::get_if<parser::Declaration>(&block.statements[i]);
             if (!decl || !decl->computed_name)
                 continue;

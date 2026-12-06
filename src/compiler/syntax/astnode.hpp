@@ -245,6 +245,7 @@ struct PattTerm {
     std::vector<bool> relations{};
     std::vector<std::size_t> repeats{};
     std::vector<ParsentRef> initialization_targets{};
+    bool capture_exported{true};
 };
 
 struct PattExpression {
@@ -327,12 +328,14 @@ struct Declaration {
     bool expand_members{};
     std::optional<ParsentRef> computed_name{};
     std::optional<Span> unowned_region_warning{};
+    bool injected{};
 };
 
 struct Import {
     ParsentRef space;
     bool       exported{};
     std::optional<Name> fallback_name{};
+    bool injected{};
 };
 
 struct Assignment {
@@ -345,7 +348,7 @@ struct Assignment {
 struct DoStmt {
     ParsentRef value;
     bool expand_fields{};
-    bool exported{};
+    bool injected{};
 };
 
 struct Export {
@@ -357,6 +360,8 @@ struct Export {
 
 using Statement = std::variant<Declaration, Assignment, DoStmt, Import, Export>;
 
+enum class MemberSyntax { ordinary, union_fields, enum_variants };
+
 struct Scope {
     std::vector<Statement>    statements;
     std::optional<ParsentRef> tail;
@@ -366,6 +371,7 @@ struct Scope {
     bool                      comptime_bindings{};
     bool                      demand_regions{};
     bool                      form_exports{};
+    MemberSyntax              member_syntax{};
 };
 
 struct ConstScope {

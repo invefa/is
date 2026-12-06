@@ -304,11 +304,17 @@ std::string Isprim::statement(const Statement& statement) const {
              retain(Sugar::member_expansion))) {
             emitted_sugars.insert(Sugar::member_expansion);
             const auto& let = std::get<Let>(parsent[declaration->target].as);
-            return declaration->label->text + "!: " + expression(*let.type) + ";";
+            return std::string(declaration->exported ? "pub " : "") +
+                declaration->label->text + "!: " + expression(*let.type) + ";";
         }
+        std::string prefix;
+        if (declaration->injected)
+            prefix += "pub ";
+        if (declaration->exported)
+            prefix += "pub ";
         if (declaration->is_static) {
             const auto& let = std::get<Let>(parsent[declaration->target].as);
-            std::string output = declaration->exported ? "pub static " : "static ";
+            std::string output = prefix + "static ";
             if (let.mut)
                 output += "mut ";
             output += declaration->label->text;
@@ -318,10 +324,15 @@ std::string Isprim::statement(const Statement& statement) const {
                 output += " = " + expression(*let.initial);
             return output + ";";
         }
-        return std::string(declaration->exported ? "pub use " : "use ") + binding(*declaration) + ";";
+        return prefix + "use " + binding(*declaration) + ";";
     }
     if (auto import = std::get_if<Import>(&statement)) {
-        const std::string prefix = import->exported ? "pub use " : "use ";
+        std::string prefix;
+        if (import->injected)
+            prefix += "pub ";
+        if (import->exported)
+            prefix += "pub ";
+        prefix += "use ";
         if (const auto& name = import->fallback_name) {
             auto target = resolved_compent(import->space);
             if (!target) {
@@ -371,7 +382,7 @@ std::string Isprim::statement(const Statement& statement) const {
         return expression(ref) + ";";
     }
     auto output = expression(ref);
-    if (step.exported)
+    if (step.injected)
         return "pub " + output + ";";
     if (trace && ctx && trace->scoped_compents.contains(key(parsent[ref].span)))
         if (auto result = resolved_compent(ref); result && !ctx->type_of_value(*result))
@@ -414,8 +425,9 @@ std::string Isprim::block(const Scope& scope, bool inserted, Tail tail_kind,
                 continue;
             const auto& let = std::get<Let>(parsent[decl->target].as);
             auto type = expression(*let.type);
-            for (const auto& [name, relative] : expansion->second)
-                output += indent("use " + name + (relative ? ": ::Kinds::Expr = " : " = ") +
+            for (const auto& [name, relative, exported] : expansion->second)
+                output += indent(std::string(exported ? "pub use " : "use ") + name +
+                    (relative ? ": ::Kinds::Expr = " : " = ") +
                     (relative ? decl->label->text + "." : "") + type + "::" + name + ";") + "\n";
         }
         if (scope.tail) {
@@ -1347,6 +1359,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return std::string(kind_keyword(std::get<KindKeyword>(parsent[*item.operand].as).kind));
                 case Syntax::pattern_structure:
                     return "patt " + description(item.parts[0]) + " as " +
+                        (item.capture_exported ? "" : "!pub ") +
                         (item.operation.empty() ? "_" : item.operation) +
                         (item.parts.size() == 2 ? ": " + description(item.parts[1]) : "");
                 case Syntax::exact: {
@@ -1375,7 +1388,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         retain(Sugar::pattern_capture_omission);
                     auto out = short_form ? std::string{"as"} : description(subject) + " as";
                     if (!short_form || item.name->text != "_")
-                        out += " " + item.name->text;
+                        out += std::string(item.capture_exported ? " " : " !pub ") + item.name->text;
                     if (constraint)
                         out += ": " + qualifier(*constraint);
                     else if (!short_form || item.name->text == "_")

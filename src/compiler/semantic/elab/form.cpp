@@ -191,11 +191,41 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
                                      nullptr, expansion);
         if (!constructed)
             return constructed.error();
+        if (constructed->exit && !block->introduces_done && (!expansion || expansion->falls_through))
+            return Diag{DiagId::invalid_operation, span, "done has no enclosing compile-time scope"};
         return constructed->compent;
     }();
     if (trace)
         form_definitions.pop_back();
     return result;
+}
+
+std::optional<parser::ParsentRef> Elaborator::expanding_statement(parser::ParsentRef ref) const {
+    while (const auto* group = std::get_if<parser::Group>(&parsent[ref].as)) {
+        if (!group->inner)
+            return {};
+        ref = *group->inner;
+    }
+    const auto* application = std::get_if<parser::FormApplication>(&parsent[ref].as);
+    return application && application->explicit_expansion ? std::optional{ref} : std::nullopt;
+}
+
+Result<Elaborator::FormMembers> Elaborator::expand_form_members(parser::ParsentRef ref,
+    semantic::LexicalScope& env, bool space) {
+    FormMembers members{space};
+    auto caller = env;
+    SemTree program;
+    FormExpansion expansion{.caller = caller, .program = program, .members = &members};
+    const auto& node = parsent[ref];
+    auto result = apply_form(std::get<parser::FormApplication>(node.as), caller, node.span,
+                             nullptr, {}, &expansion);
+    if (!result)
+        return result.error();
+    if (ctx.type_of_value(*result))
+        return Diag{DiagId::invalid_operation, node.span,
+                    "form! statement in a member list requires a compile-time result"};
+    env.bindings = std::move(caller.bindings);
+    return members;
 }
 
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,

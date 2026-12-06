@@ -9,9 +9,35 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
                                               const semantic::LexicalScope& env, Span span) {
     semantic::LexicalScope local{&env};
     local.references.definition_boundary = true;
+    local.composite_module = sources ? sources->containing(span).origin : 0;
     const auto first_occurrence = trace ? trace->occurrences.size() : 0;
     std::vector<CompentRef> regions;
+    auto add_variant = [&](CompentRef target, bool constructed, bool is_static, Span where) -> Status {
+        const auto* region = std::get_if<Region>(&ctx[target]);
+        if (!region || is_static || region->is_static || region->initial)
+            return Diag{DiagId::invalid_initializer, where,
+                        "enum variant requires an uninitialized, non-static region"};
+        if (std::ranges::find(regions, target) == regions.end()) {
+            if (!constructed)
+                return Diag{DiagId::invalid_initializer, where, "enum variant must belong to this enum"};
+            ctx.inherit_region_access(target);
+            regions.push_back(target);
+        }
+        return std::monostate{};
+    };
     for (const auto& statement : syntax.body.statements) {
+        if (const auto* expr = std::get_if<parser::DoStmt>(&statement)) {
+            if (auto form = expanding_statement(expr->value)) {
+                auto expanded = expand_form_members(*form, local, false);
+                if (!expanded)
+                    return expanded.error();
+                for (const auto& member : expanded->bindings)
+                    if (auto status = add_variant(member.binding.target, member.constructed_region,
+                                                  member.is_static, parsent[*form].span); !status)
+                        return status.error();
+                continue;
+            }
+        }
         const auto* declaration = std::get_if<parser::Declaration>(&statement);
         if (!declaration)
             return Diag{DiagId::invalid_operation, span, "enum requires named variant region declarations"};
@@ -28,22 +54,16 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
         auto target = elaborate_compent(decl->target, local, Access::normal, &constructed);
         if (!target)
             return target.error();
-        const auto* region = std::get_if<Region>(&ctx[*target]);
-        if (!region || decl->is_static || region->is_static || region->initial)
-            return Diag{DiagId::invalid_initializer, name.span,
-                        "enum variant requires an uninitialized, non-static region"};
-        if (std::ranges::find(regions, *target) == regions.end()) {
-            if (!constructed)
-                return Diag{DiagId::invalid_initializer, name.span, "enum variant must belong to this enum"};
-            ctx.inherit_region_access(*target);
-            regions.push_back(*target);
-        }
+        if (auto status = add_variant(*target, constructed, decl->is_static, name.span); !status)
+            return status.error();
         if (auto status = check_constraint(decl->constraint, *target, local); !status)
             return status.error();
-        auto private_module = decl->exported ? std::nullopt
-            : std::optional{sources ? sources->containing(span).origin : 0};
+        auto private_module = decl->exported ? std::nullopt : local.composite_module;
         local.bindings.emplace_back(name.text, *target, name.span, std::nullopt, false, private_module);
     }
+    if (syntax.body.tail)
+        return Diag{DiagId::invalid_operation, parsent[*syntax.body.tail].span,
+                    "enum requires named variant region declarations"};
     auto result = ctx.intern_enum(regions, local.bindings);
     if (trace) {
         const auto& enumeration = type_as<Enum>(ctx[result]);
@@ -56,7 +76,8 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
                 occurrence.compent = enumeration.variants[region - regions.begin()].target;
         }
         for (const auto& member : local.bindings)
-            record(*member.declaration, *lookup(enumeration.members, member.name), OccurrenceRole::member);
+            if (member.declaration)
+                record(*member.declaration, *lookup(enumeration.members, member.name), OccurrenceRole::member);
     }
     return result;
 }

@@ -261,3 +261,15 @@ let mut addressed = [20, 22];
 let mut position = 0;
 addressed[position++]^&mut^* += 22;
 assert(position == 1 && addressed[0] == 42);
+
+form ctrl_inject<x!: i32> @label {
+    const @_ { done:@label x + 1; };
+    done 0;
+}
+assert_const<(ctrl_inject 41) == 42>;
+
+form inner_done<x: i32> @label {
+    const @inner { done:@inner x; };
+    done x + 1;
+}
+assert_const<inner_done<41> == 42>;

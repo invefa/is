@@ -48,6 +48,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     bool sum_child = false;
     Patt pattern{PattOp::any};
     pattern.gaps = syntax.gaps;
+    pattern.capture_exported = syntax.capture_exported;
     pattern.unordered = syntax.unordered;
     pattern.operation = syntax.operation;
     pattern.writable = syntax.writable;
@@ -566,16 +567,18 @@ Status Elaborator::bind_captures(const std::vector<PattCapture>& captures, seman
     };
     if (program)
         for (const auto& capture : captures)
-            if (!ctx.type_of_value(capture.value.id))
+            if (capture.exported && !ctx.type_of_value(capture.output().id))
                 return Diag{DiagId::expected_type, direct(capture) ? capture.name.span : site,
                             "capture has no value type"};
 
     for (const auto& capture : captures) {
+        if (!capture.exported)
+            continue;
         const auto local_capture = direct(capture);
         const auto name_span = local_capture ? capture.name.span : site;
-        auto target = capture.value.id;
+        auto target = capture.output().id;
         if (program) {
-            auto value = read_value(capture.value);
+            auto value = read_value(capture.output());
             const auto type = *ctx.type_of_value(value.id);
             if (type == Compctx::unit) {
                 target = stage_value(value, *program).id;
@@ -631,9 +634,12 @@ Result<CompentRef> Elaborator::apply_patt(const parser::PattApplication& syntax,
         const auto origin = capture.source == source ? std::optional{capture.name.span} : std::nullopt;
         if (origin && (origin->begin < span.begin || span.end < origin->end))
             record(*origin, capture.value.id, OccurrenceRole::member);
-        bindings.exports.emplace_back(capture.name.text, capture.value.id, origin);
-        if (std::holds_alternative<Region>(ctx[capture.value.id]))
-            bindings.initialization.emplace_back(EntRef{capture.value.id, origin.value_or(span)});
+        if (!capture.exported)
+            continue;
+        const auto target = capture.output().id;
+        bindings.exports.emplace_back(capture.name.text, target, origin);
+        if (std::holds_alternative<Region>(ctx[target]))
+            bindings.initialization.emplace_back(EntRef{target, origin.value_or(span)});
     }
     return ctx.add(std::move(bindings));
 }
