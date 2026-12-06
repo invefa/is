@@ -1812,3 +1812,13 @@ assert_const<6 * 7 == 43>;
 ~~~powershell
 ctest --preset gcc
 ~~~
+
+
+## 生成 C 源码
+
+`isc --emit-c -o build/route_costs.c examples/library/route_costs.iss` 将 LIR 中的块和调用生成 C 源码。
+用 `gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm` 编译，生成程序打印脚本入口的结果。
+
+后端目前覆盖标量、函数与递归、分支、循环、数组和切片、复合值、枚举及和类型、普通指针。
+带捕获的闭包、union 存储和原生导出会在生成前以诊断报告。浮点运算沿用相应精度，结果的十进制打印格式由 C 运行库提供。
+生成的程序在退出时统一回收复合值和取址所需的堆存储。

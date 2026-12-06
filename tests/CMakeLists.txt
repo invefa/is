@@ -1,5 +1,8 @@
 add_test(NAME primitives COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/primitives.cmake)
+add_test(NAME c_backend COMMAND ${CMAKE_COMMAND}
+  -DPROGRAM=$<TARGET_FILE:isc> -DCC=${CMAKE_CXX_COMPILER} -DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/c_backend.cmake)
 add_test(NAME vm_execution COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/vm/execution.cmake)
 add_test(NAME isprim COMMAND ${CMAKE_COMMAND}

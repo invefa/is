@@ -40,6 +40,7 @@ ctest --preset gcc -R '^examples$'
 - [闭包与柯里化](functions/closures.iss) 验证部分应用、共享捕获和独立的 region 实例。
 - [外部导出](functions/exports.iss) 使用显式导出、同名导出和由泛式生成的函数。切换到 `--emit-vm` 可以查看导出记录。
 - [constscope](comptime/constscope.iss) 保留并求取编译期实体，切换开放条件的分支阶段，并交付运行时赋值。
+- [编译期循环](comptime/loops.iss) 演示编译期重绑、局部迭代上限和 `break` 交付实体。
 - [词法 DSL](comptime/lexical_dsl.iss) 用泛式定义 `for n in collection { ... }`，演示词法实参定界、孤立括号转义及各类 `#[highlight(...)]` 标记。
 - [泛式](comptime/form_entities.iss) 构造复合类型和 fn，验证词法环境、结构归并和多层应用。
 - [concept 指称](comptime/concepts.iss) 演示具名 concept、用后置 `!` 求取判定结果，以及泛式如何使用检查通过的成员。
@@ -49,6 +50,18 @@ ctest --preset gcc -R '^examples$'
 - [批处理计划](library/batch_plan.iss) 调用三个模块的整数算法、文本操作和类型泛式。参见[源码库说明](../lib/README.md#运行示例)。
 - [切片查询](library/slice_queries.iss) 查找切片中的首个 ASCII 数字，并用 `Option` 和 `Result` 表达查询结果。
 - [手写 isprim](isprim/field_access.isp) 在文件头显式允许字段所属类型、let 类型和 use 指称的省略。用 `--emit-prim` 和 `--emit-prim --sugar readable` 可以对照展开结果。
+
+## C 后端示例
+
+[路线计分](library/route_costs.iss) 使用枚举索引表、编译期乘数、递归和数组更新。
+[信号汇总](library/signal_totals.iss) 通过切片遍历带载荷枚举，并通过可变指针更新结果。
+
+```sh
+isc --emit-c -o build/route_costs.c examples/library/route_costs.iss
+gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm
+```
+
+这两份源码由 CTest 的 `c_backend` 用例分别在 ISVM 和 GCC 生成的程序中执行。
 
 ## 诊断示例
 

@@ -20,21 +20,35 @@ Result<CheckedModule> require_checked(const Sources& sources, std::vector<Diag>*
         return *error;
     return checked;
 }
-} // namespace
-
-Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings,
-                         CompileMode mode) {
+Result<lir::Module> project_source(const Sources& sources, std::vector<Diag>* warnings, CompileMode mode) {
     auto result = require_checked(sources, warnings);
     if (!result)
         return result.error();
     const auto& module = *result->module;
     if (module.entry_error && (mode == CompileMode::run || module.native_exports.empty()))
         return *module.entry_error;
-    auto        end    = sources.entry().text.size();
-    auto        lir    = project(module.entry, module.ctx, {end, end}, module.native_exports);
+    const auto end = sources.entry().text.size();
+    return project(module.entry, module.ctx, {end, end}, module.native_exports);
+}
+} // namespace
+
+Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings,
+                         CompileMode mode) {
+    auto lir = project_source(sources, warnings, mode);
     if (!lir)
         return lir.error();
     return codegen(*lir);
+}
+
+std::optional<Diag> emit_c(const Sources& sources, std::ostream& output, std::vector<Diag>* warnings) {
+    auto lir = project_source(sources, warnings, CompileMode::emit);
+    if (!lir)
+        return lir.error();
+    const auto end = sources.entry().text.size();
+    auto status = codegen_c(*lir, output, {end, end});
+    if (!status)
+        return status.error();
+    return {};
 }
 
 std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,

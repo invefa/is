@@ -12,6 +12,8 @@ enum class CompileMode { run, emit };
 
 [[nodiscard]] Result<Artifact>    compile(const Sources& sources, std::vector<Diag>* warnings = nullptr,
                                           CompileMode mode = CompileMode::run);
+[[nodiscard]] std::optional<Diag> emit_c(const Sources& sources, std::ostream& output,
+                                        std::vector<Diag>* warnings = nullptr);
 [[nodiscard]] std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,
                               std::vector<Diag>* warnings = nullptr, const parser::Sugars& sugars = {});
 [[nodiscard]] std::optional<Diag> inspect(const Sources& sources, std::ostream& output,

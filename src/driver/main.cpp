@@ -15,7 +15,7 @@
 #include <string_view>
 
 namespace {
-constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-prim|--analyze] "
+constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-c|--emit-prim|--analyze] "
                        "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--comptime-loop-limit N] [--] FILE|-\n"
                        "       isc --analysis-server\n";
 
@@ -135,16 +135,16 @@ int run(std::span<const std::string> args) {
     std::string_view mode;
     if (argc > index) {
         auto option = std::string_view(args[index]);
-        if (option == "--run" || option == "--emit-vm" || option == "--emit-prim" || option == "--analyze")
+        if (option == "--run" || option == "--emit-vm" || option == "--emit-prim" || option == "--emit-c" || option == "--analyze")
             mode = args[index++];
     }
     std::filesystem::path output_path;
     islang::parser::Sugars sugars;
     bool selected_sugars = false;
-    while (mode == "--emit-prim" && index + 1 < argc) {
+    while ((mode == "--emit-prim" || mode == "--emit-c") && index + 1 < argc) {
         if (args[index] == "-o" && output_path.empty())
             output_path = islang::source_path(args[index + 1]);
-        else if (args[index] == "--sugar" && !selected_sugars) {
+        else if (mode == "--emit-prim" && args[index] == "--sugar" && !selected_sugars) {
             auto selection = select_sugars(args[index + 1]);
             if (!selection)
                 return 2;
@@ -181,7 +181,7 @@ int run(std::span<const std::string> args) {
     if (!escaped && path == "--help") {
         std::cout << usage <<
                      "Inspect declarations, run an entry block, print VM instructions, "
-                     "emit primitive source, or emit a JSON analysis report. Use - for stdin.\n"
+                     "emit C or primitive source, or emit a JSON analysis report. Use - for stdin.\n"
                      "--source-path sets the base file for modules imported from stdin.\n"
                      "--sugar selects strict (default), readable, or a comma-separated list "
                      "of syntax sugar names for --emit-prim.\n";
@@ -243,25 +243,26 @@ int run(std::span<const std::string> args) {
         for (const auto& warning : warnings)
             text.render(warning, std::cerr);
     };
-    if (mode == "--emit-prim") {
-        std::ostringstream primitive;
-        auto diagnostic = islang::emit_prim(text, primitive, &warnings, sugars);
+    if (mode == "--emit-prim" || mode == "--emit-c") {
+        std::ostringstream generated;
+        auto diagnostic = mode == "--emit-c" ? islang::emit_c(text, generated, &warnings)
+                                              : islang::emit_prim(text, generated, &warnings, sugars);
         render_warnings();
         if (diagnostic) {
             text.render(*diagnostic, std::cerr);
             return 1;
         }
         if (output_path.empty()) {
-            std::cout << primitive.str();
+            std::cout << std::move(generated).str();
             return std::cout ? 0 : 1;
         }
         std::error_code error;
         if (!text.entry().path.empty() && std::filesystem::equivalent(text.entry().path, output_path, error)) {
-            std::cerr << "Primitive output must use a different file\n";
+            std::cerr << "Generated output must use a different file\n";
             return 1;
         }
         std::ofstream output(output_path, std::ios::binary);
-        output << primitive.str();
+        output << std::move(generated).str();
         output.close();
         if (!output) {
             std::cerr << "Cannot write " << islang::path_text(output_path) << '\n';
