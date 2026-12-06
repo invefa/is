@@ -13,6 +13,8 @@ islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行
 
 [VS Code 扩展](editors/vscode/README.md)支持 `.is`、`.iss` 和 `.isp`，提供语法高亮、编译器诊断、补全、参数提示、定义跳转、实体悬停和语法树。
 
+[通用 LSP 服务](editors/lsp/README.md)通过标准输入输出向其他编辑器提供增量诊断、补全、跳转和语义着色。
+
 [islang 源码库](lib/README.md)提供整数算法、字符判断、类型泛式和泛型切片查询，以及可运行的示例。
 
 每个 `.is` 文件的顶层内容共同构成模块的 `space`。在 `calc.is` 顶层写 `pub fn add(a:i32, b:i32) { a + b }`，同目录的文件就可以用 `use mod calc;` 绑定模块，再调用 `calc::add(20, 22)`。在 `.iss` 脚本里可以直接执行顶层语句。模块提供无参数的 `fn main` 时也可以运行。库示例可直接用 `isc --run examples/library/batch_plan.iss` 运行。

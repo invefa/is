@@ -1,0 +1,158 @@
+"use strict";
+
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+
+const compiler = process.env.ISLANG_COMPILER ??
+    path.resolve(__dirname, "../../build/gcc", process.platform === "win32" ? "isc.exe" : "isc");
+
+function connect(child) {
+    let buffer = Buffer.alloc(0);
+    let id = 0;
+    const responses = new Map();
+    const received = [];
+    const events = new (require("node:events").EventEmitter)();
+    child.stdout.on("data", chunk => {
+        buffer = Buffer.concat([buffer, chunk]);
+        for (;;) {
+            const boundary = buffer.indexOf("\r\n\r\n");
+            if (boundary < 0) return;
+            const header = buffer.toString("ascii", 0, boundary);
+            const length = Number(/^Content-Length: (\d+)$/.exec(header)?.[1]);
+            assert.ok(length > 0);
+            if (buffer.length < boundary + 4 + length) return;
+            const message = JSON.parse(buffer.toString("utf8", boundary + 4, boundary + 4 + length));
+            buffer = buffer.subarray(boundary + 4 + length);
+            if (message.id !== undefined) {
+                responses.get(message.id)?.(message);
+                responses.delete(message.id);
+            } else {
+                received.push(message);
+                events.emit("message", message);
+            }
+        }
+    });
+
+    function send(message, split = false) {
+        const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...message }));
+        const header = `Content-Length: ${body.length}\r\n\r\n`;
+        if (split) {
+            child.stdin.write(header.slice(0, -1));
+            child.stdin.write(header.slice(-1));
+            child.stdin.write(body.subarray(0, 5));
+            child.stdin.write(body.subarray(5));
+        } else {
+            child.stdin.write(Buffer.concat([Buffer.from(header), body]));
+        }
+    }
+
+    return {
+        send,
+        received,
+        request(method, params, split = false) {
+            const message = { id: ++id, method, params };
+            return new Promise(resolve => {
+                responses.set(message.id, resolve);
+                send(message, split);
+            });
+        },
+        async notification(predicate) {
+            const existing = received.find(predicate);
+            if (existing) return existing;
+            for (;;) {
+                const [message] = await once(events, "message");
+                if (predicate(message)) return message;
+            }
+        },
+    };
+}
+
+test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules", { timeout: 15000 }, async t => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "islang-lsp-"));
+    const entry = path.join(directory, "entry.iss");
+    const dependency = path.join(directory, "dep.is");
+    const uri = pathToFileURL(entry).href;
+    const depUri = pathToFileURL(dependency).href;
+    await fs.writeFile(dependency, "pub use value = 20;\n");
+    const child = spawn(process.execPath, [path.join(__dirname, "server.js"), "--compiler", compiler],
+        { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
+    const closed = once(child, "close");
+    t.after(async () => {
+        child.kill();
+        await closed;
+        await fs.unlink(dependency);
+        await fs.rmdir(directory);
+    });
+    const lsp = connect(child);
+    const init = await lsp.request("initialize", { capabilities: {} }, true);
+    assert.equal(init.result.capabilities.textDocumentSync.change, 2);
+    assert.equal(init.result.capabilities.positionEncoding, "utf-16");
+    lsp.send({ method: "initialized", params: {} });
+
+    const text = 'use dep = mod "dep";\r\nlet 名 = "🙂"; assert(dep::value == 42);\r\n';
+    lsp.send({ method: "textDocument/didOpen", params: {
+        textDocument: { uri, version: 1, languageId: "islang", text },
+    } });
+    const initial = await lsp.notification(message => message.method === "textDocument/publishDiagnostics" &&
+        message.params.uri === uri && message.params.version === 1);
+    assert.deepEqual(initial.params.diagnostics, []);
+    const requestAt = (method, character) =>
+        lsp.request(`textDocument/${method}`, { textDocument: { uri }, position: { line: 1, character } });
+    const reference = text.split("\r\n")[1].indexOf("value");
+    const hover = await requestAt("hover", reference + 1);
+    assert.match(hover.result.contents.value, /value.*literal/s);
+    assert.match(hover.result.contents.value, /20/);
+    assert.equal(hover.result.range.start.character, reference);
+    const definition = await requestAt("definition", reference + 1);
+    assert.equal(definition.result[0].uri, depUri);
+    assert.deepEqual(definition.result[0].range.start, { line: 0, character: 8 });
+    const tokens = await requestAt("semanticTokens/full", 0);
+    assert.ok(tokens.result.data.length > 0);
+    assert.equal(tokens.result.data.length % 5, 0);
+    const completions = await requestAt("completion", reference + 2);
+    assert.ok(completions.result.some(item => item.label === "value"));
+    const symbols = await requestAt("documentSymbol", 0);
+    assert.ok(symbols.result.some(item => item.name === "名"));
+
+    lsp.send({ method: "textDocument/didOpen", params: {
+        textDocument: { uri: depUri, version: 1, languageId: "islang", text: "pub use value = 42;\n" },
+    } });
+    const published = lsp.received.length;
+    await onceUntil(() => lsp.received.slice(published).some(message =>
+        message.method === "textDocument/publishDiagnostics" && message.params.uri === uri));
+    const updated = await requestAt("hover", reference + 1);
+    assert.match(updated.result.contents.value, /42/);
+
+    for (let version = 2; version <= 30; ++version) {
+        // Move the second line's identifier to an unresolved name. The emoji is
+        // two UTF-16 code units and four UTF-8 bytes at the edited source range.
+        lsp.send({ method: "textDocument/didChange", params: {
+            textDocument: { uri, version }, contentChanges: [{
+                range: { start: { line: 1, character: reference }, end: { line: 1, character: reference + 5 } },
+                text: "error",
+            }],
+        } });
+    }
+    const latest = await lsp.notification(message => message.method === "textDocument/publishDiagnostics" &&
+        message.params.uri === uri && message.params.version === 30);
+    assert.ok(latest.params.diagnostics.some(item => item.range.start.character === reference));
+    assert.equal(lsp.received.filter(message => message.params.uri === uri && message.params.version > 1).length, 1);
+    const shutdown = await lsp.request("shutdown", null);
+    assert.equal(shutdown.result, null);
+    lsp.send({ method: "exit" });
+    assert.deepEqual(await closed, [0, null]);
+});
+
+async function onceUntil(condition) {
+    for (let i = 0; i < 200; ++i) {
+        if (condition()) return;
+        await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    assert.fail("Timed out waiting for refreshed diagnostics");
+}

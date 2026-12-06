@@ -30,3 +30,15 @@ add_test(NAME compiler_stages COMMAND stage_test)
 add_executable(vm_frame_test vm/frame.cpp)
 target_link_libraries(vm_frame_test PRIVATE islang_compiler)
 add_test(NAME vm_frame COMMAND vm_frame_test)
+
+
+find_program(ISLANG_NODE NAMES node)
+if(ISLANG_NODE)
+  execute_process(COMMAND "${ISLANG_NODE}" -p process.versions.node OUTPUT_VARIABLE ISLANG_NODE_VERSION
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(ISLANG_NODE_VERSION VERSION_GREATER_EQUAL 18)
+    add_test(NAME language_server COMMAND ${CMAKE_COMMAND} -E env
+      ISLANG_COMPILER=$<TARGET_FILE:isc> ${ISLANG_NODE} --test
+      ${CMAKE_CURRENT_SOURCE_DIR}/../editors/lsp/server.test.js)
+  endif()
+endif()

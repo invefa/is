@@ -3,7 +3,7 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 const { signatureInfo, signatureText } = require("./signature");
-const probeFlags = { checked: 1, skipped: 2, missingMember: 4, missingField: 8 };
+const { isName, indexOperators, probeFlags } = require("./report_index");
 
 const binaryOperators = new Map([
     ["==", "Equality comparison"], ["!=", "Inequality comparison"],
@@ -56,10 +56,6 @@ function sourceLocation(document, state, item) {
     return { uri: document.uri, range: range(document, state, item.range) };
 }
 
-function isName(occurrence) {
-    return occurrence.role !== "expression" && occurrence.role !== "definition";
-}
-
 function occurrencesAt(document, position, state) {
     const offset = document.offsetAt(position);
     const result = [];
@@ -73,31 +69,6 @@ function occurrencesAt(document, position, state) {
         }
     }
     return result.sort((a, b) => a.length - b.length || Number(isName(b)) - Number(isName(a)));
-}
-
-function sourceOccurrences(occurrences) {
-    // Source-level resolutions take precedence over observations at a form application.
-    const key = item => item.range.join(":") + ":" + isName(item);
-    const direct = new Set(occurrences.filter(item => !item.instantiated).map(key));
-    return occurrences.filter(item => !item.instantiated || !direct.has(key(item)));
-}
-
-function indexOperators(state) {
-    const operators = [];
-    const forms = [];
-    for (const node of state.report.syntax?.nodes ?? []) {
-        if (node.kind === "form") {
-            forms.push(node.range);
-        }
-        for (const span of node.operators ?? []) {
-            const [start, end] = documentOffsets(state.offsets, span);
-            operators.push({ start, end, span, node });
-        }
-    }
-    operators.sort((a, b) => a.start - b.start);
-    state.syntaxOperators = operators;
-    state.formRanges = forms;
-    state.sourceOccurrences = sourceOccurrences(state.report.semantics?.occurrences ?? []);
 }
 
 function operatorAt(document, position, state) {
