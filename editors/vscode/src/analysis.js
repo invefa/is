@@ -164,7 +164,7 @@ class Analysis {
         job.state = state;
     }
 
-    request(document, { delay = 0, retry = false, interactive = true } = {}) {
+    request(document, { interactive = true, delay = interactive ? 0 : debounceMs, retry = false } = {}) {
         if (document.languageId !== islang) {
             return Promise.resolve(null);
         }

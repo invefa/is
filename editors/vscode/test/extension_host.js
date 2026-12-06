@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vscode = require("vscode");
 const { legend } = require("../src/providers");
+const { Analysis } = require("../src/analysis");
 
 async function waitFor(operation, timeout = 8000) {
     const deadline = Date.now() + timeout;
@@ -720,6 +721,26 @@ async function checkExpressionPreview() {
     }
 }
 
+async function checkAnalysisScheduling(document) {
+    const analysis = new Analysis({});
+    let starts = 0;
+    analysis.analyzeDocument = async (_document, job) => {
+        starts++;
+        job.state = { status: "ready", version: job.version };
+    };
+    try {
+        analysis.schedule(document, 60_000);
+        const background = analysis.request(document, { interactive: false });
+        assert.equal(starts, 0);
+        const interaction = analysis.request(document);
+        assert.equal(interaction, background);
+        assert.equal((await interaction).status, "ready");
+        assert.equal(starts, 1);
+    } finally {
+        analysis.dispose();
+    }
+}
+
 async function run() {
     const startupPath = process.env.ISLANG_TEST_STARTUP_FILE;
     if (startupPath) {
@@ -741,6 +762,7 @@ async function run() {
 
     const source = 'struct S { value:i32 };\r\nlet 物 = S{42};\r\nlet text = "😀"; 物.value';
     const document = await vscode.workspace.openTextDocument({ language: "islang", content: source });
+    await checkAnalysisScheduling(document);
     const editor = await vscode.window.showTextDocument(document);
     const position = document.positionAt(document.getText().lastIndexOf("value") + 1);
     const hovers = await vscode.commands.executeCommand(

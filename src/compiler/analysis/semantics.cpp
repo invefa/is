@@ -76,6 +76,7 @@ class CompentDescriptions {
     const Sources& sources;
     const Occurrences& occurrences;
     const DefinitionBodies& bodies;
+    SourceLocations& locations;
     std::vector<std::optional<Span>> definitions;
     std::vector<std::optional<Span>> expressions;
     std::vector<bool> named;
@@ -177,7 +178,7 @@ class CompentDescriptions {
             out << "{\"name\":";
             write_string(out, ref.spelling);
             out << ',';
-            write_location(out, sources.containing(ref.declaration), ref.declaration);
+            locations.write(out, ref.declaration);
             out << '}';
         });
         out << '}';
@@ -270,8 +271,8 @@ class CompentDescriptions {
 
 public:
     CompentDescriptions(const Compctx& ctx, const Sources& sources, const Occurrences& occurrences,
-             const DefinitionBodies& bodies)
-        : ctx(ctx), sources(sources), occurrences(occurrences), bodies(bodies),
+             const DefinitionBodies& bodies, SourceLocations& locations)
+        : ctx(ctx), sources(sources), occurrences(occurrences), bodies(bodies), locations(locations),
           definitions(ctx.size()), expressions(ctx.size()), named(ctx.size()), type_names(ctx.size()),
           owners(ctx.size()) {
         for (const auto& node : sources.parsent().nodes)
@@ -632,7 +633,7 @@ public:
             write_string(out, callable ? "fn" : "guaranteed member");
             out << ",\"declaration\":{";
             const auto member = path->names.back().span;
-            write_location(out, sources.containing(member), member);
+            locations.write(out, member);
             out << "}}";
         }
         out << ']';
@@ -717,7 +718,7 @@ public:
             }
             if (definition && !editor) {
                 out << ",\"definition\":";
-                write_definition(out, sources.containing(*definition), *definition, bodies);
+                locations.write_definition(out, *definition, bodies);
             }
             out << '}';
         }
@@ -728,6 +729,7 @@ public:
 
 void write_semantics(std::ostream& out, const Module& module, SemanticTrace& trace,
                      const Sources& sources, bool editor) {
+    SourceLocations locations(sources);
     auto& occurrences = trace.occurrences;
     occurrences.insert(occurrences.end(), trace.pattern_fields.begin(), trace.pattern_fields.end());
     auto key = [](const Occurrence& item) {
@@ -768,7 +770,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         out << ",\"target\":" << number(item.compent);
         if (item.declaration) {
             out << ",\"declaration\":{";
-            write_location(out, sources.containing(*item.declaration), *item.declaration);
+            locations.write(out, *item.declaration);
             out << '}';
         }
         if (item.instantiated)
@@ -880,7 +882,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
             out << ',';
         first = false;
         out << '"' << key << "\":";
-        write_definition(out, sources.containing(span), span, bodies);
+        locations.write_definition(out, span, bodies);
     }
     out << '}';
     out << ",\"entities\":";
@@ -918,7 +920,7 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
                     add(member.target);
         }
     }
-    CompentDescriptions(module.ctx, sources, occurrences, bodies).write(out, trace, relevant);
+    CompentDescriptions(module.ctx, sources, occurrences, bodies, locations).write(out, trace, relevant);
 
     out << ",\"primitives\":[";
     if (editor) {

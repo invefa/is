@@ -16,11 +16,11 @@ function activate(context) {
     const repaint = new vscode.EventEmitter();
     const sources = vscode.workspace.createFileSystemWatcher("**/*.is");
 
-    const ready = async (document, token) => {
+    const ready = async (document, token, interactive = true) => {
         const version = document.version;
         while (!token.isCancellationRequested && version === document.version &&
                document.languageId === islang) {
-            const state = await analysis.request(document);
+            const state = await analysis.request(document, { interactive });
             if (state) {
                 return !token.isCancellationRequested && state.status === "ready" &&
                     state.version === document.version ? state : undefined;
@@ -136,7 +136,7 @@ function activate(context) {
         }),
         vscode.languages.registerDocumentSymbolProvider(selector, {
             async provideDocumentSymbols(document, token) {
-                const state = await ready(document, token);
+                const state = await ready(document, token, false);
                 return state ? providers.symbols(document, state) : [];
             },
         }),
@@ -144,7 +144,7 @@ function activate(context) {
             onDidChangeSemanticTokens: repaint.event,
             async provideDocumentSemanticTokens(document, token) {
                 if (!analysis.tokens(document).length) {
-                    await ready(document, token);
+                    await ready(document, token, false);
                 }
                 if (!token.isCancellationRequested) {
                     return providers.semanticTokens(document, analysis.tokens(document));

@@ -13,13 +13,12 @@
 
 namespace islang {
 namespace {
-void write_diagnostic(std::ostream& out, const Sources& sources, std::string_view stage,
-                      const Diag& diagnostic) {
-    const auto& file = sources.containing(diagnostic.span);
+void write_diagnostic(std::ostream& out, analysis::SourceLocations& locations,
+                      std::string_view stage, const Diag& diagnostic) {
     out << "{\"stage\":";
     analysis::write_string(out, stage);
     out << ',';
-    analysis::write_location(out, file, diagnostic.span);
+    locations.write(out, diagnostic.span);
     out << ",\"message\":";
     analysis::write_string(out, diagnostic.message);
     if (diagnostic.severity == Severity::warning)
@@ -32,7 +31,7 @@ void write_diagnostic(std::ostream& out, const Sources& sources, std::string_vie
                 out << ',';
             first = false;
             out << '{';
-            analysis::write_location(out, sources.containing(note.span), note.span);
+            locations.write(out, note.span);
             out << ",\"message\":";
             analysis::write_string(out, note.message);
             out << '}';
@@ -43,6 +42,7 @@ void write_diagnostic(std::ostream& out, const Sources& sources, std::string_vie
 }
 std::string diagnostics_for(const Sources& sources, const CheckedModule& checked) {
     const auto& entry = sources.entry();
+    analysis::SourceLocations locations(sources);
     std::ostringstream out;
     out << '[';
     bool first = true;
@@ -55,7 +55,7 @@ std::string diagnostics_for(const Sources& sources, const CheckedModule& checked
         if (!first)
             out << ',';
         first = false;
-        write_diagnostic(out, sources, stage, diagnostic);
+        write_diagnostic(out, locations, stage, diagnostic);
     };
     for (const auto& diagnostic : checked.parse_errors)
         emit("parse", diagnostic);

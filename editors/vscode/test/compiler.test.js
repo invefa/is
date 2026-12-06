@@ -425,6 +425,17 @@ test("resolves a library from a buffer and places errors in the dependency file"
         assert.deepEqual(definition.position, [0, 4, 0, 32]);
         assert.ok(semantics.occurrences.every(item => item.range[1] <= Buffer.byteLength(source)));
 
+        const prefix = "/*" + "界🙂".repeat(80) + "*/ ";
+        await fs.writeFile(lib, "\ufeff// UTF-8 BOM and CRLF\r\n" + prefix +
+            "pub fn next(n:i32):i32 { n + 1 }\r// trailing line");
+        const indexed = await report(source, entry);
+        assert.deepEqual(indexed.diagnostics, []);
+        const linked = indexed.semantics.occurrences.find(item => item.declaration?.file &&
+            Buffer.from(source).subarray(...item.range).toString() === "next");
+        assert.deepEqual(linked.declaration.position, [1, prefix.length + 7, 1, prefix.length + 11]);
+        assert.deepEqual(indexed.semantics.entities[linked.target].definition.position,
+            [1, prefix.length + 4, 1, prefix.length + 32]);
+
         await fs.writeFile(lib, 'use text = "🙂"; pub use answer = missing;');
         const broken = await report(source, entry);
         assert.equal(path.normalize(broken.diagnostics[0].file), lib);
