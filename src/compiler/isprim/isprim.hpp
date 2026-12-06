@@ -58,8 +58,8 @@ class Isprim {
     std::string subscript(ParsentRef ref) const;
     std::vector<TuplePart> expanded_parts(const std::vector<TuplePart>& parts, bool pack) const;
     std::string list(const std::vector<TuplePart>& parts, bool pack,
-                     std::optional<ParsentRef> callee = {}) const;
-    std::string application(ParsentRef callee, const std::vector<ParsentRef>& arguments, bool pack) const;
+                     std::optional<ParsentRef> callee = {}, bool expanding = false) const;
+    std::string application(ParsentRef callee, const std::vector<ParsentRef>& arguments, bool pack, bool expanding = false) const;
     std::string expression_list(const std::vector<ParsentRef>& refs, std::string_view separator) const;
     std::string operand(ParsentRef ref) const;
 

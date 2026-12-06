@@ -51,6 +51,21 @@ const Binding* semantic::LexicalScope::resolve(std::string_view key) const {
     return nullptr;
 }
 
+const semantic::LexicalScope* semantic::LexicalScope::form_call() const {
+    for (auto env = this; env; env = env->parent) {
+        if (env->form_caller)
+            return env->form_caller;
+        if (env->name_boundary)
+            break;
+    }
+    return nullptr;
+}
+
+const Binding* semantic::LexicalScope::resolve_at_form_call(std::string_view key) const {
+    const auto* caller = form_call();
+    return caller ? caller->resolve(key) : nullptr;
+}
+
 Bindings semantic::LexicalScope::capture() const {
     Bindings captures;
     for (auto env = this; env; env = env->parent) {

@@ -142,6 +142,7 @@ struct Call {
 struct FormApplication {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
+    bool                    explicit_expansion{};
 };
 
 struct Lexeme {
@@ -344,6 +345,7 @@ struct Assignment {
 struct DoStmt {
     ParsentRef value;
     bool expand_fields{};
+    bool exported{};
 };
 
 struct Export {
@@ -363,6 +365,7 @@ struct Scope {
     std::optional<ParsentRef>  label{};
     bool                      comptime_bindings{};
     bool                      demand_regions{};
+    bool                      form_exports{};
 };
 
 struct ConstScope {
@@ -380,6 +383,7 @@ struct Form {
     std::vector<FormParameter>    parameters;
     std::optional<ParsentRef>      result;
     std::variant<ParsentRef, Scope> body;
+    bool                          expanding{};
 };
 
 struct Space {

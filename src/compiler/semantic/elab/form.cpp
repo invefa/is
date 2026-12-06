@@ -150,12 +150,14 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
 Result<CompentRef> Elaborator::run_form(const FormBody& body,
                                        const std::vector<EntRef>& arguments, Span span,
                                        const ConceptMembers* evidence,
-                                       const semantic::LexicalScope* caller) {
+                                       const semantic::LexicalScope* caller, FormExpansion* expansion) {
     const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
     if (trace)
         form_definitions.push_back((*body.source)[body.definition].span);
     semantic::LexicalScope captured{caller, body.captures};
     captured.name_boundary = true;
+    if (definition.expanding)
+        captured.form_caller = caller;
     captured.references.definition_boundary = true;
     semantic::LexicalScope local{&captured};
     local.references.guaranteed_members = evidence;
@@ -174,7 +176,14 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
             expression_body.tail = std::get<parser::ParsentRef>(definition.body);
             block = &expression_body;
         }
-        auto constructed = construct(*block, local, span, Construction::form);
+        if (definition.expanding && !block->introduces_done && !expansion)
+            return Diag{DiagId::invalid_operation, span, "form! control injection requires a statement application"};
+        if (definition.expanding && block->introduces_done)
+            captured.parent = nullptr;
+        if (expansion)
+            expansion->ignores_done = !block->introduces_done;
+        auto constructed = construct(*block, local, span, Construction::form, ConstructUse::result,
+                                     nullptr, expansion);
         if (!constructed)
             return constructed.error();
         return constructed->compent;
@@ -186,7 +195,8 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
 
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,
                                          const semantic::LexicalScope& env, Span span,
-                                         bool* constructed_region, std::optional<CompentRef> known_callee) {
+                                         bool* constructed_region, std::optional<CompentRef> known_callee,
+                                         FormExpansion* expansion) {
     std::optional<Compctx::RegionCreations> created;
     if (constructed_region)
         created.emplace(ctx);
@@ -197,7 +207,13 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     auto target = std::get_if<Form>(&ctx[callee->id]);
     if (!target)
         return Diag{DiagId::invalid_operation, span, "form application requires a form"};
-    auto result = apply_form_arguments(*target, application.arguments, env, span);
+    const auto* defined = std::get_if<FormBody>(&target->body);
+    const bool expanding = defined && std::get<parser::Form>((*defined->source)[defined->definition].as).expanding;
+    if (application.explicit_expansion && !expanding)
+        return Diag{DiagId::invalid_operation, span, "'!<' application requires form!"};
+    if (expanding && !application.explicit_expansion && !known_callee)
+        return Diag{DiagId::invalid_operation, span, "form! requires an explicit '!<' application"};
+    auto result = apply_form_arguments(*target, application.arguments, env, span, expansion);
     if (!result)
         return result.error();
     // A declaration can adopt a fresh region returned by an application.
@@ -207,7 +223,8 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
 }
 
 Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
-    std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span) {
+    std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
+    FormExpansion* expansion) {
     const auto form = description;
     std::vector<std::variant<parser::ParsentRef, EntRef>> flattened;
     std::size_t cursor = 0;
@@ -315,12 +332,12 @@ Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
             if (auto value = resolve_compent(*ref, env); !value)
                 return value.error();
     }
-    return invoke_form(form, arguments, span, &evidence, &env);
+    return invoke_form(form, arguments, span, &evidence, &env, expansion);
 }
 
 Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<EntRef>& arguments,
                                            Span span, const ConceptMembers* evidence,
-                                           const semantic::LexicalScope* caller) {
+                                           const semantic::LexicalScope* caller, FormExpansion* expansion) {
     constexpr std::size_t max_form_depth = 64;
     if (form_depth >= max_form_depth)
         return Diag{DiagId::invalid_operation, span, "form application depth limit exceeded"};
@@ -332,11 +349,11 @@ Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<E
                 return comptime_assert(arguments.front(), span, ctx,
                                            trace ? &trace->evaluations : nullptr);
             else
-                return run_form(body, arguments, span, evidence, caller);
+                return run_form(body, arguments, span, evidence, caller, expansion);
         },
         form.body);
     auto checked = [&]() -> Result<CompentRef> {
-        if (!result || !form.result)
+        if (!result || !form.result || (expansion && !expansion->falls_through))
             return result;
         auto constraint = *form.result;
         if (const auto* reference = std::get_if<ParameterReference>(&ctx[constraint]))

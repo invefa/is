@@ -10,6 +10,11 @@ Result<EntRef> Elaborator::resolve_compent(parser::ParsentRef ref, const semanti
     if (!id)
         return id.error();
     const auto span = parsent[ref].span;
+    if (std::holds_alternative<Name>(ctx[*id]) && env.form_call()) {
+        id = resolve_name(*id, span, &env);
+        if (!id)
+            return id.error();
+    }
     if (inferring_fns.contains(*id))
         return Diag{DiagId::invalid_operation, span, "recursive fn requires an explicit result type"};
     auto pending = pending_fns.find(*id);
@@ -84,13 +89,21 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return builtin_kind(ctx, builtins, keyword->kind);
     if (auto name = std::get_if<parser::Name>(&node.as)) {
         auto target = (name->builtin ? builtins : env).resolve(name->text);
+        if (!target && !name->builtin)
+            target = env.resolve_at_form_call(name->text);
         if (!target) {
             if (auto* probe = env.reference_probe(); probe && probe->allow_missing_name)
                 probe->unavailable = semantic::UnavailableReference{name->span};
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
         }
-        return interpret(access == Access::direct ? target->target
-                                                    : target->retained_name.value_or(target->target),
+        auto id = access == Access::direct ? target->target : target->retained_name.value_or(target->target);
+        if (!name->builtin && access == Access::normal && std::holds_alternative<Name>(ctx[id])) {
+            auto resolved = resolve_name(id, node.span, &env);
+            if (!resolved)
+                return resolved.error();
+            id = *resolved;
+        }
+        return interpret(id,
                          node.span, access, OccurrenceRole::reference,
                          target->declaration);
     }
@@ -233,7 +246,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return target.error();
         // Solving a name ends at the denoted compent, even if it is a constscope.
         if (std::holds_alternative<Name>(ctx[*target]))
-            return resolve_name(*target, node.span);
+            return resolve_name(*target, node.span, &env);
         if (std::holds_alternative<ConstScope>(ctx[*target]))
             return force_constscope(*target, node.span);
         if (std::holds_alternative<Concept>(ctx[*target]))

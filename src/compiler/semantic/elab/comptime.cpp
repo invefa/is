@@ -191,17 +191,100 @@ Result<Elaborator::Constructed> Elaborator::complete_construction_value(
     return Constructed{value.id};
 }
 
+void Elaborator::admit_form_regions(ConstructionFrame& frame, EntRef value) {
+    auto& expansion = *frame.expansion;
+    if (!expansion.falls_through || frame.regions.empty())
+        return;
+    const auto needed = needed_local_regions(SemTree{.tail = value}, frame.regions);
+    for (auto region : frame.regions)
+        if (needed.contains(region.id) && adopt_region(region.id))
+            declare_region(expansion.program, region, ctx.region_of(region.id)->initial);
+}
+
+Status Elaborator::emit_form_statement(ConstructionFrame& frame, EntRef value) {
+    auto& expansion = *frame.expansion;
+    const auto type = ctx.type_of_value(value.id);
+    if (!type) {
+        if (const auto* name = std::get_if<Name>(&ctx[value.id]); name && !name->spelling.empty())
+            return Diag{DiagId::unknown_name, value.span,
+                        "could not resolve injected name '" + name->spelling + "' at the form! application"};
+        return Diag{DiagId::invalid_operation, value.span, "injected statement requires a runtime value"};
+    }
+    if (!expansion.falls_through)
+        return std::monostate{};
+    admit_form_regions(frame, value);
+    expansion.program.statements.emplace_back(DoStmt{read_value(value)});
+    expansion.falls_through = *type != Compctx::never_type;
+    return std::monostate{};
+}
+
 Result<Elaborator::Constructed> Elaborator::execute_construction_block(const parser::Scope& block,
     ConstructionFrame& frame, Span span, ConstructUse tail_use) {
     auto& local = frame.scope;
+    auto execute = [&](parser::ParsentRef ref, ConstructUse position) -> Result<Constructed> {
+        if (frame.expansion && frame.expansion->ignores_done) {
+            const auto& node = parsent[ref];
+            if (const auto* transfer = std::get_if<parser::Exit>(&node.as)) {
+                auto target = elaborate_exit(*transfer, local, node.span);
+                if (!target)
+                    return target.error();
+                if (auto status = emit_form_statement(frame, {*target, node.span}); !status)
+                    return status.error();
+                return Constructed{ctx.intern_pack({}), ConstructionExit{}};
+            }
+        }
+        return construct_expression(ref, local, frame.mode, position);
+    };
+    auto inject = [&](const Binding& binding, Span span, bool replace) -> Status {
+        if (!frame.expansion)
+            return Diag{DiagId::invalid_operation, span, "pub injection requires a statement application of form!"};
+        auto& bindings = frame.expansion->caller.bindings;
+        auto previous = std::ranges::find(bindings, binding.name, &Binding::name);
+        if (previous == bindings.end())
+            bindings.push_back(binding);
+        else if (replace)
+            *previous = binding;
+        else if (previous->target != binding.target)
+            return Diag{DiagId::duplicate_binding, span,
+                        "injected binding conflicts with '" + binding.name + "'; use ':=' to replace"};
+        return std::monostate{};
+    };
     for (const auto& item : block.statements) {
         if (auto include = std::get_if<parser::Import>(&item)) {
+            if (block.form_exports && include->exported) {
+                const auto location = parsent[include->space].span;
+                if (!frame.expansion)
+                    return Diag{DiagId::invalid_operation, location,
+                                "pub injection requires a statement application of form!"};
+                Space exports;
+                if (auto status = import(*include, local, &exports); !status)
+                    return status.error();
+                for (const auto& binding : exports.exports)
+                    if (auto status = inject(binding, location, false); !status)
+                        return status.error();
+                if (frame.expansion->falls_through)
+                    admit_space(exports, frame.expansion->program);
+                continue;
+            }
             if (auto status = import(*include, local); !status)
                 return status.error();
             continue;
         }
         if (auto expr = std::get_if<parser::DoStmt>(&item)) {
             const auto& syntax = parsent[expr->value];
+            if (expr->exported) {
+                if (!frame.expansion)
+                    return Diag{DiagId::invalid_operation, syntax.span,
+                                "pub injection requires a statement application of form!"};
+                auto value = resolve_compent(expr->value, local);
+                if (!value)
+                    return value.error();
+                if (auto status = emit_form_statement(frame, *value); !status)
+                    return status.error();
+                if (!frame.expansion->falls_through)
+                    return Constructed{ctx.intern_pack({}), ConstructionExit{}};
+                continue;
+            }
             if (const auto* name = std::get_if<parser::Name>(&syntax.as);
                 frame.mode == Construction::constscope && name && !name->builtin &&
                 name->text != "_" && !local.resolve(name->text)) {
@@ -212,7 +295,7 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
                                          "unused unbound name '" + name->text + "'", Severity::warning});
                 continue;
             }
-            auto value = construct_expression(expr->value, local, frame.mode, ConstructUse::effect);
+            auto value = execute(expr->value, ConstructUse::effect);
             if (!value || value->exit)
                 return value;
             continue;
@@ -233,7 +316,7 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         if (!decl)
             return decl.error();
         std::optional<Compctx::RegionCreations> created;
-        if (frame.mode == Construction::constscope || block.demand_regions)
+        if (frame.mode == Construction::constscope || block.demand_regions || frame.expansion)
             created.emplace(ctx);
         const auto* retained = retained_binding(*decl);
         auto binding = retained ? Result<Constructed>{Constructed{make_retained_binding(*decl, *retained)}}
@@ -252,15 +335,28 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             for (const auto& step : value->initialization)
                 if (const auto* region = std::get_if<EntRef>(&step))
                     frame.regions.push_back(*region);
+        if (block.form_exports && decl->exported && decl->label && decl->label->text != "_") {
+            const bool replace = decl->binding_operator && decl->constraint.has_value();
+            if (auto status = inject(*find_binding(local.bindings, decl->label->text), decl->label->span,
+                                     replace); !status)
+                return status.error();
+            if (frame.expansion->falls_through) {
+                const EntRef value{binding->compent, parsent[decl->target].span};
+                if (const auto* space = std::get_if<Space>(&ctx[value.id]))
+                    admit_space(*space, frame.expansion->program);
+                else
+                    admit_form_regions(frame, value);
+            }
+        }
     }
     if (block.tail)
-        return construct_expression(*block.tail, local, frame.mode, tail_use);
+        return execute(*block.tail, tail_use);
     return Constructed{ctx.intern_pack({})};
 }
 
 Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block,
     semantic::LexicalScope& local, Span span, Construction mode, ConstructUse tail_use,
-    bool* ignores_done) {
+    bool* ignores_done, FormExpansion* expansion) {
     semantic::ExitTarget target{ExitKind::done, ExitId{next_exit++}, {}};
     target.comptime = true;
     if (auto status = bind_exit_label(target, block.label, local); !status)
@@ -270,7 +366,7 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     auto previous = local.exit_target;
     if (block.label && !target.ignored)
         local.exit_target = &target;
-    ConstructionFrame frame{local, mode, {}, {}};
+    ConstructionFrame frame{local, mode, {}, {}, expansion};
     auto result = execute_construction_block(block, frame, span, tail_use);
     local.exit_target = previous;
     if (!result)

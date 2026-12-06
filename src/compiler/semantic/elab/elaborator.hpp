@@ -134,7 +134,7 @@ class Elaborator {
                                  std::optional<OccurrenceRole> role = {},
                                  std::optional<Span> declaration = {});
 
-    Result<CompentRef> resolve_name(CompentRef id, Span span);
+    Result<CompentRef> resolve_name(CompentRef id, Span span, const semantic::LexicalScope* env = nullptr);
     const parser::Name* retained_binding(const parser::Declaration& decl) const;
     CompentRef make_retained_binding(const parser::Declaration& decl, const parser::Name& source_name);
 
@@ -167,9 +167,15 @@ class Elaborator {
                                                 ConceptProbeMode mode, ConceptMembers* members = nullptr);
     Result<CompentRef> evaluate_concept(CompentRef id, Span span);
     std::set<CompentRef> active_concepts;
+    struct FormExpansion {
+        semantic::LexicalScope& caller;
+        SemTree& program;
+        bool falls_through = true;
+        bool ignores_done{};
+    };
     Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,
                                      const ConceptMembers* evidence = nullptr,
-                                   const semantic::LexicalScope* caller = nullptr);
+                                   const semantic::LexicalScope* caller = nullptr, FormExpansion* expansion = nullptr);
 
     struct PattCapture {
         parser::Name name;
@@ -214,13 +220,15 @@ class Elaborator {
     Result<CompentRef> elaborate_form(parser::ParsentRef ref, const semantic::LexicalScope& env);
 
     Result<CompentRef> apply_form_arguments(const Form& form,
-        std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span);
+        std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
+        FormExpansion* expansion = nullptr);
     Result<CompentRef> apply_form(const parser::FormApplication& application,
                                  const semantic::LexicalScope& env, Span span,
-                                 bool* constructed_region, std::optional<CompentRef> known_callee = {});
+                                 bool* constructed_region, std::optional<CompentRef> known_callee = {},
+                                 FormExpansion* expansion = nullptr);
 
     Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span,
-                                const ConceptMembers* evidence, const semantic::LexicalScope* caller);
+                                const ConceptMembers* evidence, const semantic::LexicalScope* caller, FormExpansion* expansion);
 
     Result<CompentRef> conditional(const parser::Conditional& syntax, const semantic::LexicalScope& env,
                                    Span span, std::optional<CompentRef> expected = {});
@@ -290,17 +298,20 @@ class Elaborator {
         Construction mode;
         std::vector<EntRef> regions;
         std::vector<std::pair<EntRef, Span>> region_warnings;
+        FormExpansion* expansion{};
     };
 
     Result<Constructed> construct(const parser::Scope& block, semantic::LexicalScope& local, Span span,
                                    Construction mode, ConstructUse tail_use = ConstructUse::result,
-                                   bool* ignores_done = nullptr);
+                                   bool* ignores_done = nullptr, FormExpansion* expansion = nullptr);
     Result<Constructed> construct_expression(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                               Construction mode, ConstructUse use);
     Result<Constructed> construct_conditional(const parser::Conditional& condition,
                                                const semantic::LexicalScope& env, Span span, ConstructUse use);
     Result<Constructed> complete_construction_value(EntRef value, ConstructUse use,
                                                      bool may_defer);
+    void admit_form_regions(ConstructionFrame& frame, EntRef value);
+    Status emit_form_statement(ConstructionFrame& frame, EntRef value);
     Result<Constructed> execute_construction_block(const parser::Scope& block, ConstructionFrame& frame,
                                                    Span span, ConstructUse tail_use);
     Result<CompentRef> construct_assignment(const parser::Assignment& assignment, const semantic::LexicalScope& env,

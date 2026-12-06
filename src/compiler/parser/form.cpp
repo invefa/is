@@ -127,13 +127,13 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
 
 ParsentRef Parser::nest_form(std::size_t begin, FormGroups groups, std::optional<ParsentRef> result,
                      std::variant<ParsentRef, Scope> body, std::vector<Span> operators,
-                     std::optional<std::size_t> body_start) {
+                     std::optional<std::size_t> body_start, bool expanding) {
     for (auto i = groups.size(); i-- > 1;) {
         auto start = groups[i].front().name.span.begin;
-        body = node(start, Form{std::move(groups[i]), result, std::move(body)}, {}, body_start);
+        body = node(start, Form{std::move(groups[i]), result, std::move(body), expanding}, {}, body_start);
         result = kind_term("form", start);
     }
-    return node(begin, Form{std::move(groups.front()), result, std::move(body)},
+    return node(begin, Form{std::move(groups.front()), result, std::move(body), expanding},
                 std::move(operators), body_start);
 }
 
@@ -170,7 +170,7 @@ Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body,
     return parse_container(begin, keyword.text == "space");
 }
 
-Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
+Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body, bool expanding) {
     auto parameters = form_parameters();
     if (!parameters)
         return parameters.error();
@@ -189,7 +189,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
         expression_bindings = enclosing;
         if (!body)
             return body.error();
-        return nest_form(begin, std::move(parameters).value(), result, *body, {arrow}, arrow.begin);
+        return nest_form(begin, std::move(parameters).value(), result, *body, {arrow}, arrow.begin, expanding);
     }
     std::optional<ParsentRef> label;
     if (labeled_block()) {
@@ -203,7 +203,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
     if (block_body)
         *block_body = true;
     const auto body_start = previous().begin;
-    auto body = block(true);
+    auto body = block(true, false, nullptr, expanding);
     if (!body)
         return body.error();
     if (!take("}"))
@@ -211,12 +211,14 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body) {
     auto scope = std::move(body).value();
     scope.label = label;
     scope.introduces_done = !ignored_label(label);
-    return nest_form(begin, std::move(parameters).value(), result, std::move(scope), {}, body_start);
+    if (!scope.introduces_done && !expanding)
+        return expected("ignored form body label requires form!");
+    return nest_form(begin, std::move(parameters).value(), result, std::move(scope), {}, body_start, expanding);
 }
 
 std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::size_t begin,
                                               std::optional<ParsentRef> first,
-                                              std::vector<Span> operators) {
+                                              std::vector<Span> operators, bool explicit_expansion) {
     auto close = angle_closes[index];
     if (exit_label_boundary && (!close || (angle_end && *close >= *angle_end))) {
         // A following exit value can make consecutive closing angles look like a shift.
@@ -279,7 +281,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
             use_sugar(Sugar::argument_groups, boundary);
             operators.push_back(boundary);
             prepend_argument(arguments, first);
-            callee = node(begin, FormApplication{callee, std::move(arguments)},
+            callee = node(begin, FormApplication{callee, std::move(arguments), explicit_expansion},
                           std::move(operators));
             arguments.clear();
             operators = {boundary};
@@ -292,7 +294,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
         advance();
         operators.push_back(previous());
         prepend_argument(arguments, first);
-        return node(begin, FormApplication{callee, std::move(arguments)}, std::move(operators));
+        return node(begin, FormApplication{callee, std::move(arguments), explicit_expansion}, std::move(operators));
     }
 
     // An unmatched comparison must leave the ordinary infix parse intact.

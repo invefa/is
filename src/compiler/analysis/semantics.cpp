@@ -561,7 +561,7 @@ public:
                 return std::string(patt->lexical ? "patt$" : "patt");
             return type(ref);
         };
-        std::string signature = "form<";
+        std::string signature = syntax && syntax->expanding ? "form!<" : "form<";
         for (std::size_t i = 0; i < form.parameters.size(); ++i) {
             if (i != 0)
                 signature += ", ";

@@ -172,15 +172,16 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return status.error();
         return true;
     }
-    if (token.text == "form" && is_name(tokens[index + 1])) {
+    if (token.text == "form" && is_name(tokens[index + (tokens[index + 1].text == "!" ? 2 : 1)])) {
         use_sugar(Sugar::named_entity, token.span);
         auto begin = token.span.begin;
         advance();
+        const bool expanding = take("!");
         auto label = name();
         if (!label)
             return label.error();
         bool block_body = false;
-        auto form = parse_form(begin, &block_body);
+        auto form = parse_form(begin, &block_body, expanding);
         if (!form)
             return form.error();
         const auto constraint = binding_kind("form", begin);
@@ -290,8 +291,24 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return status.error();
         return true;
     }
-    if (exported)
-        return expected("expected a binding or named constructor after pub");
+    if (exported) {
+        if (!body.form_exports || operand)
+            return expected("expected a binding or named constructor after pub");
+        auto value = expression(1, true, false);
+        if (!value)
+            return value.error();
+        const auto op = statement_operator();
+        if (assignment(op.text)) {
+            auto item = parse_assignment(*value, op);
+            if (!item)
+                return item.error();
+            value = node(parsent[*value].span.begin, std::move(item).value(), {op.span});
+        }
+        if (!take(";"))
+            return expected("expected ';' after injected statement");
+        body.statements.emplace_back(DoStmt{*value, false, true});
+        return true;
+    }
     {
         auto lhs = expression(1, true, false);
         if (!lhs)

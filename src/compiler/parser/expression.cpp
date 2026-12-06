@@ -133,7 +133,7 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     if (take("mod"))
         return parse_mod(begin);
     if (take("form"))
-        return parse_form(begin);
+        return parse_form(begin, nullptr, take("!"));
     if (exit_label_boundary != boundary() && labeled_block()) {
         auto marker = control_label();
         if (!marker)
@@ -369,6 +369,14 @@ Result<ParsentRef> Parser::postfix(bool allow_struct_init) {
             lhs = dot(*lhs, begin, previous());
             if (!lhs)
                 return lhs.error();
+        } else if (token.text == "!" && tokens[index + 1].text == "<" &&
+                   token.span.end == tokens[index + 1].span.begin && angle_closes[index + 1]) {
+            const auto marker = token;
+            advance();
+            auto application = try_form_application(*lhs, begin, {}, {marker.span}, true);
+            if (!application)
+                return expected("expected form arguments after '!'");
+            lhs = *application;
         } else if (token.text == "!" || is_update(token.text)) {
             auto op = token;
             advance();

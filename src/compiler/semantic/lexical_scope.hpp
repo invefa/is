@@ -67,11 +67,14 @@ struct LexicalScope {
     bool                      unreachable{};
     ReferenceContext          references;
     bool                      name_boundary{};
+    const LexicalScope*       form_caller{};
     std::optional<std::size_t> composite_module{};
     ReferenceProbe* reference_probe() const;
     const Binding* guaranteed_member(CompentRef owner, std::string_view name) const;
     std::optional<CompentRef> construction_subject() const;
     const Binding* resolve(std::string_view key) const;
+    const LexicalScope* form_call() const;
+    const Binding* resolve_at_form_call(std::string_view key) const;
     Bindings capture() const;
 };
 

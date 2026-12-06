@@ -371,6 +371,8 @@ std::string Isprim::statement(const Statement& statement) const {
         return expression(ref) + ";";
     }
     auto output = expression(ref);
+    if (step.exported)
+        return "pub " + output + ";";
     if (trace && ctx && trace->scoped_compents.contains(key(parsent[ref].span)))
         if (auto result = resolved_compent(ref); result && !ctx->type_of_value(*result))
             output = "use patt _ = " + output;
@@ -537,15 +539,15 @@ std::vector<TuplePart> Isprim::expanded_parts(const std::vector<TuplePart>& part
 }
 
 std::string Isprim::application(ParsentRef callee, const std::vector<ParsentRef>& arguments,
-                                bool pack) const {
+                                bool pack, bool expanding) const {
     std::vector<TuplePart> parts;
     for (auto argument : arguments)
         parts.push_back({{}, argument});
-    return list(parts, pack, callee);
+    return list(parts, pack, callee, expanding);
 }
 
 std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
-                         std::optional<ParsentRef> callee) const {
+                         std::optional<ParsentRef> callee, bool expanding) const {
     const auto parts = expanded_parts(entries, pack);
     std::optional<std::size_t> last_expansion;
     std::vector<const SemanticTrace::ListExpansion*> plans(parts.size());
@@ -562,7 +564,7 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
         const bool expanded = trace && trace->expansions.contains(part.operand);
         if (!expanded && (!dependent || resolved_compent(part.operand)))
             continue;
-        if (!expanded || dependent || part.name || retain(Sugar::boundary_expansion)) {
+        if (expanding || !expanded || dependent || part.name || retain(Sugar::boundary_expansion)) {
             emitted_sugars.insert(Sugar::boundary_expansion);
             retained_expansion = true;
             continue;
@@ -609,6 +611,8 @@ std::string Isprim::list(const std::vector<TuplePart>& entries, bool pack,
         return name;
     };
     auto target = callee ? operand(*callee) : std::string{};
+    if (expanding)
+        target += "!";
     if (callee && last_expansion) {
         const auto compent = resolved_compent(*callee);
         const auto* fn = compent ? std::get_if<islang::Fn>(&(*ctx)[*compent]) : nullptr;
@@ -1202,7 +1206,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 return parameter.name.text + (parameter.external ? "!" : "") + constraint_suffix(term) +
                     (parameter.tail == ParameterTail::repeat ? " ..." : "");
             });
-            auto output = "form<" + parameters + ">";
+            auto output = std::string(item.expanding ? "form!<" : "form<") + parameters + ">";
             auto term = item.result ? constraint_spelling(*item.result) : std::string{};
             if (item.result && term.find('{') != std::string::npos &&
                 !std::holds_alternative<Group>(parsent[*item.result].as))
@@ -1222,7 +1226,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     return output + " => " + expression(*value);
                 return output + " " + block(expression_bodies.at(ref), false, Tail::construction);
             }
-            return output + " " + block(std::get<Scope>(item.body), false, Tail::construction);
+            const auto& body = std::get<Scope>(item.body);
+            return output + " " + block(body, false, body.introduces_done ? Tail::construction : Tail::normal);
         } else if constexpr (std::is_same_v<T, FnFromProto>) {
             auto prototype = operand(item.prototype);
             if (sugars.contains(Sugar::fn_expression_body) &&
@@ -1254,7 +1259,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             }
             return application(item.callee, item.arguments, false);
         } else if constexpr (std::is_same_v<T, FormApplication>) {
-            return application(item.callee, item.arguments, true);
+            return application(item.callee, item.arguments, true, item.explicit_expansion);
         } else if constexpr (std::is_same_v<T, Conditional>) {
             auto condition = expression(item.condition);
             auto unbraced = [&](auto ref) {

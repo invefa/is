@@ -93,7 +93,7 @@ class Parser {
     bool labeled_block(std::size_t offset = 0) const { return labeled_block_open(offset).has_value(); }
     Result<ParsentRef> scope_block(std::size_t begin, std::optional<ParsentRef> label = {});
     Result<Scope> block(bool braced, bool members = false,
-                        std::vector<Diag>* diagnostics = nullptr);
+                        std::vector<Diag>* diagnostics = nullptr, bool form_exports = false);
     Result<ParsentRef> parse_const(std::size_t begin, bool allow_struct_init = true);
     Result<ParsentRef> parse_match(std::size_t begin, Span keyword);
     Result<ParsentRef> parse_concept(std::size_t begin, Span keyword);
@@ -136,11 +136,11 @@ class Parser {
     Result<FormGroups> form_parameters(bool default_type = false);
     ParsentRef nest_form(std::size_t begin, FormGroups groups, std::optional<ParsentRef> result,
                          std::variant<ParsentRef, Scope> body, std::vector<Span> operators = {},
-                         std::optional<std::size_t> body_start = {});
-    Result<ParsentRef> parse_form(std::size_t begin, bool* block_body = nullptr);
+                         std::optional<std::size_t> body_start = {}, bool expanding = false);
+    Result<ParsentRef> parse_form(std::size_t begin, bool* block_body = nullptr, bool expanding = false);
     std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
                                                   std::optional<ParsentRef> first = {},
-                                                  std::vector<Span> operators = {});
+                                                  std::vector<Span> operators = {}, bool explicit_expansion = false);
     Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
                                   std::optional<ParsentRef> first = {},
                                   std::vector<Span> operators = {});

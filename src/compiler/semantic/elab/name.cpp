@@ -91,7 +91,7 @@ Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access
     return resolved;
 }
 
-Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {
+Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span, const semantic::LexicalScope* env) {
     std::set<CompentRef> seen;
     while (auto name = std::get_if<Name>(&ctx[id])) {
         if (auto failure = failed_bindings.find(id); failure != failed_bindings.end())
@@ -107,8 +107,14 @@ Result<CompentRef> Elaborator::resolve_name(CompentRef id, Span span) {
             id = *binding;
             continue;
         }
-        if (!name->target)
+        if (!name->target) {
+            if (env && !name->spelling.empty())
+                if (const auto* binding = env->resolve_at_form_call(name->spelling)) {
+                    id = binding->target;
+                    continue;
+                }
             return id;
+        }
         id = *name->target;
     }
     return id;
