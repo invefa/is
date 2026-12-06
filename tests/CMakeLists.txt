@@ -10,9 +10,11 @@ add_test(NAME examples COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/examples/run.cmake)
 add_test(NAME compiler_controls COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/controls.cmake)
+add_test(NAME comptime_controls COMMAND ${CMAKE_COMMAND}
+  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/comptime_loops.cmake)
 add_test(NAME modules COMMAND ${CMAKE_COMMAND}
   -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/modules.cmake)
-foreach(case IN ITEMS bindings calls captures categories composite control enum_regions literal_spans_calls lexical_dsl modules operators patterns staging sums unicode)
+foreach(case IN ITEMS bindings calls captures categories composite comptime_loops control enum_regions literal_spans_calls lexical_dsl modules operators patterns staging sums unicode)
   add_test(NAME language_${case} COMMAND isc --run
     ${CMAKE_CURRENT_SOURCE_DIR}/language/${case}.iss)
 endforeach()

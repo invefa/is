@@ -420,6 +420,35 @@ loop {
 assert(first == 7);
 ~~~
 
+
+`const while` 和 `const loop` 在编译期检查条件并执行循环体。每轮有独立的词法作用域。
+`use n = E` 建立当轮的绑定，`use n := E` 可以更新最近的、正在执行的编译期作用域中的绑定。
+`const E` 或 `E!` 可先求值再绑定。若最近的绑定来自运行时或已保存的词法环境，这次绑定留在当前作用域。
+`:=` 的原语写法是 `: _ =`。
+
+```islang
+const Total = {
+    use n = 0;
+    use total = 0;
+    #[comptime_loop_limit(100)]
+    const while n < 100 {
+        use n := const (n + 1);
+        use total := const (total + n);
+    };
+    done total;
+};
+assert_const<Total == 5050>;
+```
+
+`break` 可以交付编译期实体，`continue` 开始下一轮。`while` 在条件变为假时执行 `else`，
+没有 `else` 时交付空 pack `<>`。可以用标签跳转到外围编译期循环。
+
+默认每次进入一个循环最多执行 10000 轮。使用 `--comptime-loop-limit N` 调整全局上限。
+`#comptime_loop_limit(N)` 独占一行，`#[comptime_loop_limit(N)]` 可以写在行内。
+控制符影响所在词法作用域里从当前位置开始的循环，并被嵌套块继承。
+局部值超过全局上限时，在控制符处提示并使用全局上限。设为零时仍可以检查条件，
+条件为真的循环在第一次进入循环体前报错。
+
 ### 带标记的退出
 
 `@name { ... }` 为块提供标记，`const @name { ... }` 为编译期块提供标记。`while@name` 和 `loop@name` 标记整个循环，`while cond @name { ... }` 标记循环体的块。`if@name` 和 `match@name` 标记整个表达式。

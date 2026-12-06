@@ -35,6 +35,8 @@ class Parser {
     std::vector<Diag>*                    analysis_errors{};
     FileControls                          controls;
     bool                                  allow_unowned_region{};
+    std::optional<LoopLimit> loop_limit;
+    Result<LoopLimit> parse_loop_limit();
     bool                                  allow_external{true};
     std::optional<ParsentRef>             root_label;
     std::vector<Diag>                      sugar_errors;

@@ -16,7 +16,7 @@
 
 namespace {
 constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-prim|--analyze] "
-                       "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--] FILE|-\n"
+                       "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--comptime-loop-limit N] [--] FILE|-\n"
                        "       isc --analysis-server\n";
 
 std::optional<islang::parser::Sugars> select_sugars(std::string_view option) {
@@ -162,6 +162,14 @@ int run(std::span<const std::string> args) {
     const bool overlays_on_stdin = mode == "--analyze" && index < argc && args[index] == "--overlay-stdin";
     if (overlays_on_stdin)
         ++index;
+    auto loop_limit = islang::default_comptime_loop_limit;
+    if (index + 1 < argc && args[index] == "--comptime-loop-limit") {
+        if (!read_count(args[index + 1], loop_limit)) {
+            std::cerr << "Expected a nonnegative decimal compile-time loop limit\n";
+            return 2;
+        }
+        index += 2;
+    }
     bool escaped = index < argc && args[index] == "--";
     if (escaped)
         ++index;
@@ -224,7 +232,8 @@ int run(std::span<const std::string> args) {
         std::cerr << "Invalid analysis overlay frame\n";
         return 2;
     }
-    const islang::Sources text(input_source, std::move(source_path), mode == "--analyze", std::move(overlays));
+    const islang::Sources text(input_source, std::move(source_path), mode == "--analyze",
+                               std::move(overlays), nullptr, loop_limit);
     if (mode == "--analyze") {
         islang::analyze(text, std::cout);
         return 0;

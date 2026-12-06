@@ -288,12 +288,18 @@ struct Conditional {
     bool                      group_condition{};
 };
 
+struct LoopLimit {
+    std::size_t count;
+    Span span;
+};
+
 struct While {
     std::optional<ParsentRef> condition;
     ParsentRef                body;
     std::optional<ParsentRef> alternative;
     bool                      block_arms{};
     std::optional<ParsentRef>  label{};
+    std::optional<LoopLimit> comptime_limit{};
 };
 
 struct Exit {

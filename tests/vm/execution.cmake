@@ -176,7 +176,7 @@ check(--run "const ({ let mut n = 0; while n < 42 { n = n + 1; } else { n } })" 
 check(--run "const (while false { assert(false); } else { 42 })" 0 "42")
 check(--run "let mut n:i32; while false { n = 1; }; n" 1 "uninitialized region")
 check(--run "let n:i32; while true { n = 1; }" 1 "loop can initialize an immutable region more than once")
-check(--run "const (while true {})" 1 "compile-time evaluation step limit exceeded")
+check(--run "const (while true {})" 1 "compile-time loop exceeded its iteration limit")
 check(--run "let n:i64 = 4294967296; n + 1i64" 0 "4294967297")
 check(--run "use f = fn(x:i64):i64 => x * 2i64; f(4294967296)" 0 "8589934592")
 check(--run "struct S { static mut n:i64 = 4294967296, a:i64 }; let x = S{4294967297}; x.st" 1 "unknown member 'st'")
@@ -206,7 +206,7 @@ check(--run "const ({ let mut n = 0; loop { n = n + 1; if(n < 42) continue; brea
 check(--run "let mut n = 0; loop { n = n + 1; if(n < 42) continue; break n; }" 0 "42")
 check(--run "let x:i32; loop { x = 42; break; }; x" 0 "42")
 check(--run "break 1" 1 "control transfer has no enclosing target")
-check(--run "const (loop {})" 1 "compile-time evaluation step limit exceeded")
+check(--run "const (loop {})" 1 "compile-time loop exceeded its iteration limit")
 
 check(--run "use f = fn(b:bool):i32 { if b { return 42 } else { return 0 } }; f(true)" 0 "42")
 check(--run "use Build = const { done i32; missing; }; let x:Build = 42; x" 0 "42")

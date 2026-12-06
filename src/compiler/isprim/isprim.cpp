@@ -288,7 +288,8 @@ std::string Isprim::binding(const Declaration& declaration) const {
         const auto& constraint = *declaration.constraint;
         if (!constraint.term && retain(Sugar::use_constraint_omission))
             return output + " := " + expression(declaration.target);
-        auto term = constraint.term ? constraint_spelling(*constraint.term) : inferred_constraint(declaration);
+        auto term = constraint.term ? constraint_spelling(*constraint.term) :
+                    in_const_loop ? "_" : inferred_constraint(declaration);
         output += constraint_suffix(term);
     }
     return output + " = " + expression(declaration.target);
@@ -1117,7 +1118,17 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Solve>) {
             return operand(item.operand) + "!";
         } else if constexpr (std::is_same_v<T, ConstExpr>) {
-            return "const (" + expression(item.operand) + ")";
+            auto operand = item.operand;
+            while (const auto* group = std::get_if<Group>(&parsent[operand].as)) {
+                if (!group->inner)
+                    break;
+                operand = *group->inner;
+            }
+            const auto previous = in_const_loop;
+            in_const_loop |= std::holds_alternative<While>(parsent[operand].as);
+            auto result = "const (" + expression(item.operand) + ")";
+            in_const_loop = previous;
+            return result;
         } else if constexpr (std::is_same_v<T, Scope>) {
             if (item.demand_regions)
                 if (auto lowered = scoped_regions(item, parsent[ref].span); !lowered.empty())
@@ -1299,12 +1310,14 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             };
             auto body = arm(item.body);
             auto label = item.label ? expression(*item.label) : "";
+            const auto control = item.comptime_limit
+                ? "#[comptime_loop_limit(" + std::to_string(item.comptime_limit->count) + ")] " : "";
             if (!item.condition)
-                return "loop" + label + " " + body;
+                return control + "loop" + label + " " + body;
             auto condition = expression(*item.condition);
             auto output = item.block_arms ? "while" + label + " " + condition :
                 "while" + label + "(" + condition + ")";
-            output += " " + body;
+            output = control + output + " " + body;
             if (item.alternative)
                 output += " else " + arm(*item.alternative);
             return output;

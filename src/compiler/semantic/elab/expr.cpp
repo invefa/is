@@ -15,7 +15,7 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
 }
 
 Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
-                                                 const semantic::LexicalScope& env) {
+                                                 const semantic::LexicalScope& env, bool fold_literals) {
     static const std::map<std::string, Relation> relations{
         {"==", Relation::equal},  {"!=", Relation::unequal},    {"<", Relation::less},
         {">", Relation::greater}, {"<=", Relation::less_equal}, {">=", Relation::greater_equal}};
@@ -32,6 +32,13 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
               (is_scalar(kind) && equality)))
             return Diag{DiagId::invalid_operation, syntax.location,
                         "incompatible comparison operands"};
+        if (fold_literals && (is_number(kind) || kind == ValueType::character)) {
+            const auto* left = std::get_if<Literal>(&ctx[lhs->id]);
+            const auto* right = std::get_if<Literal>(&ctx[rhs->id]);
+            if (left && right)
+                return Compctx::boolean(compare(it->second, std::get<Number>(left->value),
+                                               std::get<Number>(right->value)));
+        }
         return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
     }
 
@@ -92,6 +99,17 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
     if (!shifting(*op) && kind != rhs_kind)
         return Diag{DiagId::invalid_operation, rhs->span, "arithmetic operand types differ"};
 
+    if (fold_literals) {
+        const auto* a = std::get_if<Literal>(&ctx[left.id]);
+        const auto* b = std::get_if<Literal>(&ctx[right.id]);
+        // Invalid operands still go through normal elaboration and diagnostics.
+        if (a && b && std::holds_alternative<Number>(b->value)) {
+            auto calculated = calculate(*op, std::get<Number>(a->value), std::get<Number>(b->value));
+            if (const auto* message = std::get_if<std::string>(&calculated))
+                return Diag{DiagId::invalid_operation, syntax.location, *message};
+            return ctx.intern_literal(std::get<Number>(calculated));
+        }
+    }
     return ctx.add(Expr{*ctx.type_of_value(left.id), BinaryExpr{*op, syntax.location, left, right}});
 }
 

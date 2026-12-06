@@ -52,6 +52,14 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
             record(node.span, *result, OccurrenceRole::expression);
         return result;
     }
+    if (const auto* loop = std::get_if<parser::While>(&node.as)) {
+        auto result = construct_loop(*loop, env, node.span, ConstructUse::result);
+        if (!result)
+            return result.error();
+        if (result->exit)
+            return Diag{DiagId::invalid_operation, node.span, "compile-time loop cannot exit this expression"};
+        return result->compent;
+    }
     if (const auto* match = std::get_if<parser::Match>(&node.as)) {
         auto result = construct_match(*match, env, node.span, ConstructUse::result);
         if (!result)
@@ -77,6 +85,13 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
         return eval_constant({*comparison, node.span});
     }
 
+    const auto* binary = std::get_if<parser::Binary>(&node.as);
+    if (binary && !trace) {
+        auto result = binary_expression(*binary, env, true);
+        if (!result || !ctx.type_of_value(*result))
+            return result;
+        return eval_constant(read_value({*result, node.span}));
+    }
     auto operand = resolve_compent(ref, env);
     if (!operand)
         return operand.error();

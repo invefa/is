@@ -41,6 +41,7 @@ class Compctx {
     std::map<std::pair<CompentRef, std::vector<CompentRef>>, CompentRef> constants;
     std::map<CompentRef, CompentRef> implicit_initializers;
     std::set<CompentRef> composite_literals;
+    std::optional<CompentRef> empty_pack;
     std::array<CompentRef, static_cast<std::size_t>(Kind::count)> kind_patterns{};
     std::map<PattKey, std::size_t>                                     patterns;
     std::map<std::pair<std::string, std::optional<CompentRef>>, CompentRef> retained_names;

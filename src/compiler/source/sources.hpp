@@ -33,6 +33,8 @@ struct ModuleImport {
     std::size_t path_segments;
 };
 
+inline constexpr std::size_t default_comptime_loop_limit = 10000;
+
 using SourceOverlays = std::map<std::filesystem::path, std::string>;
 
 // Parser references and spans are unique within a compilation. Each file has
@@ -46,6 +48,7 @@ class Sources {
     mutable std::set<std::size_t>                loading;
     SourceOverlays                               overlays;
     ParseCache*                                 parse_cache;
+    std::size_t                                 loop_limit;
     mutable std::vector<Diag>                    parse_errors;
 
     void parse_file(std::size_t index, bool recover) const;
@@ -53,7 +56,8 @@ class Sources {
 
 public:
     Sources(std::string_view text, std::filesystem::path path = {}, bool recover = false,
-            SourceOverlays overlays = {}, ParseCache* parse_cache = nullptr);
+            SourceOverlays overlays = {}, ParseCache* parse_cache = nullptr,
+            std::size_t loop_limit = default_comptime_loop_limit);
     Sources(const Sources&) = delete;
     Sources& operator=(const Sources&) = delete;
 
@@ -62,6 +66,7 @@ public:
     const SourceFile& entry() const { return files.front(); }
     const SourceFile& file(std::size_t id) const { return files[id]; }
     std::size_t file_count() const { return files.size(); }
+    std::size_t comptime_loop_limit() const { return loop_limit; }
     bool has_primitive_syntax() const;
     const std::vector<Diag>& diagnostics() const { return parse_errors; }
     std::size_t entry_node_count() const { return entry().end_node; }

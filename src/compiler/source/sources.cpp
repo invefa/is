@@ -17,8 +17,9 @@ fs::path source_path(std::string_view utf8) {
     return fs::path(std::u8string(utf8.begin(), utf8.end()));
 }
 
-Sources::Sources(std::string_view text, fs::path path, bool recover, SourceOverlays snapshots, ParseCache* cache)
-    : parse_cache(cache) {
+Sources::Sources(std::string_view text, fs::path path, bool recover, SourceOverlays snapshots, ParseCache* cache,
+                 std::size_t limit)
+    : parse_cache(cache), loop_limit(limit) {
     for (auto& [name, content] : snapshots) {
         std::error_code error;
         auto canonical = fs::weakly_canonical(name, error);

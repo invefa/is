@@ -85,6 +85,11 @@ Result<Scope> Parser::block(bool braced, bool members,
                     std::vector<Diag>* diagnostics, bool form_exports, MemberSyntax member_syntax) {
     struct Restore { bool& flag; bool saved; ~Restore() { flag = saved; } };
     const Restore policy{allow_unowned_region, allow_unowned_region};
+    struct RestoreLimit {
+        std::optional<LoopLimit>& current;
+        std::optional<LoopLimit> saved;
+        ~RestoreLimit() { current = saved; }
+    } limit{loop_limit, loop_limit};
     Scope body;
     body.form_exports = form_exports;
     body.member_syntax = member_syntax;
@@ -262,7 +267,7 @@ Result<ParsentRef> Parser::parse_control(std::size_t begin, bool is_while) {
             return arm.error();
         alternative = *arm;
     }
-    return node(begin, While{*condition, *body, alternative, !parenthesized, label},
+    return node(begin, While{*condition, *body, alternative, !parenthesized, label, loop_limit},
                 std::move(operators));
 }
 

@@ -80,7 +80,7 @@
         },
         {
           "name": "keyword.control.directive.islang",
-          "match": "#(?:[ \\t]*\\[)?[ \\t]*(?:allow|export|highlight|isprim|legacy_pattern|sugar)\\b"
+          "match": "#(?:[ \\t]*\\[)?[ \\t]*(?:allow|comptime_loop_limit|export|highlight|isprim|legacy_pattern|sugar)\\b"
         },
         {
           "name": "entity.name.function.islang",

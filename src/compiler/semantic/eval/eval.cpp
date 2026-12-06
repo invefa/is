@@ -640,6 +640,36 @@ Diag evaluation_diagnostic(const EvaluationFailure& failure) {
 }
 
 EvaluationResult<CompentRef> evaluate(EntRef use, Compctx& ctx, Evaluations* trace) {
+    const auto& subject = ctx[use.id];
+    if (std::holds_alternative<Literal>(subject))
+        return use.id;
+    if (has_type<Unit>(subject))
+        return Compctx::unit;
+
+    // A scalar operation over literals needs neither an evaluation frame nor a
+    // recursive walk. Keep the normal path when the caller records evaluations.
+    if (!trace) {
+        if (const auto* expression = std::get_if<Expr>(&subject)) {
+            if (const auto* binary = std::get_if<BinaryExpr>(&expression->as)) {
+                const auto* left = std::get_if<Literal>(&ctx[binary->lhs.id]);
+                const auto* right = std::get_if<Literal>(&ctx[binary->rhs.id]);
+                if (left && right) {
+                    auto result = calculate(binary->op, std::get<Number>(left->value),
+                                            std::get<Number>(right->value));
+                    if (const auto* message = std::get_if<std::string>(&result))
+                        return Diag{DiagId::invalid_operation, binary->location, *message};
+                    return ctx.intern_literal(std::get<Number>(result));
+                }
+            }
+            if (const auto* comparison = std::get_if<Comparison>(&expression->as)) {
+                const auto* left = std::get_if<Literal>(&ctx[comparison->lhs.id]);
+                const auto* right = std::get_if<Literal>(&ctx[comparison->rhs.id]);
+                if (left && right && std::holds_alternative<Number>(left->value))
+                    return Compctx::boolean(compare(comparison->relation,
+                        std::get<Number>(left->value), std::get<Number>(right->value)));
+            }
+        }
+    }
     Frame frame;
     Evaluations evaluations;
     auto value = Evaluator(ctx, trace ? &evaluations : nullptr).eval(use, frame);

@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/source/sources.hpp"
 #include <algorithm>
 
 namespace islang {
@@ -19,20 +20,49 @@ Result<CompentRef> Elaborator::construct_assignment(const parser::Assignment& as
 Result<Elaborator::Constructed> Elaborator::construct_expression(
     parser::ParsentRef ref, const semantic::LexicalScope& env, Construction mode, ConstructUse position) {
     const auto& node = parsent[ref];
-    if (auto exit = std::get_if<parser::Exit>(&node.as); exit && exit->kind == ExitKind::done) {
+    if (const auto* forced = std::get_if<parser::ConstExpr>(&node.as)) {
+        auto operand = forced->operand;
+        while (const auto* group = std::get_if<parser::Group>(&parsent[operand].as)) {
+            if (!group->inner)
+                break;
+            operand = *group->inner;
+        }
+        if (const auto* loop = std::get_if<parser::While>(&parsent[operand].as))
+            return construct_loop(*loop, env, node.span, position);
+    }
+    if (auto exit = std::get_if<parser::Exit>(&node.as); exit &&
+        (exit->kind == ExitKind::done || (mode == Construction::constscope &&
+         (exit->kind == ExitKind::break_ || exit->kind == ExitKind::continue_)))) {
         std::optional<ExitId> destination;
         if (exit->label) {
             auto target = find_exit_label(*exit->label, env, true);
             if (!target)
                 return target.error();
+            const auto expected = exit->kind == ExitKind::done ? ExitKind::done : ExitKind::break_;
+            if ((*target)->kind != expected)
+                return Diag{DiagId::invalid_operation, node.span, "incompatible compile-time exit target"};
             destination = (*target)->id;
+        } else if (exit->kind != ExitKind::done) {
+            for (auto scope = &env; scope && !scope->name_boundary; scope = scope->parent) {
+                const auto* target = scope->exit_target;
+                if (!target)
+                    continue;
+                if (target->kind == ExitKind::return_)
+                    break;
+                if (target->comptime && target->kind == ExitKind::break_) {
+                    destination = target->id;
+                    break;
+                }
+            }
+            if (!destination)
+                return Diag{DiagId::invalid_operation, node.span, "compile-time exit requires an enclosing const loop"};
         }
         if (!exit->value)
-            return Constructed{ctx.intern_pack({}), ConstructionExit{destination}};
+            return Constructed{ctx.intern_pack({}), ConstructionExit{destination, exit->kind}};
         auto result = construct_expression(*exit->value, env, mode, ConstructUse::result);
         if (!result || result->exit)
             return result;
-        return Constructed{result->compent, ConstructionExit{destination}};
+        return Constructed{result->compent, ConstructionExit{destination, exit->kind}};
     }
 
     if (auto block = std::get_if<parser::Scope>(&node.as); block && !block->introduces_done && !block->label) {
@@ -117,6 +147,9 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
                 record(node.span, *comparison, OccurrenceRole::expression);
             return comparison;
         }
+        if (!trace && position == ConstructUse::condition)
+            if (const auto* binary = std::get_if<parser::Binary>(&node.as))
+                return binary_expression(*binary, env, true);
         return elaborate_compent(ref, env);
     }();
     if (!resolved)
@@ -128,6 +161,94 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     const bool may_defer = position == ConstructUse::result &&
                            !std::holds_alternative<parser::While>(node.as);
     return complete_construction_value({*resolved, node.span}, position, may_defer);
+}
+
+Result<Elaborator::Constructed> Elaborator::construct_loop(const parser::While& loop,
+    const semantic::LexicalScope& env, Span span, ConstructUse position) {
+    const auto global = sources ? sources->comptime_loop_limit() : default_comptime_loop_limit;
+    auto limit = global;
+    if (loop.comptime_limit) {
+        const auto& local = *loop.comptime_limit;
+        limit = std::min(local.count, global);
+        if (local.count > global && warnings && warned_loop_limits.insert(local.span.begin).second)
+            warnings->push_back({DiagId::invalid_operation, local.span,
+                "local compile-time loop limit " + std::to_string(local.count) +
+                " exceeds global limit " + std::to_string(global) + "; using global limit",
+                Severity::warning});
+    }
+    semantic::LexicalScope loop_scope{&env};
+    semantic::ExitTarget target{ExitKind::break_, ExitId{next_exit++}, {}};
+    target.comptime = true;
+    if (auto status = bind_exit_label(target, loop.label, loop_scope); !status)
+        return status.error();
+    loop_scope.exit_target = &target;
+
+    auto arm = [&](parser::ParsentRef ref, const semantic::LexicalScope& parent, ConstructUse use)
+        -> Result<Constructed> {
+        const auto& node = parsent[ref];
+        if (const auto* block = std::get_if<parser::Scope>(&node.as)) {
+            semantic::LexicalScope local{&parent};
+            bool ignores_done = false;
+            auto result = construct(*block, local, node.span, Construction::constscope, use, &ignores_done);
+            if (result && result->exit && !result->exit->destination && !ignores_done)
+                return Constructed{result->compent};
+            return result;
+        }
+        return construct_expression(ref, parent, Construction::constscope, use);
+    };
+    for (std::size_t iteration = 0;; ++iteration) {
+        if (loop.condition) {
+            auto condition = construct_expression(*loop.condition, loop_scope, Construction::constscope,
+                                                  ConstructUse::condition);
+            if (!condition || condition->exit)
+                return condition;
+            if (condition->compent == Compctx::boolean(false)) {
+                if (loop.alternative)
+                    return arm(*loop.alternative, env, position);
+                return Constructed{ctx.intern_pack({})};
+            }
+            if (condition->compent != Compctx::boolean(true))
+                return Diag{DiagId::invalid_operation, parsent[*loop.condition].span, "expected bool condition"};
+        }
+        if (iteration == limit)
+            return Diag{DiagId::invalid_operation, span,
+                        "compile-time loop exceeded its iteration limit of " + std::to_string(limit)};
+        auto result = arm(loop.body, loop_scope, ConstructUse::effect);
+        if (!result)
+            return result;
+        if (!result->exit)
+            continue;
+        if (result->exit->destination != target.id)
+            return result;
+        if (result->exit->kind == ExitKind::break_)
+            return Constructed{result->compent};
+    }
+}
+
+semantic::LexicalScope& Elaborator::construction_binding_scope(
+    const parser::Declaration& decl, semantic::LexicalScope& local) {
+    if (!decl.binding_operator || !decl.constraint || decl.constraint->term || !decl.label ||
+        decl.injected || decl.exported || !local.resolve(decl.label->text))
+        return local;
+    semantic::LexicalScope* owner = nullptr;
+    bool in_loop = false;
+    for (auto scope = static_cast<const semantic::LexicalScope*>(&local);
+         scope && !scope->name_boundary; scope = scope->parent) {
+        if (!owner && find_binding(scope->bindings, decl.label->text)) {
+            auto active = std::ranges::find(construction_scopes, scope);
+            if (active != construction_scopes.end())
+                owner = *active;
+            else
+                return local;
+        }
+        const auto* target = scope->exit_target;
+        if (target && target->kind == ExitKind::return_)
+            break;
+        in_loop |= target && target->comptime && target->kind == ExitKind::break_;
+        if (in_loop && owner)
+            return *owner;
+    }
+    return local;
 }
 
 Result<Elaborator::Constructed> Elaborator::construct_conditional(const parser::Conditional& branch,
@@ -355,7 +476,8 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
                                 : construct_expression(decl->target, local, frame.mode, ConstructUse::binding);
         if (!binding || binding->exit)
             return binding;
-        if (auto status = establish_binding(*decl, binding->compent, local, retained != nullptr); !status)
+        auto& binding_scope = construction_binding_scope(*decl, local);
+        if (auto status = establish_binding(*decl, binding->compent, binding_scope, retained != nullptr); !status)
             return status.error();
         const bool constructed = created && created->contains(binding->compent);
         if (constructed) {
@@ -407,7 +529,9 @@ Result<Elaborator::Constructed> Elaborator::construct(const parser::Scope& block
     if (block.label && !target.ignored)
         local.exit_target = &target;
     ConstructionFrame frame{local, mode, {}, {}, expansion};
+    construction_scopes.push_back(&local);
     auto result = execute_construction_block(block, frame, span, tail_use);
+    construction_scopes.pop_back();
     local.exit_target = previous;
     if (!result)
         return result;

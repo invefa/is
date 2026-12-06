@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include <charconv>
 #include <utility>
 
 namespace islang::parser {
@@ -83,6 +84,26 @@ Status Parser::control_line(bool closed, std::size_t start) const {
         return Diag{DiagId::expected_token, tokens[start].span,
                     "open compiler control must occupy its own line; use '#[...]' inline"};
     return std::monostate{};
+}
+
+Result<LoopLimit> Parser::parse_loop_limit() {
+    const auto start = index;
+    advance();
+    const bool closed = take("[");
+    advance(); // comptime_loop_limit
+    if (!take("("))
+        return expected("expected '(' after comptime_loop_limit");
+    std::size_t limit{};
+    const auto digits = token.text;
+    const auto [last, error] = std::from_chars(digits.data(), digits.data() + digits.size(), limit);
+    if (error != std::errc{} || last != digits.data() + digits.size())
+        return expected("expected a nonnegative decimal loop limit");
+    advance();
+    if (auto status = close_control(closed, false); !status)
+        return status.error();
+    if (auto status = control_line(closed, start); !status)
+        return status.error();
+    return LoopLimit{limit, {tokens[start].span.begin, end}};
 }
 
 Status Parser::allow_control() {

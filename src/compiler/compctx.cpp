@@ -384,10 +384,20 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
 }
 
 CompentRef Compctx::intern_pack(Pack value) {
-    for (std::size_t i = 0; i < compents.size(); ++i)
-        if (const auto* prior = std::get_if<Pack>(&compents[i]); prior && *prior == value)
+    const bool empty = value == Pack{};
+    if (empty && empty_pack)
+        return *empty_pack;
+    for (std::size_t i = 0; i < compents.size(); ++i) {
+        if (const auto* prior = std::get_if<Pack>(&compents[i]); prior && *prior == value) {
+            if (empty)
+                empty_pack = CompentRef{i};
             return CompentRef{i};
-    return add(std::move(value));
+        }
+    }
+    const auto id = add(std::move(value));
+    if (empty)
+        empty_pack = id;
+    return id;
 }
 
 CompentRef Compctx::intern_struct(Struct value) {

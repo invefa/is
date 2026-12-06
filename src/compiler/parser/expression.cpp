@@ -7,6 +7,17 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
+    if (starts_control("comptime_loop_limit")) {
+        auto limit = parse_loop_limit();
+        if (!limit)
+            return limit.error();
+        if (token.text != "while" && token.text != "loop")
+            return expected("expected while or loop after comptime_loop_limit");
+        auto previous = std::exchange(loop_limit, *limit);
+        auto result = primary(allow_struct_init);
+        loop_limit = previous;
+        return result;
+    }
     if (token.text == "$") {
         if (tokens[index + 1].text == "{")
             return lexical_input();
@@ -107,7 +118,7 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
         auto body = primary();
         if (!body)
             return body.error();
-        return node(begin, While{{}, *body, {}, false, label}, {keyword});
+        return node(begin, While{{}, *body, {}, false, label, loop_limit}, {keyword});
     }
     if (take("return"))
         return parse_exit(begin, ExitKind::return_);

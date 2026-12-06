@@ -78,6 +78,7 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
             const auto* scoped = std::get_if<parser::Scope>(&syntax);
             const bool compent_statement = (scoped && scoped->in_bindings) ||
                 std::holds_alternative<parser::ConstScope>(syntax) ||
+                std::holds_alternative<parser::ConstExpr>(syntax) ||
                 std::holds_alternative<parser::Space>(syntax) ||
                 std::holds_alternative<parser::PattApplication>(syntax) ||
                 std::holds_alternative<parser::FormApplication>(syntax);

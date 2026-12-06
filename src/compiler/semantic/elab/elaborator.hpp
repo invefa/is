@@ -285,7 +285,8 @@ class Elaborator {
     Result<CompentRef> update(EntRef target, EntRef operand, BinaryOp op, bool old_value, Span span);
     Result<CompentRef> elaborate_update(const parser::Update& syntax, const semantic::LexicalScope& env,
                                          Span span);
-    Result<CompentRef> binary_expression(const parser::Binary& syntax, const semantic::LexicalScope& env);
+    Result<CompentRef> binary_expression(const parser::Binary& syntax, const semantic::LexicalScope& env,
+                                         bool fold_literals = false);
 
     Result<CompentRef> region(const parser::Let& syntax, const semantic::LexicalScope& env, Span span,
                               bool* constructed_region);
@@ -310,6 +311,7 @@ class Elaborator {
 
     struct ConstructionExit {
         std::optional<ExitId> destination{};
+        ExitKind kind{ExitKind::done};
     };
     struct Constructed {
         CompentRef compent;
@@ -329,6 +331,12 @@ class Elaborator {
                                    bool* ignores_done = nullptr, FormExpansion* expansion = nullptr);
     Result<Constructed> construct_expression(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                               Construction mode, ConstructUse use);
+    std::vector<semantic::LexicalScope*> construction_scopes;
+    std::set<std::size_t> warned_loop_limits;
+    semantic::LexicalScope& construction_binding_scope(
+        const parser::Declaration& declaration, semantic::LexicalScope& local);
+    Result<Constructed> construct_loop(const parser::While& loop,
+        const semantic::LexicalScope& env, Span span, ConstructUse position);
     Result<Constructed> construct_conditional(const parser::Conditional& condition,
                                                const semantic::LexicalScope& env, Span span, ConstructUse use);
     Result<Constructed> complete_construction_value(EntRef value, ConstructUse use,

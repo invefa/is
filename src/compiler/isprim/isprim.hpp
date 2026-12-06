@@ -38,6 +38,7 @@ class Isprim {
     std::string_view number_suffix(ParsentRef ref) const;
     const Path* implicit_owner(ParsentRef ref) const;
     bool retain(Sugar sugar) const;
+    mutable bool in_const_loop{};
     std::string inferred_constraint(const Declaration& declaration) const;
     std::string constraint_spelling(ParsentRef ref) const;
     std::string statement(const Statement& statement) const;

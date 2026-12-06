@@ -80,7 +80,11 @@ struct Relocate {
     void operator()(MatchArm& x) const { (*this)(x.pattern, x.value); }
     void operator()(Match& x) const { (*this)(x.subject, x.arms); }
     void operator()(Conditional& x) const { (*this)(x.condition, x.consequent, x.alternative); }
-    void operator()(While& x) const { (*this)(x.condition, x.body, x.alternative, x.label); }
+    void operator()(While& x) const {
+        (*this)(x.condition, x.body, x.alternative, x.label);
+        if (x.comptime_limit)
+            (*this)(x.comptime_limit->span);
+    }
     void operator()(Exit& x) const { (*this)(x.value, x.label); }
     void operator()(Binary& x) const { (*this)(x.location, x.lhs, x.rhs); }
     void operator()(Let& x) const { (*this)(x.type, x.initial); }

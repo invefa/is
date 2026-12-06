@@ -61,6 +61,13 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
     if (token.text == "#") {
         if (visibility.exported || visibility.injected)
             return expected("visibility requires a statement");
+        if (starts_control("comptime_loop_limit") && !operand) {
+            auto limit = parse_loop_limit();
+            if (!limit)
+                return limit.error();
+            loop_limit = *limit;
+            return true;
+        }
         if (starts_control("allow") && !operand) {
             if (auto status = allow_control(); !status)
                 return status.error();
