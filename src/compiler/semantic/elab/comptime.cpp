@@ -56,6 +56,10 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner)
         return construct_expression(*group->inner, env, mode, position);
 
+    if (const auto* match = std::get_if<parser::Match>(&node.as);
+        match && mode == Construction::constscope)
+        return construct_match(*match, env, node.span, position, position == ConstructUse::result);
+
     // A binding takes the compent as written. Explicit const still asks elab to evaluate.
     if (position == ConstructUse::binding && !std::holds_alternative<parser::ConstScope>(node.as)) {
         auto compent = elaborate_compent(ref, env);
@@ -222,6 +226,9 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         const auto* syntax = std::get_if<parser::Declaration>(&item);
         if (!syntax)
             return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
+        if (syntax->is_static)
+            return Diag{DiagId::invalid_operation, parsent[syntax->target].span,
+                        "static declaration requires a runtime scope"};
         auto decl = resolve_binding(*syntax, local);
         if (!decl)
             return decl.error();

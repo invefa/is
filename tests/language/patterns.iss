@@ -691,3 +691,28 @@ use Cached = @const { 42 };
 assert_const<!concept { (@:Cached) => patt const { ...; 42 } }!>;
 assert_const<Cached! == 42>;
 assert_const<concept { (@:Cached) => patt const { ...; 42 } }!>;
+
+use UsesLocal = concept { use T = i32; 42 => T };
+use patt concept { _ => (as ResolvedType) } = UsesLocal;
+assert_const<concept { ResolvedType <=> i32 }!>;
+assert_const<UsesLocal!>;
+
+use LocalSubject = concept { use Expected = i32; _ => Expected };
+use patt concept { _ => (as ExpectedType) } = LocalSubject;
+assert_const<concept { ExpectedType <=> i32, 42 => LocalSubject }!>;
+
+form PickType<T: type>: type {
+    done const match T {
+        i32 => bool,
+        type (as Base) => Base,
+        _ => missing,
+    };
+}
+assert_const<const PickType<i32> == bool>;
+assert_const<const PickType<type str> == str>;
+
+use MatchExit = const {
+    match i32 { i32 => done 42, _ => missing };
+    0
+};
+assert_const<MatchExit == 42>;

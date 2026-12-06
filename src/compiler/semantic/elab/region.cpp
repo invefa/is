@@ -5,8 +5,29 @@
 #include <ranges>
 
 namespace islang {
+Status Elaborator::promote_static_region(EntRef place, bool on_admission) {
+    const auto* region = ctx.region_of(place.id);
+    const auto initial = region->initial;
+    if (!initial || !is_scalar(ctx.value_basetype(initial->id)))
+        return Diag{DiagId::invalid_initializer, place.span,
+                    "static region requires a scalar constant initializer"};
+    auto constant = eval_constant(*initial);
+    if (!constant)
+        return constant.error();
+    ctx.set_region_initial(place.id, EntRef{*constant, initial->span});
+    if (on_admission)
+        pending_static_regions.insert(place.id);
+    else
+        ctx.set_static(place.id);
+    return std::monostate{};
+}
+
 bool Elaborator::adopt_region(CompentRef id) {
-    return std::holds_alternative<Region>(ctx[id]) && adopted_regions.insert(id).second;
+    if (!std::holds_alternative<Region>(ctx[id]) || !adopted_regions.insert(id).second)
+        return false;
+    if (pending_static_regions.erase(id))
+        ctx.set_static(id);
+    return true;
 }
 
 bool Elaborator::region_adopted(CompentRef id) const {
@@ -46,6 +67,8 @@ bool complete_struct(const Compctx& ctx, const Struct& type, const StructInit& i
 
 void Elaborator::declare_region(SemTree& scope, EntRef place, std::optional<EntRef> initial,
                                 bool use_defaults) {
+    if (ctx.region_of(place.id)->is_static)
+        return;
     if (initial) {
         auto init = std::get_if<InstanceInit>(&ctx[initial->id]);
         if (init && init->instance.id == place.id) {

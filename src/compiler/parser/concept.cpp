@@ -14,11 +14,12 @@ Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
             parser.concept_link_boundary = links;
         }
     } restore{*this, concept_subject, concept_link_boundary};
-    concept_subject = &form.subject;
     concept_link_boundary = closed ? std::nullopt : std::optional{boundary()};
     while (!closed || token.text != "}") {
         const auto start = token.span.begin;
         Scope setup;
+        bool uses_subject = false;
+        concept_subject = &uses_subject;
         if (closed && starts_binding()) {
             auto parsed = statement(setup, true, false);
             if (!parsed)
@@ -26,7 +27,8 @@ Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
             if (setup.tail)
                 return expected("expected a concept setup statement");
             auto scope = node(start, std::move(setup));
-            form.setup.push_back({form.requirements.size(), scope});
+            form.setup.push_back({form.requirements.size(), scope, uses_subject});
+            form.subject |= uses_subject;
             continue;
         }
         auto saved = std::exchange(requirement_boundary, boundary());
@@ -40,7 +42,8 @@ Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
                 return expected("expected '=>' or '<=>' in a concept requirement");
             setup.statements.emplace_back(DoStmt{*subject});
             auto scope = node(start, std::move(setup));
-            form.setup.push_back({form.requirements.size(), scope});
+            form.setup.push_back({form.requirements.size(), scope, uses_subject});
+            form.subject |= uses_subject;
             continue;
         }
         auto relation = previous();
@@ -50,6 +53,7 @@ Result<ParsentRef> Parser::parse_concept(std::size_t begin, Span keyword) {
         if (!constraint)
             return constraint.error();
         form.requirements.push_back({*subject, *constraint, relation, exact});
+        form.subject |= uses_subject;
         if (closed ? (!take(",") && !take(";")) : !take("&"))
             break;
     }

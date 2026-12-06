@@ -19,6 +19,7 @@ class Elaborator {
     std::map<std::size_t, Result<CompentRef>> modules;
     std::set<std::size_t> active_modules{0};
     std::set<CompentRef>                   adopted_regions;
+    std::set<CompentRef>                   pending_static_regions;
     std::set<CompentRef>                   space_owned_regions;
     std::set<SpaceSetup>                   admitted_space_setups;
     std::set<CompentRef>                   deferred_expressions;
@@ -145,6 +146,7 @@ class Elaborator {
 
     Result<CompentRef> elaborate_type(parser::ParsentRef ref, const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_constraint(parser::ParsentRef ref, const semantic::LexicalScope& env);
+    Result<CompentRef> as_constraint(EntRef compent);
     Result<bool> matches_constraint(EntRef target, CompentRef constraint,
                                     ConceptMembers* evidence = nullptr);
     Result<bool> test_concept_form(CompentRef form, EntRef argument, ConceptMembers* evidence);
@@ -155,8 +157,11 @@ class Elaborator {
     using ConceptOperand = std::variant<EntRef, semantic::UnavailableReference>;
     Result<ConceptCheck> check_concept(CompentRef id, Span span, bool collect_members,
                                       std::optional<EntRef> subject = {});
-    Result<bool> check_requirements(const parser::Concept& syntax, semantic::LexicalScope& env,
-                                    ConceptMembers* members);
+    Result<CompentRef> elaborate_concept(parser::ParsentRef ref, const parser::Concept& syntax,
+                                         const semantic::LexicalScope& env);
+    Status prepare_concept_setup(const parser::Concept::Setup& setup, semantic::LexicalScope& local);
+    Result<bool> check_requirements(const Concept& definition, const parser::Concept& syntax,
+                                    semantic::LexicalScope& env, ConceptMembers* members);
     enum class ConceptProbeMode { requirement, structure };
     Result<ConceptOperand> probe_concept_operand(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                                 ConceptProbeMode mode, ConceptMembers* members = nullptr);
@@ -308,6 +313,7 @@ class Elaborator {
                   SemTree* program = nullptr);
     void admit_space(const Space& value, SemTree& program);
     Status admit_artifact_region(EntRef region);
+    Status promote_static_region(EntRef region, bool on_admission = false);
     bool adopt_region(CompentRef id);
     bool region_adopted(CompentRef id) const;
     void release_region(CompentRef id);
@@ -316,6 +322,11 @@ class Elaborator {
 
     Result<CompentRef> construct_variant(CompentRef id, const parser::Call& call,
                                           const semantic::LexicalScope& env, Span span);
+    Result<CompentRef> elaborate_value_match(const parser::Match& syntax, EntRef value,
+                                              const semantic::LexicalScope& env, Span span,
+                                              std::optional<CompentRef> expected);
+    Result<Constructed> construct_match(const parser::Match& syntax, const semantic::LexicalScope& env,
+                                        Span span, ConstructUse position, bool may_defer_value = false);
     Result<CompentRef> elaborate_match(const parser::Match& syntax, const semantic::LexicalScope& env,
                                         Span span, std::optional<CompentRef> expected = {});
     Result<CompentRef> elaborate_enum(const parser::Enum& syntax, const semantic::LexicalScope& env, Span span);

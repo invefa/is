@@ -308,7 +308,9 @@ std::string Isprim::statement(const Statement& statement) const {
         }
         if (declaration->is_static) {
             const auto& let = std::get<Let>(parsent[declaration->target].as);
-            std::string output = let.mut ? "static mut " : "static ";
+            std::string output = declaration->exported ? "pub static " : "static ";
+            if (let.mut)
+                output += "mut ";
             output += declaration->label->text;
             output += ":";
             output += let.type ? expression(*let.type) : "_";

@@ -1258,18 +1258,26 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (definition.requirements.size() < count ||
                 (pattern.gaps.empty() && definition.requirements.size() != count))
                 return unmatched;
-            semantic::LexicalScope env{nullptr, predicate->captures};
+            const auto prepared = predicate->requirements;
+            semantic::LexicalScope captured{nullptr, predicate->captures};
             PattMatch matched;
             std::size_t part_index = 0;
             for (std::size_t i = 0; i < count; ++i) {
                 const auto& requirement = definition.requirements[i];
                 if (requirement.exact != pattern.relations[i])
                     return unmatched;
+                semantic::LexicalScope env{&captured};
+                if (i < prepared.size() && prepared[i].scope)
+                    env.bindings = *prepared[i].scope;
                 for (auto ref : {requirement.subject, requirement.constraint}) {
                     auto part = pattern.parts[part_index++];
                     if (std::get<Patt>(ctx[part]).op == PattOp::any)
                         continue;
-                    auto operand = probe_concept_operand(ref, env, ConceptProbeMode::structure);
+                    if (i >= prepared.size())
+                        return unmatched;
+                    const auto& resolved = ref == requirement.subject ? prepared[i].left : prepared[i].right;
+                    auto operand = resolved ? Result<ConceptOperand>{ConceptOperand{*resolved}} :
+                        probe_concept_operand(ref, env, ConceptProbeMode::structure);
                     if (!operand)
                         return operand.error();
                     const auto* value = std::get_if<EntRef>(&*operand);

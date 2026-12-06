@@ -173,7 +173,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     if (auto application = std::get_if<parser::PattApplication>(&node.as))
         return apply_patt(*application, env);
     if (auto concept_syntax = std::get_if<parser::Concept>(&node.as))
-        return ctx.add(Concept{ref, env.capture(), concept_syntax->subject});
+        return elaborate_concept(ref, *concept_syntax, env);
     if (auto external = std::get_if<parser::ExternalApplication>(&node.as))
         return external_application(*external, env, node.span, constructed_region);
     if (auto pattern = std::get_if<parser::LexicalPattern>(&node.as))

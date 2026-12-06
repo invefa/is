@@ -264,6 +264,7 @@ struct Concept {
     struct Setup {
         std::size_t before;
         ParsentRef scope;
+        bool subject{};
     };
     std::vector<Requirement> requirements;
     std::vector<Setup> setup;

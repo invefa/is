@@ -723,3 +723,22 @@ check(--run "#[legacy_pattern = true]\nuse P = pattern _; assert_const<concept {
 check(--run "let mut r: i32 = 42; assert_const<concept { r => patt let mut: i32 = 42 }!>; assert_const<!concept { r => patt let mut: i32 }!>; r" 0 "42")
 check(--run "use P = fn(value: i32, bool): i32; assert_const<concept { P => patt fn(_: _ ...): _ }!>; assert_const<!concept { P => patt fn((_ as: ::Kinds::Name): _ ...): _ }!>; 42" 0 "42")
 check(--run "use A = fn(i32, i32 ...): i32; use B = fn(i32, i32): i32; assert_const<const A != B>; assert_const<!concept { A => patt fn(i32, i32): i32 }!>; 42" 0 "42")
+
+check(--run [=[fn next(): i32 {
+    static let mut ticks: i32 = 40;
+    ticks += 1;
+    ticks
+}
+assert(next() == 41);
+next()]=] 0 "42")
+check(--run "const { static let count: i32 = 42; done count; }" 1 "static declaration requires a runtime scope")
+check(--run "fn invalid(n: i32) { static let count: i32 = n; count }; invalid(42)" 1 "compile-time constant")
+check(--run "const match i32 { bool => 42 }" 1 "no matching compile-time arm")
+
+check(--run [=[fn next_in_space(): i32 {
+    space Outer { pub space Inner { pub static mut ticks: i32 = 40; }; }
+    Outer::Inner::ticks += 1;
+    Outer::Inner::ticks
+}
+assert(next_in_space() == 41);
+next_in_space()]=] 0 "42")

@@ -9,18 +9,22 @@ Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, cons
     auto compent = resolve_compent(ref, env);
     if (!compent)
         return compent.error();
-    const auto& value = ctx[compent->id];
+    return as_constraint(*compent);
+}
+
+Result<CompentRef> Elaborator::as_constraint(EntRef compent) {
+    const auto& value = ctx[compent.id];
     if (auto prototype = std::get_if<FnProto>(&value))
         return prototype->signature;
     if (const auto* pack = std::get_if<Pack>(&value); pack && pack->parts.empty())
         return ctx.add(Patt{PattOp::pack});
     if (std::holds_alternative<Patt>(value) || std::holds_alternative<Concept>(value) ||
-        ctx.is_type(compent->id))
-        return compent->id;
+        ctx.is_type(compent.id))
+        return compent.id;
     if (auto form = std::get_if<Form>(&value); form && form->parameters.size() == 1 &&
         form->tail == parser::ParameterTail::none)
-        return compent->id;
-    return Diag{DiagId::invalid_operation, syntax.span,
+        return compent.id;
+    return Diag{DiagId::invalid_operation, compent.span,
                 "constraint requires a type, pattern, concept or single-parameter form"};
 }
 

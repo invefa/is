@@ -257,8 +257,10 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return true;
         }
     }
-    if (members && take("static")) {
-        if (auto status = declaration_list(body, true, true, exported, true); !status)
+    if (take("static")) {
+        if (take("let"))
+            use_sugar(Sugar::named_region, previous());
+        if (auto status = declaration_list(body, true, members, exported, true); !status)
             return status.error();
         return true;
     }

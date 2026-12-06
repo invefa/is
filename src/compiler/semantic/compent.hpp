@@ -53,12 +53,21 @@ struct ConstScope {
     bool                                   active{};
 };
 
+struct ConceptRequirement {
+    std::shared_ptr<const Bindings> scope;
+    std::optional<EntRef> left;
+    std::optional<EntRef> right;
+};
+
 struct Concept {
     std::optional<parser::ParsentRef> definition;
     Bindings captures;
     bool subject{};
     std::vector<CompentRef> conjunction{};
     std::optional<bool> satisfied{};
+    std::vector<ConceptRequirement> requirements{};
+    std::size_t prepared_setups{};
+    std::shared_ptr<const Bindings> deferred_setup_scope{};
 };
 
 using SpaceSetup = std::shared_ptr<const std::vector<SemNode>>;

@@ -150,6 +150,14 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
                 continue;
             }
             record(decl->label->span, *id, OccurrenceRole::binding);
+            if (decl->is_static && !file_scope) {
+                const auto candidate = std::ranges::find(created, *id, &EntRef::id);
+                if (candidate == created.end())
+                    return Diag{DiagId::invalid_operation, decl->label->span,
+                                "static declaration requires a newly constructed region"};
+                if (auto status = promote_static_region(*candidate, true); !status)
+                    return status.error();
+            }
             initialization[position].assign(created.begin(), created.end());
             if (const auto* nested = std::get_if<Space>(&ctx[*id]))
                 initialization[position].insert(initialization[position].end(),

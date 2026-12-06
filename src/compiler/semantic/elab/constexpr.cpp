@@ -52,6 +52,14 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
             record(node.span, *result, OccurrenceRole::expression);
         return result;
     }
+    if (const auto* match = std::get_if<parser::Match>(&node.as)) {
+        auto result = construct_match(*match, env, node.span, ConstructUse::result);
+        if (!result)
+            return result.error();
+        if (result->exit)
+            return Diag{DiagId::invalid_operation, node.span, "compile-time match cannot exit this expression"};
+        return result->compent;
+    }
     if (std::holds_alternative<parser::Conditional>(node.as)) {
         auto result = construct_expression(ref, env, Construction::constscope, ConstructUse::result);
         if (!result)
