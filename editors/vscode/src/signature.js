@@ -49,12 +49,13 @@ function formatTerm(text) {
 
 function signatureInfo(entity, definition) {
     if (!["fn", "fnproto", "fntype", "form"].includes(entity?.kind)) return undefined;
-    const keyword = entity.kind === "form" ? "form" : "fn";
-    const open = keyword === "form" ? "<" : "(";
-    const close = keyword === "form" ? ">" : ")";
+    const form = entity.kind === "form";
+    const keyword = form ? (entity.nonHygienic ? "form!" : "form") : "fn";
+    const open = form ? "<" : "(";
+    const close = form ? ">" : ")";
     const semantic = signatureParts(entity.detail ?? entity.valueType ?? "", open);
     const preview = (definition?.preview ?? entity.definition?.preview ?? "").replace(/\s*(?:\{ … \}|=> …)$/, "");
-    const formStart = preview.search(keyword === "form" ? /\bform\b/ : /\bfn\b/);
+    const formStart = preview.search(form ? /\bform\b/ : /\bfn\b/);
     const declared = formStart < 0 ? undefined : signatureParts(preview.slice(formStart), open);
     if (!semantic && !declared) return undefined;
     const source = declared?.parameters.length === semantic?.parameters.length ? declared : semantic ?? declared;
@@ -93,7 +94,7 @@ function declaredFormGroup(entity, group) {
     }
     if (!groups[group]) return undefined;
     const result = group + 1 < groups.length ? "form" : declared.result;
-    return { keyword: "form", open: "<", close: ">", parameters: groups[group],
+    return { keyword: entity.nonHygienic ? "form!" : "form", open: "<", close: ">", parameters: groups[group],
         result: formatTerm(result) };
 }
 

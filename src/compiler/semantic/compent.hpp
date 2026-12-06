@@ -51,6 +51,7 @@ struct ConstScope {
     Bindings                               captures;
     std::optional<CompentRef>              result;
     bool                                   active{};
+    std::shared_ptr<const Bindings>         form_caller{};
 };
 
 struct ConceptRequirement {
@@ -68,6 +69,7 @@ struct Concept {
     std::vector<ConceptRequirement> requirements{};
     std::size_t prepared_setups{};
     std::shared_ptr<const Bindings> deferred_setup_scope{};
+    std::shared_ptr<const Bindings> form_caller{};
 };
 
 using SpaceSetup = std::shared_ptr<const std::vector<SemNode>>;
@@ -233,6 +235,7 @@ struct SumType {
 struct CapturedScope {
     parser::ParsentRef definition;
     Bindings captures;
+    std::shared_ptr<const Bindings> form_caller{};
 };
 
 struct Scope {

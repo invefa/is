@@ -155,7 +155,7 @@ Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,
                 return ctx.add(Name{name.text, {}, name.span});
             }
             if (kind == Fragment::scope)
-                return ctx.add(Scope{{}, CapturedScope{*parsed, env.capture()}});
+                return ctx.add(Scope{{}, CapturedScope{*parsed, env.capture(), env.capture_form_call()}});
             return elaborate_compent(*parsed, env);
         }();
         if (!subject)
@@ -191,6 +191,11 @@ Result<CompentRef> Elaborator::redirect_scope(const parser::RedirectScope& redir
     const auto parsed = scope->captured->definition;
     semantic::LexicalScope lexical{&env, scope->captured->captures};
     lexical.name_boundary = true;
+    semantic::LexicalScope caller;
+    if (scope->captured->form_caller) {
+        caller.bindings = *scope->captured->form_caller;
+        lexical.form_caller = &caller;
+    }
     Bindings exposed;
     for (auto current = &env; current; current = current->parent) {
         for (const auto& binding : current->bindings)

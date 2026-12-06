@@ -17,6 +17,7 @@ Status Elaborator::prepare_concept_setup(const parser::Concept::Setup& setup,
 Result<CompentRef> Elaborator::elaborate_concept(parser::ParsentRef ref, const parser::Concept& syntax,
                                                 const semantic::LexicalScope& env) {
     Concept definition{ref, env.capture(), syntax.subject};
+    definition.form_caller = env.capture_form_call();
     semantic::LexicalScope local{&env};
     std::shared_ptr<const Bindings> scope;
     auto prepare_operand = [&](parser::ParsentRef operand) -> std::optional<EntRef> {
@@ -106,6 +107,11 @@ Result<Elaborator::ConceptCheck> Elaborator::check_concept(CompentRef id, Span s
         }
         const auto& syntax = std::get<parser::Concept>(parsent[*definition.definition].as);
         semantic::LexicalScope captured{nullptr, definition.captures};
+        semantic::LexicalScope caller;
+        if (definition.form_caller) {
+            caller.bindings = *definition.form_caller;
+            captured.form_caller = &caller;
+        }
         semantic::LexicalScope local{&captured};
         if (definition.subject)
             local.bindings.emplace_back("_", subject->id, subject->span);

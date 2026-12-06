@@ -231,6 +231,25 @@ async function checkExamples() {
     const target = await vscode.commands.executeCommand("vscode.executeDefinitionProvider", generic.uri, maker);
     assert.ok(target.some(link => (link.targetSelectionRange ?? link.range).start.line === 0));
 
+    const expansions = await open("examples/comptime/form_expansion.iss");
+    const expansionSource = expansions.getText();
+    const formDeclaration = expansionSource.indexOf("form! publish");
+    assert.match(await hoverAt(expansions, formDeclaration + "form!".length - 1), /Non-hygienic form/);
+    assert.match(await hoverAt(expansions, formDeclaration + "form! ".length), /form! publish/);
+    const injectedCall = expansionSource.indexOf("publish!<21>");
+    const injectedHover = await hoverAt(expansions, injectedCall);
+    assert.match(injectedHover, /Non-hygienic form application/);
+    assert.match(injectedHover, /Introduces answer/);
+    assert.match(injectedHover, /Transfers control to the caller/);
+
+    const callerValue = expansionSource.lastIndexOf("caller_value!<>");
+    for (const offset of [callerValue, callerValue + "caller_value!".length]) {
+        const result = await hoverAt(expansions, offset);
+        assert.match(result, /Result/);
+        assert.match(result, /literal/);
+        assert.match(result, /42/);
+    }
+
     const structural = await open("tests/language/patterns.iss");
     const structuralTokens = await tokensByName(structural);
     const patternExample = await open("examples/composite/patterns.iss");

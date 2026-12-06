@@ -52,7 +52,7 @@ Status Elaborator::bind_exit_label(semantic::ExitTarget& target,
                                   const semantic::LexicalScope& env) {
     if (!label)
         return std::monostate{};
-    auto compent = elaborate_compent(*label, env, Access::direct);
+    auto compent = elaborate_compent(*label, env, Access::binding_name);
     if (!compent)
         return compent.error();
     if (!std::holds_alternative<Name>(ctx[*compent]))
@@ -92,9 +92,12 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
     }
     const auto* bare = std::get_if<parser::Name>(&parsent[subject].as);
     const bool unbound = bare && !(bare->builtin ? builtins : env).resolve(bare->text);
+    const auto* quoted = std::get_if<parser::Retain>(&parsent[subject].as);
+    const bool literal_label = quoted && !quoted->resolve &&
+        std::holds_alternative<parser::Name>(parsent[quoted->operand].as);
     auto compent = unbound
         ? Result<CompentRef>{ctx.intern_name(bare->text == "_" ? "" : bare->text, {})}
-        : elaborate_compent(label, env, Access::normal);
+        : elaborate_compent(label, env, literal_label ? Access::raw : Access::normal);
     if (!compent)
         return compent.error();
     const auto* name = std::get_if<Name>(&ctx[*compent]);

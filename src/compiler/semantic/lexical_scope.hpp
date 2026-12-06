@@ -3,6 +3,7 @@
 #include "base/control.hpp"
 #include "compiler/lexer/location.hpp"
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -74,6 +75,7 @@ struct LexicalScope {
     std::optional<CompentRef> construction_subject() const;
     const Binding* resolve(std::string_view key) const;
     const LexicalScope* form_call() const;
+    std::shared_ptr<const Bindings> capture_form_call() const;
     const Binding* resolve_at_form_call(std::string_view key) const;
     Bindings capture() const;
 };

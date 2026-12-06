@@ -1,4 +1,5 @@
 #include "lexical_scope.hpp"
+#include <iterator>
 
 namespace islang {
 const Binding* find_binding(const Bindings& bindings, std::string_view key) {
@@ -61,9 +62,23 @@ const semantic::LexicalScope* semantic::LexicalScope::form_call() const {
     return nullptr;
 }
 
-const Binding* semantic::LexicalScope::resolve_at_form_call(std::string_view key) const {
+std::shared_ptr<const Bindings> semantic::LexicalScope::capture_form_call() const {
     const auto* caller = form_call();
-    return caller ? caller->resolve(key) : nullptr;
+    if (!caller)
+        return {};
+    auto bindings = caller->capture();
+    for (auto outer = caller->form_call(); outer; outer = outer->form_call()) {
+        auto names = outer->capture();
+        bindings.insert(bindings.end(), std::make_move_iterator(names.begin()), std::make_move_iterator(names.end()));
+    }
+    return std::make_shared<const Bindings>(std::move(bindings));
+}
+
+const Binding* semantic::LexicalScope::resolve_at_form_call(std::string_view key) const {
+    for (auto caller = form_call(); caller; caller = caller->form_call())
+        if (const auto* binding = caller->resolve(key))
+            return binding;
+    return nullptr;
 }
 
 Bindings semantic::LexicalScope::capture() const {

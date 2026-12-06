@@ -243,7 +243,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                         name && !name->builtin) {
                         if (const auto* member = lookup_member(*type, name->text, name->span)) {
                             record(name->span, member->target, OccurrenceRole::reference, member->declaration);
-                            return interpret(member->target, name->span, Access::normal);
+                            return interpret(member->target, name->span, Access::normal, &env);
                         }
                         if (!env.resolve(name->text))
                             return missing_member(*type, *name);

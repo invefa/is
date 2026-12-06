@@ -108,7 +108,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
             if (auto member = lookup_member(*type, name->text, name->span, &env)) {
                 declaration = member->declaration;
                 named_selection = SelectorKind::member;
-                return interpret(member->target, rhs.span, Access::normal);
+                return interpret(member->target, rhs.span, Access::normal, &env);
             }
         }
 
@@ -123,7 +123,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
             auto member = elaborate_path(*path, env, *type);
             if (!member)
                 return member.error();
-            return interpret(*member, rhs.span, Access::normal);
+            return interpret(*member, rhs.span, Access::normal, &env);
         }
         auto resolved = elaborate_compent(dot.rhs, env);
         if (!resolved && resolved.error().code == DiagId::unknown_name) {

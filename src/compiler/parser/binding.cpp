@@ -176,12 +176,12 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         use_sugar(Sugar::named_entity, token.span);
         auto begin = token.span.begin;
         advance();
-        const bool expanding = take("!");
+        const auto expansion_marker = take("!") ? std::optional{previous()} : std::nullopt;
         auto label = name();
         if (!label)
             return label.error();
         bool block_body = false;
-        auto form = parse_form(begin, &block_body, expanding);
+        auto form = parse_form(begin, &block_body, expansion_marker);
         if (!form)
             return form.error();
         const auto constraint = binding_kind("form", begin);
@@ -510,6 +510,10 @@ bool Parser::computed_binding(std::size_t start) const {
         if (text == "!" && (tokens[at + 1].text == "=" || tokens[at + 1].text == ":"))
             return true;
         if (text == "=" && at > start)
+            return true;
+        if (text == ":" && at > start &&
+            (tokens[at + 1].text == "=" ||
+             (tokens[at + 1].text == "_" && tokens[at + 2].text == "=")))
             return true;
         if (text == ":" || text == ";" || text == "," ||
             text == "}" || text == ")" || text == "in" || text == "as")

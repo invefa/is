@@ -84,7 +84,7 @@ std::optional<CompentRef> Elaborator::infer_form_result(const parser::Form& synt
 Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
                                             const semantic::LexicalScope& env) {
     const auto& definition = std::get<parser::Form>(parsent[ref].as);
-    Form form{{}, {}, FormBody{source, ref, env.capture()}};
+    Form form{{}, {}, FormBody{source, ref, env.capture(), env.capture_form_call()}};
     auto designation = [&](parser::ParsentRef term) -> Result<CompentRef> {
         auto ref = term;
         while (const auto* group = std::get_if<parser::Group>(&parsent[ref].as)) {
@@ -156,8 +156,13 @@ Result<CompentRef> Elaborator::run_form(const FormBody& body,
         form_definitions.push_back((*body.source)[body.definition].span);
     semantic::LexicalScope captured{caller, body.captures};
     captured.name_boundary = true;
+    semantic::LexicalScope retained_caller;
     if (definition.expanding)
         captured.form_caller = caller;
+    else if (body.form_caller) {
+        retained_caller.bindings = *body.form_caller;
+        captured.form_caller = &retained_caller;
+    }
     captured.references.definition_boundary = true;
     semantic::LexicalScope local{&captured};
     local.references.guaranteed_members = evidence;
@@ -216,6 +221,13 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     auto result = apply_form_arguments(*target, application.arguments, env, span, expansion);
     if (!result)
         return result.error();
+    if (trace) {
+        const bool transfers_control = expansion && expansion->transfers_control;
+        trace->form_calls.push_back({span, parsent[application.callee].span,
+                                    transfers_control ? std::nullopt : std::optional{*result}, expanding,
+                                    expansion ? expansion->published : std::vector<std::string>{},
+                                    expansion ? expansion->statements : 0, transfers_control});
+    }
     // A declaration can adopt a fresh region returned by an application.
     if (created && created->contains(*result))
         *constructed_region = true;

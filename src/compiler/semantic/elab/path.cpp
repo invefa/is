@@ -30,7 +30,7 @@ Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<cons
             record(name.span, *resolved, OccurrenceRole::reference, target->declaration);
             return *resolved;
         }
-        auto resolved = interpret(target->retained_name.value_or(target->target), name.span, Access::normal,
+        auto resolved = interpret(target->retained_name.value_or(target->target), name.span, Access::normal, name.builtin ? nullptr : &env,
                                   OccurrenceRole::reference, target->declaration);
         if (!resolved)
             return resolved.error();

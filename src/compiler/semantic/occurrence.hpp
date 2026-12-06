@@ -67,6 +67,16 @@ struct SemanticTrace {
     std::set<std::pair<std::size_t, std::size_t>> unused_scoped_regions;
     std::set<std::pair<std::size_t, std::size_t>> used_scoped_regions;
     Occurrences pattern_fields;
+    struct FormCall {
+        Span range;
+        Span callee;
+        std::optional<CompentRef> result;
+        bool non_hygienic{};
+        std::vector<std::string> published;
+        std::size_t statements{};
+        bool transfers_control{};
+    };
+    std::vector<FormCall> form_calls;
     // A null style means applications requested conflicting colors at this range.
     std::map<std::pair<std::size_t, std::size_t>, std::optional<Highlight>> contextual_highlights;
     std::map<std::pair<std::size_t, std::size_t>, std::vector<parser::ParsentRef>> lexical_fragments;

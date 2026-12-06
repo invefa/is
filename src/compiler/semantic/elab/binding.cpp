@@ -5,7 +5,7 @@ Result<parser::Declaration> Elaborator::resolve_binding(const parser::Declaratio
                                                         const semantic::LexicalScope& env) {
     if (!decl.computed_name)
         return decl;
-    auto computed = elaborate_compent(*decl.computed_name, env, Access::direct);
+    auto computed = elaborate_compent(*decl.computed_name, env, Access::binding_name);
     if (!computed)
         return computed.error();
     const auto span = parsent[*decl.computed_name].span;
@@ -63,7 +63,7 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
         return resolved.error();
     const auto& decl = *resolved;
     bool constructed_region = false;
-    const auto* self = retained_binding(decl);
+    const auto* self = retained_binding(decl, env);
     auto target = self ? Result<CompentRef>{make_retained_binding(decl, *self)}
                        : elaborate_compent(decl.target, env, Access::normal, &constructed_region);
     if (!target)

@@ -2,7 +2,8 @@
 #include "compiler/semantic/eval/eval.hpp"
 
 namespace islang {
-const parser::Name* Elaborator::retained_binding(const parser::Declaration& decl) const {
+const parser::Name* Elaborator::retained_binding(const parser::Declaration& decl,
+                                                  const semantic::LexicalScope& env) const {
     if (!decl.label)
         return nullptr;
     auto unwrap = [&](parser::ParsentRef ref) -> const parser::AstNode& {
@@ -17,7 +18,8 @@ const parser::Name* Elaborator::retained_binding(const parser::Declaration& decl
     if (!retain || retain->resolve)
         return nullptr;
     const auto* name = std::get_if<parser::Name>(&unwrap(retain->operand).as);
-    return name && !name->builtin && (name->text == "_" || name->text == decl.label->text) ? name : nullptr;
+    return name && !name->builtin && (name->text == "_" ||
+        (!env.form_call() && name->text == decl.label->text)) ? name : nullptr;
 }
 
 Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
@@ -71,11 +73,12 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
 }
 
 Result<CompentRef> Elaborator::interpret(CompentRef id, Span span, Access access,
+                                         const semantic::LexicalScope* env,
                                          std::optional<OccurrenceRole> role,
                                          std::optional<Span> declaration) {
     auto resolved = [&]() -> Result<CompentRef> {
-        if (access != Access::direct)
-            return resolve_name(id, span);
+        if (access != Access::direct && access != Access::binding_name)
+            return resolve_name(id, span, access == Access::normal ? env : nullptr);
         if (auto failure = failed_bindings.find(id); failure != failed_bindings.end())
             return failure->second;
         if (pending.contains(id))

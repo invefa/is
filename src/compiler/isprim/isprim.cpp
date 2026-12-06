@@ -1098,7 +1098,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             const auto prefix = item.resolve ? "@:" : "@";
             const auto& value = parsent[item.operand].as;
             if (std::holds_alternative<Name>(value) || std::holds_alternative<Path>(value) ||
-                std::holds_alternative<Group>(value))
+                std::holds_alternative<Group>(value) ||
+                (!item.resolve && std::holds_alternative<Retain>(value)))
                 return prefix + expression(item.operand);
             return prefix + ("(" + expression(item.operand) + ")");
         } else if constexpr (std::is_same_v<T, Solve>) {

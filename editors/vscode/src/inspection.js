@@ -228,6 +228,7 @@ function describe(entity, id, spelling, definition, context, definitionHere, exp
         const base = typeLabels[underlying?.kind];
         if (underlying?.kind !== "type" && base) label = "nominal " + base;
     }
+    if (entity.kind === "form" && entity.nonHygienic) label = "Non-hygienic form";
     section(result, detailed && !instantiated ? label + " #" + id : label);
     if (entity.product) {
         const { kind, order } = entity.product;
@@ -290,6 +291,60 @@ function appendPrimitive(markdown, state, span, original) {
     }
 }
 
+function formCalls(state, span) {
+    return (state.report.semantics?.formApplications ?? []).filter(call =>
+        call.range[0] === span[0] && call.range[1] === span[1]);
+}
+
+function formCallsAt(document, position, state) {
+    const offset = document.offsetAt(position);
+    const candidates = (state.report.semantics?.formApplications ?? []).filter(call => {
+        const [start, end] = documentOffsets(state.offsets, call.callee);
+        return start <= offset && offset < end;
+    });
+    const closest = candidates.reduce((best, call) =>
+        !best || call.range[1] - call.range[0] < best.range[1] - best.range[0] ? call : best, undefined);
+    return closest ? formCalls(state, closest.range) : [];
+}
+
+function describeFormCalls(calls, context) {
+    const entities = context.state.report.semantics.entities;
+    const distinct = new Map();
+    for (const call of calls) {
+        const result = entities[call.result];
+        const key = JSON.stringify([result && entityShape(result), result?.detail, result?.constant,
+            call.nonHygienic, call.transfersControl, call.published, call.statements]);
+        distinct.set(key, call);
+    }
+    const contents = [];
+    for (const call of [...distinct.values()].slice(0, context.detailed ? 6 : 1)) {
+        const markdown = new vscode.MarkdownString();
+        section(markdown, call.nonHygienic ? "Non-hygienic form application" : "Form application");
+        if (call.published.length) {
+            markdown.appendMarkdown("\n\n");
+            markdown.appendText("Introduces " + call.published.join(", ") + ".");
+        }
+        if (call.statements) {
+            markdown.appendMarkdown("\n\n");
+            markdown.appendText("Injects " + call.statements +
+                (call.statements === 1 ? " statement." : " statements."));
+        }
+        if (call.transfersControl) {
+            markdown.appendMarkdown("\n\n");
+            markdown.appendText("Transfers control to the caller.");
+        }
+        contents.push(markdown);
+        const entity = entities[call.result];
+        if (entity) {
+            section(markdown, "Result");
+            const result = describe(entity, call.result, "", undefined,
+                { ...context, instantiated: true }, false, true);
+            contents.push(result);
+        }
+    }
+    return contents;
+}
+
 function hoverOperator(document, state, entry, matching, config, detailed) {
     const location = range(document, state, entry.span);
     const spelling = document.getText(location);
@@ -306,7 +361,15 @@ function hoverOperator(document, state, entry, matching, config, detailed) {
             ["Sum type pattern", "Pattern category", "Constructor pattern",
                 "Place pattern", "Writable place pattern"].includes(node.label) ? node.label :
         node.kind === "binary" ? binaryOperators.get(node.label) : operatorKinds.get(node.kind);
-    section(result, operation ?? "Operator");
+    section(result, node.kind === "form" && spelling === "!" ? "Non-hygienic form" : operation ?? "Operator");
+    const applications = formCalls(state, node.range);
+    if (applications.length) {
+        const source = document.getText(range(document, state, node.range));
+        sourceCode(result, source);
+        if (detailed) appendPrimitive(result, state, node.range, source);
+        return new vscode.Hover([result, ...describeFormCalls(applications, { document, state, config, detailed })],
+            location);
+    }
     const targetRange = ["binding", "export"].includes(node.kind) ? node.selection : node.range;
     const targets = (node.selection ? state.sourceOccurrences : matching).filter(item =>
         item.range[0] === targetRange[0] && item.range[1] === targetRange[1] &&
@@ -487,6 +550,7 @@ function hover(document, position, state) {
     const first = matching[0];
     const hint = declaredAt(document, position, state);
     const context = { document, state, config, detailed };
+    const applications = formCallsAt(document, position, state);
     if (hint?.entity.guarantee || hint?.entity.requirement) {
         return hoverRequirement(document, state, hint);
     }
@@ -515,7 +579,9 @@ function hover(document, position, state) {
             return hoverPattern(document, state, pattern, undefined, first, undefined);
     }
     if (!first) {
-        return undefined;
+        return applications.length
+            ? new vscode.Hover(describeFormCalls(applications, context), range(document, state, applications[0].callee))
+            : undefined;
     }
 
     const { entities, bindingSources } = state.report.semantics;
@@ -558,6 +624,8 @@ function hover(document, position, state) {
             contents.push(expression);
         }
     }
+    if (applications.length)
+        contents.push(...describeFormCalls(applications, context));
     return new vscode.Hover(contents, location);
 }
 

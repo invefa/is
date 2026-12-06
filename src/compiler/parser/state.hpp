@@ -137,7 +137,8 @@ class Parser {
     ParsentRef nest_form(std::size_t begin, FormGroups groups, std::optional<ParsentRef> result,
                          std::variant<ParsentRef, Scope> body, std::vector<Span> operators = {},
                          std::optional<std::size_t> body_start = {}, bool expanding = false);
-    Result<ParsentRef> parse_form(std::size_t begin, bool* block_body = nullptr, bool expanding = false);
+    Result<ParsentRef> parse_form(std::size_t begin, bool* block_body = nullptr,
+                                  std::optional<Span> expansion_marker = {});
     std::optional<ParsentRef> try_form_application(ParsentRef callee, std::size_t begin,
                                                   std::optional<ParsentRef> first = {},
                                                   std::vector<Span> operators = {}, bool explicit_expansion = false);

@@ -170,7 +170,12 @@ Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body,
     return parse_container(begin, keyword.text == "space");
 }
 
-Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body, bool expanding) {
+Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body,
+                                      std::optional<Span> expansion_marker) {
+    const bool expanding = expansion_marker.has_value();
+    std::vector<Span> operators;
+    if (expansion_marker)
+        operators.push_back(*expansion_marker);
     auto parameters = form_parameters();
     if (!parameters)
         return parameters.error();
@@ -189,7 +194,9 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body, bool 
         expression_bindings = enclosing;
         if (!body)
             return body.error();
-        return nest_form(begin, std::move(parameters).value(), result, *body, {arrow}, arrow.begin, expanding);
+        operators.push_back(arrow);
+        return nest_form(begin, std::move(parameters).value(), result, *body, std::move(operators),
+                         arrow.begin, expanding);
     }
     std::optional<ParsentRef> label;
     if (labeled_block()) {
@@ -213,7 +220,7 @@ Result<ParsentRef> Parser::parse_form(std::size_t begin, bool* block_body, bool 
     scope.introduces_done = !ignored_label(label);
     if (!scope.introduces_done && !expanding)
         return expected("ignored form body label requires form!");
-    return nest_form(begin, std::move(parameters).value(), result, std::move(scope), {}, body_start, expanding);
+    return nest_form(begin, std::move(parameters).value(), result, std::move(scope), std::move(operators), body_start, expanding);
 }
 
 std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::size_t begin,

@@ -215,6 +215,8 @@ Status Elaborator::emit_form_statement(ConstructionFrame& frame, EntRef value) {
     admit_form_regions(frame, value);
     expansion.program.statements.emplace_back(DoStmt{read_value(value)});
     expansion.falls_through = *type != Compctx::never_type;
+    expansion.transfers_control |= !expansion.falls_through;
+    ++expansion.statements;
     return std::monostate{};
 }
 
@@ -247,6 +249,8 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         else if (previous->target != binding.target)
             return Diag{DiagId::duplicate_binding, span,
                         "injected binding conflicts with '" + binding.name + "'; use ':=' to replace"};
+        if (trace && std::ranges::find(frame.expansion->published, binding.name) == frame.expansion->published.end())
+            frame.expansion->published.push_back(binding.name);
         return std::monostate{};
     };
     for (const auto& item : block.statements) {
@@ -318,7 +322,7 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         std::optional<Compctx::RegionCreations> created;
         if (frame.mode == Construction::constscope || block.demand_regions || frame.expansion)
             created.emplace(ctx);
-        const auto* retained = retained_binding(*decl);
+        const auto* retained = retained_binding(*decl, local);
         auto binding = retained ? Result<Constructed>{Constructed{make_retained_binding(*decl, *retained)}}
                                 : construct_expression(decl->target, local, frame.mode, ConstructUse::binding);
         if (!binding || binding->exit)

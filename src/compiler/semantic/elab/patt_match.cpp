@@ -1260,6 +1260,11 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             const auto prepared = predicate->requirements;
             semantic::LexicalScope captured{nullptr, predicate->captures};
+            semantic::LexicalScope caller;
+            if (predicate->form_caller) {
+                caller.bindings = *predicate->form_caller;
+                captured.form_caller = &caller;
+            }
             PattMatch matched;
             std::size_t part_index = 0;
             for (std::size_t i = 0; i < count; ++i) {

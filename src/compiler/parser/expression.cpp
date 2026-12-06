@@ -133,7 +133,7 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     if (take("mod"))
         return parse_mod(begin);
     if (take("form"))
-        return parse_form(begin, nullptr, take("!"));
+        return parse_form(begin, nullptr, take("!") ? std::optional{previous()} : std::nullopt);
     if (exit_label_boundary != boundary() && labeled_block()) {
         auto marker = control_label();
         if (!marker)

@@ -120,7 +120,7 @@ class Elaborator {
     Diag type_mismatch(Span span, std::string message, CompentRef expected, CompentRef actual,
                        DiagId code = DiagId::invalid_operation) const;
 
-    enum class Access { normal, raw, direct };
+    enum class Access { normal, raw, direct, binding_name };
     enum class Admission { unowned, constructed_here };
 
     bool is_form_instantiation(Span range) const;
@@ -131,11 +131,13 @@ class Elaborator {
     EvaluationResult<CompentRef> evaluate_value(EntRef value);
 
     Result<CompentRef> interpret(CompentRef id, Span span, Access access,
+                                 const semantic::LexicalScope* env,
                                  std::optional<OccurrenceRole> role = {},
                                  std::optional<Span> declaration = {});
 
     Result<CompentRef> resolve_name(CompentRef id, Span span, const semantic::LexicalScope* env = nullptr);
-    const parser::Name* retained_binding(const parser::Declaration& decl) const;
+    const parser::Name* retained_binding(const parser::Declaration& decl,
+                                         const semantic::LexicalScope& env) const;
     CompentRef make_retained_binding(const parser::Declaration& decl, const parser::Name& source_name);
 
     Result<CompentRef> elaborate_constscope(parser::ParsentRef ref, const semantic::LexicalScope& env,
@@ -172,6 +174,9 @@ class Elaborator {
         SemTree& program;
         bool falls_through = true;
         bool ignores_done{};
+        std::vector<std::string> published{};
+        std::size_t statements{};
+        bool transfers_control{};
     };
     Result<CompentRef> invoke_form(const Form& form, const std::vector<EntRef>& arguments, Span span,
                                      const ConceptMembers* evidence = nullptr,

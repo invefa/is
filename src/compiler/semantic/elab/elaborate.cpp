@@ -10,11 +10,6 @@ Result<EntRef> Elaborator::resolve_compent(parser::ParsentRef ref, const semanti
     if (!id)
         return id.error();
     const auto span = parsent[ref].span;
-    if (std::holds_alternative<Name>(ctx[*id]) && env.form_call()) {
-        id = resolve_name(*id, span, &env);
-        if (!id)
-            return id.error();
-    }
     if (inferring_fns.contains(*id))
         return Diag{DiagId::invalid_operation, span, "recursive fn requires an explicit result type"};
     auto pending = pending_fns.find(*id);
@@ -96,22 +91,17 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
                 probe->unavailable = semantic::UnavailableReference{name->span};
             return Diag{DiagId::unknown_name, name->span, "unknown name '" + name->text + "'"};
         }
-        auto id = access == Access::direct ? target->target : target->retained_name.value_or(target->target);
-        if (!name->builtin && access == Access::normal && std::holds_alternative<Name>(ctx[id])) {
-            auto resolved = resolve_name(id, node.span, &env);
-            if (!resolved)
-                return resolved.error();
-            id = *resolved;
-        }
-        return interpret(id,
-                         node.span, access, OccurrenceRole::reference,
-                         target->declaration);
+        const bool direct = access == Access::direct || access == Access::binding_name;
+        auto id = direct ? target->target : target->retained_name.value_or(target->target);
+        return interpret(id, node.span, access, name->builtin ? nullptr : &env,
+                         OccurrenceRole::reference, target->declaration);
     }
     if (auto path = std::get_if<parser::Path>(&node.as)) {
-        auto target = elaborate_path(*path, env, {}, access == Access::direct);
+        const bool direct = access == Access::direct || access == Access::binding_name;
+        auto target = elaborate_path(*path, env, {}, direct);
         if (!target)
             return target.error();
-        return interpret(*target, node.span, access);
+        return interpret(*target, node.span, access, &env);
     }
     if (auto selection = std::get_if<parser::SpaceSelection>(&node.as))
         return select_space(*selection, env);
@@ -126,12 +116,30 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
                 break;
             inner = *group->inner;
         }
+        const auto* caller = env.form_call();
+        const auto* nested = std::get_if<parser::Retain>(&parsent[inner].as);
+        const bool keep_at_call = caller && !retain->resolve && nested && !nested->resolve &&
+            std::holds_alternative<parser::Name>(parsent[nested->operand].as);
+        if (keep_at_call)
+            inner = nested->operand;
         auto name = std::get_if<parser::Name>(&parsent[inner].as);
         if (!retain->resolve && name) {
             const auto& spelling = name->text;
             if (spelling == "_")
                 return ctx.intern_name("", {});
-            auto binding = env.resolve(spelling);
+            const auto& names = name->builtin ? builtins : caller ? *caller : env;
+            auto binding = names.resolve(spelling);
+            if (!binding && caller && !name->builtin)
+                binding = names.resolve_at_form_call(spelling);
+            const bool resolve_at_call = caller && !keep_at_call && access != Access::raw &&
+                access != Access::binding_name && !name->builtin;
+            if (resolve_at_call) {
+                if (!binding)
+                    return Diag{DiagId::unknown_name, name->span,
+                                "unknown name '" + spelling + "' at the form! application"};
+                return interpret(binding->target, name->span, Access::normal, &env,
+                                 OccurrenceRole::reference, binding->declaration);
+            }
             std::optional<CompentRef> target;
             if (binding) {
                 target = binding->target;
@@ -153,7 +161,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         }
         if (retain->resolve && !name && !std::holds_alternative<parser::Path>(parsent[inner].as))
             return Diag{DiagId::invalid_operation, node.span, "expected a name after @:"};
-        return elaborate_compent(inner, env, retain->resolve ? Access::direct : Access::raw);
+        return elaborate_compent(inner, env, retain->resolve ? Access::direct :
+                                 access == Access::binding_name ? Access::binding_name : Access::raw);
     }
     if (auto group = std::get_if<parser::Group>(&node.as)) {
         if (group->inner)

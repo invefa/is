@@ -699,6 +699,9 @@ public:
                 write_string(out, type(*owner));
             }
             if (auto form = std::get_if<Form>(&compent)) {
+                if (const auto* body = std::get_if<FormBody>(&form->body);
+                    body && std::get<parser::Form>((*body->source)[body->definition].as).expanding)
+                    out << ",\"nonHygienic\":true";
                 write_guarantees(out, *form);
                 if (auto product = form_product(*form, ctx)) {
                     out << ",\"product\":";
@@ -844,6 +847,32 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         }
         out << "]}";
     }
+    out << "],\"formApplications\":[";
+    first = true;
+    for (const auto& call : trace.form_calls) {
+        if (call.range.end > end)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        out << "{\"range\":";
+        write_span(out, call.range);
+        out << ",\"callee\":";
+        write_span(out, call.callee);
+        if (call.result)
+            out << ",\"result\":" << number(*call.result);
+        if (call.non_hygienic)
+            out << ",\"nonHygienic\":true";
+        if (call.transfers_control)
+            out << ",\"transfersControl\":true";
+        out << ",\"statements\":" << call.statements << ",\"published\":[";
+        for (std::size_t i = 0; i < call.published.size(); ++i) {
+            if (i != 0)
+                out << ',';
+            write_string(out, call.published[i]);
+        }
+        out << "]}";
+    }
     out << "],\"bindingSources\":{";
     first = true;
     for (const auto& [key, span] : used_shapes) {
@@ -876,6 +905,9 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
             if (redirected.scope.end <= end)
                 for (const auto& [name, target] : redirected.names)
                     add(target);
+        for (const auto& call : trace.form_calls)
+            if (call.range.end <= end && call.result)
+                add(*call.result);
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto& value = module.ctx[pending[i]];
             if (auto space = std::get_if<Space>(&value))
