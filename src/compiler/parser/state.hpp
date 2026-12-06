@@ -28,6 +28,8 @@ class Parser {
     bool*                                constructor_subject_used{};
     std::vector<Statement>*              expression_bindings{};
     std::optional<Boundary>              requirement_boundary;
+    std::optional<Boundary>              concept_link_boundary;
+    bool*                                concept_subject{};
     std::optional<Boundary>              exit_label_boundary;
     std::optional<Boundary>              pattern_form_result;
     std::vector<Diag>*                    analysis_errors{};

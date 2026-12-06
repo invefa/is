@@ -10,7 +10,7 @@ namespace parser { struct Parsent; }
 enum class PattOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
                        region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
-                       construction, pattern_structure, span, lexical, place, tuple_type, expression };
+                       construction, pattern_structure, span, lexical, place, tuple_type, expression, predicate, scope_body, constscope_result };
 
 struct SpanPattern {
     Number first, last;
@@ -42,6 +42,8 @@ struct Patt {
     std::optional<parser::Name> capture{};
     std::uint64_t shapes{};
     bool writable{};
+    bool optional_access{};
+    bool optional_initial{};
     std::optional<Kind> category{};
     // Each field selects the subject for the corresponding entry in parts.
     std::vector<Field> fields{};
@@ -73,6 +75,8 @@ struct PattKey {
     std::string capture;
     std::uint64_t shapes;
     bool writable;
+    bool optional_access;
+    bool optional_initial;
     std::vector<std::pair<std::string, std::optional<std::size_t>>> fields;
     std::optional<Kind> binding_kind;
     std::vector<std::size_t> gaps;

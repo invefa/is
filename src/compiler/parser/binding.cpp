@@ -257,10 +257,8 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             return true;
         }
     }
-    if (exported)
-        return expected("expected a binding or named constructor after pub");
     if (members && take("static")) {
-        if (auto status = declaration_list(body, true, true, false, true); !status)
+        if (auto status = declaration_list(body, true, true, exported, true); !status)
             return status.error();
         return true;
     }
@@ -274,7 +272,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (!type)
             return type.error();
         auto region = node(label.span.begin, Let{true, *type, {}});
-        body.statements.emplace_back(Declaration{label, region, false, false, {},
+        body.statements.emplace_back(Declaration{label, region, exported, false, {},
             binding_kind("region", start), true});
         if (!take(",") && token.text != "}")
             if (auto status = terminate_statement("field declaration"); !status)
@@ -286,10 +284,12 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         token.text != "let")
     {
         use_sugar(Sugar::field_declaration, token.span);
-        if (auto status = declaration_list(body, true, true); !status)
+        if (auto status = declaration_list(body, true, true, exported); !status)
             return status.error();
         return true;
     }
+    if (exported)
+        return expected("expected a binding or named constructor after pub");
     {
         auto lhs = expression(1, true, false);
         if (!lhs)
@@ -474,6 +474,9 @@ Result<BindingConstraint> Parser::binding_constraint() {
 }
 
 bool Parser::computed_binding(std::size_t start) const {
+    if (start + 1 >= tokens.size() || tokens[start].text == "let" ||
+        (is_name(tokens[start]) && (tokens[start + 1].text == "=" || tokens[start + 1].text == ":")))
+        return false;
     const auto depth = group_depths[start];
     for (auto at = start; tokens[at].kind != TokenKind::end; ++at) {
         const auto text = tokens[at].text;
@@ -487,7 +490,9 @@ bool Parser::computed_binding(std::size_t start) const {
         }
         if (text == "!" && (tokens[at + 1].text == "=" || tokens[at + 1].text == ":"))
             return true;
-        if (text == "=" || text == ":" || text == ";" || text == "," ||
+        if (text == "=" && at > start)
+            return true;
+        if (text == ":" || text == ";" || text == "," ||
             text == "}" || text == ")" || text == "in" || text == "as")
             break;
     }
@@ -511,9 +516,7 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
             if (!expression)
                 return expression.error();
             const auto* solve = std::get_if<Solve>(&parsent[*expression].as);
-            if (!solve)
-                return expected("expected '!' after computed binding name");
-            computed = solve->operand;
+            computed = solve ? solve->operand : *expression;
         } else {
             auto identifier = name();
             if (!identifier)

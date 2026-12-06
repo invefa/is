@@ -28,10 +28,10 @@ let value: str = "some";
 assert(value == "some");
 assert(saved_value == 42);
 
-use UnboundName = patt use (as N) = @:N;
+use UnboundName = patt use (as N) = @_;
 use name = 42;
 use Saved = @name;
-use name = @name;
+use name = @_;
 use patt UnboundName = @name;
 assert_const<concept { (@:N) <=> (@name) }!>;
 assert_const<Saved! == 42>;
@@ -43,4 +43,4 @@ space Links {
 };
 use patt use (as First) = (as Next) = Links::first;
 assert_const<concept { (@:First) <=> Links::first, (@:Next) <=> Links::second }!>;
-assert_const<!concept { Links::first <=> UnboundName }!>;
+assert_const<!concept { Links::first => UnboundName }!>;

@@ -3,10 +3,10 @@ use Expanded = bool | Answer;
 assert_const<const (i32 | i32) == i32>;
 assert_const<const Answer == (str | i32)>;
 assert_const<const Expanded == ((str | bool) | i32 | i32)>;
-assert_const<concept { Answer <=> ::Kinds::Type }!>;
+assert_const<concept { Answer => ::Kinds::Type }!>;
 use Marked = type i32 | str;
 assert_const<const Marked != Answer>;
-assert_const<!concept { Marked <=> ::Kinds::SumType }!>;
+assert_const<!concept { Marked => ::Kinds::SumType }!>;
 assert((40 | 2) == 42);
 assert_const<(const |32u32, 8u32, 2u32|) == 42u32>;
 assert(|(32 | 8), 2| == 42);
@@ -118,7 +118,7 @@ use Chosen = const ({
 });
 use patt i32(as number) = Chosen;
 assert_const<number == 42>;
-assert_const<!concept { Chosen <=> patt str(_) }!>;
+assert_const<!concept { Chosen => patt str(_) }!>;
 assert_const<const ({
     let value: Expanded = Chosen;
     match value { i32(as n) => n, str(_) | bool(_) => 0 }

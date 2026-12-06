@@ -267,29 +267,11 @@ Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
                 --*remaining;
             const auto item = flattened[cursor++];
             auto argument = [&]() -> Result<EntRef> {
-                if (const auto* value = std::get_if<EntRef>(&item)) {
-                    if (matcher)
-                        return Diag{DiagId::invalid_operation, value->span,
-                                    "lexical pattern requires a token input"};
+                if (const auto* value = std::get_if<EntRef>(&item))
                     return *value;
-                }
                 const auto ref = std::get<parser::ParsentRef>(item);
                 const auto& operand = parsent[ref];
-                if (matcher) {
-                    const auto* input = std::get_if<parser::LexicalInput>(&operand.as);
-                    if (!input)
-                        return Diag{DiagId::invalid_operation, operand.span,
-                                    "lexical pattern requires a token input"};
-                    std::size_t consumed{};
-                    auto matched = match_lexical(*matcher, input->tokens, env, operand.span, consumed);
-                    if (!matched)
-                        return matched.error();
-                    if (consumed != input->tokens.size())
-                        return Diag{DiagId::invalid_operation, input->tokens[consumed].span,
-                                    "unexpected token after lexical pattern"};
-                    return EntRef{*matched, operand.span};
-                }
-                if (constraint_kind(expected, ctx) != Kind::name)
+                if (matcher || constraint_kind(expected, ctx) != Kind::name)
                     return resolve_compent(ref, env);
                 auto name = elaborate_compent(ref, env, Access::direct);
                 if (!name)
@@ -298,7 +280,12 @@ Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
             }();
             if (!argument)
                 return argument.error();
-            if (!matcher) {
+            if (matcher) {
+                auto matched = apply_lexical(*matcher, *argument, env);
+                if (!matched)
+                    return matched.error();
+                argument = EntRef{*matched, argument->span};
+            } else {
                 auto matched = matches_constraint(*argument, expected, &evidence);
                 if (!matched)
                     return matched.error();

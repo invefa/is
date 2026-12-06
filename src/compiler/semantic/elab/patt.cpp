@@ -10,6 +10,8 @@ Elaborator::PattNames Elaborator::guaranteed_patt_names(CompentRef ref, bool rep
         names.emplace(pattern.capture->text, pattern.capture->span);
     for (std::size_t i = 0; i < pattern.parts.size(); ++i) {
         const bool packed = repeated || std::ranges::binary_search(pattern.repeats, i);
+        if (pattern.optional_initial && i == 1 && !packed)
+            continue;
         auto child = guaranteed_patt_names(pattern.parts[i], packed);
         if (pattern.op == PattOp::either && !repeated && i != 0)
             std::erase_if(names, [&](const auto& entry) { return !child.contains(entry.first); });
@@ -49,6 +51,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     pattern.unordered = syntax.unordered;
     pattern.operation = syntax.operation;
     pattern.writable = syntax.writable;
+    pattern.optional_access = syntax.optional_access;
+    pattern.optional_initial = syntax.optional_initial;
     auto capture_reference = [&](parser::ParsentRef operand) {
         const auto* node = &parsent[operand];
         if (const auto* retain = std::get_if<parser::Retain>(&node->as); retain && retain->resolve)
@@ -126,7 +130,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                 if (enumeration) {
                     const auto* name = std::get_if<parser::Name>(&parsent[*syntax.operand].as);
                     if (name && !name->builtin)
-                        if (auto member = lookup_member(*enumeration, name->text)) {
+                        if (auto member = lookup_member(*enumeration, name->text, name->span)) {
                             record(name->span, member->target, OccurrenceRole::reference,
                                    member->declaration);
                             return member->target;
@@ -237,7 +241,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                 auto field = [&]() -> Result<CompentRef> {
                     if (const auto* name = std::get_if<parser::Name>(&selector.as);
                         name && !name->builtin) {
-                        if (const auto* member = lookup_member(*type, name->text)) {
+                        if (const auto* member = lookup_member(*type, name->text, name->span)) {
                             record(name->span, member->target, OccurrenceRole::reference, member->declaration);
                             return interpret(member->target, name->span, Access::normal);
                         }
@@ -288,7 +292,7 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
                     continue;
                 }
                 const auto& fields = type_as<Struct>(ctx[*pattern.operand]).fields;
-                const auto* member = lookup_member(*pattern.operand, field.text);
+                const auto* member = lookup_member(*pattern.operand, field.text, field.span);
                 auto found = member ? std::ranges::find(fields, member->target) : fields.end();
                 if (found == fields.end())
                     return Diag{DiagId::unknown_member, field.span,
@@ -322,8 +326,12 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         }
         case Syntax::scope:
         case Syntax::constscope:
-            pattern.op = PattOp::shape;
-            pattern.shapes = scope_shape(kind == Syntax::constscope);
+            if (pattern.gaps.size() == 1 && syntax.parts.empty()) {
+                pattern.op = PattOp::shape;
+                pattern.shapes = scope_shape(kind == Syntax::constscope);
+            } else {
+                pattern.op = kind == Syntax::constscope ? PattOp::constscope_result : PattOp::scope_body;
+            }
             break;
         case Syntax::region:
             if (syntax.parts.empty() && !syntax.writable) {
@@ -365,8 +373,9 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     // A later pattern can only refer to captures guaranteed by every alternative.
     const auto prior = kind == Syntax::either ? names : PattNames{};
     for (std::size_t i = 0; i < syntax.parts.size(); ++i) {
-        auto branch_names = prior;
-        auto& captures = kind == Syntax::either ? branch_names : names;
+        const bool optional_initializer = pattern.optional_initial && i == 1;
+        auto branch_names = optional_initializer ? names : prior;
+        auto& captures = kind == Syntax::either || optional_initializer ? branch_names : names;
         if (!syntax.tuple_selectors.empty()) {
             std::optional<CompentRef> index;
             if (auto selector = syntax.tuple_selectors[i].pattern) {
@@ -392,6 +401,11 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         }
         if (!child)
             return child.error();
+        if (kind == Syntax::structure && !syntax.operand && !syntax.fields[i].text.empty()) {
+            const auto& field = std::get<Patt>(ctx[*child]);
+            if (field.op == PattOp::exact && field.operand && ctx.is_type(*field.operand))
+                child = ctx.add(Patt{.op = PattOp::region, .parts = {*child}, .writable = true});
+        }
         if (kind == Syntax::bindings && syntax.binding_constraints[i]) {
             auto constraint = elaborate_constraint(*syntax.binding_constraints[i], env);
             if (!constraint)
@@ -513,6 +527,8 @@ Status Elaborator::validate_patt(CompentRef id, Span span) const {
             auto inner = recurse(recurse, pattern.parts[i]);
             if (!inner)
                 return inner.error();
+            if ((pattern.op == PattOp::scope_body || pattern.op == PattOp::constscope_result) && !inner->empty())
+                return Diag{DiagId::invalid_operation, span, "scope patterns cannot capture contents"};
             if (pattern.op == PattOp::either) {
                 // Keep the union for collision checks with siblings outside the choice.
                 names.insert(inner->begin(), inner->end());
@@ -592,6 +608,11 @@ Result<CompentRef> Elaborator::apply_patt(const parser::PattApplication& syntax,
     auto subject = runtime ? runtime_value(syntax.subject, env) : resolve_compent(syntax.subject, env);
     if (!subject)
         return subject.error();
+    if (const auto matcher = std::get<Patt>(ctx[*pattern]).lexical) {
+        if (runtime)
+            return Diag{DiagId::invalid_operation, span, "lexical pattern requires a compile-time input"};
+        return apply_lexical(*matcher, *subject, env);
+    }
     SemTree staging{};
     const auto matched_subject = runtime
         ? stage_pattern_subject(*subject, *ctx.type_of_value(subject->id), staging) : *subject;

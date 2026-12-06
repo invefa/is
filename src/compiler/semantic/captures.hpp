@@ -14,4 +14,5 @@ FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
                          std::span<const FnExport> exports = {});
 std::set<CompentRef> referenced_regions(const SemTree& entry, const Compctx& ctx,
                                         bool include_local = false);
+std::set<CompentRef> declared_regions(const SemTree& entry, const Compctx& ctx);
 } // namespace islang

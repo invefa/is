@@ -963,6 +963,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                            part.token->spelling;
                 return expression(*part.pattern);
             });
+        } else if constexpr (std::is_same_v<T, LexicalToken>) {
+            return "$" + item.token.spelling;
         } else if constexpr (std::is_same_v<T, LexicalInput>) {
             return "${" + spell_tokens(item.tokens, true) + "}";
         } else if constexpr (std::is_same_v<T, ExternalApplication>) {
@@ -1325,7 +1327,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             switch (item.kind) {
                 case Syntax::any: return "_";
                 case Syntax::place:
-                    return (item.writable ? "mut " : "") + description(item.parts.front()) + " = ...";
+                    return (item.optional_access ? "mut? " : item.writable ? "mut " : "") + description(item.parts.front()) + " = ...";
                 case Syntax::span: {
                     auto result = expression(item.parts[0]) +
                         (item.operation == "..=" ? "..=" : "..") + expression(item.parts[1]);
@@ -1428,16 +1430,33 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     auto text = join(requirements, ", ", [](const auto& part) { return part; });
                     return text.empty() ? "concept {}" : "concept { " + text + " }";
                 }
-                case Syntax::scope: return "{ ... }";
-                case Syntax::constscope: return "const { ... }";
+                case Syntax::scope:
+                case Syntax::constscope: {
+                    const auto prefix = item.kind == Syntax::constscope ? "const { " : "{ ";
+                    if (item.parts.empty())
+                        return std::string(prefix) + "... }";
+                    std::string result(prefix);
+                    for (std::size_t i = 0; i <= item.parts.size(); ++i) {
+                        if (std::ranges::binary_search(item.gaps, i))
+                            result += i == item.parts.size() ? "... " : "...; ";
+                        if (i == item.parts.size())
+                            break;
+                        result += expression(item.parts[i]);
+                        result += item.operation == "tail" && i + 1 == item.parts.size() ? " " : "; ";
+                    }
+                    return result + "}";
+                }
                 case Syntax::literal: return "const _";
                 case Syntax::pattern: return "patt _";
-                case Syntax::region:
-                    if (item.parts.empty())
-                        return item.writable ? "let mut: _" : "let";
-                    return std::string(item.writable ? "let mut: " : "let: ") +
-                        expression(item.parts.front()) +
-                        (item.parts.size() == 2 ? " = " + expression(item.parts.back()) : "");
+                case Syntax::region: {
+                    std::string result = item.optional_access ? "let mut?" : item.writable ? "let mut" : "let";
+                    if (!item.parts.empty())
+                        result += ": " + expression(item.parts.front());
+                    if (item.parts.size() == 2)
+                        result += item.optional_initial ? " (= " + expression(item.parts.back()) + ")?" :
+                            " = " + expression(item.parts.back());
+                    return result;
+                }
                 case Syntax::structure:
                 case Syntax::bindings:
                 case Syntax::construction:
@@ -1459,17 +1478,19 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         auto part = expression(item.parts[i]);
                         if (construction && item.operand) {
                             part = "_." + expression(item.initialization_targets[i]) + " = " + part;
-                        } else if (!item.fields.empty() && !item.fields[i].text.empty()) {
-                            const auto& field = item.fields[i].text;
-                            if (bindings) {
+                        } else if (bindings) {
+                            auto selector = item.tuple_selectors[i].pattern;
+                            auto name = selector ? expression(*selector) : item.fields[i].text;
+                            if (!name.empty()) {
                                 auto constraint = item.binding_constraints[i];
-                                part = "use " + field + (constraint ? ": " + expression(*constraint) : "") +
+                                const auto prefix = item.binding_kind == Kind::space ? "pub use " : "use ";
+                                part = prefix + name + (constraint ? ": " + expression(*constraint) : "") +
                                        " = " + part;
-                            } else {
-                                part = field + ": " + part;
                             }
+                        } else if (!item.fields.empty() && !item.fields[i].text.empty()) {
+                            part = item.fields[i].text + ": " + part;
                         }
-                        if (!item.tuple_selectors.empty()) {
+                        if (!bindings && !item.tuple_selectors.empty()) {
                             const auto& selector = item.tuple_selectors[i];
                             if (selector.name)
                                 part = selector.name->text + ": " + part;
@@ -1549,11 +1570,21 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             }
             return {};
         } else if constexpr (std::is_same_v<T, Concept>) {
-            auto requirements = join(item.requirements, ",\n", [&](const auto& requirement) {
-                return indent(expression(requirement.subject) +
-                    (requirement.exact ? " <=> " : " => ") + expression(requirement.constraint));
-            });
-            return "concept {\n" + requirements + "\n}";
+            std::string text = "concept {\n";
+            auto setup = item.setup.begin();
+            for (std::size_t i = 0; i <= item.requirements.size(); ++i) {
+                for (; setup != item.setup.end() && setup->before == i; ++setup) {
+                    const auto& block = std::get<Scope>(parsent[setup->scope].as);
+                    for (const auto& line : block.statements)
+                        text += indent(statement(line)) + "\n";
+                }
+                if (i != item.requirements.size()) {
+                    const auto& requirement = item.requirements[i];
+                    text += indent(expression(requirement.subject) +
+                        (requirement.exact ? " <=> " : " => ") + expression(requirement.constraint)) + ",\n";
+                }
+            }
+            return text + "}";
         }
     }, parsent[ref].as);
 }

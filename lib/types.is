@@ -1,6 +1,6 @@
 pub use Pair = form<A: ::Kinds::Type, B: ::Kinds::Type>: ::Kinds::Type => struct {
-    first:A,
-    second:B,
+    pub first:A,
+    pub second:B,
 };
 
 pub use ArrayOf = form<T: ::Kinds::Type, N: ::Kinds::Literal>: ::Kinds::Type => T[N];

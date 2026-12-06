@@ -2,7 +2,7 @@ use ::Kinds::Name;
 
 concept Collection<C: patt _> {
     C => patt (let | : _),
-    (type C) <=> patt (_[(_ as: usize)] | _[]),
+    (type C) => patt (_[(_ as: usize)] | _[]),
 }
 
 use ForSyntax = patt$
@@ -39,7 +39,13 @@ assert(total == 42);
 
 // The escaped closing brace belongs to the DSL input.
 form BeforeClose<P: (patt$ _ as value $})>: const => const P::value;
-assert_const<BeforeClose<${ (20 + 22) $} }> == 42>;
+use CloseInput: tokens = ${ (20 + 22) $} };
+assert_const<BeforeClose<CloseInput> == 42>;
+
+use AtEnd: token = $end;
+use End = patt$ AtEnd;
+use MatchEnd = patt End = $end;
+assert_const<concept { MatchEnd => space }!>;
 
 // Each annotation gives the quoted token a theme category in the DSL call.
 form Route<P: (patt$ #[highlight(keyword)] $on #[highlight(type)] $Reading

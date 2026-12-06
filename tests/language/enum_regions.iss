@@ -1,13 +1,13 @@
 enum Reading { empty, number(i32), pair(i32, bool) }
 use Explicit: enum = enum {
-    use empty: let = let: ();
-    use number: let = let: i32;
-    use pair: let = let: (i32, bool);
+    pub use empty: let = let: ();
+    pub use number: let = let: i32;
+    pub use pair: let = let: (i32, bool);
 };
 assert_const<const Reading == Explicit>;
 assert_const<concept {
-    Reading::empty <=> patt let mut: (),
-    Reading::number <=> patt let mut: i32,
+    Reading::empty => patt let mut: (),
+    Reading::number => patt let mut: i32,
 }!>;
 
 enum Local {

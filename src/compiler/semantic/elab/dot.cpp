@@ -105,7 +105,7 @@ Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parse
     std::optional<SelectorKind> named_selection;
     auto        selector = [&]() -> Result<CompentRef> {
         if (auto name = std::get_if<parser::Name>(&rhs.as)) {
-            if (auto member = lookup_member(*type, name->text, &env)) {
+            if (auto member = lookup_member(*type, name->text, name->span, &env)) {
                 declaration = member->declaration;
                 named_selection = SelectorKind::member;
                 return interpret(member->target, rhs.span, Access::normal);

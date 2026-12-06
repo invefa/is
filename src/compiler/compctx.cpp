@@ -361,7 +361,7 @@ bool Compctx::equivalent_regions(const std::vector<CompentRef>& left_regions,
     for (std::size_t i = 0; i < left_names.size(); ++i) {
         const auto& left = left_names[i];
         const auto& right = right_names[i];
-        if (left.name != right.name)
+        if (left.name != right.name || left.private_module != right.private_module)
             return false;
 
         // Internal aliases correspond by field position. External references retain their identity.
@@ -440,7 +440,8 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
                        [&](const auto& declared, const auto& interned) {
             const auto& variant = std::get<EnumVariant>((*this)[interned.target]);
             const auto* region = region_of(declared.target);
-            return declared.name == interned.name && position(declared.target) == variant.index &&
+            return declared.name == interned.name && declared.private_module == interned.private_module &&
+                   position(declared.target) == variant.index &&
                    region->type == variant.payload && region->access == region_of(*variant.region)->access;
         }))
             return CompentRef{i};
@@ -453,9 +454,13 @@ CompentRef Compctx::intern_enum(const std::vector<CompentRef>& regions, const Bi
         if (index == value.variants.size()) {
             const auto payload = region_of(member.target)->type;
             const auto variant = add(EnumVariant{owner, index, payload, member.target});
-            value.variants.emplace_back(member.name, variant, member.declaration);
+            auto variant_binding = member;
+            variant_binding.target = variant;
+            value.variants.push_back(std::move(variant_binding));
         }
-        value.members.emplace_back(member.name, value.variants[index].target, member.declaration);
+        auto binding = member;
+        binding.target = value.variants[index].target;
+        value.members.push_back(std::move(binding));
     }
     type_as<Enum>(compents[static_cast<std::size_t>(owner)]) = std::move(value);
     return owner;

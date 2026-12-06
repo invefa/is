@@ -14,7 +14,7 @@ pub fn next():i32 {
     state = increment(state);
     state
 }
-pub use Box = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };
+pub use Box = form<T: ::Kinds::Type>: ::Kinds::Type => struct { pub value:T };
 ]=])
 file(WRITE "${case_dir}/main.iss" [=[
 use api = mod "lib/api.is";
@@ -185,3 +185,47 @@ fn main() {
 }
 ]=])
 check(artifact_entry.is 0 "^42\n$")
+
+file(WRITE "${case_dir}/lib/member_access.is" [=[
+pub struct Record { hidden:i32 = 20, pub visible:i32 = 22 };
+pub fn internal():i32 {
+    let value = Record{20, 22};
+    value.hidden + value.visible
+}
+pub enum Status { visible; use hidden = let:(); }
+]=])
+file(WRITE "${case_dir}/lib/member_client.is" [=[
+use mod member_access;
+pub fn read():i32 {
+    let value = member_access::Record{visible: 22};
+    value.visible
+}
+]=])
+file(WRITE "${case_dir}/lib/member_private.is" [=[
+use mod member_access;
+pub fn read():i32 {
+    let value = member_access::Record{visible: 22};
+    value.hidden
+}
+]=])
+file(WRITE "${case_dir}/member_patterns.iss" [=[
+use mod lib::member_access;
+use mod lib::member_client;
+use R = member_access::Record;
+assert_const<concept { R => patt struct { visible: (let mut: i32 = _) } }!>;
+assert_const<!concept { R => patt struct { hidden: (let mut: i32 = _), ..? } }!>;
+assert_const<!concept { R => patt struct { use hidden = _; ..? } }!>;
+assert(member_client::read() == 22);
+member_access::internal()
+]=])
+file(WRITE "${case_dir}/member_denied.iss" [=[
+use mod lib::member_private;
+member_private::read()
+]=])
+file(WRITE "${case_dir}/member_positional_denied.iss" [=[
+use mod lib::member_access;
+let value = member_access::Record{42};
+]=])
+check(member_patterns.iss 0 "^42\n$")
+check(member_denied.iss 1 "member 'hidden' is private")
+check(member_positional_denied.iss 1 "positional initializer cannot access private struct field")

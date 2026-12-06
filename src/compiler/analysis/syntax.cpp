@@ -310,6 +310,8 @@ class SyntaxTree {
                     node.child(item.parts.back());
             } else if constexpr (std::is_same_v<T, Concept>) {
                 node.kind = "concept";
+                for (const auto& setup : item.setup)
+                    node.child(setup.scope);
                 for (const auto& requirement : item.requirements) {
                     node.child(add({{parsent[requirement.subject].span.begin,
                                      parsent[requirement.constraint].span.end},
@@ -458,6 +460,9 @@ class SyntaxTree {
                     node.child(normalized->second->callee);
                     node.append(normalized->second->arguments);
                 }
+            } else if constexpr (std::is_same_v<T, LexicalToken>) {
+                node.kind = "lexical token";
+                node.label = item.token.spelling;
             } else if constexpr (std::is_same_v<T, LexicalInput>) {
                 node.kind = "lexical input";
                 // The outer braces and their marker remain on the input. Each escaped

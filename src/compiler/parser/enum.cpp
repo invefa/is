@@ -9,6 +9,8 @@ Result<ParsentRef> Parser::parse_enum(std::size_t begin) {
     const auto body_start = previous().begin;
     Enum form;
     while (token.text != "}") {
+        if (take(",") || take(";"))
+            continue;
         if (starts_binding()) {
             auto declared = statement(form.body, true, false);
             if (!declared)
@@ -33,9 +35,9 @@ Result<ParsentRef> Parser::parse_enum(std::size_t begin) {
         }
         auto region = node(at, Let{false, payload, {}});
         form.body.statements.emplace_back(Declaration{
-            std::move(*label), region, false, false, {}, binding_kind("region", at),
+            std::move(*label), region, true, false, {}, binding_kind("region", at),
         });
-        if (!take(","))
+        if (!take(",") && !take(";"))
             break;
     }
     if (!take("}"))

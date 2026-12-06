@@ -44,7 +44,7 @@ check("use x: const = 20 + 22;" 1 "binding requires an entity of kind 'literal'"
 check("use x: const = @const { done 42; };" 1 "binding requires an entity of kind 'literal'")
 check("use x: struct = i32;" 1 "binding requires an entity of kind 'struct'")
 check("use x: fn = fn(i32): i32;" 1 "binding requires an entity of kind 'fn'")
-check("use x: concept = concept<T> { T <=> type };" 1 "binding requires an entity of kind 'concept'")
+check("use x: concept = concept<T> { T => type };" 1 "binding requires an entity of kind 'concept'")
 check("form F<T: struct> => T; use A = F<i32>;" 1 "form argument must be of kind 'struct'")
 check("form F<>: const => 1 + 1; use A = F<>;" 1 "form result must be of kind 'literal'")
 check("use x: ::Kinds::Region = let:i32;" 0 "x = @x")

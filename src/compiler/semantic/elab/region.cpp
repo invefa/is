@@ -208,8 +208,11 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
             explicit_names.insert(decl->label->text);
     for (const auto& item : block.statements) {
         if (auto include = std::get_if<parser::Import>(&item)) {
+            const auto first = local.bindings.size();
             if (auto status = import(*include, local); !status)
                 return status.error();
+            for (auto index = first; index < local.bindings.size(); ++index)
+                local.bindings[index].private_module = include->exported ? std::nullopt : local.composite_module;
             continue;
         }
 
@@ -259,7 +262,8 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
             const auto members = structure->members;
             std::vector<std::pair<std::string, bool>> expansion;
             for (const auto& member : members) {
-                if (explicit_names.contains(member.name) || lookup(local.bindings, member.name))
+                if (!member_visible(member, location) ||
+                    explicit_names.contains(member.name) || lookup(local.bindings, member.name))
                     continue;
                 std::vector<CompentRef> path;
                 auto base = member.target;
@@ -274,7 +278,8 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
                     for (auto field : std::views::reverse(path))
                         target = ctx.field_place(target, field);
                 }
-                local.bindings.emplace_back(member.name, target, member.declaration);
+                local.bindings.emplace_back(member.name, target, member.declaration, std::nullopt, false,
+                    decl->exported && !member.private_module ? std::nullopt : local.composite_module);
                 expanded_names.insert(member.name);
                 expansion.emplace_back(member.name, relative);
             }

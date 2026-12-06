@@ -538,6 +538,10 @@ public:
         }
         if (std::holds_alternative<Concept>(compent))
             return {"concept", {}};
+        if (const auto* token = std::get_if<LexicalToken>(&compent))
+            return {"token", "$" + token->token.spelling};
+        if (const auto* tokens = std::get_if<LexicalTokens>(&compent))
+            return {"tokens", std::to_string(tokens->tokens->size()) + " lexical tokens"};
         const auto& form = std::get<Form>(compent);
         const auto* body = std::get_if<FormBody>(&form.body);
         const auto* syntax = body ? std::get_if<parser::Form>(&(*body->source)[body->definition].as)

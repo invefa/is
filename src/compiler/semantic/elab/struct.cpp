@@ -1,9 +1,11 @@
 #include "elaborator.hpp"
+#include "compiler/source/sources.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_struct(const parser::Struct& syntax,
                                                  semantic::LexicalScope& local, Span span) {
     local.references.definition_boundary = true;
+    local.composite_module = sources ? sources->containing(span).origin : 0;
     Struct structure;
     auto fields = elaborate_regions(syntax.body, local, span, &structure.static_regions);
     if (!fields)
@@ -26,6 +28,9 @@ Result<CompentRef> Elaborator::elaborate_struct_init(const parser::BracedInit& s
     StructInit init{type, {}};
     auto       fields = structure->fields;
     for (std::size_t i = 0; i < syntax.arguments.size(); ++i) {
+        if (!field_visible(type_as<Struct>(ctx[type]).members, fields[i], parsent[syntax.arguments[i]].span))
+            return Diag{DiagId::invalid_initializer, parsent[syntax.arguments[i]].span,
+                        "positional initializer cannot access private struct field"};
         auto                      arg        = syntax.arguments[i];
         auto                      field_type = std::get<Region>(ctx[fields[i]]).type;
         EntRef                    value;

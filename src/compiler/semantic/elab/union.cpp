@@ -1,10 +1,12 @@
 #include "elaborator.hpp"
+#include "compiler/source/sources.hpp"
 #include "compiler/isvm/representation.hpp"
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_union(const parser::Union& syntax,
                                                 semantic::LexicalScope& local, Span span) {
     local.references.definition_boundary = true;
+    local.composite_module = sources ? sources->containing(span).origin : 0;
     auto regions = elaborate_regions(syntax.body, local, span, nullptr);
     if (!regions)
         return regions.error();

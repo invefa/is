@@ -56,6 +56,17 @@ Result<ParsentRef> Parser::parse_patt(bool match_arm) {
     std::vector<Span> operators;
     while (take("|")) {
         operators.push_back(previous());
+        if (token.text == "..." && tokens[index + 1].text == ")") {
+            advance();
+            operators.push_back(previous());
+            choice.kind = PattSyntax::sum;
+            choice.unordered = true;
+            if (choice.parts.size() == 1)
+                if (const auto* term = std::get_if<PattTerm>(&parsent[*first].as);
+                    term && term->kind == PattSyntax::any)
+                    choice.parts.clear();
+            break;
+        }
         auto next = pattern_item(match_arm);
         if (!next)
             return next.error();
@@ -68,6 +79,7 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
                                        bool before_fn_body) {
     const auto begin = token.span.begin;
     auto writable = type_suffix && take("mut") ? std::optional{previous()} : std::nullopt;
+    auto optional_access = writable && take("?") ? std::optional{previous()} : std::nullopt;
     const bool implicit = token.text == "as";
     Result<ParsentRef> part = implicit ? node(begin, PattTerm{PattSyntax::any})
                                       : pattern_atom(match_arm, before_fn_body);
@@ -107,14 +119,17 @@ Result<ParsentRef> Parser::pattern_item(bool match_arm, bool type_suffix,
         std::vector<Span> operators;
         if (writable)
             operators.push_back(*writable);
+        if (optional_access)
+            operators.push_back(*optional_access);
         operators.push_back(token.span);
         advance();
         operators.push_back(token.span);
         advance();
         PattTerm place{PattSyntax::place, {*part}};
         place.writable = writable.has_value();
+        place.optional_access = optional_access.has_value();
         part = node(begin, std::move(place), std::move(operators));
-    } else if (writable) {
+    } else if (writable || optional_access) {
         return expected("expected '= ...' after writable place pattern");
     }
     if (token.text == ":")
@@ -163,7 +178,7 @@ bool Parser::tuple_pattern_components() const {
         const auto text = tokens[i].text;
         if (depth == 0 && text == ")")
             return false;
-        const bool gap = text == "..." && tokens[i - 1].text != "=";
+        const bool gap = text == "..." && tokens[i - 1].text != "=" && tokens[i - 1].text != "|";
         if (depth == 0 && sums == 0 && (text == "," || gap ||
             (text == ".." && tokens[i + 1].text == "?")))
             return true;
@@ -326,16 +341,30 @@ Result<ParsentRef> Parser::pattern_bindings(std::size_t begin, Kind kind, std::s
             advance();
             term.fields.push_back({});
             term.binding_constraints.push_back({});
+            term.tuple_selectors.push_back({});
             term.parts.push_back(node(start, PattTerm{PattSyntax::any}));
             if (!take(";"))
                 return expected("expected ';' after binding wildcard");
             continue;
         }
+        const bool exported = take("pub");
+        if (exported && kind != Kind::space)
+            return expected("'pub' in this pattern is reserved for space members");
         if (!take("use"))
             return expected("expected 'use' in a binding pattern");
-        auto member = name();
-        if (!member)
-            return member.error();
+        Name member;
+        PattTerm::TupleSelector selector;
+        if (token.text == "(" && kind == Kind::space) {
+            auto parsed = pattern_atom(false);
+            if (!parsed)
+                return parsed.error();
+            selector.pattern = *parsed;
+        } else {
+            auto parsed = name();
+            if (!parsed)
+                return parsed.error();
+            member = std::move(*parsed);
+        }
         std::optional<ParsentRef> constraint;
         if (take(":")) {
             auto parsed = constraint_operand();
@@ -350,7 +379,8 @@ Result<ParsentRef> Parser::pattern_bindings(std::size_t begin, Kind kind, std::s
             return part.error();
         if (!take(";"))
             return expected("expected ';' after pattern binding");
-        term.fields.push_back(std::move(*member));
+        term.fields.push_back(std::move(member));
+        term.tuple_selectors.push_back(std::move(selector));
         term.binding_constraints.push_back(constraint);
         term.parts.push_back(*part);
     }
@@ -804,7 +834,7 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
         while ((tokens[first].text == "..." || tokens[first].text == "_") &&
                tokens[first + 1].text == ";")
             first += 2;
-        if (first != index || tokens[first].text == "use")
+        if (first != index || tokens[first].text == "use" || tokens[first].text == "pub")
             return pattern_bindings(begin, Kind::structure, "}");
         return pattern_sequence(begin, PattTerm{PattSyntax::structure}, match_arm);
     }
@@ -818,9 +848,31 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
     }
     const bool constant = take("const");
     if (take("{")) {
-        if (!take("...") || !take("}"))
+        PattTerm block{constant ? PattSyntax::constscope : PattSyntax::scope};
+        while (token.text != "}") {
+            if (take("...")) {
+                block.gaps.push_back(block.parts.size());
+                if (!take(";"))
+                    break;
+                continue;
+            }
+            auto part = parse_patt(match_arm);
+            if (!part)
+                return part.error();
+            block.parts.push_back(*part);
+            if (!take(";")) {
+                block.operation = "tail";
+                break;
+            }
+        }
+        if (!take("}"))
+            return expected("expected '}' after scope pattern");
+        if (block.parts.empty() && block.gaps.empty())
             return expected("expected '{ ... }' scope pattern");
-        return node(begin, PattTerm{constant ? PattSyntax::constscope : PattSyntax::scope});
+        if (constant && !block.parts.empty() &&
+            (block.operation != "tail" || block.parts.size() != 1 || block.gaps != std::vector<std::size_t>{0}))
+            return expected("expected 'const { ...; P }' to check a computed constscope result");
+        return node(begin, std::move(block));
     }
     if (constant) {
         if (!take("_"))
@@ -830,6 +882,7 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
     if (take("let")) {
         PattTerm region{PattSyntax::region};
         region.writable = take("mut");
+        region.optional_access = region.writable && take("?");
         if (take(":")) {
             auto type = pattern_atom(false);
             if (!type)
@@ -838,10 +891,16 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
             if (!type)
                 return type.error();
             region.parts.push_back(*type);
+            const bool optional = token.text == "(" && tokens[index + 1].text == "=";
+            if (optional)
+                advance();
             if (take("=")) {
-                auto initial = pattern_item(match_arm);
+                auto initial = optional ? parse_patt(match_arm) : pattern_item(match_arm);
                 if (!initial)
                     return initial.error();
+                if (optional && (!take(")") || !take("?")))
+                    return expected("expected ')?' after optional region initializer");
+                region.optional_initial = optional;
                 region.parts.push_back(*initial);
             }
         }
@@ -861,7 +920,7 @@ Result<ParsentRef> Parser::pattern_atom(bool match_arm, bool before_fn_body) {
             return pattern_initializers(begin, *ref, match_arm);
         return pattern_sequence(begin, PattTerm{PattSyntax::structure, {}, *ref}, match_arm);
     }
-    if (!take("("))
+    if ((token.text == "(" && tokens[index + 1].text == "=") || !take("("))
         return node(begin, PattTerm{PattSyntax::exact, {}, *ref});
 
     PattTerm variant{PattSyntax::variant, {}, *ref};

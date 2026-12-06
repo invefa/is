@@ -156,6 +156,8 @@ struct ExternalApplication {
     std::vector<Lexeme> input;
 };
 
+struct LexicalToken { Lexeme token; };
+
 struct LexicalInput {
     std::vector<Lexeme> tokens;
 };
@@ -225,6 +227,8 @@ struct PattTerm {
     std::vector<std::size_t> gaps{};
     bool unordered{};
     bool writable{};
+    bool optional_access{};
+    bool optional_initial{};
     bool legacy_capture{};
     // Named selectors correspond to entries in parts.
     std::vector<Name> fields{};
@@ -257,7 +261,13 @@ struct Concept {
         bool exact;
     };
 
+    struct Setup {
+        std::size_t before;
+        ParsentRef scope;
+    };
     std::vector<Requirement> requirements;
+    std::vector<Setup> setup;
+    bool subject{};
 };
 
 struct MatchArm {
@@ -399,7 +409,7 @@ using AstNodeAs =
                  Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, MutableTarget, Indirect, ArrayInit, Type, BarList, Fn,
                  FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
                  Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept,
-                 ExternalApplication, LexicalInput, LexicalPattern, RedirectScope>;
+                 ExternalApplication, LexicalToken, LexicalInput, LexicalPattern, RedirectScope>;
 
 struct AstNode {
     Span      span;

@@ -1,4 +1,6 @@
 #include "elaborator.hpp"
+#include "compiler/source/sources.hpp"
+#include <algorithm>
 
 namespace islang {
 Result<CompentRef> Elaborator::elaborate_path(const parser::Path& path, const semantic::LexicalScope& env,
@@ -17,7 +19,7 @@ Result<CompentRef> Elaborator::select_members(CompentRef current, std::span<cons
                                                const semantic::LexicalScope& env, bool direct) {
     for (std::size_t i = 0; i < names.size(); ++i) {
         const auto& name = names[i];
-        auto target = lookup_member(current, name.text, &env);
+        auto target = lookup_member(current, name.text, name.span, &env);
         if (!target)
             return missing_member(current, name, &env);
         if (i + 1 == names.size()) {
@@ -53,11 +55,31 @@ Diag Elaborator::missing_member(CompentRef owner, const parser::Name& name,
             return {DiagId::unknown_member, name.span, "member '" + name.text + "' is private",
                     Severity::error, {{member->second, "mark this binding with 'pub' to export it"}}};
     }
+    const auto* bindings = [&]() -> const Bindings* {
+        const auto& type = ctx[owner];
+        if (const auto* structure = type_if<Struct>(&type)) return &structure->members;
+        if (const auto* enumeration = type_if<Enum>(&type)) return &enumeration->members;
+        if (const auto* alternative = type_if<Union>(&type)) return &alternative->members;
+        return nullptr;
+    }();
+    if (bindings)
+        if (const auto* member = find_binding(*bindings, name.text); member && !member_visible(*member, name.span))
+            return {DiagId::unknown_member, name.span, "member '" + name.text + "' is private"};
     auto description = ctx.is_type(owner) ? ctx.describe_type(owner) : ctx.describe_compent(owner);
     return {DiagId::unknown_member, name.span, "unknown member '" + name.text + "' on " + description};
 }
 
-const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view name,
+bool Elaborator::member_visible(const Binding& binding, Span use) const {
+    return !binding.private_module || !sources || *binding.private_module == sources->containing(use).origin;
+}
+
+bool Elaborator::field_visible(const Bindings& members, CompentRef field, Span use) const {
+    return std::ranges::any_of(members, [&](const Binding& binding) {
+        return binding.target == field && member_visible(binding, use);
+    });
+}
+
+const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view name, Span use,
                                           const semantic::LexicalScope* env) const {
     auto resolve = [&]() -> const Binding* {
         if (env)
@@ -79,6 +101,8 @@ const Binding* Elaborator::lookup_member(CompentRef parent, std::string_view nam
         return nullptr;
     };
     const auto* result = resolve();
+    if (result && !member_visible(*result, use))
+        return nullptr;
     if (result && env)
         if (auto* probe = env->reference_probe(); probe && probe->members)
             probe->members->try_emplace({parent, std::string(name)}, *result);

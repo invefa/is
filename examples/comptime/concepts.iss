@@ -1,5 +1,5 @@
 use Calculation: patt { ... } = { 20 + 22 };
-concept ValidCalculation { Calculation <=> patt { ... }, Calculation => i32 };
+concept ValidCalculation { Calculation => patt { ... }, Calculation => i32 };
 assert_const<ValidCalculation!>;
 
 concept FitsCount<X: patt _> { X => i32 }
@@ -29,3 +29,18 @@ concept CountRequirement { 42 => i32 };
 use patt concept { (as Subject) => (as Constraint) } = CountRequirement;
 assert_const<Subject == 42>;
 assert_const<concept { Constraint <=> i32 }!>;
+
+use IntValue = concept {
+    use T = i32;
+    _ => T;
+};
+use PositiveSample = patt 42;
+use CheckedSample = IntValue & PositiveSample;
+use n: CheckedSample = 42;
+use FitsSample = concept n => i32 & n <=> 42;
+assert_const<FitsSample!>;
+
+use Worded = patt (true as flag);
+use Choice = IntValue | Worded;
+use patt Choice = true;
+assert_const<flag>;

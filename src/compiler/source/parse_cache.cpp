@@ -53,6 +53,7 @@ struct Relocate {
     void operator()(FormApplication& x) const { (*this)(x.callee, x.arguments); }
     void operator()(Lexeme& x) const { (*this)(x.span); }
     void operator()(ExternalApplication& x) const { (*this)(x.callee, x.input); }
+    void operator()(LexicalToken& x) const { (*this)(x.token); }
     void operator()(LexicalInput& x) const { (*this)(x.tokens); }
     void operator()(LexicalPattern::Style& x) const { (*this)(x.span); }
     void operator()(LexicalPattern::Item& x) const { (*this)(x.token, x.pattern, x.highlight); }
@@ -74,7 +75,8 @@ struct Relocate {
     void operator()(PattExpression& x) const { (*this)(x.term); }
     void operator()(PattApplication& x) const { (*this)(x.pattern, x.subject); }
     void operator()(Concept::Requirement& x) const { (*this)(x.subject, x.constraint, x.relation); }
-    void operator()(Concept& x) const { (*this)(x.requirements); }
+    void operator()(Concept::Setup& x) const { (*this)(x.scope); }
+    void operator()(Concept& x) const { (*this)(x.requirements, x.setup); }
     void operator()(MatchArm& x) const { (*this)(x.pattern, x.value); }
     void operator()(Match& x) const { (*this)(x.subject, x.arms); }
     void operator()(Conditional& x) const { (*this)(x.condition, x.consequent, x.alternative); }

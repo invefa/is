@@ -17,6 +17,7 @@ struct Binding {
 
     std::optional<CompentRef> retained_name{};
     bool generated_name{};
+    std::optional<std::size_t> private_module{};
 
     bool operator==(const Binding& other) const {
         return name == other.name && target == other.target;
@@ -66,6 +67,7 @@ struct LexicalScope {
     bool                      unreachable{};
     ReferenceContext          references;
     bool                      name_boundary{};
+    std::optional<std::size_t> composite_module{};
     ReferenceProbe* reference_probe() const;
     const Binding* guaranteed_member(CompentRef owner, std::string_view name) const;
     std::optional<CompentRef> construction_subject() const;

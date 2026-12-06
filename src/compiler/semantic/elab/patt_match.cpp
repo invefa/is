@@ -116,7 +116,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
     auto match_parts = [&](std::size_t extent,
                            const std::function<std::optional<EntRef>(std::size_t)>& part_at,
                            const std::vector<Position>& pins = {},
-                           const std::vector<std::string>* labels = nullptr) -> Result<PattMatch> {
+                           const std::vector<std::string>* labels = nullptr,
+                           const Bindings* name_targets = nullptr) -> Result<PattMatch> {
         const auto count = pattern.parts.size();
         if (pattern.repeats.empty() &&
             (extent < count || (!pattern.unordered && pattern.gaps.empty() && extent != count)))
@@ -136,11 +137,17 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             PattMatch result;
             if (!pattern.tuple_indices.empty() && pattern.tuple_indices[item]) {
-                auto selector = ctx.intern_literal(Number{ValueType::i32, position});
-                if (labels) {
+                CompentRef selector;
+                if (name_targets) {
+                    const auto& binding = (*name_targets)[position];
+                    selector = binding.retained_name ? *binding.retained_name :
+                        ctx.intern_name(binding.name, binding.target);
+                } else if (labels) {
                     if (position >= labels->size() || (*labels)[position].empty() || (*labels)[position] == "_")
                         return unmatched;
                     selector = ctx.intern_name((*labels)[position], {});
+                } else {
+                    selector = ctx.intern_literal(Number{ValueType::i32, position});
                 }
                 auto matched = match_patt(*pattern.tuple_indices[item], {selector, span}, false, {}, available);
                 if (!matched || !matched->possible)
@@ -543,13 +550,51 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
     switch (pattern.op) {
         case PattOp::any:
             return PattMatch{};
+        case PattOp::scope_body: {
+            const auto* scope = std::get_if<Scope>(&ctx[subject.id]);
+            if (runtime || !scope || scope->captured)
+                return unmatched;
+            const auto body = scope->body;
+            const bool tail = pattern.operation == "tail";
+            if (tail && !body.tail)
+                return unmatched;
+            const auto extent = body.statements.size() + (body.tail ? 1 : 0);
+            std::vector<Position> pins(pattern.parts.size());
+            if (tail)
+                pins.back() = extent - 1;
+            return match_parts(extent, [&](std::size_t index) -> std::optional<EntRef> {
+                if (index == body.statements.size())
+                    return body.tail;
+                const auto& node = body.statements[index];
+                if (const auto* expression = std::get_if<DoStmt>(&node))
+                    return expression->value;
+                if (const auto* declaration = std::get_if<Declare>(&node))
+                    return declaration->region;
+                if (const auto* assignment = std::get_if<Assign>(&node))
+                    return EntRef{ctx.add(Expr{Compctx::unit, *assignment}), assignment->target.span};
+                return std::nullopt;
+            }, pins);
+        }
+        case PattOp::constscope_result: {
+            const auto* scope = std::get_if<ConstScope>(&ctx[subject.id]);
+            if (runtime || !scope || !scope->result)
+                return unmatched;
+            return match_patt(pattern.parts.front(), {*scope->result, span}, false, {}, captures);
+        }
+        case PattOp::predicate: {
+            auto result = matches_constraint(subject, *pattern.operand);
+            if (!result)
+                return result.error();
+            return *result ? PattMatch{} : unmatched;
+        }
         case PattOp::lexical:
             return Diag{DiagId::invalid_operation, span, "lexical pattern requires a token input"};
         case PattOp::place: {
             if (runtime)
                 return unmatched;
             const auto place = ctx.place_of(subject.id);
-            if (!place || (pattern.writable && place->access != PlaceAccess::writable))
+            if (!place || (!pattern.optional_access &&
+                           (place->access == PlaceAccess::writable) != pattern.writable))
                 return unmatched;
             return match_patt(pattern.parts.front(), subject, false, {}, captures);
         }
@@ -640,12 +685,13 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             auto definition = pending.find(subject.id);
             if (definition != pending.end() &&
-                !(definition->second.active && definition->second.unbinding)) {
+                !(definition->second.active && definition->second.retained_binding)) {
                 auto completed = complete_binding(subject.id, span);
                 if (!completed)
                     return completed.error();
             }
-            const auto target = std::get<Name>(ctx[subject.id]).target.value_or(subject.id);
+            auto binding = std::get<Name>(ctx[subject.id]).target;
+            const auto target = binding ? *binding : ctx.intern_name("", {});
             return match_parts(2, [&](std::size_t i) {
                 return EntRef{i == 0 ? subject.id : target, span};
             });
@@ -724,10 +770,16 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (const auto* variant = std::get_if<EnumVariant>(&ctx[ref]); variant && variant->region)
                 ref = *variant->region;
             const auto* entry = std::get_if<Region>(&ctx[ref]);
-            if (!entry || (entry->access != RegionAccess::immutable) != pattern.writable ||
-                entry->initial.has_value() != (pattern.parts.size() == 2))
+            if (!entry || (!pattern.optional_access &&
+                           (entry->access != RegionAccess::immutable) != pattern.writable))
                 return unmatched;
+            if (pattern.parts.empty())
+                return PattMatch{};
             const auto region = *entry;
+            if (!region.initial && pattern.optional_initial)
+                return match_patt(pattern.parts.front(), {region.type, span}, false, {}, captures);
+            if (region.initial.has_value() != (pattern.parts.size() == 2))
+                return unmatched;
             return match_parts(pattern.parts.size(), [&](std::size_t i) {
                 return i == 0 ? EntRef{region.type, span} : *region.initial;
             });
@@ -774,7 +826,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 const auto& field = pattern.fields[i];
                 Position position;
                 if (!field.name.empty()) {
-                    const auto* member = lookup_member(*type, field.name);
+                    const auto* member = lookup_member(*type, field.name, span);
                     if (trace && member)
                         trace->pattern_fields.push_back({field.span, member->target,
                             OccurrenceRole::reference, member->declaration});
@@ -824,7 +876,10 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             const auto* structure = type_if<Struct>(&ctx[type]);
             if (!structure)
                 return unmatched;
-            const auto count = structure->fields.size();
+            std::vector<std::size_t> visible;
+            for (std::size_t i = 0; i < structure->fields.size(); ++i)
+                if (field_visible(structure->members, structure->fields[i], span))
+                    visible.push_back(i);
             const bool compact = std::holds_alternative<StructInit>(ctx[subject.id]);
             const auto* scoped = runtime ? nullptr : std::get_if<InstanceInit>(&ctx[subject.id]);
             if (pattern.operand && !compact && !scoped && !runtime)
@@ -833,13 +888,21 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             std::set<std::size_t> selected;
             bool missing = false;
             for (const auto& field : pattern.fields) {
-                auto position = field.position;
-                if (!position && !field.name.empty()) {
-                    const auto* member = lookup_member(type, field.name);
+                std::optional<std::size_t> position;
+                if (field.position) {
+                    const auto found = std::ranges::find(visible, *field.position);
+                    if (found == visible.end())
+                        missing = true;
+                    else
+                        position = static_cast<std::size_t>(found - visible.begin());
+                }
+                if (!position && !missing && !field.name.empty()) {
+                    const auto* member = lookup_member(type, field.name, span);
                     const auto& fields = type_as<Struct>(ctx[type]).fields;
                     auto found = member ? std::ranges::find(fields, member->target) : fields.end();
                     if (found != fields.end()) {
-                        position = static_cast<std::size_t>(found - fields.begin());
+                        position = static_cast<std::size_t>(
+                            std::ranges::find(visible, static_cast<std::size_t>(found - fields.begin())) - visible.begin());
                         if (trace)
                             trace->pattern_fields.push_back({field.span, member->target,
                                 OccurrenceRole::reference, member->declaration});
@@ -869,7 +932,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                         entry->second.reset();
                 }
             }
-            return match_parts(count, [&](std::size_t position) -> std::optional<EntRef> {
+            return match_parts(visible.size(), [&](std::size_t index) -> std::optional<EntRef> {
+                const auto position = visible[index];
                 const auto field = type_as<Struct>(ctx[type]).fields[position];
                 if (!pattern.operand)
                     return EntRef{field, span};
@@ -897,6 +961,23 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                             "constructor pattern requires a compile-time subject"};
             if (ctx.is_literal(subject.id))
                 return unmatched;
+            auto check_exports = [&](Result<PattMatch> result) -> Result<PattMatch> {
+                if (!result || result->captures.empty())
+                    return result;
+                const auto* initial = std::get_if<InstanceInit>(&ctx[subject.id]);
+                if (!initial)
+                    return result;
+                SemTree exported;
+                for (const auto& capture : result->captures)
+                    exported.statements.emplace_back(DoStmt{capture.value});
+                const auto references = referenced_regions(exported, ctx, true);
+                if (references.contains(initial->instance.id))
+                    return unmatched;
+                const auto locals = declared_regions(initial->program, ctx);
+                if (std::ranges::any_of(locals, [&](CompentRef local) { return references.contains(local); }))
+                    return unmatched;
+                return result;
+            };
             if (!pattern.operand) {
                 std::vector<std::optional<EntRef>> inputs;
                 auto append = [&](const auto& parts) {
@@ -908,12 +989,17 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     append(array->inputs ? *array->inputs : array->elements);
                 else if (const auto* tuple = std::get_if<TupleInit>(&constructor))
                     append(tuple->parts);
-                else if (const auto* structure = std::get_if<StructInit>(&constructor))
-                    append(structure->arguments);
-                else if (const auto* structure = std::get_if<InstanceInit>(&constructor)) {
+                else if (const auto* structure = std::get_if<StructInit>(&constructor)) {
+                    const auto& type = type_as<Struct>(ctx[structure->type]);
+                    for (std::size_t i = 0; i < structure->arguments.size(); ++i)
+                        if (field_visible(type.members, type.fields[i], span))
+                            inputs.push_back(structure->arguments[i]);
+                } else if (const auto* structure = std::get_if<InstanceInit>(&constructor)) {
+                    const auto& type = type_as<Struct>(ctx[structure->type]);
                     inputs.resize(structure->explicit_initializers.extent);
                     for (const auto& entry : structure->explicit_initializers.writes)
-                        inputs[entry.position] = entry.source;
+                        if (field_visible(type.members, entry.field, span))
+                            inputs[entry.position] = entry.source;
                 } else if (const auto* enumeration = std::get_if<EnumInit>(&constructor)) {
                     if (enumeration->payload)
                         inputs.push_back(enumeration->payload);
@@ -923,9 +1009,14 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 } else {
                     return unmatched;
                 }
-                return match_parts(inputs.size(), [&](std::size_t i) { return inputs[i]; });
+                return check_exports(match_parts(inputs.size(), [&](std::size_t i) { return inputs[i]; }));
             }
             const auto type = *pattern.operand;
+            const auto& structure = type_as<Struct>(ctx[type]);
+            if (std::ranges::any_of(pattern.fields, [&](const auto& field) {
+                    return !field_visible(structure.members, structure.fields[*field.position], span);
+                }))
+                return unmatched;
             const auto count = pattern.parts.size();
             auto match_inputs = [&](std::size_t extent, auto input_at) -> Result<PattMatch> {
                 if (extent < count || (pattern.gaps.empty() && extent != count))
@@ -976,10 +1067,10 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             if (count == 0 && !pattern.gaps.empty())
                 return PattMatch{};
-            auto sequence = select_initializers(initial->explicit_initializers, type_as<Struct>(ctx[type]), pattern);
+            auto sequence = select_initializers(initial->explicit_initializers, structure, pattern);
             if (!sequence)
                 return unmatched;
-            return match_inputs(sequence->extent, [&](std::size_t i) { return *sequence->inputs[i]; });
+            return check_exports(match_inputs(sequence->extent, [&](std::size_t i) { return *sequence->inputs[i]; }));
         }
         case PattOp::bindings: {
             if (runtime)
@@ -1007,17 +1098,18 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             }();
             if (!bindings)
                 return unmatched;
-            std::vector<CompentRef> members;
+            Bindings members;
             for (const auto& binding : *bindings)
-                members.push_back(binding.target);
+                if (member_visible(binding, span))
+                    members.push_back(binding);
             std::vector<Position> pins;
             bool missing = false;
             for (const auto& field : pattern.fields) {
                 Position position;
                 if (!field.name.empty()) {
-                    const auto* member = find_binding(*bindings, field.name);
+                    const auto* member = find_binding(members, field.name);
                     if (member) {
-                        position = static_cast<std::size_t>(member - bindings->data());
+                        position = static_cast<std::size_t>(member - members.data());
                         if (trace)
                             trace->pattern_fields.push_back({field.span, member->target,
                                 OccurrenceRole::reference, member->declaration});
@@ -1031,7 +1123,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             }
             if (missing)
                 return unmatched;
-            return match_parts(members.size(), [&](std::size_t i) { return EntRef{members[i], span}; }, pins);
+            return match_parts(members.size(), [&](std::size_t i) { return EntRef{members[i].target, span}; },
+                               pins, nullptr, &members);
         }
         case PattOp::array_type:
         case PattOp::slice_type: {
@@ -1158,9 +1251,9 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         }
         case PattOp::concept_structure: {
             const auto* predicate = std::get_if<Concept>(&ctx[subject.id]);
-            if (runtime || !predicate)
+            if (runtime || !predicate || !predicate->definition)
                 return unmatched;
-            const auto& definition = std::get<parser::Concept>(parsent[predicate->definition].as);
+            const auto& definition = std::get<parser::Concept>(parsent[*predicate->definition].as);
             const auto count = pattern.relations.size();
             if (definition.requirements.size() < count ||
                 (pattern.gaps.empty() && definition.requirements.size() != count))

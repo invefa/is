@@ -773,7 +773,7 @@ assert_const<(@:S::reference!!)::answer == 42>;
 use Pending: ::Kinds::Name = @unbound;
 ~~~
 
-`use n = @n;` 对当前作用域里的 `n` 解绑。解绑利用自指向表达，之前保留的名称仍指向先前的目标。名称解析遇到自指向时直接交付该名称。通过 `@missing` 取得的未绑定名称也有同样的行为。
+`use n = @_;` 清空当前绑定。`use n = @n;` 建立自指绑定，解引用在到达名称自身时结束。两种写法都可以交付名称 `n` 本身。已经保留的旧名称仍指向先前的目标。
 
 在 `space` 中，`@` 可以保留尚未解析的成员名称。解析名称链时，若再次遇到已经经过的名称，就交付那个名称。下例的 `Links::a` 解完一圈仍表达 `a`，`@:Links::a` 可取得它直接绑定的 `b`。成员的名称环仍保存各自的绑定。
 
@@ -921,6 +921,10 @@ assert(y.total == 42);
 assert(S::total == 42);
 assert(const x.total == S::total);
 ~~~
+
+### 成员可见性
+
+struct、enum 和 union 的非公开成员只能由定义模块访问。公开成员在类型可达的位置可见。struct 字段简写默认非公开，enum 变体和 union 字段简写默认公开，显式成员绑定使用 `pub use` 控制公开。字段访问、构造和模式匹配共用成员权限。
 
 ### 结构等价
 
@@ -1181,7 +1185,7 @@ assert(result == 42);
 
 `()!` 是 never 类型的原语写法。它没有可构造的值，可以标注不会正常返回的函数，例如 `fn wait(): ()! { loop {} }`。可用 `patt ()!` 匹配该类型实体，或把它直接传给泛式，如 `F<()!>`。
 
-`type T` 在已有类型 T 的基础上构造新的名义类型实体。每次执行该构造都得到新的身份。用 `use` 给同一个名义类型起别名则保留原身份。当前支持在编译期构造、传递和比较名义类型实体，ISVM 运行时存储尚未覆盖这种类型。
+`type T` 在已有类型 T 的基础上构造新的名义类型实体。每次执行该构造都得到新的身份。再次名义化时，新身份直接引用原名义类型的底层。复合类型内部的分量类型保留各自身份。`use` 给同一个名义类型起别名时保留原身份。当前支持在编译期构造、传递和比较名义类型实体，ISVM 运行时存储尚未覆盖这种类型。
 
 ~~~is
 use A = type i32;
@@ -1231,7 +1235,7 @@ assert(const A == Alias);
 | `E::variant(P)` | 匹配指定变体，再用 `P` 匹配其载荷 |
 | `A \| B` | 按顺序采用第一个成功项 |
 
-`P as name: C` 是带捕获和指称的完整形态。描述位 `P` 匹配对象，`C` 可以是类型、模式或 concept 泛式。`_` 在描述位表示通配，在名称位表示省略捕获，在指称位表示省略约束。`as name` 展开为 `_ as name: _`，`P as: C` 展开为 `P as _: C`。在描述位组合已有的子模式会带出它的捕获，放在指称位时只使用它的判定结果。
+`P as name: C` 是带捕获和指称的完整形态。描述位 `P` 匹配对象，`C` 可以是类型、模式、concept 或单参约束泛式。`_` 在描述位表示通配，在名称位表示省略捕获，在指称位表示省略约束。`as name` 展开为 `_ as name: _`，`P as: C` 展开为 `P as _: C`。在描述位组合已有的子模式会带出它的捕获，放在指称位时只使用它的判定结果。
 
 任意一条成功路径上的捕获名必须唯一。编译期择一只导出第一个成功项的捕获，各候选可交付不同的名字。若同一模式的多条路径需要在运行时合并，各路径须交付相同的名字和对应的类型。择一之后的子模式只能引用每个候选都捕获的名称。模式通过后才交付捕获。独立的 `...` 和 `..?` 只跳过余项。需要逐项捕获时，写带 `as` 的重复项。后面的子模式可以引用已经捕获的实体。例如 `[as N, N, ..?]` 选取两个不同位置上的相等项。`@:N` 可以取得完整的捕获实体，`as: N` 把 `N` 当作指称。已有命名模式的捕获替换当前作用域中的绑定时，诊断指向使用位置。
 
@@ -1287,18 +1291,18 @@ assert((match points {
 }) == 22);
 ~~~
 
-`concept { ... }` 构造一个捕获定义处词法环境的编译期实体。`concept Name { ... }` 将这个实体绑定为 `Name`，`concept Name<T> { ... }` 绑定一个交付 concept 的泛式。后置 `!` 才检查要求并交付编译期 `bool`。没有要求的 concept 判定为真。
+`concept { ... }` 构造一个捕获定义处词法环境的编译期实体。`concept Name { ... }` 将这个实体绑定为 `Name`，`concept Name<T> { ... }` 绑定一个交付 concept 的泛式。后置 `!` 检查封闭 concept 并交付编译期 `bool`。没有要求的 concept 判定为真。块顶层允许局部绑定、编译期语句和判定要求。`concept x => i32 & (type x) <=> i32` 是带两个要求的开放写法。
 
 要求按源码顺序处理。每条先探查左件，左件可达才解析右件和检查关系。缺少查找的成员会立即得到 `false`，后续要求不会求值。根名称未定义、成员定义无效，或求值到的右件写错时，编译器会报告对应错误。例如左件是泛式应用，泛式体用到了不存在的成员，就会在泛式体内报告错误。指派符 `.` 仍先查成员，再按通常规则查词法名称。
 
-- `a <=> P` 以模式进行定义式判定，也可以和具体实体按身份比较。左件是值表达式、右件是类型时，检查表达式自身的类型。
-- `a => C` 检查左件是否满足类型、模式或单参约束泛式。单参泛式以左件 compent 为实参，可以交付 concept 或已经能在编译期求出的 `bool`。
+- `a <=> b` 检查两个实体是否等价。比较值类型可写 `(type a) <=> T`。
+- `a => C` 检查左件是否满足类型、模式、concept 或单参约束泛式。单参泛式以左件 compent 为实参，可以交付 concept 或已经能在编译期求出的 `bool`。
 - `S: CanMake` 在泛式应用时检查传入的 `S`。通过后，泛式体可以按已确认的成员及类型使用它。检查保持传入 compent 的身份。
 
 ~~~is
 concept FitsI32<X: patt _> { X => i32 }
 use S = { 42 };
-assert_const<concept { S <=> ::Kinds::Scope, S => FitsI32 }!>;
+assert_const<concept { S => ::Kinds::Scope, S => FitsI32 }!>;
 
 space Factory {
     pub fn make(n: i32): i32 => n + 1;
@@ -1310,6 +1314,8 @@ assert(Maker<Factory>(41) == 42);
 use Empty = space {};
 assert_const<!CanMake<Empty>!>;
 ~~~
+
+`concept { _ => i32 }` 可直接作指称，`_` 交付本次检查的主体。`&` 将两个 concept 或 patt 组合为 concept，只交付判定结果。`|` 组合为 patt，保留第一个成功候选的捕获。
 
 ### 类别指称与 Kinds
 
@@ -1326,9 +1332,9 @@ use Prototype: patt fn(_: _ ...) = fn(value: i32): i32;
 use Matcher: patt = patt 42;
 use patt Matcher = 42;
 assert_const<concept {
-    increment <=> fn,
-    Signature <=> type,
-    Matcher <=> patt patt _,
+    increment => fn,
+    Signature => type,
+    Matcher => patt patt _,
 }!>;
 assert(Callable(41) == 42);
 ~~~
@@ -1352,7 +1358,7 @@ assert(Callable(41) == 42);
 | tuple、array | `patt (...)`、`patt _[_]`，或 `::Kinds::Tuple`、`::Kinds::Array` |
 | fntype、fnproto | `patt fn(_ ...): _`、`patt fn(_: _ ...): _`，或 `::Kinds::FnType`、`::Kinds::FnProto` |
 | expr、construct、Kind | `patt: _`、`patt: (_ { ... })` 或 `::Kinds::Expr`、`::Kinds::Construct`、`::Kinds::Kind`。当前 `Kind` 与 `Pattern` 的命中范围一致 |
-| place | `patt _ = ...` 或 `::Kinds::Place`，检查实体是否能提供存储位置 |
+| place | `patt mut? _ = ...` 或 `::Kinds::Place`，检查实体是否能提供存储位置 |
 | sumtype | `::Kinds::SumType` 或 `patt \|..?\| as: type`，匹配归并后仍有多个备选的匿名和类型 |
 | slice、pointer、名义类型、unit | `patt _[]`、`patt _*`、`patt type _`、`patt ()` |
 | region 与枚举变体 | `patt let` 匹配 region，包括枚举变体的 region。可用枚举类型或具名变体验证所属枚举与变体 |
@@ -1361,6 +1367,10 @@ assert(Callable(41) == 42);
 isprim 将关键词指称写成显式类别模式，例如 `S: patt struct`。类型指称可直接写成 `x: i32`。严格输出补全 `P as name: C` 的三个槽。单独检查指称写 `P as: C`。若需要两次检查，可以写 `(P as: C) as name: D`。在 `field: P`、`let: P` 和签名中，冒号分隔结构槽位。
 
 ### 模式应用与模式解构
+
+region 模式的 `mut?` 接受只读与可写，`(= P)?` 接受省略初值，若初值存在则匹配 `P`。`patt { P; ... }` 按顺序检查普通 scope 的语义项。带尾件的 `patt const { ...; P }` 检查已经求出的结果。检查块内内容时不能捕获。
+
+`patt space { use (as N) = (as E); ... }` 可观察公开成员的 name 和直接目标。原语写出 `pub use`，匹配仅按公开成员排序。
 
 `patt P = subject` 交付一个 space，每个捕获成为公开绑定。要为单个结果赋名，可写 `use Flag = (patt (bool as FlagType | i32 as IntType) = bool)::FlagType;`。`use patt P = subject` 导入该 space。`let patt P = subject` 等价于 `use let=(patt P = subject)`，以捕获值初始化新 region。用于 `let` 的运行时前件求值一次，模式必须对前件类型保证成功。
 
@@ -1415,7 +1425,7 @@ use XInput = patt: (Point { _.Point::x = as Input; ... });
 use Pending = Point{x: 20};
 use patt XInput = Pending;
 assert_const<Input == 20>;
-assert_const<concept { Pending <=> patt: (_ { ... }) }!>;
+assert_const<concept { Pending => patt: (_ { ... }) }!>;
 ~~~
 
 捕获交付输入 compent。若输入是函数调用，匹配本身无需执行它。缺省字段由原构造规则在结束时补齐。带赋值的构造模式只检查显式初始化，`...` 可以跳过其他初始化项和不展开的步骤，例如运行时分支。没有 `...` 时要求列出完整的显式初始化序列。数组、元组、枚举与联合体在这里使用类别检查。
@@ -1428,7 +1438,7 @@ assert_const<concept { Pending <=> patt: (_ { ... }) }!>;
 
 `patt: _` 检查表达式 compent，包括 literal、值构造、闭包和位置表达式。`Point::x` 取得 region 描述，`point.Point::x` 构造位置表达式。值位读取这个位置，赋值左侧使用这个位置。直接 region 引用、字段选择、可定位的下标和解引用都能提供 place。place 的类型、可写性和存储生存期沿定位路径取得。保留位置表达式用于匹配时，操作数不会因此求值。
 
-`patt _ = ...` 观察实体是否具有 place 能力，`...` 省略赋值右件。`::Kinds::Place` 直接引用这个模式。左件可以继续检查或捕获原实体，例如 `patt (as Position) = ...`。`patt mut _ = ...` 要求编译期已知可写。解引用的写权限由这一层指针类型决定。匹配无需读取位置内容，也不会执行索引等操作数。
+`patt _ = ...` 检查只读 place，`patt mut _ = ...` 检查可写 place，`patt mut? _ = ...` 检查两者，亦可使用 `::Kinds::Place`。`...` 省略赋值右件。匹配不读取位置或执行其操作数。
 
 ```islang
 use Add = patt: ((as lhs) + (as rhs));
@@ -1443,7 +1453,7 @@ assert_const<rhs == 22>;
 ### 名称、签名和 concept 的结构模式
 
 ~~~is
-use UnboundName = patt use (as N) = @:N;
+use UnboundName = patt use (as N) = @_;
 use n = 42;
 use Previous = @n;
 use n = @n;
@@ -1455,7 +1465,7 @@ use patt fn((as Input)): (as Output) = Signature;
 assert_const<concept { Input <=> i32, Output <=> bool }!>;
 ~~~
 
-`patt use _ = _` 检查任意名称实体。两侧可分别捕获。未绑定时，直接目标就是名称自身，因此 `patt use (as N) = @:N` 能检查解绑。对于名称环，可以继续沿着模式捕获直接目标。
+`patt use _ = _` 检查任意名称实体。右侧匹配直接绑定。用 `patt use _ = @_` 检查未绑定，用 `patt use (as N) = @:N` 检查自指。跟随名称引用遇到环时在重复名称处结束。
 
 `patt patt _` 的外层 `patt` 构造模式，内层 `patt _` 描述模式类别。用 `use patt Named = subject;` 引用已有模式时，名前的 `patt` 引出解构所用的模式。
 
@@ -1498,7 +1508,7 @@ patt |i32, str|
 
 ### 词法模式与 DSL
 
-`patt$` 按调用处的 token 顺序匹配。写 `$in`、`$$`、`$(` 可以指定一个精确 token。普通捕获仍使用模式的 `描述 as 名称: 指称`。名称捕获取得调用处拼写，作用域捕获延迟解析块的绑定、类型和控制流。一个匹配成功的词法实参交付一个 space，捕获名是它的公开成员。若表达式后紧接确定的 token 或块，先以它为边界读取表达式。需要明确词法实参的边界时写 `${ ... }`，例如 `F<${ input }>`。词法输入只在 `patt$` 的实参位置解释，匹配成功后才产生可赋名的捕获 space。圆括号、方括号和花括号按嵌套配对，`$}` 等写法交付单独的括号 token，`$$` 交付字面的 `$`。尖括号按捕获片段的语法解释。
+`$in`、`$$`、`$}` 构造单个 token，`${ ... }` 构造有序 tokens。两者都可独立赋名和作为编译期实参。`patt$` 中的精确 token 可直接用引号形态或引用已有 token。把 tokens 交给词法模式后，模式在使用处解析名称、表达式和作用域，并把捕获交付为 space。`patt Syntax = Input` 和泛式中带词法指称的实参共用匹配入口。支持外置参数的词法应用可省略 `${ ... }` 边界。括号须配对，单独的括号以 `$}` 等形式转义。
 
 `#[highlight(category)]` 写在 `$token` 前，指定该 token 在模式声明和调用处使用的编辑器配色。类别名也使用对应配色。支持 `keyword`、`type`、`function`、`variant` 和 `operator`，分别复用主题的关键词、类型、函数、枚举变体和运算符样式。例如 `#[highlight(variant)] $ready` 将 `ready` 按枚举变体显示。该标记只影响着色，词法匹配仍比较 token 的拼写。
 
@@ -1553,7 +1563,7 @@ assert(const Vector<i32, 2> == i32[3]);
 assert_const<Bump<41> == 42>;
 ~~~
 
-泛式参数和结果的 `:` 与 `use` 共用指称规则，接受类别关键词、类型、模式和单参 concept form。类别关键词也可用于模式指称和 concept 的关系右件。
+泛式参数和结果的 `:` 与 `use` 共用指称规则，接受类别关键词、类型、模式、concept 和单参约束泛式。类别关键词也可用于模式指称和 concept 的 fit 右件。
 
 这类检查的写法和例子见[类别指称与 Kinds](#类别指称与-kinds)。
 

@@ -2,7 +2,7 @@
 #include "compiler/semantic/eval/eval.hpp"
 
 namespace islang {
-const parser::Name* Elaborator::unbinding(const parser::Declaration& decl) const {
+const parser::Name* Elaborator::retained_binding(const parser::Declaration& decl) const {
     if (!decl.label)
         return nullptr;
     auto unwrap = [&](parser::ParsentRef ref) -> const parser::AstNode& {
@@ -17,7 +17,7 @@ const parser::Name* Elaborator::unbinding(const parser::Declaration& decl) const
     if (!retain || retain->resolve)
         return nullptr;
     const auto* name = std::get_if<parser::Name>(&unwrap(retain->operand).as);
-    return name && !name->builtin && name->text == decl.label->text ? name : nullptr;
+    return name && !name->builtin && (name->text == "_" || name->text == decl.label->text) ? name : nullptr;
 }
 
 Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
@@ -44,9 +44,12 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
 
     auto fn = std::get_if<parser::Fn>(&node->as);
     bool constructed_region = false;
-    const auto* self = item->second.unbinding;
-    if (self)
+    const auto* self = item->second.retained_binding;
+    if (self) {
+        if (self->text != "_")
+            ctx.bind_name(slot, slot);
         record(self->span, slot, OccurrenceRole::reference, where);
+    }
     auto value = self ? Result<CompentRef>{slot}
                     : fn ? elaborate_fn(*fn, env, node->span, true)
                     : elaborate_compent(definition, env, Access::normal, &constructed_region);

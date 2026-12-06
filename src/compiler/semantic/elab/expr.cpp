@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include <algorithm>
 
 namespace islang {
 Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
@@ -35,29 +36,49 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
     }
 
     const bool may_construct_sum = syntax.op == "|";
-    auto lhs = may_construct_sum ? resolve_compent(syntax.lhs, env) : runtime_value(syntax.lhs, env);
+    const bool may_combine = may_construct_sum || syntax.op == "&";
+    auto lhs = may_combine ? resolve_compent(syntax.lhs, env) : runtime_value(syntax.lhs, env);
     if (!lhs)
         return lhs.error();
-    auto rhs = may_construct_sum ? resolve_compent(syntax.rhs, env) : runtime_value(syntax.rhs, env);
+    auto rhs = may_combine ? resolve_compent(syntax.rhs, env) : runtime_value(syntax.rhs, env);
     if (!rhs)
         return rhs.error();
     if (may_construct_sum) {
         const EntRef operands[]{*lhs, *rhs};
         return elaborate_or(operands, syntax.location);
     }
-    auto kind = ctx.value_basetype(lhs->id);
-    auto rhs_kind = ctx.value_basetype(rhs->id);
+    if (syntax.op == "&") {
+        const auto is_predicate = [&](EntRef value) {
+            return std::holds_alternative<Concept>(ctx[value.id]) || std::holds_alternative<Patt>(ctx[value.id]);
+        };
+        if (is_predicate(*lhs) || is_predicate(*rhs)) {
+            if (!is_predicate(*lhs) || !is_predicate(*rhs))
+                return Diag{DiagId::invalid_operation, syntax.location, "'&' requires two concepts or patterns"};
+            const auto requires_subject = [&](EntRef value) {
+                const auto* predicate = std::get_if<Concept>(&ctx[value.id]);
+                return !predicate || predicate->subject;
+            };
+            return ctx.add(Concept{{}, {}, requires_subject(*lhs) || requires_subject(*rhs), {lhs->id, rhs->id}});
+        }
+        for (auto value : {*lhs, *rhs})
+            if (!ctx.type_of_value(value.id))
+                return Diag{DiagId::invalid_operation, value.span, "expected runtime value"};
+    }
+    const auto left = syntax.op == "&" ? read_value(*lhs) : *lhs;
+    const auto right = syntax.op == "&" ? read_value(*rhs) : *rhs;
+    auto kind = ctx.value_basetype(left.id);
+    auto rhs_kind = ctx.value_basetype(right.id);
     bool logical = syntax.op == "&&" || syntax.op == "||";
     if (logical || (kind == ValueType::boolean &&
                     (syntax.op == "&" || syntax.op == "xor"))) {
         if (kind != ValueType::boolean || rhs_kind != ValueType::boolean)
             return Diag{DiagId::invalid_operation, syntax.location, "logical operation requires bool"};
         if (syntax.op == "xor")
-            return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::unequal, *lhs, *rhs, true}});
+            return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::unequal, left, right, true}});
         bool conjunction = syntax.op == "&&" || syntax.op == "&";
         EntRef skipped{Compctx::boolean(!conjunction), syntax.location};
         return ctx.add(Expr{Compctx::bool_type, Conditional{
-            *lhs, conjunction ? *rhs : skipped, conjunction ? skipped : *rhs,
+            left, conjunction ? right : skipped, conjunction ? skipped : right,
             logical_operator(syntax.op)}});
     }
 
@@ -71,7 +92,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
     if (!shifting(*op) && kind != rhs_kind)
         return Diag{DiagId::invalid_operation, rhs->span, "arithmetic operand types differ"};
 
-    return ctx.add(Expr{*ctx.type_of_value(lhs->id), BinaryExpr{*op, syntax.location, *lhs, *rhs}});
+    return ctx.add(Expr{*ctx.type_of_value(left.id), BinaryExpr{*op, syntax.location, left, right}});
 }
 
 Result<CompentRef> Elaborator::elaborate_bar_list(parser::ParsentRef ref,
@@ -87,12 +108,27 @@ Result<CompentRef> Elaborator::elaborate_bar_list(parser::ParsentRef ref,
     }
     const auto& node = parsent[ref];
     auto result = elaborate_or(operands, node.operators.front());
-    if (trace && result && !ctx.is_type(*result))
+    if (trace && result && ctx.type_of_value(*result))
         trace->bitwise_lists.insert(ref);
     return result;
 }
 
 Result<CompentRef> Elaborator::elaborate_or(std::span<const EntRef> operands, Span location) {
+    const auto is_predicate = [&](EntRef value) {
+        return std::holds_alternative<Concept>(ctx[value.id]) || std::holds_alternative<Patt>(ctx[value.id]);
+    };
+    if (std::ranges::any_of(operands, is_predicate)) {
+        if (!std::ranges::all_of(operands, is_predicate))
+            return Diag{DiagId::invalid_operation, location, "'|' requires concepts or patterns on both sides"};
+        Patt choice{.op = PattOp::either};
+        for (auto operand : operands) {
+            if (std::holds_alternative<Patt>(ctx[operand.id]))
+                choice.parts.push_back(operand.id);
+            else
+                choice.parts.push_back(ctx.add(Patt{.op = PattOp::predicate, .operand = operand.id}));
+        }
+        return ctx.add(std::move(choice));
+    }
     std::vector<CompentRef> types;
     for (auto operand : operands) {
         auto id = operand.id;

@@ -72,7 +72,7 @@ check(--run "use f = fn(n:i32):i32 { let mut y = n; y = y * 2; y }; f(21)" 0 "42
 check(--run "use f = fn(n:i32):i32 => n * 2; const (f(21))" 1 "fn calls are only allowed at runtime")
 check(--run "use f = fn():i32 => 42; f()!" 1 "fn calls are only allowed at runtime")
 check(--run "use f = fn():i32 => 42; const { f(); }; 0" 1 "fn calls are only allowed at runtime")
-check(--run "use S = space { pub use a = @b; pub use b = @c; pub use c = @a; }; assert_const<concept { S::a <=> patt use (as A) = _, (@:S::a) <=> S::b }!>" 0 "()")
+check(--run "use S = space { pub use a = @b; pub use b = @c; pub use c = @a; }; assert_const<concept { S::a => patt use (as A) = _, (@:S::a) <=> S::b }!>" 0 "()")
 check(--run "use S = space { pub use a = b; pub use b = a; }; 0" 1 "cyclic space binding")
 
 check(--run "use S = space { use a = 1; } use p = S::a;" 1 "expected ';' after use binding")
@@ -394,7 +394,7 @@ assert(values[0_1] == inferred + 1);
 assert((0, 42).0_1 == 42);
 assert_const<-2_147_483_648i32 < -1_000i32>;
 assert_const<1_000.2_50e-0_2f64 == 10.0025f64>;
-assert_const<concept { 1_000 <=> patt 1000 }!>;
+assert_const<concept { 1_000 => patt 1000 }!>;
 18_446_744_073_709_551_615u64
 ]=] 0 "18446744073709551615")
 foreach(invalid IN ITEMS "1__000" "1_" "1_u64" "1_.0" "1.2_e3" "1e_2" "1e+_2" "1e2_")
@@ -477,8 +477,8 @@ check(--run "use Invalid = patt (_: i32);" 1 "write 'as:' before a pattern const
 check(--run "use patt: (as x, 0) = (42, 1);" 1 "use destructuring pattern did not match")
 check(--run "let patt (0, as x) = (42, 1);" 1 "let pattern must match every value of the type")
 check(--run "use S: patt { ... } = 42;" 1 "binding does not match its pattern")
-check(--run "use Invalid = patt { _ };" 1 "expected '{ ... }' scope pattern")
-check(--run "use Invalid = patt const { _ };" 1 "expected '{ ... }' scope pattern")
+check(--run "use Invalid = patt { as leaked; };" 1 "scope patterns cannot capture contents")
+check(--run "use Invalid = patt const { ...; as leaked };" 1 "scope patterns cannot capture contents")
 check(--run "use Invalid = patt struct { use x = _; use x = _; };" 1 "duplicate pattern binding 'x'")
 check(--run "use Invalid = patt struct { 0: _ };" 1 "expected")
 check(--run "use Invalid = patt (use part = 0; ...);" 1 "expected")
@@ -489,11 +489,11 @@ check(--run "concept { unknown => i32 }!" 1 "unknown name 'unknown'")
 check(--run "use Outer = space { pub use Inner = space {}; }; assert_const<!concept { Outer::Inner::missing => invalid_rhs }!>" 0 "()")
 check(--run "space Empty {}; form Broken<> => Empty::missing; concept Check { Broken<> => i32 }; assert_const<!Check!>" 1 "unknown member 'missing'")
 check(--run "space Empty {}; concept Check { (space { pub use broken = Empty::missing; })::broken => i32 }; assert_const<!Check!>" 1 "unknown member 'missing'")
-check(--run "space Empty {}; form Broken<> => Empty::missing; concept Check { Broken<> => i32 }; concept { Check <=> patt concept { (as Subject) => _ } }!" 1 "unknown member 'missing'")
-check(--run "form Broken<> => missing; concept Check { 42 <=> Broken<> }; concept { Check <=> patt concept { _ <=> (as Right) } }!" 1 "unknown name 'missing'")
-check(--run "space Empty {}; concept Check { Empty::missing => i32 }; concept { Check <=> patt concept { (as Subject) => _ } }!" 0 "false")
-check(--run "concept Check { missing => i32 }; concept { Check <=> patt concept { (as Subject) => _ } }!" 0 "false")
-check(--run "space Empty {}; form Broken<> => Empty::missing; concept Check { Broken<> => i32 }; concept { Check <=> patt concept { _ => i32 } }!" 0 "true")
+check(--run "space Empty {}; form Broken<> => Empty::missing; concept Check { Broken<> => i32 }; concept { Check => patt concept { (as Subject) => _ } }!" 1 "unknown member 'missing'")
+check(--run "form Broken<> => missing; concept Check { 42 <=> Broken<> }; concept { Check => patt concept { _ <=> (as Right) } }!" 1 "unknown name 'missing'")
+check(--run "space Empty {}; concept Check { Empty::missing => i32 }; concept { Check => patt concept { (as Subject) => _ } }!" 0 "false")
+check(--run "concept Check { missing => i32 }; concept { Check => patt concept { (as Subject) => _ } }!" 0 "false")
+check(--run "space Empty {}; form Broken<> => Empty::missing; concept Check { Broken<> => i32 }; concept { Check => patt concept { _ => i32 } }!" 0 "true")
 check(--run "form Wrong<X: patt _> => 42; concept { 0 => Wrong }!" 1 "constraint form must return a concept or comptime bool")
 check(--run "use E = enum { a, b }; match E::a() { a => false, _ => 42 }" 1 "match arm result type mismatch")
 check(--run "use E = enum { absent, value(i32) }; const match E::value(42) { value(as x) => x, _ => 0 }" 0 "42")
@@ -719,7 +719,7 @@ check(--run "fn addr():i32* { let local = 42; &local } *addr()" 1
 check(--run "use pattern = 42; pattern" 0 "42")
 check(--run "space S { pub form F<> {}; }; use let=S;" 1 "space member 'F' cannot initialize a region")
 check(--run "use P = pattern _;" 1 "expected")
-check(--run "#[legacy_pattern = true]\nuse P = pattern _; assert_const<concept { 42 <=> P }!>; 42" 0 "42")
-check(--run "let mut r: i32 = 42; assert_const<concept { r <=> patt let mut: i32 = 42 }!>; assert_const<!concept { r <=> patt let mut: i32 }!>; r" 0 "42")
-check(--run "use P = fn(value: i32, bool): i32; assert_const<concept { P <=> patt fn(_: _ ...): _ }!>; assert_const<!concept { P <=> patt fn((_ as: ::Kinds::Name): _ ...): _ }!>; 42" 0 "42")
-check(--run "use A = fn(i32, i32 ...): i32; use B = fn(i32, i32): i32; assert_const<const A != B>; assert_const<!concept { A <=> patt fn(i32, i32): i32 }!>; 42" 0 "42")
+check(--run "#[legacy_pattern = true]\nuse P = pattern _; assert_const<concept { 42 => P }!>; 42" 0 "42")
+check(--run "let mut r: i32 = 42; assert_const<concept { r => patt let mut: i32 = 42 }!>; assert_const<!concept { r => patt let mut: i32 }!>; r" 0 "42")
+check(--run "use P = fn(value: i32, bool): i32; assert_const<concept { P => patt fn(_: _ ...): _ }!>; assert_const<!concept { P => patt fn((_ as: ::Kinds::Name): _ ...): _ }!>; 42" 0 "42")
+check(--run "use A = fn(i32, i32 ...): i32; use B = fn(i32, i32): i32; assert_const<const A != B>; assert_const<!concept { A => patt fn(i32, i32): i32 }!>; 42" 0 "42")

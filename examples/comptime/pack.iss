@@ -8,7 +8,7 @@ assert_const<concept { Element <=> i32 }!>;
 form Collect<N: const ...> => N;
 use Values = Collect< <10, right: 20>!, 12>;
 assert_const<Values.0 + Values.1 + Values.2 == 42>;
-assert_const<concept { Collect<> <=> patt <> }!>;
+assert_const<concept { Collect<> => patt <> }!>;
 
 use Tail = <right: i32, @counter>;
 use Extended = <0, Tail!>;

@@ -7,8 +7,18 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
-    if (token.text == "$" && tokens[index + 1].text == "{")
-        return lexical_input();
+    if (token.text == "$") {
+        if (tokens[index + 1].text == "{")
+            return lexical_input();
+        const auto marker = token.span;
+        advance();
+        if (token.kind == TokenKind::end || token.kind == TokenKind::invalid)
+            return expected("expected a token after '$'");
+        LexicalToken quoted{{token.kind, std::string(token.text), token.span, token.line}};
+        const auto quoted_span = token.span;
+        advance();
+        return node(begin, std::move(quoted), {marker, quoted_span});
+    }
     if (take("|"))
         return bar_list(previous());
     if (take(".")) {
@@ -264,6 +274,9 @@ Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     const bool builtin = take("::");
     if (!builtin && !is_name(token))
         return expected("expected expression");
+    if (concept_subject && !constructor_subject_used && !builtin && token.text == "_" &&
+        tokens[index + 1].text != "::")
+        *concept_subject = true;
     return path(builtin);
 }
 
@@ -430,6 +443,8 @@ Result<ParsentRef> Parser::expression(int minimum, bool allow_struct_init,
         return lhs.error();
     while (index != angle_end && !closes_bar_list() && !exit_value_follows()) {
         auto op = statement_operator();
+        if (op.text == "&" && concept_link_boundary == boundary())
+            break;
         bool greater_equal = op.text == ">" && tokens[index + 1].text == "=" &&
                              op.span.end == tokens[index + 1].span.begin;
         if (greater_equal) {

@@ -82,6 +82,9 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
     ExplicitInitializers initializers;
     for (std::size_t i = 0; i < syntax.arguments.size(); ++i) {
         auto field = fields[i];
+        if (!field_visible(type_as<Struct>(ctx[type]).members, field, parsent[syntax.arguments[i]].span))
+            return Diag{DiagId::invalid_initializer, parsent[syntax.arguments[i]].span,
+                        "positional initializer cannot access private struct field"};
         auto field_type = ctx.region_of(field)->type;
         auto value = runtime_value(syntax.arguments[i], local, field_type);
         if (!value)

@@ -27,7 +27,8 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
     const auto& name = *decl.label;
     auto previous = std::ranges::find(env.bindings, name.text, &Binding::name);
     Binding binding{name.text, target, name.span, unbind ? std::optional{target} : std::nullopt,
-                    decl.computed_name.has_value()};
+                    decl.computed_name.has_value(),
+                    decl.exported ? std::nullopt : env.composite_module};
     if (previous == env.bindings.end()) {
         env.bindings.push_back(std::move(binding));
     } else {
@@ -47,6 +48,14 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
     return std::monostate{};
 }
 
+CompentRef Elaborator::make_retained_binding(const parser::Declaration& decl, const parser::Name& source_name) {
+    const auto id = ctx.add(Name{decl.label->text, {}, decl.label->span});
+    if (source_name.text != "_")
+        ctx.bind_name(id, id);
+    record(source_name.span, id, OccurrenceRole::reference, decl.label->span);
+    return id;
+}
+
 Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& syntax,
                                                       semantic::LexicalScope& env, Admission admission) {
     auto resolved = resolve_binding(syntax, env);
@@ -54,11 +63,9 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
         return resolved.error();
     const auto& decl = *resolved;
     bool constructed_region = false;
-    const auto* self = unbinding(decl);
-    auto target = self ? Result<CompentRef>{ctx.intern_name(self->text, {})}
+    const auto* self = retained_binding(decl);
+    auto target = self ? Result<CompentRef>{make_retained_binding(decl, *self)}
                        : elaborate_compent(decl.target, env, Access::normal, &constructed_region);
-    if (self)
-        record(self->span, *target, OccurrenceRole::reference, decl.label->span);
     if (!target)
         return target.error();
     auto id = *target;

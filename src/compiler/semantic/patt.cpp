@@ -26,7 +26,7 @@ constexpr auto constructor_shapes = shape<StructInit> | shape<InstanceInit> |
 
 PattKey patt_key(const Patt& pattern, const Compctx& ctx) {
     PattKey key{pattern.op, {}, {}, pattern.capture ? pattern.capture->text : "",
-        pattern.shapes, pattern.writable, {}, pattern.binding_kind, pattern.gaps,
+        pattern.shapes, pattern.writable, pattern.optional_access, pattern.optional_initial, {}, pattern.binding_kind, pattern.gaps,
         pattern.unordered, {}, pattern.operation, pattern.reference ? pattern.reference->text : "",
         pattern.signature_kind, pattern.relations, pattern.repeats, pattern.span, {}};
     if (pattern.lexical)
@@ -72,6 +72,8 @@ std::uint64_t aggregate_shape(Kind kind) {
     switch (kind) {
         case Kind::type: return shape<Type>;
         case Kind::space: return shape<Space>;
+        case Kind::token: return shape<LexicalToken>;
+        case Kind::tokens: return shape<LexicalTokens>;
         case Kind::name: return shape<Name>;
         case Kind::concept_: return shape<Concept>;
         case Kind::structure: return shape<Struct>;

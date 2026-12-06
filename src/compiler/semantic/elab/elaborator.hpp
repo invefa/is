@@ -35,7 +35,7 @@ class Elaborator {
         bool                   active{};
         bool                   file_scope{};
         std::optional<parser::BindingConstraint> constraint;
-        const parser::Name* unbinding{};
+        const parser::Name* retained_binding{};
         std::vector<EntRef>* regions{};
     };
 
@@ -134,7 +134,8 @@ class Elaborator {
                                  std::optional<Span> declaration = {});
 
     Result<CompentRef> resolve_name(CompentRef id, Span span);
-    const parser::Name* unbinding(const parser::Declaration& decl) const;
+    const parser::Name* retained_binding(const parser::Declaration& decl) const;
+    CompentRef make_retained_binding(const parser::Declaration& decl, const parser::Name& source_name);
 
     Result<CompentRef> elaborate_constscope(parser::ParsentRef ref, const semantic::LexicalScope& env,
                                               Access access);
@@ -152,8 +153,9 @@ class Elaborator {
         ConceptMembers members;
     };
     using ConceptOperand = std::variant<EntRef, semantic::UnavailableReference>;
-    Result<ConceptCheck> check_concept(CompentRef id, Span span, bool collect_members);
-    Result<bool> check_requirements(const parser::Concept& syntax, const semantic::LexicalScope& env,
+    Result<ConceptCheck> check_concept(CompentRef id, Span span, bool collect_members,
+                                      std::optional<EntRef> subject = {});
+    Result<bool> check_requirements(const parser::Concept& syntax, semantic::LexicalScope& env,
                                     ConceptMembers* members);
     enum class ConceptProbeMode { requirement, structure };
     Result<ConceptOperand> probe_concept_operand(parser::ParsentRef ref, const semantic::LexicalScope& env,
@@ -228,6 +230,8 @@ class Elaborator {
     Result<CompentRef> elaborate_while(const parser::While& syntax, const semantic::LexicalScope& env,
                                        Span span);
 
+    Result<CompentRef> apply_lexical(const LexicalMatcher& matcher, EntRef argument,
+                                    const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_lexical_pattern(const parser::LexicalPattern& pattern,
         const semantic::LexicalScope& env);
     Result<CompentRef> external_application(const parser::ExternalApplication& application,
@@ -328,7 +332,9 @@ class Elaborator {
                                                       semantic::LexicalScope& local, Span span,
                                                       std::vector<CompentRef>* static_regions);
 
-    const Binding* lookup_member(CompentRef parent, std::string_view name,
+    bool member_visible(const Binding& binding, Span use) const;
+    bool field_visible(const Bindings& members, CompentRef field, Span use) const;
+    const Binding* lookup_member(CompentRef parent, std::string_view name, Span use,
                                  const semantic::LexicalScope* env = nullptr) const;
     Diag missing_member(CompentRef owner, const parser::Name& name,
                         const semantic::LexicalScope* env = nullptr) const;

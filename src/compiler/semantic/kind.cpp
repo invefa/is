@@ -36,6 +36,8 @@ constexpr KindName kind_names[]{
     {"pattern", "Pattern", Kind::pattern, "patt"},
     {"concept", "Concept", Kind::concept_, "concept"},
     {"place", "Place", Kind::place},
+    {"token", "Token", Kind::token, "token"},
+    {"tokens", "Tokens", Kind::tokens, "tokens"},
 };
 
 // Classification for diagnostics and isprim uses patterns decidable without elaboration.
@@ -81,7 +83,7 @@ std::optional<Kind> compent_kind(CompentRef id, const Compctx& ctx) {
         Kind::pattern, Kind::concept_, Kind::name, Kind::literal, Kind::construct, Kind::region,
         Kind::constscope, Kind::space, Kind::scope, Kind::fn, Kind::fnproto, Kind::fntype, Kind::form,
         Kind::structure, Kind::enumeration, Kind::union_, Kind::sumtype, Kind::array, Kind::tuple,
-        Kind::pack, Kind::basetype, Kind::type, Kind::expr,
+        Kind::pack, Kind::basetype, Kind::type, Kind::expr, Kind::token, Kind::tokens,
     };
     const auto shape = compent_shape(id, ctx);
     for (auto kind : selectors)

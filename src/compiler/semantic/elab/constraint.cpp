@@ -14,14 +14,14 @@ Result<CompentRef> Elaborator::elaborate_constraint(parser::ParsentRef ref, cons
         return prototype->signature;
     if (const auto* pack = std::get_if<Pack>(&value); pack && pack->parts.empty())
         return ctx.add(Patt{PattOp::pack});
-    if (std::holds_alternative<Patt>(value) ||
+    if (std::holds_alternative<Patt>(value) || std::holds_alternative<Concept>(value) ||
         ctx.is_type(compent->id))
         return compent->id;
     if (auto form = std::get_if<Form>(&value); form && form->parameters.size() == 1 &&
         form->tail == parser::ParameterTail::none)
         return compent->id;
     return Diag{DiagId::invalid_operation, syntax.span,
-                "constraint requires a type, pattern or single-parameter form"};
+                "constraint requires a type, pattern, concept or single-parameter form"};
 }
 
 Result<bool> Elaborator::matches_constraint(EntRef target, CompentRef constraint,
@@ -31,6 +31,14 @@ Result<bool> Elaborator::matches_constraint(EntRef target, CompentRef constraint
         if (!result)
             return result.error();
         return result->possible;
+    }
+    if (std::holds_alternative<Concept>(ctx[constraint])) {
+        auto checked = check_concept(constraint, target.span, evidence != nullptr, target);
+        if (!checked)
+            return checked.error();
+        if (evidence && checked->satisfied)
+            evidence->insert(checked->members.begin(), checked->members.end());
+        return checked->satisfied;
     }
     if (std::holds_alternative<Form>(ctx[constraint]))
         return test_concept_form(constraint, target, evidence);
@@ -55,7 +63,7 @@ Status Elaborator::check_constraint(const std::optional<parser::BindingConstrain
                         "binding requires an entity of kind '" + std::string(kind_spelling(*kind)) + "'"};
         if (std::holds_alternative<Patt>(ctx[*value]))
             return Diag{DiagId::invalid_operation, node.span, "binding does not match its pattern"};
-        if (std::holds_alternative<Form>(ctx[*value]))
+        if (std::holds_alternative<Concept>(ctx[*value]) || std::holds_alternative<Form>(ctx[*value]))
             return Diag{DiagId::invalid_operation, node.span, "binding does not satisfy its concept"};
         return Diag{DiagId::invalid_operation, node.span, "binding does not fit its type"};
     }

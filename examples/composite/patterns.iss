@@ -41,7 +41,7 @@ use patt [as first_other, 1, ..?] = [1, 2, 3];
 assert_const<first_other == 2>;
 
 use SampleOrText = Sample | str;
-assert_const<concept { SampleOrText <=> patt |str, Sample| as: type }!>;
+assert_const<concept { SampleOrText => patt |str, Sample| as: type }!>;
 
 // The call pattern captures the target and arguments before the call runs.
 use reading = first_ready(samples);
@@ -51,5 +51,5 @@ assert(Inspect(Input) == 20);
 // An initializer pattern captures the input to the field, before construction runs.
 use Build = Sample{count: 20};
 use patt Sample { _.Sample::value = as Initial; ... } = Build;
-assert_const<concept { Build <=> ::Kinds::Construct }!>;
+assert_const<concept { Build => ::Kinds::Construct }!>;
 assert_const<Initial == 20>;

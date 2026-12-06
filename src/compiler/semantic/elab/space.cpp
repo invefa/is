@@ -65,7 +65,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         local.bindings.emplace_back(name.text, slot, name.span, slot, declaration.computed_name.has_value());
         auto& member = declarations.emplace_back(Member{&declaration, slot, position});
         pending.emplace(slot, Pending{declaration.target, &local, false, file_scope, declaration.constraint,
-                                      unbinding(declaration), &member.regions});
+                                      retained_binding(declaration), &member.regions});
         return std::monostate{};
     };
     auto report = [&](const Status& status) {
@@ -241,7 +241,7 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
             }
             continue;
         }
-        const auto* binding = lookup_member(base->id, item.name->text, &env);
+        const auto* binding = lookup_member(base->id, item.name->text, item.name->span, &env);
         if (!binding)
             return missing_member(base->id, *item.name, &env);
         record(item.name->span, binding->target, OccurrenceRole::reference, binding->declaration);

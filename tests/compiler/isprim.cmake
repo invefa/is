@@ -65,8 +65,8 @@ space Input { pub use Member = i32; }
 assert_const<const M::Select<Input> == i32>;
 assert(M::RuntimePair<21> == 42);
 assert(M::RuntimeExit<21> == 42);
-struct Sample { value: i32 };
-struct Other { other: i32 };
+struct Sample { pub value: i32 };
+struct Other { pub other: i32 };
 assert(M::Make<Sample>.value == 42 && M::Make<Other>.other == 42);
 assert(M::MakeNamed<Sample>.value == 42);
 ]=])
@@ -277,7 +277,7 @@ if(NOT calls MATCHES "combine[(]4i32[)][(]2i32[)]" OR
 endif()
 
 file(READ "${case_dir}/tests/language/categories.isp" categories)
-foreach(expected IN ITEMS "use Cell: patt let =" "use Computed: patt const _ =" "<=> patt struct"
+foreach(expected IN ITEMS "use Cell: patt let =" "use Computed: patt const _ =" "=> patt struct"
                           "form<T: patt struct>:(patt concept)" "use Signature: ::Kinds::FnType"
                           "&(write_target)" "&mut (write_target)")
   string(FIND "${categories}" "${expected}" position)

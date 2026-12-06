@@ -93,3 +93,19 @@ use Discarded = const {
 };
 use AlsoDiscarded = const { #[allow(unowned_region)] let unused = must_not_execute(); done i32; };
 assert_const<concept { Discarded <=> AlsoDiscarded }!>;
+
+use Word: token = $value;
+use Input: tokens = ${value (20 + 22)};
+use ReadValue = patt$ Word _ as value;
+use Captured = patt ReadValue = Input;
+assert_const<Captured::value == 42>;
+form Read<P: ReadValue>: const => const P::value;
+form Forward<X: tokens>: const => Read<X>;
+assert_const<Forward<Input> == 42>;
+use Alternate = patt$ $value _ as other;
+use ReadAgain = patt Alternate = Input;
+assert_const<ReadAgain::other == 42>;
+use CloseToken = $};
+use MatchClose = patt$ $};
+use Accepted = patt MatchClose = CloseToken;
+assert_const<concept { Accepted => space }!>;

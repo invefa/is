@@ -36,9 +36,9 @@ form Collect<N: const ...> { done N; }
 use A = 4^Collect<1, _, 3>;
 use B = <4, 5>!^Collect<1, _, 3>;
 use C = <4, 5>!^Collect<1, 3>;
-assert_const<concept { A <=> patt <1, 4, 3> }!>;
-assert_const<concept { B <=> patt <1, 4, 5, 3> }!>;
-assert_const<concept { C <=> patt <4, 5, 1, 3> }!>;
+assert_const<concept { A => patt <1, 4, 3> }!>;
+assert_const<concept { B => patt <1, 4, 5, 3> }!>;
+assert_const<concept { C => patt <4, 5, 1, 3> }!>;
 
 use Arithmetic = type 1 + 1;
 use Return = type next();
@@ -77,4 +77,4 @@ fn wide(n: i64): i32 {
 assert(wide(0i64) == 1);
 assert(wide(1i64) == 0);
 assert_const<(const (match 99 { 1..=99..2 => true, _ => false }))>;
-assert_const<concept { 5 <=> patt 1..=5..2, 0 <=> patt 4..=0..-2 }!>;
+assert_const<concept { 5 => patt 1..=5..2, 0 => patt 4..=0..-2 }!>;

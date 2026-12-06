@@ -152,6 +152,12 @@ Result<Elaborator::Constructed> Elaborator::construct_conditional(const parser::
 Result<Elaborator::Constructed> Elaborator::complete_construction_value(
     EntRef value, ConstructUse position, bool may_defer) {
     const auto& compent = ctx[value.id];
+    if (std::holds_alternative<Concept>(compent) && position != ConstructUse::result) {
+        auto result = evaluate_concept(value.id, value.span);
+        if (!result)
+            return result.error();
+        return Constructed{*result};
+    }
     if (std::holds_alternative<Scope>(compent)) {
         if (position == ConstructUse::condition)
             return Diag{DiagId::runtime_dependency, value.span,
@@ -191,6 +197,17 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             continue;
         }
         if (auto expr = std::get_if<parser::DoStmt>(&item)) {
+            const auto& syntax = parsent[expr->value];
+            if (const auto* name = std::get_if<parser::Name>(&syntax.as);
+                frame.mode == Construction::constscope && name && !name->builtin &&
+                name->text != "_" && !local.resolve(name->text)) {
+                const auto retained = ctx.intern_name(name->text, {});
+                record(name->span, retained, OccurrenceRole::expression);
+                if (warnings)
+                    warnings->push_back({DiagId::invalid_operation, name->span,
+                                         "unused unbound name '" + name->text + "'", Severity::warning});
+                continue;
+            }
             auto value = construct_expression(expr->value, local, frame.mode, ConstructUse::effect);
             if (!value || value->exit)
                 return value;
@@ -211,10 +228,12 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         std::optional<Compctx::RegionCreations> created;
         if (frame.mode == Construction::constscope || block.demand_regions)
             created.emplace(ctx);
-        auto binding = construct_expression(decl->target, local, frame.mode, ConstructUse::binding);
+        const auto* retained = retained_binding(*decl);
+        auto binding = retained ? Result<Constructed>{Constructed{make_retained_binding(*decl, *retained)}}
+                                : construct_expression(decl->target, local, frame.mode, ConstructUse::binding);
         if (!binding || binding->exit)
             return binding;
-        if (auto status = establish_binding(*decl, binding->compent, local); !status)
+        if (auto status = establish_binding(*decl, binding->compent, local, retained != nullptr); !status)
             return status.error();
         if (created && created->contains(binding->compent)) {
             const EntRef region{binding->compent, parsent[decl->target].span};

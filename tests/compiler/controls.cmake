@@ -199,8 +199,8 @@ check(1 "ignored label cannot be an exit target" --run "${case_dir}/ignored_exit
 file(WRITE "${case_dir}/bare_lexical.iss" [=[
 use stray = ${item};
 ]=])
-check(1 "lexical input requires a patt\\$ parameter" --run "${case_dir}/bare_lexical.iss")
-check(0 "lexical input requires a patt\\$ parameter" --analyze "${case_dir}/bare_lexical.iss")
+check(0 "()" --run "${case_dir}/bare_lexical.iss")
+check(0 "tokens" --analyze "${case_dir}/bare_lexical.iss")
 
 file(WRITE "${case_dir}/unbalanced_lexical.iss" [=[
 use stray = ${ [(] };

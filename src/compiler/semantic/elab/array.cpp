@@ -105,7 +105,7 @@ Result<CompentRef> Elaborator::elaborate_array_init(const parser::ArrayInit& syn
         if (shape && shape->index_enum) {
             const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
             if (name && !name->builtin)
-                if (const auto* member = lookup_member(*shape->index_enum, name->text)) {
+                if (const auto* member = lookup_member(*shape->index_enum, name->text, name->span)) {
                     record(name->span, member->target, OccurrenceRole::reference, member->declaration);
                     return EntRef{member->target, name->span};
                 }

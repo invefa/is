@@ -1,4 +1,5 @@
 #include "elaborator.hpp"
+#include "compiler/source/sources.hpp"
 #include "compiler/isvm/representation.hpp"
 #include <algorithm>
 #include <set>
@@ -39,7 +40,9 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
         }
         if (auto status = check_constraint(decl->constraint, *target, local); !status)
             return status.error();
-        local.bindings.emplace_back(name.text, *target, name.span);
+        auto private_module = decl->exported ? std::nullopt
+            : std::optional{sources ? sources->containing(span).origin : 0};
+        local.bindings.emplace_back(name.text, *target, name.span, std::nullopt, false, private_module);
     }
     auto result = ctx.intern_enum(regions, local.bindings);
     if (trace) {
@@ -74,7 +77,7 @@ Result<CompentRef> Elaborator::elaborate_enum_init(const parser::BracedInit& syn
     if (!subject || subject->text != "_" || !member)
         return Diag{DiagId::invalid_initializer, lhs.span, "expected an enum variant selector '_.name'"};
 
-    const auto* binding = lookup_member(type, member->text, &env);
+    const auto* binding = lookup_member(type, member->text, member->span, &env);
     if (!binding)
         return unavailable_member({DiagId::unknown_member, member->span, "unknown enum variant '" + member->text + "'"}, env);
     const auto variant = binding->target;

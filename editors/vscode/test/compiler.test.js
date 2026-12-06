@@ -76,7 +76,7 @@ test("a shared module retains correct spans after the entry moves and sees unsav
     const signal = new AbortController().signal;
     try {
         await fs.writeFile(module, [
-            "pub struct Item { value: i32 }",
+            "pub struct Item { pub value: i32 }",
             "use Pattern = patt$ #[highlight(keyword)] $from _ as input: i32;",
             "form Parse<P: Pattern>: i32 => P::input;",
             "pub fn build(value: i32): Item { Item{Parse<${ from value }>} }",
@@ -212,6 +212,20 @@ test("reports highlight categories at the selector, quoted token and matched inp
     ].join("\n"));
     assert.deepEqual(ambiguous.diagnostics, []);
     assert.deepEqual(ambiguous.semantics.contextualHighlights, []);
+
+    const namedSource = [
+        "use Word: token = $on;",
+        "use Input: tokens = ${ on };",
+        "form Named<P: (patt$ #[highlight(keyword)] $on)>: const => 42;",
+        "assert_const<Named<Input> == 42>;",
+    ].join("\n");
+    const named = await report(namedSource);
+    assert.deepEqual(named.diagnostics, []);
+    assert.ok(named.semantics.entities.some(item => item.kind === "token"));
+    assert.ok(named.semantics.entities.some(item => item.kind === "tokens"));
+    const input = namedSource.indexOf(" on ") + 1;
+    assert.deepEqual(named.semantics.contextualHighlights,
+        [{ range: [input, input + 2], category: "keyword" }]);
 });
 
 test("the for example accepts empty integer-indexed arrays and rejects unsupported collections", async () => {
@@ -566,7 +580,7 @@ test("reports bare category keywords without changing constructor kinds", async 
     const source = [
         "use Sample: struct = struct { n: i32 };",
         "form Keep<T: type>: type => T;",
-        "concept Valid { Sample <=> struct };",
+        "concept Valid { Sample => struct };",
         "use N: const = const 6 * 7;",
         "assert_const<Valid!>;",
         "use T = Keep<Sample>;",
@@ -823,7 +837,7 @@ test("reports pattern member targets, constraints and missing bindings", async (
     const source = [
         "struct Point { x: i32; use horizontal = x; };",
         "use patt struct { use horizontal: let = (let mut: i32) as field; ..? } = Point;",
-        "assert_const<!concept { Point <=> patt struct { use missing = _; ... } }!>;",
+        "assert_const<!concept { Point => patt struct { use missing = _; ... } }!>;",
     ].join("\n");
     const { diagnostics, semantics, syntax } = await report(source);
     assert.deepEqual(diagnostics, []);

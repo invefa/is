@@ -14,7 +14,8 @@ void Parser::pair_angles() {
         group_depths[i] = floors.size();
         auto text = tokens[i].text;
         const auto next = i + 1 < tokens.size() ? tokens[i + 1].text : std::string_view{};
-        if ((text == "patt" || text == "pattern") && next == "$") {
+        if ((text == "patt" || text == "pattern") && next == "$" &&
+            tokens[i].span.end == tokens[i + 1].span.begin) {
             lexical_depths.push_back(floors.size());
             group_depths[++i] = floors.size();
             continue;
@@ -23,7 +24,7 @@ void Parser::pair_angles() {
         if (in_lexical_pattern && (text == ")" || text == ">" || text == ";" ||
                 text == "," || text == "=" || text == "=>" || text == "}"))
             lexical_depths.pop_back();
-        if (text == "$" && in_lexical_pattern && !next.empty()) {
+        if (text == "$" && (in_lexical_pattern || next != "{") && !next.empty()) {
             group_depths[++i] = floors.size(); // The next token is quoted by the pattern.
             continue;
         }

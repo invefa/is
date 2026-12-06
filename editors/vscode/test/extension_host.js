@@ -153,7 +153,10 @@ async function checkExamples() {
     const dslTokens = await tokensByName(dsl);
     const hasDslToken = (name, type) => dslTokens.some(([text, tokenType]) =>
         text === name && tokenType === type);
-    assert.equal(dslTokens.filter(([name, type]) => name === "$" && type === "islangLexicalMarker").length, 14);
+    const markers = dslTokens.filter(([name, type]) => name === "$" && type === "islangLexicalMarker");
+    assert.deepEqual(markers.map(([, , line]) => line),
+        [...dslSource.matchAll(/\$/g)].map(marker => dsl.positionAt(marker.index).line));
+    assert.equal(dslTokens.filter(([name, type]) => name === "end" && type === "islangLexicalToken").length, 2);
     assert.ok(hasDslToken("}", "islangLexicalToken"));
     assert.ok(hasDslToken("len", "property"));
     for (const spelling of ["P!:", "P::collection", "P::name", "P::body"]) {

@@ -172,8 +172,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     }
     if (auto application = std::get_if<parser::PattApplication>(&node.as))
         return apply_patt(*application, env);
-    if (std::holds_alternative<parser::Concept>(node.as))
-        return ctx.add(Concept{ref, env.capture()});
+    if (auto concept_syntax = std::get_if<parser::Concept>(&node.as))
+        return ctx.add(Concept{ref, env.capture(), concept_syntax->subject});
     if (auto external = std::get_if<parser::ExternalApplication>(&node.as))
         return external_application(*external, env, node.span, constructed_region);
     if (auto pattern = std::get_if<parser::LexicalPattern>(&node.as))
@@ -240,8 +240,10 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return evaluate_concept(*target, node.span);
         return eval_constant({*target, node.span});
     }
-    if (std::holds_alternative<parser::LexicalInput>(node.as))
-        return Diag{DiagId::invalid_operation, node.span, "lexical input requires a patt$ parameter"};
+    if (auto token = std::get_if<parser::LexicalToken>(&node.as))
+        return ctx.add(LexicalToken{token->token});
+    if (auto input = std::get_if<parser::LexicalInput>(&node.as))
+        return ctx.add(LexicalTokens{std::make_shared<const std::vector<parser::Lexeme>>(input->tokens), node.span});
     semantic::LexicalScope local{&env};
     if (auto def = std::get_if<parser::Space>(&node.as))
         return space(def->body, local, node.span);

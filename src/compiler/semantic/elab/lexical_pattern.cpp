@@ -46,10 +46,44 @@ Result<CompentRef> Elaborator::elaborate_lexical_pattern(const parser::LexicalPa
                 return status.error();
             part = *result;
         }
-        matcher->items.push_back({entry.token, part,
+        auto quoted = entry.token;
+        if (part) {
+            const auto& pattern = std::get<Patt>(ctx[*part]);
+            if (pattern.op == PattOp::exact && pattern.operand)
+                if (const auto* token = std::get_if<LexicalToken>(&ctx[*pattern.operand])) {
+                    quoted = token->token;
+                    part.reset();
+                }
+        }
+        matcher->items.push_back({std::move(quoted), part,
             entry.highlight ? std::optional{entry.highlight->kind} : std::nullopt});
     }
     return ctx.add(Patt{.op = PattOp::lexical, .lexical = std::move(matcher)});
+}
+
+Result<CompentRef> Elaborator::apply_lexical(const LexicalMatcher& matcher, EntRef argument,
+                                             const semantic::LexicalScope& env) {
+    std::optional<parser::Lexeme> single;
+    std::shared_ptr<const std::vector<parser::Lexeme>> sequence;
+    std::span<const parser::Lexeme> input;
+    auto input_span = argument.span;
+    if (const auto* token = std::get_if<LexicalToken>(&ctx[argument.id])) {
+        single = token->token;
+        input = std::span{&*single, 1};
+    } else if (const auto* tokens = std::get_if<LexicalTokens>(&ctx[argument.id])) {
+        sequence = tokens->tokens;
+        input = *sequence;
+        input_span = tokens->source;
+    } else {
+        return Diag{DiagId::invalid_operation, argument.span, "lexical pattern requires a token or tokens input"};
+    }
+    std::size_t consumed{};
+    auto matched = match_lexical(matcher, input, env, input_span, consumed);
+    if (!matched)
+        return matched.error();
+    if (consumed != input.size())
+        return Diag{DiagId::invalid_operation, input[consumed].span, "unexpected token after lexical pattern"};
+    return matched;
 }
 
 Result<CompentRef> Elaborator::match_lexical(const LexicalMatcher& matcher,

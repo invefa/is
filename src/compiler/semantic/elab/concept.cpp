@@ -8,20 +8,49 @@ Result<CompentRef> Elaborator::evaluate_concept(CompentRef id, Span span) {
     return Compctx::boolean(result->satisfied);
 }
 
-Result<Elaborator::ConceptCheck> Elaborator::check_concept(CompentRef id, Span span, bool collect_members) {
+Result<Elaborator::ConceptCheck> Elaborator::check_concept(CompentRef id, Span span, bool collect_members,
+                                                          std::optional<EntRef> subject) {
+    const auto definition = std::get<Concept>(ctx[id]);
+    if (definition.subject && !subject)
+        return Diag{DiagId::invalid_operation, span, "concept requires a subject"};
+    if (definition.satisfied && !collect_members)
+        return ConceptCheck{*definition.satisfied, {}};
     constexpr std::size_t max_concept_depth = 64;
     if (active_concepts.size() >= max_concept_depth)
         return Diag{DiagId::invalid_operation, span, "concept evaluation depth limit exceeded"};
     if (!active_concepts.insert(id).second)
         return Diag{DiagId::invalid_operation, span, "cyclic concept evaluation"};
-    const auto definition = std::get<Concept>(ctx[id]);
-    const auto& syntax = std::get<parser::Concept>(parsent[definition.definition].as);
-    semantic::LexicalScope captured{nullptr, definition.captures};
     ConceptMembers members;
-    auto result = check_requirements(syntax, captured, collect_members ? &members : nullptr);
+    auto result = [&]() -> Result<bool> {
+        if (!definition.definition) {
+            for (auto term : definition.conjunction) {
+                if (std::holds_alternative<Patt>(ctx[term])) {
+                    auto matched = matches_constraint(*subject, term);
+                    if (!matched || !*matched)
+                        return matched;
+                } else {
+                    auto checked = check_concept(term, span, collect_members, subject);
+                    if (!checked)
+                        return checked.error();
+                    if (!checked->satisfied)
+                        return false;
+                    members.insert(checked->members.begin(), checked->members.end());
+                }
+            }
+            return true;
+        }
+        const auto& syntax = std::get<parser::Concept>(parsent[*definition.definition].as);
+        semantic::LexicalScope captured{nullptr, definition.captures};
+        semantic::LexicalScope local{&captured};
+        if (definition.subject)
+            local.bindings.emplace_back("_", subject->id, subject->span);
+        return check_requirements(syntax, local, collect_members ? &members : nullptr);
+    }();
     active_concepts.erase(id);
     if (!result)
         return result.error();
+    if (!definition.subject)
+        ctx.set_concept_result(id, *result);
     if (!*result)
         members.clear();
     return ConceptCheck{*result, std::move(members)};
@@ -54,7 +83,7 @@ Result<Elaborator::ConceptOperand> Elaborator::probe_concept_operand(parser::Par
     return error;
 }
 
-Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const semantic::LexicalScope& env,
+Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, semantic::LexicalScope& env,
                                             ConceptMembers* members) {
     const auto observe = [&](Span span, ProbeState state) {
         if (trace)
@@ -67,7 +96,19 @@ Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const
         }
         return false;
     };
-    for (std::size_t i = 0; i < syntax.requirements.size(); ++i) {
+    auto setup = syntax.setup.begin();
+    for (std::size_t i = 0; i <= syntax.requirements.size(); ++i) {
+        for (; setup != syntax.setup.end() && setup->before == i; ++setup) {
+            const auto& node = parsent[setup->scope];
+            const auto& block = std::get<parser::Scope>(node.as);
+            auto result = construct(block, env, node.span, Construction::constscope, ConstructUse::effect);
+            if (!result)
+                return result.error();
+            if (result->exit)
+                return Diag{DiagId::invalid_operation, node.span, "concept setup cannot exit its block"};
+        }
+        if (i == syntax.requirements.size())
+            break;
         const auto& requirement = syntax.requirements[i];
         observe(parsent[requirement.subject].span, ProbeState::checked);
         auto probe = probe_concept_operand(requirement.subject, env, ConceptProbeMode::requirement, members);
@@ -87,18 +128,17 @@ Result<bool> Elaborator::check_requirements(const parser::Concept& syntax, const
         }();
         if (!right)
             return right.error();
-        if (!requirement.exact || std::holds_alternative<Patt>(ctx[*right])) {
+        if (!requirement.exact) {
             auto result = matches_constraint(subject, *right, members);
             if (!result)
                 return result.error();
             if (!*result)
                 return fail(i + 1);
-        } else if (ctx.is_type(*right) && !ctx.is_type(subject.id)) {
-            if (std::holds_alternative<Region>(ctx[subject.id]) || ctx.place_of(subject.id) ||
-                ctx.type_of_value(subject.id) != *right)
-                return fail(i + 1);
         } else if (subject.id != *right) {
-            return fail(i + 1);
+            const auto* lhs = std::get_if<Patt>(&ctx[subject.id]);
+            const auto* rhs = std::get_if<Patt>(&ctx[*right]);
+            if (!lhs || !rhs || lhs->identity != rhs->identity)
+                return fail(i + 1);
         }
     }
     return true;

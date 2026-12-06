@@ -193,4 +193,8 @@ std::set<CompentRef> referenced_regions(const SemTree& entry, const Compctx& ctx
         regions.merge(captures);
     return regions;
 }
+
+std::set<CompentRef> declared_regions(const SemTree& entry, const Compctx& ctx) {
+    return Collect(ctx).scan(entry).locals;
+}
 } // namespace islang

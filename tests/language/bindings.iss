@@ -79,7 +79,7 @@ let mut indexed = [20, 22];
 (use Index = 0 in indexed[Index]) = 42;
 assert(indexed[0] == 42);
 use SumOfFields = use Index = 1 in indexed[0] + indexed[Index];
-assert_const<concept { SumOfFields <=> patt expr (_ + _) }!>;
+assert_const<concept { SumOfFields => patt expr (_ + _) }!>;
 assert(SumOfFields == 64);
 let postposed_use = (use 20 + 22 as deferred_sum);
 assert(postposed_use == deferred_sum);
@@ -136,3 +136,7 @@ use ExistingScope = { 42 };
 use ScopedAlias = use T = i32 in ExistingScope;
 assert_const<concept { ScopedAlias <=> ExistingScope }!>;
 assert(ScopedAlias == 42);
+
+form BindingName<> => @computed_target;
+use (BindingName<>) = 42;
+assert_const<computed_target == 42>;

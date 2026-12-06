@@ -54,8 +54,11 @@ struct ConstScope {
 };
 
 struct Concept {
-    parser::ParsentRef definition;
-    Bindings           captures;
+    std::optional<parser::ParsentRef> definition;
+    Bindings captures;
+    bool subject{};
+    std::vector<CompentRef> conjunction{};
+    std::optional<bool> satisfied{};
 };
 
 using SpaceSetup = std::shared_ptr<const std::vector<SemNode>>;
@@ -240,10 +243,19 @@ struct Type {
 };
 
 // Each type has one entity reference, shared by aliases and equal structural constructions.
+struct LexicalToken {
+    parser::Lexeme token;
+};
+
+struct LexicalTokens {
+    std::shared_ptr<const std::vector<parser::Lexeme>> tokens;
+    Span source;
+};
+
 using Compent = std::variant<Type, Literal, Region, FieldPlace, Expr, StructInit, InstanceInit,
                              UnionInit, UnionMember, EnumVariant, EnumInit, Scope, Name, ConstScope, Space,
                              Dereference, ArrayInit, TupleInit, ArrayIndex,
-                             FnProto, Fn, Form, Patt, Concept, Pack, ParameterReference>;
+                             FnProto, Fn, Form, Patt, Concept, Pack, ParameterReference, LexicalToken, LexicalTokens>;
 
 template <class Facet>
 const Facet* type_if(const Compent* compent) {

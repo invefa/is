@@ -17,8 +17,8 @@ fn code(result: WithStatus): i32 {
 
 assert_const<const (i32 | i32) == i32>;
 assert_const<const (str | i32) == Reading>;
-assert_const<concept { Reading <=> patt |str, i32| as: type }!>;
-assert_const<concept { WithStatus <=> HasText }!>;
+assert_const<concept { Reading => patt |str, i32| as: type }!>;
+assert_const<concept { WithStatus => HasText }!>;
 assert(code(read(true)) == 42);
 let widened: WithStatus = read(false);
 assert(code(widened) == -1);

@@ -113,7 +113,7 @@ assert((Parent{}).leaf.value == 42);
 assert((Parent{();}).leaf.value == 42);
 assert_const<const ((Parent{}).leaf.value == 42)>;
 use PendingParent = Parent{};
-assert_const<concept { PendingParent <=> patt Parent { leaf: DefaultLeaf { value: 42 }, ... } }!>;
+assert_const<concept { PendingParent => patt Parent { leaf: DefaultLeaf { value: 42 }, ... } }!>;
 let mut parent = Parent{();};
 parent.bits.word = 42u16;
 assert(parent.bits.word == 42u16);
@@ -175,7 +175,7 @@ assert(multidomain[1][Slot::first] == 9);
 
 use Indexed = i32[Slot];
 use patt _[as Domain] = Indexed;
-assert_const<concept { Domain <=> Slot, Indexed <=> type }!>;
+assert_const<concept { Domain <=> Slot, Indexed => type }!>;
 assert_const<const Indexed != i32[5]>;
 use FoldedTable = const ({
     let values: i32[Slot] = [_: 4, |first, second| => 8];

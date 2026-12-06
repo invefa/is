@@ -131,6 +131,10 @@ public:
         std::get<Region>(compents[static_cast<std::size_t>(id)]).initial = initial;
     }
 
+    void set_concept_result(CompentRef id, bool satisfied) {
+        std::get<Concept>(compents[static_cast<std::size_t>(id)]).satisfied = satisfied;
+    }
+
     void bind_name(CompentRef id, CompentRef target) {
         std::get<Name>(compents[static_cast<std::size_t>(id)]).target = target;
     }
