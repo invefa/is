@@ -1,9 +1,24 @@
 "use strict";
 
 const { spawn } = require("node:child_process");
+const { constants, setPriority } = require("node:os");
 
 const maxReportSize = 24 * 1024 * 1024;
 const timeoutMs = 5000;
+
+function spawnAnalysis(executable, args) {
+    const child = spawn(executable, args, {
+        shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+    });
+    if (child.pid !== undefined) {
+        try {
+            setPriority(child.pid, constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+            // Analysis remains available if the OS refuses the change or the child exits.
+        }
+    }
+    return child;
+}
 
 function parseReport(json) {
     const report = JSON.parse(json);
@@ -39,11 +54,7 @@ function analyze(executable, source, signal, sourcePath, overlays = []) {
             args.push("--overlay-stdin");
         }
         args.push("-");
-        const child = spawn(executable, args, {
-            shell: false,
-            windowsHide: true,
-            stdio: ["pipe", "pipe", "pipe"],
-        });
+        const child = spawnAnalysis(executable, args);
         const chunks = [];
         let size = 0;
         let stderr = "";
@@ -113,4 +124,4 @@ function analyze(executable, source, signal, sourcePath, overlays = []) {
     });
 }
 
-module.exports = { analyze, inputFrame, parseReport, maxReportSize, timeoutMs };
+module.exports = { analyze, spawnAnalysis, inputFrame, parseReport, maxReportSize, timeoutMs };

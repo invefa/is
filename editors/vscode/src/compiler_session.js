@@ -1,7 +1,6 @@
 "use strict";
 
-const { spawn } = require("node:child_process");
-const { analyze, inputFrame, parseReport, maxReportSize, timeoutMs } = require("./compiler");
+const { analyze, spawnAnalysis, inputFrame, parseReport, maxReportSize, timeoutMs } = require("./compiler");
 const idleMs = 45_000;
 
 class Worker {
@@ -9,9 +8,7 @@ class Worker {
         this.executable = executable;
         this.chunks = [];
         this.bytes = 0;
-        this.child = spawn(executable, ["--analysis-server"], {
-            windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
-        });
+        this.child = spawnAnalysis(executable, ["--analysis-server"]);
         this.closed = new Promise(resolve => this.child.once("close", () => {
             this.exited = true;
             const waiting = this.waiting;

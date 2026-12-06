@@ -38,9 +38,9 @@ function activate(context) {
 
     function scheduleVisible(editors = vscode.window.visibleTextEditors) {
         const active = vscode.window.activeTextEditor;
-        if (active) analysis.schedule(active.document, 0);
+        if (active) analysis.schedule(active.document);
         for (const editor of editors) {
-            if (editor !== active) analysis.schedule(editor.document, 0);
+            if (editor !== active) analysis.schedule(editor.document);
         }
         analysis.trimCache();
     }
