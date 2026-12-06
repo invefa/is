@@ -19,7 +19,7 @@ Result<ParsentRef> Parser::select_space(ParsentRef base, Span op) {
                     return item.error();
                 std::optional<Name> alias;
                 if (take("as")) {
-                    auto label = name();
+                    auto label = binding_name();
                     if (!label)
                         return label.error();
                     alias = std::move(*label);

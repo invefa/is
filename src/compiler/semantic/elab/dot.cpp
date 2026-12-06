@@ -36,7 +36,7 @@ void Elaborator::record_type_path(Span range, CompentRef type, const semantic::L
     };
     for (auto scope = &env; scope; scope = scope->parent)
         for (const auto& binding : scope->bindings)
-            if (binding.name != "_" && names.insert(binding.name).second)
+            if (!binding.name.empty() && binding.name != "_" && names.insert(binding.name).second)
                 add(binding, {});
 
     // Visit bare names before qualified ones and follow only visible members.
@@ -49,7 +49,8 @@ void Elaborator::record_type_path(Span range, CompentRef type, const semantic::L
         }
         if (const auto* members = type_members(ctx[id]); members && visited.insert(id).second)
             for (const auto& member : *members)
-                add(member, spelling + "::");
+                if (!member.name.empty())
+                    add(member, spelling + "::");
     }
 }
 
@@ -60,18 +61,14 @@ void Elaborator::record_dot_selection(parser::ParsentRef ref, SemanticTrace::Dot
 
 Result<CompentRef> Elaborator::elaborate_dot(parser::ParsentRef ref, const parser::Dot& dot,
                                            const semantic::LexicalScope& env) {
-    auto lhs = [&]() -> Result<EntRef> {
-        const auto& syntax = parsent[dot.lhs];
-        if (auto name = std::get_if<parser::Name>(&syntax.as); name && name->text == "_") {
-            if (auto instance = env.construction_subject())
-                return EntRef{*instance, syntax.span};
-            return Diag{DiagId::invalid_operation, syntax.span,
+    auto lhs = resolve_compent(dot.lhs, env);
+    if (!lhs) {
+        const auto* name = std::get_if<parser::Name>(&parsent[dot.lhs].as);
+        if (name && name->text == "_" && lhs.error().code == DiagId::unknown_name)
+            return Diag{DiagId::invalid_operation, name->span,
                         "no construction subject for implicit field access"};
-        }
-        return resolve_compent(dot.lhs, env);
-    }();
-    if (!lhs)
         return lhs.error();
+    }
     const bool pack = std::holds_alternative<Pack>(ctx[lhs->id]);
     auto type = pack || ctx.is_type(lhs->id) ? std::optional{lhs->id} : ctx.type_of_value(lhs->id);
     if (!type)

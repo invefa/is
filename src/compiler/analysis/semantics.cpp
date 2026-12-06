@@ -373,6 +373,7 @@ public:
         if (auto structure = type_if<Struct>(&compent)) {
             CompentDescription result{"struct", std::to_string(structure->fields.size()) + " fields",
                           structure->members};
+            std::erase_if(result.links, [](const Binding& link) { return link.name.empty(); });
             for (std::size_t i = 0; i < structure->fields.size(); ++i) {
                 auto field = structure->fields[i];
                 if (std::none_of(result.links.begin(), result.links.end(),

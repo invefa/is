@@ -195,3 +195,11 @@ check("use Bad = patt 1..4..0;" 1 "span step must be a nonzero integer")
 check("use Bad = patt 1..'a';" 1 "span bounds must both be integers or both be ASCII characters")
 check("use S = space { pub use F = form<>: ::Kinds::Literal => F<>; }; use X = S::F<>;" 1
   "form application depth limit exceeded")
+
+check("use _ = 1;" 1 "'_' cannot be bound explicitly")
+check("use 1 as _;" 1 "'_' cannot be bound explicitly")
+check("space S { use _ = 1; };" 1 "'_' cannot be bound explicitly")
+check("space S { pub use item = 1; }; use S::{item as _};" 1 "'_' cannot be bound explicitly")
+check("use recurse = fn(n:i32) { _(n) };" 1 "recursive fn requires an explicit result type")
+check("let _ = 42; _;" 1 "unknown name '_'")
+check("use T = (_: i32, bool);" 1 "'_' cannot be bound explicitly")

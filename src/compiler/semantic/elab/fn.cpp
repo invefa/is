@@ -147,6 +147,7 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};
     auto                 env = description.environment;
     env.exit_target = &target;
+    env.bindings.emplace_back("_", id, description.location);
     env.references.definition_boundary = true;
     auto elaborate_body = [&](const parser::Scope& syntax) -> Result<EntRef> {
         semantic::LexicalScope local{&env};

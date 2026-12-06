@@ -10,7 +10,7 @@ Result<parser::Declaration> Elaborator::resolve_binding(const parser::Declaratio
         return computed.error();
     const auto span = parsent[*decl.computed_name].span;
     const auto* name = std::get_if<Name>(&ctx[*computed]);
-    if (!name || name->spelling.empty())
+    if (!name || name->spelling.empty() || name->spelling == "_")
         return Diag{DiagId::invalid_operation, span, "computed binding requires a nonempty name"};
     auto binding = decl;
     binding.label = parser::Name{name->spelling, name->origin.value_or(span)};
@@ -24,6 +24,12 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
         return status.error();
     if (!decl.label)
         return std::monostate{};
+    if (decl.expand_members && decl.label->text == "_") {
+        // Preserve the backing field's access for positional construction.
+        env.bindings.emplace_back("", target, std::nullopt, std::nullopt, false,
+                                  decl.exported ? std::nullopt : env.composite_module);
+        return std::monostate{};
+    }
     const auto& name = *decl.label;
     auto previous = std::ranges::find(env.bindings, name.text, &Binding::name);
     Binding binding{name.text, target, name.span, unbind ? std::optional{target} : std::nullopt,

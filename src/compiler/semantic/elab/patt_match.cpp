@@ -1132,7 +1132,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             Bindings members;
             for (const auto& binding : *bindings)
-                if (member_visible(binding, span))
+                if (!binding.name.empty() && member_visible(binding, span))
                     members.push_back(binding);
             std::vector<Position> pins;
             bool missing = false;

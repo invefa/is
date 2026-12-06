@@ -14,7 +14,7 @@ Result<ParsentRef> Parser::parse_enum(std::size_t begin) {
 }
 
 Result<bool> Parser::enum_variant(Scope& body, bool exported) {
-    auto label = name();
+    auto label = binding_name();
     if (!label)
         return label.error();
     const auto at = label->span.end;

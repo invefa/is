@@ -114,7 +114,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         use_sugar(Sugar::named_entity, token.span);
         const auto begin = token.span.begin;
         advance();
-        auto label = name();
+        auto label = binding_name();
         if (!label)
             return label.error();
         std::optional<FormGroups> parameters;
@@ -149,7 +149,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         const auto begin = token.span.begin;
         use_sugar(Sugar::const_binding, token.span);
         advance();
-        auto label = name();
+        auto label = binding_name();
         if (!label)
             return label.error();
         advance();
@@ -185,7 +185,8 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             std::optional<Name> label;
             const auto* bare = std::get_if<Name>(&parsent[*target].as);
             if (!postposed && bare && !bare->builtin) {
-                add_binding(Import{*target, exported, *bare});
+                add_binding(Import{*target, exported, bare->text == "_"
+                    ? std::nullopt : std::optional{*bare}});
                 if (auto status = finish_binding(body, first, start, exported || injected, operand); !status)
                     return status.error();
                 return true;
@@ -198,12 +199,14 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
             }
             if (postposed) {
                 use_sugar(Sugar::postposed_binding, previous());
-                auto alias = name();
+                auto alias = binding_name();
                 if (!alias)
                     return alias.error();
                 label = std::move(*alias);
             }
             if (label) {
+                if (label->text == "_")
+                    return Diag{DiagId::expected_name, label->span, "'_' cannot be bound explicitly"};
                 if (!postposed)
                     use_sugar(Sugar::inferred_binding_name, label->span);
                 add_binding(Declaration{std::move(label), *target, exported,
@@ -224,7 +227,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         auto begin = token.span.begin;
         advance();
         const auto expansion_marker = take("!") ? std::optional{previous()} : std::nullopt;
-        auto label = name();
+        auto label = binding_name();
         if (!label)
             return label.error();
         bool block_body = false;
@@ -257,7 +260,7 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         const auto keyword = token;
         auto begin = token.span.begin;
         advance();
-        auto label = name();
+        auto label = binding_name();
         if (!label)
             return label.error();
         std::optional<FormGroups> parameters;
@@ -436,7 +439,7 @@ Result<ParsentRef> Parser::region_after_name(std::size_t begin, bool mut, Scope*
             auto start = token.span.begin;
             use_sugar(Sugar::inline_type_binding, token.span);
             advance();
-            auto label = name();
+            auto label = binding_name();
             if (!label)
                 return label.error();
             auto type = parse_struct(start);
@@ -595,10 +598,14 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
             const auto* solve = std::get_if<Solve>(&parsent[*expression].as);
             computed = solve ? solve->operand : *expression;
         } else {
-            auto identifier = name();
+            const bool can_omit = regions && !implicit_fields && !is_static;
+            auto identifier = can_omit ? name() : binding_name();
             if (!identifier)
                 return identifier.error();
-            label = std::move(*identifier);
+            if (identifier->text != "_")
+                label = std::move(*identifier);
+            else if (exported && body.member_syntax != MemberSyntax::union_fields)
+                return Diag{DiagId::expected_name, identifier->span, "public region requires a name"};
         }
         std::optional<BindingConstraint> constraint;
         if (regions) {
@@ -617,8 +624,9 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
         auto value = regions ? region_after_name(begin, mut, &body) : expression();
         if (!value)
             return value.error();
+        const bool public_binding = (label || computed) && exported;
         body.statements.emplace_back(
-            Declaration{std::move(label), *value, exported, is_static, binding_operator, constraint,
+            Declaration{std::move(label), *value, public_binding, is_static, binding_operator, constraint,
                         false, computed, regions && binding_begin && !allow_unowned_region
                             ? std::optional{Span{*binding_begin, *binding_begin + 3}} : std::nullopt,
                         injected});
@@ -671,6 +679,8 @@ Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_
     auto label = name();
     if (!label)
         return label.error();
+    if (label->text == "_" && exported && body.member_syntax != MemberSyntax::union_fields)
+        return Diag{DiagId::expected_name, label->span, "public region requires a name"};
     Let region{mut, {}, *initial};
     if (take(":") && !take("_")) {
         auto type = type_operand();
@@ -680,8 +690,9 @@ Result<bool> Parser::postposed_region(Scope& body, std::size_t first, std::size_
     }
     const auto target = node(start, std::move(region));
     const auto constraint = binding_kind("region", start);
-    body.statements.emplace_back(Declaration{std::move(*label), target, exported, false,
-        {}, constraint, false, {}, allow_unowned_region
+    const bool named = label->text != "_";
+    body.statements.emplace_back(Declaration{named ? std::optional{std::move(*label)} : std::nullopt,
+        target, named && exported, false, {}, constraint, false, {}, allow_unowned_region
             ? std::nullopt : std::optional{Span{start, start + 3}}, injected});
     if (auto status = finish_binding(body, first, start, exported || injected, operand, true); !status)
         return status.error();

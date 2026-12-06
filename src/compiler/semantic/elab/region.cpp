@@ -306,7 +306,7 @@ Elaborator::elaborate_regions(const parser::Scope& block, semantic::LexicalScope
             const auto members = structure->members;
             std::vector<SemanticTrace::ForwardedMember> expansion;
             for (const auto& member : members) {
-                if (!member_visible(member, location) ||
+                if (member.name.empty() || !member_visible(member, location) ||
                     explicit_names.contains(member.name) || lookup(local.bindings, member.name))
                     continue;
                 std::vector<CompentRef> path;

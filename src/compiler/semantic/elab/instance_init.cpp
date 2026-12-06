@@ -76,7 +76,15 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
 
     auto access = is_struct ? RegionAccess::immutable : RegionAccess::writable;
     EntRef instance{ctx.add(Region{type, access, {}}), span};
-    semantic::LexicalScope local{&env, {}, nullptr, instance.id};
+    semantic::LexicalScope local{&env, {Binding{"_", instance.id}}, nullptr, instance.id};
+    // The constructor already declares its receiver. An alias made while
+    // elaborating the body must keep that instance rather than declare it again.
+    adopt_region(instance.id);
+    struct ReleaseReceiver {
+        Elaborator& elaborator;
+        CompentRef instance;
+        ~ReleaseReceiver() { elaborator.release_region(instance); }
+    } release{*this, instance.id};
     SemTree program{{}, {}, {}, type};
     declare_region(program, instance, {}, !is_struct);
     ExplicitInitializers initializers;
@@ -170,7 +178,9 @@ Result<CompentRef> Elaborator::elaborate_instance(const parser::BracedInit& synt
                 copies.emplace_back(Assign{{target, spread.source}, read_value({selected, spread.source}), true});
             }
             if (spellable) {
-                auto binding = std::ranges::find(members, field, &Binding::target);
+                auto binding = std::ranges::find_if(members, [&](const Binding& member) {
+                    return member.target == field && !member.name.empty();
+                });
                 if (binding != members.end())
                     plan.fields.push_back(binding->name);
                 else

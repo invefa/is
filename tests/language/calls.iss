@@ -77,3 +77,36 @@ form WithScopedExit<> => use T = i32 in done T;
 assert_const<const WithScopedExit<> == i32>;
 fn branch_exit(flag: bool): i32 => if (flag) done 42 else 0;
 assert(branch_exit(true) == 42 && branch_exit(false) == 0);
+
+let recurse = fn(n: i32): i32 {
+    if (n == 0) 1 else n * _(n - 1)
+};
+assert(recurse(5) == 120);
+
+fn RecursiveProto(n: i32): i32;
+use from_proto = RecursiveProto {
+    if (n == 0) 0 else _(n - 1) + 1
+};
+assert(from_proto(42) == 42);
+
+struct RecursiveValue { pub value:i32 };
+let nested_self = fn(n: i32): i32 {
+    use Again = _;
+    if (n == 0) return 0;
+    let _ = 10;
+    let value = RecursiveValue {
+        use Me = _;
+        Me.RecursiveValue::value = Again(n - 1) + 1;
+    };
+    value.value
+};
+assert(nested_self(42) == 42);
+
+let mut discarded_calls = 0;
+fn discarded_initial() {
+    discarded_calls += 1;
+    42
+}
+let _ = discarded_initial();
+let discarded_initial() as _;
+assert(discarded_calls == 2);

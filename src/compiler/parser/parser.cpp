@@ -114,6 +114,12 @@ Result<Name> Parser::name() {
     return take_name();
 }
 
+Result<Name> Parser::binding_name() {
+    if (token.text == "_")
+        return Diag{DiagId::expected_name, token.span, "'_' cannot be bound explicitly"};
+    return name();
+}
+
 Name Parser::take_name() {
     Name result{std::string(token.text), token.span};
     advance();

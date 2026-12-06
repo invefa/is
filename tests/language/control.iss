@@ -158,3 +158,22 @@ assert((if (false) 0 else { 42 }) == 42);
 assert((if (true) const { 42 } else 0) == 42);
 assert({ if (true) done 42 else (); 0 } == 42);
 assert({ if (true) { done 0; } else 0; 42 } == 42);
+
+form FinishFn<X!: i32> @form_body {
+    @_ { done X + 1; }
+}
+fn injected_done(): i32 {
+    FinishFn 41;
+    0
+}
+fn scoped_done(): i32 {
+    let inner = { done 40; };
+    inner + 2
+}
+fn nested_return(): i32 {
+    { return 42; };
+    0
+}
+assert(injected_done() == 42);
+assert(scoped_done() == 42);
+assert(nested_return() == 42);

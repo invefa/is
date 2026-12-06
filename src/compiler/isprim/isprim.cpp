@@ -832,7 +832,7 @@ std::optional<std::string> Isprim::positional_initializers(
     std::vector<std::string_view> fields;
     for (std::size_t i = 0; i < arguments.size(); ++i) {
         const auto binding = std::ranges::find_if(structure.members, [&](const Binding& candidate) {
-            return candidate.target == structure.fields[i] && candidate.name != "_";
+            return candidate.target == structure.fields[i] && !candidate.name.empty();
         });
         if (binding == structure.members.end())
             return std::nullopt;

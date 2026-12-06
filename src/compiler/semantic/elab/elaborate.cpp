@@ -93,8 +93,12 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         }
         const bool direct = access == Access::direct || access == Access::binding_name;
         auto id = direct ? target->target : target->retained_name.value_or(target->target);
+        // Constructor shorthand inserts a zero-width subject. It participates
+        // in lookup, but there is no source name to report at that location.
+        const auto role = name->text == "_" && node.span.begin == node.span.end
+            ? std::nullopt : std::optional{OccurrenceRole::reference};
         return interpret(id, node.span, access, name->builtin ? nullptr : &env,
-                         OccurrenceRole::reference, target->declaration);
+                         role, target->declaration);
     }
     if (auto path = std::get_if<parser::Path>(&node.as)) {
         const bool direct = access == Access::direct || access == Access::binding_name;

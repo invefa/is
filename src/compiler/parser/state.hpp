@@ -51,6 +51,7 @@ class Parser {
                     std::optional<std::size_t> body_start = {});
     void use_sugar(Sugar sugar, Span span);
     Result<Name> name();
+    Result<Name> binding_name();
     bool computed_binding(std::size_t start) const;
     Name take_name();
     bool is_name(const Token& token) const;
