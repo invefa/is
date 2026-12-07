@@ -147,9 +147,9 @@ assert(dependent.second == 42);
 ]=])
 compare_backends(initializers "${initializers}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.c" initializers_c)
-if(NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_simple = [{][.]field0_first =" OR
+if(NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_simple = [{]\n            [.]field0_first =[^\n]+,\n            [.]field1_second =[^\n]+,\n        [}]" OR
    NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_saved = [(]isc_local[0-9]+_simple[)]" OR
-   NOT initializers_c MATCHES "[.]tag = [0-9]+, [.]payload[.]value[0-9]+")
+   NOT initializers_c MATCHES "[.]tag = [0-9]+,\n            [.]payload[.]value[0-9]+")
     message(FATAL_ERROR "Expected direct local initialization and aggregate literals")
 endif()
 

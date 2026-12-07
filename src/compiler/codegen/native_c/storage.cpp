@@ -21,7 +21,12 @@ std::string Function::fresh(std::string_view hint, std::string_view binding) {
 }
 
 void Function::line(std::string_view text) {
-    body << std::string(indent * 4, ' ') << text << '\n';
+    const auto prefix = std::string(indent * 4, ' ');
+    for (auto end = text.find('\n'); end != std::string_view::npos; end = text.find('\n')) {
+        body << prefix << text.substr(0, end) << '\n';
+        text.remove_prefix(end + 1);
+    }
+    body << prefix << text << '\n';
 }
 
 void Function::label(std::string_view name) {

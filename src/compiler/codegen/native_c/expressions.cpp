@@ -285,12 +285,9 @@ Result<Value> Function::aggregate(CompentRef type, std::span<const Initializer> 
     while (trailing && std::holds_alternative<Literal>(ctx[inputs[trailing - 1].input.id]))
         --trailing;
 
-    std::string initializer = "{";
-    std::string_view separator;
-    if (tag) {
-        initializer += ".tag = " + number(*tag);
-        separator = ", ";
-    }
+    std::vector<std::string> entries;
+    if (tag)
+        entries.push_back(".tag = " + number(*tag));
     std::vector<Value> owned;
     for (std::size_t index = 0; index < inputs.size(); ++index) {
         const auto& [designator, input] = inputs[index];
@@ -299,15 +296,28 @@ Result<Value> Function::aggregate(CompentRef type, std::span<const Initializer> 
             return part;
         if (part->type == Compctx::unit)
             continue;
-        initializer += separator;
-        initializer += designator + " = " + part->text;
-        separator = ", ";
+        entries.push_back(designator + " = " + part->text);
         if (part->owned)
             owned.push_back(*part);
     }
-    if (separator.empty())
-        initializer += '0';
-    initializer += '}';
+    std::string initializer;
+    if (entries.empty()) {
+        initializer = "{0}";
+    } else if (entries.size() == 1 && entries.front().find('\n') == std::string::npos) {
+        initializer = '{' + entries.front() + '}';
+    } else {
+        initializer = "{\n";
+        for (const auto& entry : entries) {
+            initializer += "    ";
+            for (char ch : entry) {
+                initializer += ch;
+                if (ch == '\n')
+                    initializer += "    ";
+            }
+            initializer += ",\n";
+        }
+        initializer += '}';
+    }
     auto result = computed(type, "(" + types.type(type) + ")" + initializer,
                            owned.empty() ? use : Use::stored);
     if (result.deferred)
