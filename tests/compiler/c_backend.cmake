@@ -63,6 +63,35 @@ assert(i == 3);
 ]=])
 compare_backends(edges "${edges}")
 
+set(scoped "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scoped.iss")
+file(WRITE "${scoped}" [=[
+fn choose(flag: bool): i32 @answer {
+    if flag {
+        let branch_region = 40;
+        done:answer branch_region + 2;
+    } else {
+        let branch_region = 41;
+        branch_region + 1
+    }
+}
+fn combine(a: i32, b: i32): i32 => a * 10 + b;
+assert(choose(true) == 42);
+assert(choose(false) == 42);
+let mut n = 1;
+assert(combine(n, { n = 2; n }) == 12);
+assert(combine({ n = 3; n }, n) == 33);
+assert(n + { n = 4; n } == 7);
+let mut items = [20, 22];
+assert(items[{ items[0] = 0; 0 }] == 20);
+assert(({ items[1] = 42; items }).len == 2usize);
+assert(items[1] == 42);
+]=])
+compare_backends(scoped "${scoped}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scoped.c" scoped_c)
+if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n                int32_t is_(branch_region|local)_[0-9]+")
+    message(FATAL_ERROR "Expected branch regions to stay in the generated C branch")
+endif()
+
 file(GLOB language_sources "${CMAKE_CURRENT_LIST_DIR}/../language/*.iss")
 foreach(source IN LISTS language_sources)
     get_filename_component(label "${source}" NAME_WE)

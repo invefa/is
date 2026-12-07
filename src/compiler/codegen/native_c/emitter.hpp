@@ -35,6 +35,7 @@ struct Value {
     CompentRef type{Compctx::unit};
     std::string text{"(IsUnit){0}"};
     bool owned{};
+    bool deferred{};
     bool reaches() const { return type != Compctx::never_type; }
 };
 inline const Value never{Compctx::never_type, {}};
@@ -56,6 +57,8 @@ struct Local {
 };
 
 class Function {
+    enum class Use { stored, immediate };
+
     struct ScopeFrame {
         std::vector<std::string> cleanup;
         std::vector<std::pair<CompentRef, std::optional<Local>>> replaced;
@@ -73,7 +76,6 @@ class Function {
     Program& program;
     const Compctx& ctx;
     Types& types;
-    std::ostringstream declarations;
     std::ostringstream body;
     std::map<CompentRef, Local> locals;
     std::map<ExitId, Target> targets;
@@ -90,7 +92,9 @@ class Function {
     void remember(CompentRef id, Local local);
     std::string variable(std::string_view type, std::string_view hint, std::string_view initial = "{0}");
     Value temporary(CompentRef type, std::string_view hint, bool clean = true);
-    Value computed(CompentRef type, std::string expression, bool borrowed = false);
+    Value computed(CompentRef type, std::string expression, Use use = Use::stored,
+                   bool borrowed = false);
+    bool simple_value(CompentRef id) const;
     void discard(Value value);
     void move(const Place& destination, Value value);
     void move(const Value& destination, Value value);
@@ -99,21 +103,22 @@ class Function {
 
     Result<Place> place(EntRef ref);
     Result<std::string> index_access(CompentRef type, std::string_view base, EntRef index);
-    Result<Value> read(Place place, Span span, bool for_update = false);
-    Result<Value> subscript(const ArrayIndex& index, Span span);
+    Result<Value> read(Place place, Span span, Use use = Use::stored, bool for_update = false);
+    Result<Value> subscript(const ArrayIndex& index, Span span, Use use);
     Result<Value> union_read(const Place& place);
     Result<Value> fn_value(CompentRef id, Span span);
-    Result<Value> call(const FnCall& call, CompentRef type, Span span);
+    Result<Value> call(const FnCall& call, CompentRef type, Use use);
     Result<Value> slice(const SliceRange& range, CompentRef type, Span span);
     Result<Value> assign(const Assign& assignment, bool yields_value);
     Result<Value> update(const Update& op, Span span);
-    Result<Value> branch(const Conditional& branch, CompentRef type);
+    Result<Value> branch(const Conditional& branch, CompentRef type, std::optional<Value> into = {});
     Result<Value> loop(const While& loop, CompentRef type);
     Result<Value> exit(const Exit& exit, Span span);
-    Result<Value> expression(const Expr& expr, Span span);
-    Result<Value> value(EntRef ref);
+    Result<Value> expression(const Expr& expr, Span span, Use use);
+    Result<Value> value(EntRef ref, Use use = Use::stored);
+    Result<Value> value_into(EntRef ref, const Value& destination);
     Result<bool> statement(const SemNode& node);
-    Result<Value> tree(const SemTree& tree);
+    Result<Value> tree(const SemTree& tree, std::optional<Value> into = {});
 
     Status declare(const Declare& declaration, std::optional<std::string> parameter = {});
     void write_function(std::string_view signature, std::ostream& out);

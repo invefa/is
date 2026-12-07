@@ -5,7 +5,7 @@ Result<Value> Function::exit(const Exit& transfer, Span span) {
     auto found = targets.find(transfer.target);
     if (found == targets.end())
         return Diag{DiagId::invalid_operation, span, "control transfer has no active target"};
-    auto result = value(transfer.value);
+    auto result = value(transfer.value, Use::immediate);
     if (!result || !result->reaches())
         return result;
     auto& target = found->second;
@@ -23,19 +23,17 @@ Result<Value> Function::exit(const Exit& transfer, Span span) {
     return never;
 }
 
-Result<Value> Function::branch(const Conditional& branch, CompentRef type) {
-    auto condition = value(branch.condition);
+Result<Value> Function::branch(const Conditional& branch, CompentRef type, std::optional<Value> into) {
+    auto condition = value(branch.condition, Use::immediate);
     if (!condition || !condition->reaches())
         return condition;
-    auto destination = temporary(type, "branch");
+    auto destination = into ? *into : temporary(type, "branch");
     auto arm = [&](EntRef ref) -> Status {
         ++indent;
         enter();
-        auto result = value(ref);
+        auto result = value_into(ref, destination);
         if (!result)
             return result.error();
-        if (result->reaches())
-            move(destination, *result);
         leave(result->reaches());
         --indent;
         return std::monostate{};
@@ -62,7 +60,7 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
     bool falls_through = false;
     if (loop.condition) {
         enter();
-        auto condition = value(*loop.condition);
+        auto condition = value(*loop.condition, Use::immediate);
         if (!condition)
             return condition.error();
         body_reachable = condition->reaches();
@@ -71,12 +69,10 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
             line("if (!" + condition->text + ") {");
             ++indent;
             enter();
-            auto alternative = value(loop.alternative);
+            auto alternative = value_into(loop.alternative, result);
             if (!alternative)
                 return alternative.error();
             falls_through = alternative->reaches();
-            if (falls_through)
-                move(result, *alternative);
             leave(falls_through);
             if (falls_through)
                 line("break;");
@@ -86,7 +82,7 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
     }
     if (body_reachable) {
         enter();
-        auto body = value(loop.body);
+        auto body = value(loop.body, Use::immediate);
         if (!body)
             return body.error();
         if (body->reaches())
@@ -145,7 +141,7 @@ Result<bool> Function::statement(const SemNode& node) {
         mark_initialized(finish->instance.id, true);
         return true;
     }
-    auto result = value(std::get<DoStmt>(node).value);
+    auto result = value(std::get<DoStmt>(node).value, Use::immediate);
     if (!result)
         return result.error();
     if (result->reaches())
@@ -153,10 +149,12 @@ Result<bool> Function::statement(const SemNode& node) {
     return result->reaches();
 }
 
-Result<Value> Function::tree(const SemTree& tree) {
-    auto result = temporary(tree.result, "scope_value");
+Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into) {
+    auto result = into ? *into : temporary(tree.result, "scope_value");
     if (tree.done_target)
         targets.emplace(*tree.done_target, Target{result, fresh("done"), {}, scopes.size()});
+    line("{");
+    ++indent;
     enter();
     bool reachable = true;
     for (const auto& step : tree.statements) {
@@ -168,14 +166,14 @@ Result<Value> Function::tree(const SemTree& tree) {
             break;
     }
     if (reachable && tree.tail) {
-        auto tail = value(*tree.tail);
+        auto tail = value_into(*tree.tail, result);
         if (!tail)
             return tail.error();
         reachable = tail->reaches();
-        if (reachable)
-            move(result, *tail);
     }
     leave(reachable);
+    --indent;
+    line("}");
     if (tree.done_target) {
         const auto target = targets.extract(*tree.done_target);
         if (target.mapped().used) {
@@ -187,7 +185,7 @@ Result<Value> Function::tree(const SemTree& tree) {
 }
 
 void Function::write_function(std::string_view signature, std::ostream& out) {
-    out << signature << " {\n" << declarations.str() << body.str() << "}\n\n";
+    out << signature << " {\n" << body.str() << "}\n\n";
 }
 
 Status Function::write(CompentRef id, std::ostream& out) {
@@ -219,12 +217,9 @@ Status Function::write(CompentRef id, std::ostream& out) {
             !status)
             return status;
     }
-    auto natural = value(*fn.body);
+    auto natural = value_into(*fn.body, result);
     if (!natural)
         return natural.error();
-    if (natural->reaches())
-        move(result, *natural);
-
     bool may_return = natural->reaches();
     if (fn.return_target) {
         const auto& target = targets.at(*fn.return_target);
