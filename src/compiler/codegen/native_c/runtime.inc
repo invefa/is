@@ -3,8 +3,6 @@ if (used.contains(Support::export_name)) out << R"C(
 #define ISC_STRING(x) ISC_STRING_INNER(x)
 )C";
 
-if (used.contains(Support::unit))
-    out << "typedef struct { unsigned char empty; } IscUnit;\n";
 if (used.contains(Support::string))
     out << "typedef struct { const unsigned char *data; uint64_t length; } IscStr;\n";
 if (used.contains(Support::owner))

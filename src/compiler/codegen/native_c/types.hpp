@@ -15,6 +15,10 @@ std::string arithmetic(Runtime& runtime, BinaryOp op, ValueType type, std::strin
 std::string comparison(Runtime& runtime, Relation op, ValueType type, std::string_view left, std::string_view right);
 
 class Types {
+public:
+    using FnNumbers = std::map<CompentRef, std::vector<std::pair<std::string, std::size_t>>>;
+
+private:
     const Compctx& ctx;
     Runtime& runtime;
     std::map<CompentRef, std::string> names;
@@ -27,7 +31,8 @@ class Types {
     void use(CompentRef id);
     void definition(CompentRef id, std::ostream& out, std::set<CompentRef>& emitted) const;
     void ownership(CompentRef id, std::ostream& out, bool retain) const;
-    void print(CompentRef id, std::ostream& out) const;
+    void print(CompentRef id, std::ostream& out, const FnNumbers& functions) const;
+    void use_printer(CompentRef id);
 
 public:
     Types(const Compctx& ctx, const Bindings& bindings, Runtime& runtime);
@@ -40,12 +45,16 @@ public:
     std::string payload(CompentRef id) const;
     std::vector<CompentRef> variants(CompentRef id) const;
     bool tag_only(CompentRef id) const;
+    static std::string_view tag_type(std::size_t max_tag);
+    // Zero is reserved for cleared tagged values; language variant indices stay zero-based.
+    static std::size_t stored_tag(std::size_t index) { return index + 1; }
     std::string enumerator(CompentRef id, std::size_t index) const;
 
     bool managed(CompentRef id) const;
     std::string cell(CompentRef id);
     std::string snapshot(CompentRef id);
-    std::string print_function(CompentRef id);
+    std::string print_value(CompentRef id, std::string_view expression);
     void write(std::ostream& out) const;
+    void write_printers(std::ostream& out, const FnNumbers& functions) const;
 };
 } // namespace islang::native_c

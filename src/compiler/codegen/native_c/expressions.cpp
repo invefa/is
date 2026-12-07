@@ -29,7 +29,7 @@ Result<Value> Function::fn_value(CompentRef id, Span span) {
         environment = "&" + env + "->owner";
     }
     return computed(fn.signature, "(" + types.type(fn.signature) + "){ " + program.thunk(id) +
-        ", " + environment + ", " + number(program.fn_ids.at(id)) + " }");
+        ", " + environment + " }");
 }
 
 bool Function::simple_value(CompentRef id) const {
@@ -238,9 +238,10 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto subject = value(component->subject, Use::immediate);
         if (!subject || !subject->reaches())
             return subject;
-        auto selected = component->tag && types.tag_only(subject->type)
-            ? "(uint64_t)" + subject->text
-            : subject->text + (component->tag ? ".tag" : ".payload." + types.payload(expr.type));
+        auto selected = component->tag
+            ? (types.tag_only(subject->type) ? "(uint64_t)" + subject->text
+                                           : "((uint64_t)" + subject->text + ".tag - UINT64_C(1))")
+            : subject->text + ".payload." + types.payload(expr.type);
         auto result = computed(expr.type, std::move(selected), subject->owned ? Use::stored : use, true);
         if (subject->owned)
             discard(*subject);
@@ -298,7 +299,8 @@ Result<Value> Function::value(EntRef ref, Use use) {
             auto part = value(init->parts[i], Use::immediate);
             if (!part || !part->reaches())
                 return part;
-            move(Place{part->type, result.text + "." + types.field(init->type, i)}, *part);
+            if (part->type != Compctx::unit)
+                move(Place{part->type, result.text + "." + types.field(init->type, i)}, *part);
         }
         return result;
     }
@@ -324,11 +326,11 @@ Result<Value> Function::value(EntRef ref, Use use) {
                 auto payload = value(*init->payload);
                 if (!payload || !payload->reaches())
                     return payload;
+                discard(*payload);
             }
             return Value{variant.owner, types.enumerator(variant.owner, variant.index)};
         }
         auto result = start_aggregate(variant.owner);
-        line(result.text + ".tag = " + number(variant.index) + ";");
         if (init->payload) {
             auto part = value(*init->payload);
             if (!part || !part->reaches())
@@ -337,9 +339,10 @@ Result<Value> Function::value(EntRef ref, Use use) {
                 const auto field = result.text + ".payload." + types.payload(variant.payload);
                 line(field + " = (" + types.name(part->type) + "){0};");
                 move(Place{part->type, field}, *part);
-                line(result.text + ".has_payload = true;");
-            }
+            } else
+                discard(*part);
         }
+        line(result.text + ".tag = " + number(Types::stored_tag(variant.index)) + ";");
         return result;
     }
     if (const auto* init = std::get_if<UnionInit>(&compent)) {

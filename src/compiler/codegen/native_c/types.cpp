@@ -156,7 +156,7 @@ std::string Types::name(CompentRef id) const {
     if (const auto* base = type_if<BaseType>(&ctx[id]))
         return scalar_type(base->type);
     if (id == Compctx::unit)
-        return "IscUnit";
+        return "void";
     const auto named = names.find(id);
     return "IscType_" + (named == names.end() ? "" : named->second + "_") + id_text(id);
 }
@@ -166,8 +166,6 @@ void Types::use(CompentRef id) {
     if (!used.insert(id).second)
         return;
     const auto& type = std::get<Type>(ctx[id]).as;
-    if (id == Compctx::unit)
-        runtime.require(Support::unit);
     if (const auto* base = std::get_if<BaseType>(&type); base && base->type == ValueType::str)
         runtime.require(Support::string);
     if (const auto* array = std::get_if<Array>(&type))
@@ -216,6 +214,13 @@ bool Types::tag_only(CompentRef id) const {
         std::ranges::all_of(enumeration->variants, [&](const Binding& binding) {
             return std::get<EnumVariant>(ctx[binding.target]).payload == Compctx::unit;
         });
+}
+
+std::string_view Types::tag_type(std::size_t max_tag) {
+    if (max_tag <= 0xffu) return "uint8_t";
+    if (max_tag <= 0xffffu) return "uint16_t";
+    if (max_tag <= 0xffffffffu) return "uint32_t";
+    return "uint64_t";
 }
 
 std::string Types::enumerator(CompentRef id, std::size_t index) const {
@@ -274,22 +279,28 @@ std::string Types::snapshot(CompentRef id) {
     return "IscSnapshot_" + id_text(id);
 }
 
-std::string Types::print_function(CompentRef id) {
+void Types::use_printer(CompentRef id) {
     id = underlying(id);
     use(id);
     if (print_types.insert(id).second) {
         if (const auto* array = type_if<Array>(&ctx[id]))
-            print_function(array->element);
+            use_printer(array->element);
         if (const auto* slice = type_if<Slice>(&ctx[id]))
-            print_function(slice->element);
+            use_printer(slice->element);
         if (const auto* tuple = type_if<Tuple>(&ctx[id]))
-            for (auto part : tuple->parts) print_function(part);
+            for (auto part : tuple->parts) use_printer(part);
         if (const auto* structure = type_if<Struct>(&ctx[id]))
-            for (auto field : structure->fields) print_function(ctx.region_of(field)->type);
+            for (auto field : structure->fields) use_printer(ctx.region_of(field)->type);
         for (auto variant : variants(id))
-            print_function(std::get<EnumVariant>(ctx[variant]).payload);
+            if (const auto part = std::get<EnumVariant>(ctx[variant]).payload; part != Compctx::unit)
+                use_printer(part);
     }
-    return "isc_print_" + id_text(id);
+}
+
+std::string Types::print_value(CompentRef id, std::string_view expression) {
+    use_printer(id);
+    return underlying(id) == Compctx::unit ? "isc_print_" + id_text(Compctx::unit) + "();" :
+        "isc_print_" + id_text(underlying(id)) + "(" + std::string(expression) + ", false);";
 }
 
 void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& emitted) const {
@@ -328,22 +339,28 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
             << " (*call)(IscOwner *";
         for (std::size_t i = 0; i < fn->parameters.size(); ++i)
             out << ", " << name(parameter(*fn, i));
-        out << ");\n    IscOwner *environment;\n    size_t identity;\n";
+        out << ");\n    IscOwner *environment;\n";
     } else if (std::holds_alternative<Enum>(type) || std::holds_alternative<SumType>(type)) {
-        out << "    uint64_t tag;\n    bool has_payload;\n    union {\n        unsigned char empty;\n";
+        out << "    " << tag_type(parts.size()) << " tag;\n";
         const std::set<CompentRef> unique(parts.begin(), parts.end());
-        for (auto part : unique)
-            if (part != Compctx::unit)
+        if (std::ranges::any_of(unique, [](auto part) { return part != Compctx::unit; })) {
+            out << "    union {\n";
+            for (auto part : unique) {
+                if (part == Compctx::unit)
+                    continue;
                 out << "        " << name(part) << ' ' << payload(part) << ";\n";
-        out << "    } payload;\n";
+            }
+            out << "    } payload;\n";
+        }
     } else {
         const bool storage = std::holds_alternative<Union>(type);
         if (storage)
             out << "    uint8_t initialized;\n    union {\n";
-        if (parts.empty())
+        if (std::ranges::all_of(parts, [](auto part) { return part == Compctx::unit; }))
             out << (storage ? "        " : "    ") << "unsigned char empty;\n";
         for (std::size_t i = 0; i < parts.size(); ++i)
-            out << (storage ? "        " : "    ") << name(parts[i]) << ' ' << field(id, i) << ";\n";
+            if (parts[i] != Compctx::unit)
+                out << (storage ? "        " : "    ") << name(parts[i]) << ' ' << field(id, i) << ";\n";
         if (storage)
             out << "    } data;\n";
     }
@@ -374,12 +391,12 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
         for (std::size_t i = 0; i < structure->fields.size(); ++i)
             member(ctx.region_of(structure->fields[i])->type, "value." + field(id, i));
     } else {
-        out << "    if (!value.has_payload) return;\n    switch (value.tag) {\n";
+        out << "    switch (value.tag) {\n";
         for (auto item : variants(id)) {
             const auto& variant = std::get<EnumVariant>(ctx[item]);
             if (!managed(variant.payload))
                 continue;
-            out << "        case " << variant.index << ": " << operation
+            out << "        case " << stored_tag(variant.index) << ": " << operation
                 << id_text(underlying(variant.payload)) << "(value.payload."
                 << payload(variant.payload) << "); break;\n";
         }
@@ -388,8 +405,12 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
     out << "}\n";
 }
 
-void Types::print(CompentRef id, std::ostream& out) const {
+void Types::print(CompentRef id, std::ostream& out, const FnNumbers& functions) const {
     runtime.require(Support::stdio);
+    if (id == Compctx::unit) {
+        out << "static void isc_print_" << id_text(id) << "(void) { fputs(\"()\", stdout); }\n";
+        return;
+    }
     if (const auto* base = type_if<BaseType>(&ctx[id])) {
         switch (base->type) {
         case ValueType::str: runtime.require(Support::print_string); break;
@@ -406,7 +427,10 @@ void Types::print(CompentRef id, std::ostream& out) const {
         runtime.require(Support::inttypes);
     }
     auto nested = [&](CompentRef part, std::string_view expression) {
-        out << "    isc_print_" << id_text(underlying(part)) << "(" << expression << ", true);\n";
+        out << "    isc_print_" << id_text(underlying(part)) << '(';
+        if (part != Compctx::unit)
+            out << expression << ", true";
+        out << ");\n";
     };
     out << "static void isc_print_" << id_text(id) << '(' << name(id) << " value, bool nested) {\n"
         << "    (void)value; (void)nested;\n";
@@ -422,8 +446,6 @@ void Types::print(CompentRef id, std::ostream& out) const {
                 out << "    printf(\"%\" PRId64, (int64_t)value);\n"; break;
             default: out << "    printf(\"%\" PRIu64, (uint64_t)value);\n"; break;
         }
-    } else if (id == Compctx::unit) {
-        out << "    fputs(\"()\", stdout);\n";
     } else if (const auto* array = type_if<Array>(&ctx[id])) {
         out << "    putchar('[');\n    for (size_t i = 0; i < " << array->extent
             << "; ++i) {\n        if (i) fputs(\", \", stdout);\n    ";
@@ -435,12 +457,16 @@ void Types::print(CompentRef id, std::ostream& out) const {
         nested(slice->element, "value.data[i]");
         out << "    }\n    putchar(']');\n";
     } else if (tag_only(id)) {
-        out << "    printf(\"(%\" PRIu64 \")\", (uint64_t)value);\n";
+        out << "    printf(\"(%\" PRIu64 \",)\", (uint64_t)value);\n";
     } else if (has_type<Pointer>(ctx[id])) {
         out << "    fputs(nested && value.owner && !value.owner->refs ? \"<expired pointer>\" : "
             << "\"<pointer>\", stdout);\n";
     } else if (has_type<FnType>(ctx[id])) {
-        out << "    printf(\"<fn %zu>\", value.identity);\n";
+        if (auto found = functions.find(id); found != functions.end())
+            for (const auto& [thunk, number] : found->second)
+                out << "    if (value.call == " << thunk << ") { fputs(\"<fn " << number
+                    << ">\", stdout); return; }\n";
+        out << "    fputs(\"<fn>\", stdout);\n";
     } else if (has_type<Union>(ctx[id])) {
         out << "    uint64_t bits = 0;\n    memcpy(&bits, &value.data, value.initialized);\n"
             << "    printf(\"union(0x%\" PRIx64 \", %u initialized bytes)\", bits, (unsigned)value.initialized);\n";
@@ -455,14 +481,18 @@ void Types::print(CompentRef id, std::ostream& out) const {
             if (i) out << "    fputs(\", \", stdout);\n";
             nested(parts[i], "value." + field(id, i));
         }
+        if (parts.size() == 1)
+            out << "    putchar(',');\n";
         auto alternatives = variants(id);
         if (!alternatives.empty()) {
-            out << "    printf(\"%\" PRIu64, value.tag);\n    switch (value.tag) {\n";
+            out << "    printf(\"%\" PRIu64, (uint64_t)value.tag - UINT64_C(1));\n    switch (value.tag) {\n";
             for (auto item : alternatives) {
                 const auto& variant = std::get<EnumVariant>(ctx[item]);
-                if (variant.payload == Compctx::unit)
+                if (variant.payload == Compctx::unit) {
+                    out << "        case " << stored_tag(variant.index) << ": putchar(','); break;\n";
                     continue;
-                out << "        case " << variant.index << ":\n            fputs(\", \", stdout);\n        ";
+                }
+                out << "        case " << stored_tag(variant.index) << ":\n            fputs(\", \", stdout);\n        ";
                 nested(variant.payload, "value.payload." + payload(variant.payload));
                 out << "            break;\n";
             }
@@ -477,12 +507,14 @@ void Types::write(std::ostream& out) const {
     std::set<CompentRef> emitted;
     for (auto id : used) {
         if (tag_only(id)) {
-            out << "typedef enum " << name(id) << " {\n";
-            for (auto item : variants(id)) {
+            const auto alternatives = variants(id);
+            out << "typedef " << tag_type(alternatives.size() - 1) << ' ' << name(id) << ";\n";
+            out << "enum {\n";
+            for (auto item : alternatives) {
                 const auto index = std::get<EnumVariant>(ctx[item]).index;
                 out << "    " << enumerator(id, index) << " = " << index << ",\n";
             }
-            out << "} " << name(id) << ";\n";
+            out << "};\n";
         } else if (id != Compctx::unit && !has_type<BaseType>(ctx[id])) {
             out << "typedef struct " << name(id) << ' ' << name(id) << ";\n";
         }
@@ -518,9 +550,13 @@ void Types::write(std::ostream& out) const {
                 << "(IscOwner *owner) { isc_drop_" << id_text(underlying(id))
                 << "( ((" << ctype << " *)owner)->value); }\n";
     }
+}
+
+void Types::write_printers(std::ostream& out, const FnNumbers& functions) const {
     for (auto id : print_types)
-        out << "static void isc_print_" << id_text(id) << '(' << name(id) << ", bool);\n";
+        out << "static void isc_print_" << id_text(id) << '(' << name(id)
+            << (id == Compctx::unit ? ");\n" : ", bool);\n");
     for (auto id : print_types)
-        print(id, out);
+        print(id, out, functions);
 }
 } // namespace islang::native_c

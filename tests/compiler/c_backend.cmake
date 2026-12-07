@@ -51,6 +51,30 @@ assert(rest.len == 2usize);
 ]=])
 compare_backends(scalar "${scalar}")
 
+set(compact "${CMAKE_CURRENT_BINARY_DIR}/c-backend-compact.iss")
+file(WRITE "${compact}" [=[
+enum Event { callback(fn(): i32), empty, number(i32) }
+enum Color { red, blue }
+fn make(n: i32) { done fn(): i32 => n; }
+fn other(): i32 => 7;
+let mut calls = 0;
+fn ping() { calls += 1; }
+let mut event = Event::callback(make(42));
+assert(match event { callback(as read) => read() == 42, _ => false });
+event = Event::empty();
+assert(match event { empty() => true, _ => false });
+let tuple = (ping(), 42);
+assert(calls == 1);
+tuple.0;
+(tuple, make(0), other, Event::callback(make(1)), event, Color::blue())
+]=])
+compare_backends(compact "${compact}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-compact.c" compact_c)
+if(compact_c MATCHES "IscUnit|has_payload|size_t identity|unsigned char empty" OR
+   NOT compact_c MATCHES "uint8_t tag;" OR NOT compact_c MATCHES "typedef uint8_t IscType_Color_")
+    message(FATAL_ERROR "Expected compact function, enum and unit layouts")
+endif()
+
 set(edges "${CMAKE_CURRENT_BINARY_DIR}/c-backend-edges.iss")
 file(WRITE "${edges}" [=[
 fn make() {

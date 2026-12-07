@@ -246,7 +246,7 @@ Status Function::entry(const SemTree& program_tree, std::ostream& out) {
     if (!result)
         return result.error();
     if (result->reaches()) {
-        line(types.print_function(result->type) + "(" + result->text + ", false);");
+        line(types.print_value(result->type, result->text));
         line("putchar('\\n');");
         cleanup(0);
         line("return 0;");
