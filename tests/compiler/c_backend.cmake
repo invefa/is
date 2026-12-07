@@ -121,6 +121,32 @@ if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n       
     message(FATAL_ERROR "Expected branch regions to stay in the generated C branch")
 endif()
 
+set(initializers "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.iss")
+file(WRITE "${initializers}" [=[
+struct Pair { first: i32, second: i32 };
+enum Result { missing, pair(Pair) }
+let mut n = 0;
+fn next(): i32 { n += 1; n }
+let simple = Pair{20, 22};
+let saved = simple;
+let tuple = (n, next(), 42);
+assert(tuple.0 == 0 && tuple.1 == 1 && tuple.2 == 42);
+let array = [next(), next(), n];
+assert(array[0] == 2 && array[1] == 3 && array[2] == 3);
+let result = Result::pair(Pair{next(), next()});
+assert(match result { pair(as p) => p.first == 4 && p.second == 5, _ => false });
+let dependent = Pair{_.first = 40; _.second = _.first + 2;};
+assert(dependent.second == 42);
+(saved.first, saved.second, n)
+]=])
+compare_backends(initializers "${initializers}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.c" initializers_c)
+if(NOT initializers_c MATCHES "IscType_Pair_[0-9]+ isc_simple_[0-9]+ = [{][.]field_first_0 =" OR
+   NOT initializers_c MATCHES "IscType_Pair_[0-9]+ isc_saved_[0-9]+ = [(]isc_simple_[0-9]+[)]" OR
+   NOT initializers_c MATCHES "[.]tag = [0-9]+, [.]payload[.]value_")
+    message(FATAL_ERROR "Expected direct local initialization and aggregate literals")
+endif()
+
 file(GLOB language_sources "${CMAKE_CURRENT_LIST_DIR}/../language/*.iss")
 foreach(source IN LISTS language_sources)
     get_filename_component(label "${source}" NAME_WE)

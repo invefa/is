@@ -16,8 +16,9 @@ Result<Value> Function::fn_value(CompentRef id, Span span) {
     std::string environment = "NULL";
     if (!captures.empty()) {
         program.runtime.require(Support::allocation);
-        const auto env = variable(program.environment(id) + " *", "environment", "");
-        line(env + " = isc_allocate(sizeof *" + env + ");");
+        const auto environment_type = program.environment(id);
+        const auto env = variable(environment_type + " *", "environment",
+                                  "isc_allocate(sizeof(" + environment_type + "))");
         line(env + "->owner = (IscOwner){1, isc_destroy_environment_" + number(id) + "};");
         for (auto region : captures) {
             auto local = locals.find(region);
@@ -126,8 +127,9 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
     std::string data;
     std::string owner;
     if (array) {
-        auto snapshot = variable(types.snapshot(base->type) + " *", "snapshot", "");
-        line(snapshot + " = isc_allocate(sizeof *" + snapshot + ");");
+        const auto snapshot_type = types.snapshot(base->type);
+        auto snapshot = variable(snapshot_type + " *", "snapshot",
+                                 "isc_allocate(sizeof(" + snapshot_type + "))");
         line(snapshot + "->owner.refs = 1;");
         if (types.managed(base->type))
             line(snapshot + "->owner.destroy = isc_destroy_snapshot_" + number(base->type) + ";");
@@ -258,6 +260,46 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
     return invalid(span, "C projection cannot lower this expression");
 }
 
+Result<Value> Function::aggregate(CompentRef type, std::span<const Initializer> inputs, Use use,
+                                  std::optional<std::size_t> tag) {
+    // C does not order initializer expressions. Emit earlier nonliteral inputs in
+    // separate statements, including reads that a later input could invalidate.
+    auto trailing = inputs.size();
+    while (trailing && std::holds_alternative<Literal>(ctx[inputs[trailing - 1].input.id]))
+        --trailing;
+
+    std::string initializer = "{";
+    std::string_view separator;
+    if (tag) {
+        initializer += ".tag = " + number(*tag);
+        separator = ", ";
+    }
+    std::vector<Value> owned;
+    for (std::size_t index = 0; index < inputs.size(); ++index) {
+        const auto& [designator, input] = inputs[index];
+        auto part = value(input, index + 1 >= trailing ? Use::immediate : Use::stored);
+        if (!part || !part->reaches())
+            return part;
+        if (part->type == Compctx::unit)
+            continue;
+        initializer += separator;
+        initializer += designator + " = " + part->text;
+        separator = ", ";
+        if (part->owned)
+            owned.push_back(*part);
+    }
+    if (separator.empty())
+        initializer += '0';
+    initializer += '}';
+    auto result = computed(type, "(" + types.type(type) + ")" + initializer,
+                           owned.empty() ? use : Use::stored);
+    if (result.deferred)
+        result.initializer = std::move(initializer);
+    for (auto part : owned)
+        clear(part);
+    return result;
+}
+
 Result<Value> Function::value(EntRef ref, Use use) {
     const auto& compent = ctx[ref.id];
     if (const auto* literal = std::get_if<Literal>(&compent))
@@ -275,49 +317,31 @@ Result<Value> Function::value(EntRef ref, Use use) {
     if (const auto* index = std::get_if<ArrayIndex>(&compent))
         return subscript(*index, ref.span, use);
 
-    auto start_aggregate = [&](CompentRef type) {
-        auto aggregate = temporary(type, "construct");
-        line(aggregate.text + " = (" + types.name(type) + "){0};");
-        return aggregate;
-    };
     if (const auto* init = std::get_if<ArrayInit>(&compent)) {
         if (init->program)
             return tree(*init->program);
-        auto result = start_aggregate(init->type);
-        const auto element = type_as<Array>(ctx[init->type]).element;
-        for (std::size_t i = 0; i < init->elements.size(); ++i) {
-            auto part = value(init->elements[i], Use::immediate);
-            if (!part || !part->reaches())
-                return part;
-            move(Place{element, result.text + ".data[" + number(i) + "]"}, *part);
-        }
-        return result;
+        std::vector<Initializer> inputs;
+        for (std::size_t i = 0; i < init->elements.size(); ++i)
+            inputs.push_back({".data[" + number(i) + "]", init->elements[i]});
+        return aggregate(init->type, inputs, use);
     }
     if (const auto* init = std::get_if<TupleInit>(&compent)) {
-        auto result = start_aggregate(init->type);
-        for (std::size_t i = 0; i < init->parts.size(); ++i) {
-            auto part = value(init->parts[i], Use::immediate);
-            if (!part || !part->reaches())
-                return part;
-            if (part->type != Compctx::unit)
-                move(Place{part->type, result.text + "." + types.field(init->type, i)}, *part);
-        }
-        return result;
+        std::vector<Initializer> inputs;
+        for (std::size_t i = 0; i < init->parts.size(); ++i)
+            inputs.push_back({"." + types.field(init->type, i), init->parts[i]});
+        return aggregate(init->type, inputs, use);
     }
     if (const auto* init = std::get_if<StructInit>(&compent)) {
-        auto result = start_aggregate(init->type);
+        std::vector<Initializer> inputs;
         const auto& structure = type_as<Struct>(ctx[init->type]);
         for (std::size_t i = 0; i < structure.fields.size(); ++i) {
             auto field = structure.fields[i];
             auto initial = ctx.field_initializer(field, init->arguments, i, ref.span);
             if (!initial)
                 return invalid(ref.span, "struct value requires every field to be initialized");
-            auto part = value(*initial, Use::immediate);
-            if (!part || !part->reaches())
-                return part;
-            move(Place{part->type, result.text + "." + types.field(init->type, i)}, *part);
+            inputs.push_back({"." + types.field(init->type, i), *initial});
         }
-        return result;
+        return aggregate(init->type, inputs, use);
     }
     if (const auto* init = std::get_if<EnumInit>(&compent)) {
         const auto& variant = std::get<EnumVariant>(ctx[init->variant]);
@@ -330,23 +354,16 @@ Result<Value> Function::value(EntRef ref, Use use) {
             }
             return Value{variant.owner, types.enumerator(variant.owner, variant.index)};
         }
-        auto result = start_aggregate(variant.owner);
+        const auto tag = Types::stored_tag(variant.index);
         if (init->payload) {
-            auto part = value(*init->payload);
-            if (!part || !part->reaches())
-                return part;
-            if (variant.payload != Compctx::unit) {
-                const auto field = result.text + ".payload." + types.payload(variant.payload);
-                line(field + " = (" + types.name(part->type) + "){0};");
-                move(Place{part->type, field}, *part);
-            } else
-                discard(*part);
+            const Initializer payload{".payload." + types.payload(variant.payload), *init->payload};
+            return aggregate(variant.owner, std::span(&payload, 1), use, tag);
         }
-        line(result.text + ".tag = " + number(Types::stored_tag(variant.index)) + ";");
-        return result;
+        return aggregate(variant.owner, {}, use, tag);
     }
     if (const auto* init = std::get_if<UnionInit>(&compent)) {
-        auto result = start_aggregate(init->type);
+        auto result = computed(init->type, "(" + types.type(init->type) + "){0}",
+                               init->initial ? Use::stored : use);
         if (init->initial) {
             auto part = value(*init->initial);
             if (!part || !part->reaches())

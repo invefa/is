@@ -37,6 +37,7 @@ struct Value {
     std::string text{};
     bool owned{};
     bool deferred{};
+    std::string initializer{};
     bool reaches() const { return type != Compctx::never_type; }
 };
 inline const Value never{Compctx::never_type, {}};
@@ -59,6 +60,11 @@ struct Local {
 
 class Function {
     enum class Use { stored, immediate };
+
+    struct Initializer {
+        std::string designator;
+        EntRef input;
+    };
 
     struct ScopeFrame {
         std::vector<std::string> cleanup;
@@ -92,11 +98,13 @@ class Function {
     void cleanup(std::size_t depth);
     void leave(bool normal);
     void remember(CompentRef id, Local local);
-    std::string variable(std::string_view type, std::string_view hint, std::string_view initial = "{0}");
+    std::string variable(std::string_view type, std::string_view hint, std::string_view initial);
+    void track(Value value);
     Value temporary(CompentRef type, std::string_view hint, bool clean = true);
     Value computed(CompentRef type, std::string expression, Use use = Use::stored,
                    bool borrowed = false);
     bool simple_value(CompentRef id) const;
+    void clear(Value value);
     void discard(Value value);
     void move(const Place& destination, Value value);
     void move(const Value& destination, Value value);
@@ -117,6 +125,8 @@ class Function {
     Result<Value> loop(const While& loop, CompentRef type);
     Result<Value> exit(const Exit& exit, Span span);
     Result<Value> expression(const Expr& expr, Span span, Use use);
+    Result<Value> aggregate(CompentRef type, std::span<const Initializer> inputs, Use use,
+                            std::optional<std::size_t> tag = {});
     Result<Value> value(EntRef ref, Use use = Use::stored);
     Result<Value> value_into(EntRef ref, const Value& destination);
     Result<bool> statement(const SemNode& node);
