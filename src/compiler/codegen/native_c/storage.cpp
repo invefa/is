@@ -121,10 +121,13 @@ void Function::move(const Value& destination, Value value) {
 
 void Function::assign_value(const Place& destination, Value value) {
     if (destination.indirect) {
+        program.runtime.require(Support::live_check);
+        program.runtime.require(Support::init_check);
         line("isc_live(" + destination.owner + ");");
         line("isc_initialized(" + destination.initialized + ", true);");
     }
     if (destination.union_size != "NULL" && representation_bytes(ctx.basetype_kind(destination.type))) {
+        program.runtime.require(Support::union_write);
         auto stored = computed(destination.type, value.text);
         if (destination.indirect) {
             line("if (" + destination.union_size + ") {");
@@ -170,6 +173,7 @@ Result<std::string> Function::index_access(CompentRef type, std::string_view bas
     }
     // Evaluate the index at the point where the location is selected.
     auto checked = variable("uint64_t", "index", "");
+    program.runtime.require(Support::index);
     line(checked + " = isc_index((uint64_t)" + offset->text + ", " + extent + ");");
     return result + ".data[" + checked + "]";
 }
@@ -227,6 +231,7 @@ Result<Place> Function::place(EntRef ref) {
             return pointer.error();
         if (!pointer->reaches())
             return Place{Compctx::never_type, {}};
+        program.runtime.require(Support::live_check);
         line("isc_live(" + pointer->text + ".owner);");
         return Place{indirect->type, "(*" + pointer->text + ".address)", pointer->text + ".owner",
                      pointer->text + ".initialized", pointer->text + ".union_size", true, *pointer};
@@ -235,6 +240,7 @@ Result<Place> Function::place(EntRef ref) {
 }
 
 Result<Value> Function::union_read(const Place& place) {
+    program.runtime.require(place.type == Compctx::bool_type ? Support::union_bool : Support::union_read);
     auto result = temporary(place.type, "member");
     const auto read = "isc_union_read(&" + result.text + ", " + address(place.text) +
         ", sizeof " + result.text + ", " + place.union_size + ");";
@@ -263,6 +269,8 @@ Result<Value> Function::read(Place place, Span, Use use, bool for_update) {
     if (place.type == Compctx::unit)
         return Value{};
     if (place.indirect) {
+        program.runtime.require(Support::live_check);
+        program.runtime.require(Support::init_check);
         line("isc_live(" + place.owner + ");");
         line("isc_initialized(" + place.initialized + ", " + (for_update ? "true" : "false") + ");");
     }
@@ -343,7 +351,7 @@ Result<Value> Function::update(const Update& op, Span span) {
     auto rhs = value(op.operand, simple_operand ? Use::immediate : Use::stored);
     if (!rhs || !rhs->reaches())
         return rhs;
-    auto after = computed(target->type, arithmetic(op.op, ctx.basetype_kind(target->type),
+    auto after = computed(target->type, arithmetic(program.runtime, op.op, ctx.basetype_kind(target->type),
                                                     before->text, rhs->text));
     assign_value(*target, after);
     if (target->pointer)
@@ -394,6 +402,7 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
             line(flag + " = false;");
             local.place.initialized = "&" + flag;
         } else {
+            program.runtime.require(Support::field_flag);
             auto flag = variable("bool *", "field_initialized", "");
             line(flag + " = isc_new_flag(" + parent.owner + ");");
             local.place.initialized = flag;

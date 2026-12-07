@@ -29,6 +29,11 @@ if(NOT direct MATCHES "static int32_t isc_fn_score_" OR
    NOT direct MATCHES "while [(]true[)]" OR direct MATCHES "Stack stack|push[(]&stack|static Value")
     message(FATAL_ERROR "Expected typed C functions, struct fields and loops in route code")
 endif()
+if(NOT direct MATCHES "static inline int32_t isc_i32_mul[(]" OR
+   NOT direct MATCHES "static inline uint64_t isc_index[(]" OR
+   direct MATCHES "isc_i32_div[(]|isc_i64_mul[(]|IscOwner|isc_union_read[(]|isc_print_real[(]|ISC_STRING")
+    message(FATAL_ERROR "Expected only the C runtime helpers used by route code")
+endif()
 compare_backends(stack "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss" --emit-c-stack)
 compare_backends(signals "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/signal_totals.iss")
 set(scalar "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scalar.iss")

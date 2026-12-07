@@ -13,7 +13,7 @@ std::string operation(std::string_view prefix, CompentRef type, const Types& typ
 
 Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
                  std::span<const FnExport> exports, std::span<const CompentRef> function_order)
-    : ctx(ctx), types(ctx, bindings), captures(find_captures(entry, ctx, exports)) {
+    : ctx(ctx), types(ctx, bindings, runtime), captures(find_captures(entry, ctx, exports)) {
     for (const auto& binding : bindings)
         names.try_emplace(binding.target, identifier(binding.name));
     for (auto id : function_order)
@@ -49,9 +49,10 @@ std::string Program::signature(CompentRef id, bool wrapper) {
     const auto captures_regions = !captures.at(id).empty();
     auto text = "static " + types.result(type.result) + " " +
         (wrapper ? thunk(id) : fn_name(id)) + "(";
-    if (wrapper)
+    if (wrapper) {
+        runtime.require(Support::owner);
         text += "IscOwner *isc_environment";
-    else if (captures_regions)
+    } else if (captures_regions)
         text += environment(id) + " *isc_environment";
     auto separated = wrapper || captures_regions;
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
@@ -72,6 +73,7 @@ void Program::write_environment(CompentRef id, std::ostream& out) {
     const auto type = environment(id);
     if (regions.empty())
         return;
+    runtime.require(Support::owner);
     out << "typedef struct {\n    IscOwner owner;\n";
     for (auto region : regions)
         out << "    " << types.cell(ctx.region_of(region)->type) << " *region_" << number(region) << ";\n";
@@ -118,6 +120,7 @@ Status Program::write_export(const FnExport& exported, std::ostream& out) {
     if (!safe_symbol || (exported.symbol[0] >= '0' && exported.symbol[0] <= '9'))
         return Diag{DiagId::invalid_literal, exported.symbol_span,
                     "C export symbol must use assembler identifier characters"};
+    runtime.require(Support::export_name);
     std::string declaration = types.result(type.result) + " " + wrapper + "(";
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (i)

@@ -94,6 +94,7 @@ add_library(islang_compiler STATIC
   compiler/codegen/native_c/expressions.cpp
   compiler/codegen/native_c/native_c.cpp
   compiler/codegen/native_c/program.cpp
+  compiler/codegen/native_c/runtime.cpp
   compiler/codegen/native_c/storage.cpp
   compiler/codegen/native_c/types.cpp
   compiler/codegen/isvm.cpp

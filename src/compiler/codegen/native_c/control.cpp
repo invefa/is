@@ -193,6 +193,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
     const auto& signature = type_as<FnType>(ctx[fn.signature]);
     const auto declaration = program.signature(id);
     if (fn.builtin == BuiltinFn::assert_) {
+        program.runtime.require(Support::assertion);
         out << declaration << " { isc_assert(arg_";
         if (!fn.names.empty() && fn.names[0] != "_")
             out << identifier(fn.names[0]) << '_';
@@ -232,6 +233,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
         cleanup(0);
         line(signature.result == Compctx::unit ? "return;" : "return " + result.text + ";");
     } else {
+        program.runtime.require(Support::trap);
         line("isc_trap(\"unreachable code executed\");");
     }
     write_function(declaration, out);
@@ -248,6 +250,7 @@ Status Function::entry(const SemTree& program_tree, std::ostream& out) {
         cleanup(0);
         line("return 0;");
     } else {
+        program.runtime.require(Support::trap);
         line("isc_trap(\"unreachable code executed\");");
     }
     write_function("int main(void)", out);

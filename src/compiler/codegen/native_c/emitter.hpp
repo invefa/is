@@ -11,6 +11,7 @@ std::string operation(std::string_view prefix, CompentRef type, const Types& typ
 
 struct Program {
     const Compctx& ctx;
+    Runtime runtime;
     Types types;
     FnCaptures captures;
     std::set<CompentRef> boxed;

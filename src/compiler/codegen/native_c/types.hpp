@@ -1,5 +1,6 @@
 #pragma once
 
+#include "runtime.hpp"
 #include "compiler/compctx.hpp"
 #include <iosfwd>
 #include <map>
@@ -8,12 +9,14 @@
 namespace islang::native_c {
 std::string identifier(std::string_view spelling);
 std::string c_string(std::string_view value, bool octal = false);
-std::string scalar(const Scalar& value);
-std::string arithmetic(BinaryOp op, ValueType type, std::string_view left, std::string_view right);
-std::string comparison(Relation op, ValueType type, std::string_view left, std::string_view right);
+std::string scalar_type(ValueType type);
+std::string scalar(Runtime& runtime, const Scalar& value);
+std::string arithmetic(Runtime& runtime, BinaryOp op, ValueType type, std::string_view left, std::string_view right);
+std::string comparison(Runtime& runtime, Relation op, ValueType type, std::string_view left, std::string_view right);
 
 class Types {
     const Compctx& ctx;
+    Runtime& runtime;
     std::map<CompentRef, std::string> names;
     std::map<CompentRef, CompentRef> slices;
     std::set<CompentRef> used;
@@ -27,7 +30,7 @@ class Types {
     void print(CompentRef id, std::ostream& out) const;
 
 public:
-    Types(const Compctx& ctx, const Bindings& bindings);
+    Types(const Compctx& ctx, const Bindings& bindings, Runtime& runtime);
     CompentRef underlying(CompentRef id) const;
     std::string name(CompentRef id) const;
     std::string type(CompentRef id);

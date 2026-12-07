@@ -9,11 +9,6 @@
 #include <sstream>
 
 namespace islang::native_c {
-namespace {
-std::string id_text(CompentRef id) {
-    return std::to_string(static_cast<std::size_t>(id));
-}
-
 std::string scalar_type(ValueType type) {
     switch (type) {
         case ValueType::boolean: return "bool";
@@ -33,8 +28,15 @@ std::string scalar_type(ValueType type) {
     }
 }
 
+namespace {
+std::string id_text(CompentRef id) {
+    return std::to_string(static_cast<std::size_t>(id));
+}
+
 template<class Float>
-std::string float_literal(Float value) {
+std::string float_literal(Runtime& runtime, Float value) {
+    if (!std::isfinite(value))
+        runtime.require(Support::math);
     if (std::isnan(value))
         return std::signbit(value) ? "(-NAN)" : "NAN";
     if (std::isinf(value))
@@ -79,18 +81,20 @@ std::string c_string(std::string_view value, bool octal) {
     return text + '"';
 }
 
-std::string scalar(const Scalar& value) {
-    if (const auto* text = std::get_if<std::string>(&value))
+std::string scalar(Runtime& runtime, const Scalar& value) {
+    if (const auto* text = std::get_if<std::string>(&value)) {
+        runtime.require(Support::string);
         return "(IscStr){(const unsigned char *)" + c_string(*text) + ", " +
                std::to_string(text->size()) + "}";
+    }
     if (const auto* truth = std::get_if<bool>(&value))
         return *truth ? "true" : "false";
 
     auto number = std::get<Number>(value);
     if (number.type == ValueType::f32)
-        return float_literal(std::bit_cast<float>(static_cast<std::uint32_t>(number.bits)));
+        return float_literal(runtime, std::bit_cast<float>(static_cast<std::uint32_t>(number.bits)));
     if (number.type == ValueType::f64)
-        return float_literal(std::bit_cast<double>(number.bits));
+        return float_literal(runtime, std::bit_cast<double>(number.bits));
     auto ctype = scalar_type(number.type);
     if (auto signed_value = integer_value(number); signed_value && *signed_value < 0) {
         if (*signed_value == INT64_MIN)
@@ -100,30 +104,34 @@ std::string scalar(const Scalar& value) {
     return "((" + ctype + ")UINT64_C(" + std::to_string(number.bits) + "))";
 }
 
-std::string arithmetic(BinaryOp op, ValueType type, std::string_view left, std::string_view right) {
-    constexpr std::array names{"add", "sub", "mul", "div", "rem", "", "", "", "shl", "shr"};
+std::string arithmetic(Runtime& runtime, BinaryOp op, ValueType type, std::string_view left, std::string_view right) {
     constexpr std::array symbols{"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"};
     const auto index = static_cast<std::size_t>(op);
-    if (is_float(type) && op == BinaryOp::remainder)
+    if (is_float(type) && op == BinaryOp::remainder) {
+        runtime.require(Support::math);
         return std::string(type == ValueType::f32 ? "fmodf(" : "fmod(") +
                std::string(left) + ", " + std::string(right) + ")";
-    if (is_float(type) || names[index][0] == '\0')
+    }
+    if (is_float(type) || op == BinaryOp::bit_and || op == BinaryOp::bit_or || op == BinaryOp::bit_xor)
         return "((" + scalar_type(type) + ")(" + std::string(left) + " " + symbols[index] +
                " " + std::string(right) + "))";
-    return "isc_" + std::string(number_name(type)) + "_" + names[index] + "(" +
+    return runtime.checked(type, op) + "(" +
            std::string(left) + ", " + std::string(right) + ")";
 }
 
-std::string comparison(Relation op, ValueType type, std::string_view left, std::string_view right) {
+std::string comparison(Runtime& runtime, Relation op, ValueType type, std::string_view left, std::string_view right) {
     constexpr std::array symbols{"==", "!=", "<", ">", "<=", ">="};
-    if (type == ValueType::str)
+    if (type == ValueType::str) {
+        runtime.require(Support::compare_string);
         return std::string(op == Relation::unequal ? "!" : "") +
                "isc_same_string(" + std::string(left) + ", " + std::string(right) + ")";
+    }
     return "(" + std::string(left) + " " + symbols[static_cast<std::size_t>(op)] +
            " " + std::string(right) + ")";
 }
 
-Types::Types(const Compctx& ctx, const Bindings& bindings) : ctx(ctx) {
+Types::Types(const Compctx& ctx, const Bindings& bindings, Runtime& runtime)
+    : ctx(ctx), runtime(runtime) {
     for (const auto& binding : bindings)
         if (ctx.is_type(binding.target))
             names.try_emplace(binding.target, identifier(binding.name));
@@ -158,6 +166,10 @@ void Types::use(CompentRef id) {
     if (!used.insert(id).second)
         return;
     const auto& type = std::get<Type>(ctx[id]).as;
+    if (id == Compctx::unit)
+        runtime.require(Support::unit);
+    if (const auto* base = std::get_if<BaseType>(&type); base && base->type == ValueType::str)
+        runtime.require(Support::string);
     if (const auto* array = std::get_if<Array>(&type))
         use(array->element);
     else if (const auto* slice = std::get_if<Slice>(&type))
@@ -249,12 +261,14 @@ bool Types::managed(CompentRef id) const {
 }
 
 std::string Types::cell(CompentRef id) {
+    runtime.require(Support::allocation);
     use(id);
     cells.insert(id);
     return "IscCell_" + id_text(id);
 }
 
 std::string Types::snapshot(CompentRef id) {
+    runtime.require(Support::allocation);
     use(id);
     snapshots.insert(id);
     return "IscSnapshot_" + id_text(id);
@@ -375,6 +389,22 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
 }
 
 void Types::print(CompentRef id, std::ostream& out) const {
+    runtime.require(Support::stdio);
+    if (const auto* base = type_if<BaseType>(&ctx[id])) {
+        switch (base->type) {
+        case ValueType::str: runtime.require(Support::print_string); break;
+        case ValueType::character: runtime.require(Support::print_char); break;
+        case ValueType::f32:
+        case ValueType::f64: runtime.require(Support::print_real); break;
+        case ValueType::boolean: break;
+        default: runtime.require(Support::inttypes); break;
+        }
+    } else if (has_type<Union>(ctx[id])) {
+        runtime.require(Support::memory);
+        runtime.require(Support::inttypes);
+    } else if (has_type<Enum>(ctx[id]) || has_type<SumType>(ctx[id])) {
+        runtime.require(Support::inttypes);
+    }
     auto nested = [&](CompentRef part, std::string_view expression) {
         out << "    isc_print_" << id_text(underlying(part)) << "(" << expression << ", true);\n";
     };
@@ -461,9 +491,11 @@ void Types::write(std::ostream& out) const {
     for (auto id : used)
         definition(id, out, emitted);
     for (auto id : used)
-        if (managed(id))
+        if (managed(id)) {
+            runtime.require(Support::allocation);
             out << "static inline void isc_copy_" << id_text(id) << '(' << name(id) << ");\n"
                 << "static inline void isc_drop_" << id_text(id) << '(' << name(id) << ");\n";
+        }
     for (auto id : used)
         if (managed(id)) {
             ownership(id, out, true);

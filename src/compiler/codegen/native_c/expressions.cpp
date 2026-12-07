@@ -15,6 +15,7 @@ Result<Value> Function::fn_value(CompentRef id, Span span) {
     const auto& captures = program.captures.at(id);
     std::string environment = "NULL";
     if (!captures.empty()) {
+        program.runtime.require(Support::allocation);
         const auto env = variable(program.environment(id) + " *", "environment", "");
         line(env + " = isc_allocate(sizeof *" + env + ");");
         line(env + "->owner = (IscOwner){1, isc_destroy_environment_" + number(id) + "};");
@@ -90,6 +91,7 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
         if (callable.owned)
             discard(callable);
     } else {
+        program.runtime.require(Support::trap);
         line("isc_trap(\"function with no normal result returned\");");
     }
     return result;
@@ -116,6 +118,7 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
             return bound;
         upper = "(uint64_t)" + bound->text;
     }
+    program.runtime.require(Support::slice_bounds);
     line("isc_check_slice(" + lower + ", " + upper + ", " + length + ");");
     std::string data;
     std::string owner;
@@ -150,8 +153,10 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
             return target.error();
         if (target->type == Compctx::never_type)
             return never;
-        if (target->owner != "NULL")
+        if (target->owner != "NULL") {
+            program.runtime.require(Support::allocation);
             line("isc_weak_retain(" + target->owner + ");");
+        }
         auto result = computed(expr.type, "(" + types.type(expr.type) + "){ &(" + target->text + "), " +
             target->owner + ", " + target->initialized + ", " + target->union_size + " }");
         if (target->pointer)
@@ -167,7 +172,8 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto rhs = value(binary->rhs, Use::immediate);
         if (!rhs || !rhs->reaches())
             return rhs;
-        return computed(expr.type, arithmetic(binary->op, ctx.basetype_kind(lhs->type), lhs->text, rhs->text), use);
+        return computed(expr.type, arithmetic(program.runtime, binary->op, ctx.basetype_kind(lhs->type),
+                                              lhs->text, rhs->text), use);
     }
     if (const auto* compare = std::get_if<Comparison>(&as)) {
         const bool inline_left = std::holds_alternative<Literal>(ctx[compare->rhs.id]) ||
@@ -178,7 +184,7 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto rhs = value(compare->rhs, Use::immediate);
         if (!rhs || !rhs->reaches())
             return rhs;
-        return computed(expr.type, comparison(compare->relation, ctx.basetype_kind(lhs->type),
+        return computed(expr.type, comparison(program.runtime, compare->relation, ctx.basetype_kind(lhs->type),
                                                lhs->text, rhs->text), use);
     }
     if (const auto* stride = std::get_if<SpanStride>(&as)) {
@@ -241,6 +247,7 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto condition = value(assertion->condition, Use::immediate);
         if (!condition || !condition->reaches())
             return condition;
+        program.runtime.require(Support::assertion);
         line("isc_assert(" + condition->text + ");");
         return Value{};
     }
@@ -250,7 +257,7 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
 Result<Value> Function::value(EntRef ref, Use use) {
     const auto& compent = ctx[ref.id];
     if (const auto* literal = std::get_if<Literal>(&compent))
-        return Value{*ctx.type_of_value(ref.id), scalar(literal->value)};
+        return Value{*ctx.type_of_value(ref.id), scalar(program.runtime, literal->value)};
     if (has_type<Unit>(compent))
         return Value{};
     if (std::holds_alternative<Fn>(compent))
@@ -339,6 +346,7 @@ Result<Value> Function::value(EntRef ref, Use use) {
             if (!part || !part->reaches())
                 return part;
             auto payload = computed(part->type, part->text);
+            program.runtime.require(Support::union_write);
             line("isc_union_write(&" + result.text + ".data, &" + payload.text + ", sizeof " +
                 payload.text + ", &" + result.text + ".initialized);");
         }
