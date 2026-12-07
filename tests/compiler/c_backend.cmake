@@ -24,8 +24,8 @@ function(compare_backends label source)
 endfunction()
 compare_backends(routes "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-routes.c" direct)
-if(NOT direct MATCHES "static int32_t is_fn_score_" OR
-   NOT direct MATCHES "struct IsType_Trip_" OR NOT direct MATCHES "field_road_" OR
+if(NOT direct MATCHES "static int32_t isc_fn_score_" OR
+   NOT direct MATCHES "struct IscType_Trip_" OR NOT direct MATCHES "field_road_" OR
    NOT direct MATCHES "while [(]true[)]" OR direct MATCHES "Stack stack|push[(]&stack|static Value")
     message(FATAL_ERROR "Expected typed C functions, struct fields and loops in route code")
 endif()
@@ -88,7 +88,7 @@ assert(items[1] == 42);
 ]=])
 compare_backends(scoped "${scoped}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scoped.c" scoped_c)
-if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n                int32_t is_(branch_region|local)_[0-9]+")
+if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n                int32_t isc_(branch_region|local)_[0-9]+")
     message(FATAL_ERROR "Expected branch regions to stay in the generated C branch")
 endif()
 

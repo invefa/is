@@ -193,7 +193,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
     const auto& signature = type_as<FnType>(ctx[fn.signature]);
     const auto declaration = program.signature(id);
     if (fn.builtin == BuiltinFn::assert_) {
-        out << declaration << " { is_assert(arg_";
+        out << declaration << " { isc_assert(arg_";
         if (!fn.names.empty() && fn.names[0] != "_")
             out << identifier(fn.names[0]) << '_';
         out << "0); }\n\n";
@@ -205,7 +205,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
     if (fn.return_target)
         targets.emplace(*fn.return_target, Target{result, fresh("return"), {}, scopes.size()});
     for (auto capture : program.captures.at(id)) {
-        auto cell = "is_environment->region_" + number(capture);
+        auto cell = "isc_environment->region_" + number(capture);
         auto type = ctx.region_of(capture)->type;
         remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner",
                                 "&" + cell + "->initialized"}, cell});
@@ -232,7 +232,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
         cleanup(0);
         line(signature.result == Compctx::unit ? "return;" : "return " + result.text + ";");
     } else {
-        line("is_trap(\"unreachable code executed\");");
+        line("isc_trap(\"unreachable code executed\");");
     }
     write_function(declaration, out);
     return std::monostate{};
@@ -248,7 +248,7 @@ Status Function::entry(const SemTree& program_tree, std::ostream& out) {
         cleanup(0);
         line("return 0;");
     } else {
-        line("is_trap(\"unreachable code executed\");");
+        line("isc_trap(\"unreachable code executed\");");
     }
     write_function("int main(void)", out);
     return std::monostate{};

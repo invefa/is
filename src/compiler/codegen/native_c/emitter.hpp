@@ -33,7 +33,7 @@ struct Program {
 
 struct Value {
     CompentRef type{Compctx::unit};
-    std::string text{"(IsUnit){0}"};
+    std::string text{"(IscUnit){0}"};
     bool owned{};
     bool deferred{};
     bool reaches() const { return type != Compctx::never_type; }

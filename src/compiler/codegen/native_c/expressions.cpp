@@ -16,14 +16,14 @@ Result<Value> Function::fn_value(CompentRef id, Span span) {
     std::string environment = "NULL";
     if (!captures.empty()) {
         const auto env = variable(program.environment(id) + " *", "environment", "");
-        line(env + " = is_allocate(sizeof *" + env + ");");
-        line(env + "->owner = (IsOwner){1, is_destroy_environment_" + number(id) + "};");
+        line(env + " = isc_allocate(sizeof *" + env + ");");
+        line(env + "->owner = (IscOwner){1, isc_destroy_environment_" + number(id) + "};");
         for (auto region : captures) {
             auto local = locals.find(region);
             if (local == locals.end() || local->second.cell.empty())
                 return invalid(span, "capture requires storage in the enclosing function");
             line(env + "->region_" + number(region) + " = " + local->second.cell + ";");
-            line("is_retain(&" + local->second.cell + "->owner);");
+            line("isc_retain(&" + local->second.cell + "->owner);");
         }
         environment = "&" + env + "->owner";
     }
@@ -90,7 +90,7 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
         if (callable.owned)
             discard(callable);
     } else {
-        line("is_trap(\"function with no normal result returned\");");
+        line("isc_trap(\"function with no normal result returned\");");
     }
     return result;
 }
@@ -116,22 +116,22 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
             return bound;
         upper = "(uint64_t)" + bound->text;
     }
-    line("is_check_slice(" + lower + ", " + upper + ", " + length + ");");
+    line("isc_check_slice(" + lower + ", " + upper + ", " + length + ");");
     std::string data;
     std::string owner;
     if (array) {
         auto snapshot = variable(types.snapshot(base->type) + " *", "snapshot", "");
-        line(snapshot + " = is_allocate(sizeof *" + snapshot + ");");
+        line(snapshot + " = isc_allocate(sizeof *" + snapshot + ");");
         line(snapshot + "->owner.refs = 1;");
         if (types.managed(base->type))
-            line(snapshot + "->owner.destroy = is_destroy_snapshot_" + number(base->type) + ";");
+            line(snapshot + "->owner.destroy = isc_destroy_snapshot_" + number(base->type) + ";");
         move(Place{base->type, snapshot + "->value"}, *base);
         owner = "&" + snapshot + "->owner";
         data = snapshot + "->value.data";
     } else {
         data = base->text + ".data";
         owner = base->text + ".owner";
-        line("is_retain(" + owner + ");");
+        line("isc_retain(" + owner + ");");
     }
     auto result = computed(type, "(" + types.type(type) + "){ " + data + " + (" + lower +
         "), (" + upper + ") - (" + lower + "), " + owner + " }");
@@ -151,7 +151,7 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         if (target->type == Compctx::never_type)
             return never;
         if (target->owner != "NULL")
-            line("is_weak_retain(" + target->owner + ");");
+            line("isc_weak_retain(" + target->owner + ");");
         auto result = computed(expr.type, "(" + types.type(expr.type) + "){ &(" + target->text + "), " +
             target->owner + ", " + target->initialized + ", " + target->union_size + " }");
         if (target->pointer)
@@ -241,7 +241,7 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto condition = value(assertion->condition, Use::immediate);
         if (!condition || !condition->reaches())
             return condition;
-        line("is_assert(" + condition->text + ");");
+        line("isc_assert(" + condition->text + ");");
         return Value{};
     }
     return invalid(span, "C projection cannot lower this expression");
@@ -339,7 +339,7 @@ Result<Value> Function::value(EntRef ref, Use use) {
             if (!part || !part->reaches())
                 return part;
             auto payload = computed(part->type, part->text);
-            line("is_union_write(&" + result.text + ".data, &" + payload.text + ", sizeof " +
+            line("isc_union_write(&" + result.text + ".data, &" + payload.text + ", sizeof " +
                 payload.text + ", &" + result.text + ".initialized);");
         }
         return result;

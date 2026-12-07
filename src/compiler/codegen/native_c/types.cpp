@@ -18,7 +18,7 @@ std::string scalar_type(ValueType type) {
     switch (type) {
         case ValueType::boolean: return "bool";
         case ValueType::character: return "uint32_t";
-        case ValueType::str: return "IsStr";
+        case ValueType::str: return "IscStr";
         case ValueType::i8: return "int8_t";
         case ValueType::i16: return "int16_t";
         case ValueType::i32: return "int32_t";
@@ -81,7 +81,7 @@ std::string c_string(std::string_view value, bool octal) {
 
 std::string scalar(const Scalar& value) {
     if (const auto* text = std::get_if<std::string>(&value))
-        return "(IsStr){(const unsigned char *)" + c_string(*text) + ", " +
+        return "(IscStr){(const unsigned char *)" + c_string(*text) + ", " +
                std::to_string(text->size()) + "}";
     if (const auto* truth = std::get_if<bool>(&value))
         return *truth ? "true" : "false";
@@ -110,7 +110,7 @@ std::string arithmetic(BinaryOp op, ValueType type, std::string_view left, std::
     if (is_float(type) || names[index][0] == '\0')
         return "((" + scalar_type(type) + ")(" + std::string(left) + " " + symbols[index] +
                " " + std::string(right) + "))";
-    return "is_" + std::string(number_name(type)) + "_" + names[index] + "(" +
+    return "isc_" + std::string(number_name(type)) + "_" + names[index] + "(" +
            std::string(left) + ", " + std::string(right) + ")";
 }
 
@@ -118,7 +118,7 @@ std::string comparison(Relation op, ValueType type, std::string_view left, std::
     constexpr std::array symbols{"==", "!=", "<", ">", "<=", ">="};
     if (type == ValueType::str)
         return std::string(op == Relation::unequal ? "!" : "") +
-               "is_same_string(" + std::string(left) + ", " + std::string(right) + ")";
+               "isc_same_string(" + std::string(left) + ", " + std::string(right) + ")";
     return "(" + std::string(left) + " " + symbols[static_cast<std::size_t>(op)] +
            " " + std::string(right) + ")";
 }
@@ -148,9 +148,9 @@ std::string Types::name(CompentRef id) const {
     if (const auto* base = type_if<BaseType>(&ctx[id]))
         return scalar_type(base->type);
     if (id == Compctx::unit)
-        return "IsUnit";
+        return "IscUnit";
     const auto named = names.find(id);
-    return "IsType_" + (named == names.end() ? "" : named->second + "_") + id_text(id);
+    return "IscType_" + (named == names.end() ? "" : named->second + "_") + id_text(id);
 }
 
 void Types::use(CompentRef id) {
@@ -209,7 +209,7 @@ bool Types::tag_only(CompentRef id) const {
 std::string Types::enumerator(CompentRef id, std::size_t index) const {
     id = underlying(id);
     const auto& enumeration = type_as<Enum>(ctx[id]);
-    return "is_variant_" + id_text(id) + "_" + identifier(enumeration.variants[index].name) +
+    return "isc_variant_" + id_text(id) + "_" + identifier(enumeration.variants[index].name) +
            "_" + std::to_string(index);
 }
 
@@ -251,13 +251,13 @@ bool Types::managed(CompentRef id) const {
 std::string Types::cell(CompentRef id) {
     use(id);
     cells.insert(id);
-    return "IsCell_" + id_text(id);
+    return "IscCell_" + id_text(id);
 }
 
 std::string Types::snapshot(CompentRef id) {
     use(id);
     snapshots.insert(id);
-    return "IsSnapshot_" + id_text(id);
+    return "IscSnapshot_" + id_text(id);
 }
 
 std::string Types::print_function(CompentRef id) {
@@ -275,7 +275,7 @@ std::string Types::print_function(CompentRef id) {
         for (auto variant : variants(id))
             print_function(std::get<EnumVariant>(ctx[variant]).payload);
     }
-    return "is_print_" + id_text(id);
+    return "isc_print_" + id_text(id);
 }
 
 void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& emitted) const {
@@ -302,19 +302,19 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
         out << "    " << name(array->element) << " data[" << std::max<std::int64_t>(array->extent, 1) << "];\n";
     } else if (const auto* slice = std::get_if<Slice>(&type)) {
         out << "    const " << name(slice->element) << " *data;\n"
-            << "    uint64_t length;\n    IsOwner *owner;\n";
+            << "    uint64_t length;\n    IscOwner *owner;\n";
     } else if (const auto* pointer = std::get_if<Pointer>(&type)) {
         const std::string_view readonly = pointer->writable ? "" : "const ";
         out << "    " << readonly << name(pointer->target) << " *address;\n"
-            << "    IsOwner *owner;\n    const bool *initialized;\n    "
+            << "    IscOwner *owner;\n    const bool *initialized;\n    "
             << readonly << "uint8_t *union_size;\n";
     } else if (const auto* fn = std::get_if<FnType>(&type)) {
         out << "    " << (fn->result == Compctx::unit || fn->result == Compctx::never_type
                               ? "void" : name(fn->result))
-            << " (*call)(IsOwner *";
+            << " (*call)(IscOwner *";
         for (std::size_t i = 0; i < fn->parameters.size(); ++i)
             out << ", " << name(parameter(*fn, i));
-        out << ");\n    IsOwner *environment;\n    size_t identity;\n";
+        out << ");\n    IscOwner *environment;\n    size_t identity;\n";
     } else if (std::holds_alternative<Enum>(type) || std::holds_alternative<SumType>(type)) {
         out << "    uint64_t tag;\n    bool has_payload;\n    union {\n        unsigned char empty;\n";
         const std::set<CompentRef> unique(parts.begin(), parts.end());
@@ -337,8 +337,8 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
 }
 
 void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
-    const auto operation = retain ? "is_copy_" : "is_drop_";
-    const auto transfer = retain ? "is_retain" : "is_release";
+    const auto operation = retain ? "isc_copy_" : "isc_drop_";
+    const auto transfer = retain ? "isc_retain" : "isc_release";
     out << "static inline void " << operation << id_text(id) << "(" << name(id) << " value) {\n";
     auto member = [&](CompentRef part, std::string field) {
         if (managed(part))
@@ -349,7 +349,7 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
     else if (has_type<Slice>(ctx[id]))
         out << "    " << transfer << "(value.owner);\n";
     else if (has_type<Pointer>(ctx[id]))
-        out << "    " << (retain ? "is_weak_retain" : "is_weak_release") << "(value.owner);\n";
+        out << "    " << (retain ? "isc_weak_retain" : "isc_weak_release") << "(value.owner);\n";
     else if (const auto* array = type_if<Array>(&ctx[id])) {
         out << "    for (size_t i = 0; i < " << array->extent << "; ++i)\n";
         member(array->element, "value.data[i]");
@@ -376,17 +376,17 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
 
 void Types::print(CompentRef id, std::ostream& out) const {
     auto nested = [&](CompentRef part, std::string_view expression) {
-        out << "    is_print_" << id_text(underlying(part)) << "(" << expression << ", true);\n";
+        out << "    isc_print_" << id_text(underlying(part)) << "(" << expression << ", true);\n";
     };
-    out << "static void is_print_" << id_text(id) << '(' << name(id) << " value, bool nested) {\n"
+    out << "static void isc_print_" << id_text(id) << '(' << name(id) << " value, bool nested) {\n"
         << "    (void)value; (void)nested;\n";
     if (const auto* base = type_if<BaseType>(&ctx[id])) {
         switch (base->type) {
             case ValueType::boolean: out << "    fputs(value ? \"true\" : \"false\", stdout);\n"; break;
-            case ValueType::str: out << "    is_print_str(value, nested);\n"; break;
-            case ValueType::character: out << "    is_print_char(value);\n"; break;
-            case ValueType::f32: out << "    is_print_real(value, true);\n"; break;
-            case ValueType::f64: out << "    is_print_real(value, false);\n"; break;
+            case ValueType::str: out << "    isc_print_str(value, nested);\n"; break;
+            case ValueType::character: out << "    isc_print_char(value);\n"; break;
+            case ValueType::f32: out << "    isc_print_real(value, true);\n"; break;
+            case ValueType::f64: out << "    isc_print_real(value, false);\n"; break;
             case ValueType::i8: case ValueType::i16: case ValueType::i32:
             case ValueType::i64: case ValueType::isize:
                 out << "    printf(\"%\" PRId64, (int64_t)value);\n"; break;
@@ -462,32 +462,32 @@ void Types::write(std::ostream& out) const {
         definition(id, out, emitted);
     for (auto id : used)
         if (managed(id))
-            out << "static inline void is_copy_" << id_text(id) << '(' << name(id) << ");\n"
-                << "static inline void is_drop_" << id_text(id) << '(' << name(id) << ");\n";
+            out << "static inline void isc_copy_" << id_text(id) << '(' << name(id) << ");\n"
+                << "static inline void isc_drop_" << id_text(id) << '(' << name(id) << ");\n";
     for (auto id : used)
         if (managed(id)) {
             ownership(id, out, true);
             ownership(id, out, false);
         }
     for (auto id : cells) {
-        const auto ctype = "IsCell_" + id_text(id);
-        out << "typedef struct { IsOwner owner; bool initialized; " << name(id)
+        const auto ctype = "IscCell_" + id_text(id);
+        out << "typedef struct { IscOwner owner; bool initialized; " << name(id)
             << " value; } " << ctype << ";\n";
         if (managed(id))
-            out << "static void is_destroy_cell_" << id_text(id)
-                << "(IsOwner *owner) { is_drop_" << id_text(underlying(id))
+            out << "static void isc_destroy_cell_" << id_text(id)
+                << "(IscOwner *owner) { isc_drop_" << id_text(underlying(id))
                 << "( ((" << ctype << " *)owner)->value); }\n";
     }
     for (auto id : snapshots) {
-        const auto ctype = "IsSnapshot_" + id_text(id);
-        out << "typedef struct { IsOwner owner; " << name(id) << " value; } " << ctype << ";\n";
+        const auto ctype = "IscSnapshot_" + id_text(id);
+        out << "typedef struct { IscOwner owner; " << name(id) << " value; } " << ctype << ";\n";
         if (managed(id))
-            out << "static void is_destroy_snapshot_" << id_text(id)
-                << "(IsOwner *owner) { is_drop_" << id_text(underlying(id))
+            out << "static void isc_destroy_snapshot_" << id_text(id)
+                << "(IscOwner *owner) { isc_drop_" << id_text(underlying(id))
                 << "( ((" << ctype << " *)owner)->value); }\n";
     }
     for (auto id : print_types)
-        out << "static void is_print_" << id_text(id) << '(' << name(id) << ", bool);\n";
+        out << "static void isc_print_" << id_text(id) << '(' << name(id) << ", bool);\n";
     for (auto id : print_types)
         print(id, out);
 }

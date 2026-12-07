@@ -16,7 +16,7 @@ Function::Function(Program& program) : program(program), ctx(program.ctx), types
 }
 
 std::string Function::fresh(std::string_view hint) {
-    return "is_" + std::string(hint) + "_" + number(serial++);
+    return "isc_" + std::string(hint) + "_" + number(serial++);
 }
 
 void Function::line(std::string_view text) {
@@ -70,7 +70,7 @@ Value Function::temporary(CompentRef type, std::string_view hint, bool clean) {
         return never;
     auto name = variable(types.type(type), hint, types.managed(type) ? "{0}" : "");
     if (types.managed(type) && clean) {
-        const auto drop = operation("is_drop_", type, types);
+        const auto drop = operation("isc_drop_", type, types);
         scopes.back().cleanup.push_back(drop + "(" + name + "); " +
                                         name + " = (" + types.name(type) + "){0};");
     }
@@ -87,13 +87,13 @@ Value Function::computed(CompentRef type, std::string expression, Use use, bool 
     auto value = temporary(type, "value");
     line(value.text + " = " + expression + ";");
     if (borrowed && value.owned)
-        line(operation("is_copy_", type, types) + "(" + value.text + ");");
+        line(operation("isc_copy_", type, types) + "(" + value.text + ");");
     return value;
 }
 
 void Function::discard(Value value) {
     if (value.owned) {
-        line(operation("is_drop_", value.type, types) + "(" + value.text + ");");
+        line(operation("isc_drop_", value.type, types) + "(" + value.text + ");");
         line(value.text + " = (" + types.name(value.type) + "){0};");
     } else if (value.deferred) {
         line("(void)" + value.text + ";");
@@ -107,8 +107,8 @@ void Function::move(const Place& destination, Value value) {
     }
     if (types.managed(destination.type)) {
         if (!value.owned)
-            line(operation("is_copy_", value.type, types) + "(" + value.text + ");");
-        line(operation("is_drop_", destination.type, types) + "(" + destination.text + ");");
+            line(operation("isc_copy_", value.type, types) + "(" + value.text + ");");
+        line(operation("isc_drop_", destination.type, types) + "(" + destination.text + ");");
     }
     line(destination.text + " = " + value.text + ";");
     if (value.owned)
@@ -121,8 +121,8 @@ void Function::move(const Value& destination, Value value) {
 
 void Function::assign_value(const Place& destination, Value value) {
     if (destination.indirect) {
-        line("is_live(" + destination.owner + ");");
-        line("is_initialized(" + destination.initialized + ", true);");
+        line("isc_live(" + destination.owner + ");");
+        line("isc_initialized(" + destination.initialized + ", true);");
     }
     if (destination.union_size != "NULL" && representation_bytes(ctx.basetype_kind(destination.type))) {
         auto stored = computed(destination.type, value.text);
@@ -130,7 +130,7 @@ void Function::assign_value(const Place& destination, Value value) {
             line("if (" + destination.union_size + ") {");
             ++indent;
         }
-        line("is_union_write(" + address(destination.text) + ", &" + stored.text +
+        line("isc_union_write(" + address(destination.text) + ", &" + stored.text +
              ", sizeof " + stored.text + ", " + destination.union_size + ");");
         if (destination.indirect) {
             --indent;
@@ -170,7 +170,7 @@ Result<std::string> Function::index_access(CompentRef type, std::string_view bas
     }
     // Evaluate the index at the point where the location is selected.
     auto checked = variable("uint64_t", "index", "");
-    line(checked + " = is_index((uint64_t)" + offset->text + ", " + extent + ");");
+    line(checked + " = isc_index((uint64_t)" + offset->text + ", " + extent + ");");
     return result + ".data[" + checked + "]";
 }
 
@@ -227,7 +227,7 @@ Result<Place> Function::place(EntRef ref) {
             return pointer.error();
         if (!pointer->reaches())
             return Place{Compctx::never_type, {}};
-        line("is_live(" + pointer->text + ".owner);");
+        line("isc_live(" + pointer->text + ".owner);");
         return Place{indirect->type, "(*" + pointer->text + ".address)", pointer->text + ".owner",
                      pointer->text + ".initialized", pointer->text + ".union_size", true, *pointer};
     }
@@ -236,14 +236,14 @@ Result<Place> Function::place(EntRef ref) {
 
 Result<Value> Function::union_read(const Place& place) {
     auto result = temporary(place.type, "member");
-    const auto read = "is_union_read(&" + result.text + ", " + address(place.text) +
+    const auto read = "isc_union_read(&" + result.text + ", " + address(place.text) +
         ", sizeof " + result.text + ", " + place.union_size + ");";
     if (place.indirect) {
         line("if (" + place.union_size + ") {");
         ++indent;
     }
     if (place.type == Compctx::bool_type)
-        line(result.text + " = is_union_bool(" + address(place.text) + ", " + place.union_size + ");");
+        line(result.text + " = isc_union_bool(" + address(place.text) + ", " + place.union_size + ");");
     else
         line(read);
     if (place.indirect) {
@@ -263,8 +263,8 @@ Result<Value> Function::read(Place place, Span, Use use, bool for_update) {
     if (place.type == Compctx::unit)
         return Value{};
     if (place.indirect) {
-        line("is_live(" + place.owner + ");");
-        line("is_initialized(" + place.initialized + ", " + (for_update ? "true" : "false") + ");");
+        line("isc_live(" + place.owner + ");");
+        line("isc_initialized(" + place.initialized + ", " + (for_update ? "true" : "false") + ");");
     }
     if (place.pointer)
         use = Use::stored;
@@ -395,7 +395,7 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
             local.place.initialized = "&" + flag;
         } else {
             auto flag = variable("bool *", "field_initialized", "");
-            line(flag + " = is_new_flag(" + parent.owner + ");");
+            line(flag + " = isc_new_flag(" + parent.owner + ");");
             local.place.initialized = flag;
         }
     } else {
@@ -403,21 +403,21 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
         auto hint = named != program.names.end() && !named->second.empty() ? named->second : "local";
         if (program.boxed.contains(id)) {
             local.cell = variable(types.cell(type) + " *", hint, "");
-            line(local.cell + " = is_allocate(sizeof *" + local.cell + ");");
+            line(local.cell + " = isc_allocate(sizeof *" + local.cell + ");");
             line(local.cell + "->owner.refs = 1;");
             if (types.managed(type))
-                line(local.cell + "->owner.destroy = is_destroy_cell_" + number(type) + ";");
+                line(local.cell + "->owner.destroy = isc_destroy_cell_" + number(type) + ";");
             local.place.text = local.cell + "->value";
             local.place.owner = "&" + local.cell + "->owner";
             local.place.initialized = "&" + local.cell + "->initialized";
-            scopes.back().cleanup.push_back("is_release(" + local.place.owner + ");");
+            scopes.back().cleanup.push_back("isc_release(" + local.place.owner + ");");
         } else if (parameter && !types.managed(type)) {
             local.place.text = *parameter;
             parameter.reset();
         } else {
             local.place.text = variable(types.type(type), hint);
             if (types.managed(type))
-                scopes.back().cleanup.push_back(operation("is_drop_", type, types) + "(" +
+                scopes.back().cleanup.push_back(operation("isc_drop_", type, types) + "(" +
                     local.place.text + "); " + local.place.text + " = (" + types.name(type) + "){0};");
         }
     }

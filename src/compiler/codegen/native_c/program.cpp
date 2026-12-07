@@ -32,15 +32,15 @@ Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& en
 
 std::string Program::fn_name(CompentRef id) const {
     auto name = names.find(id);
-    return "is_fn_" + (name == names.end() ? "" : name->second + "_") + number(id);
+    return "isc_fn_" + (name == names.end() ? "" : name->second + "_") + number(id);
 }
 
-std::string Program::thunk(CompentRef id) const { return "is_call_" + number(id); }
-std::string Program::environment(CompentRef id) const { return "IsEnvironment_" + number(id); }
+std::string Program::thunk(CompentRef id) const { return "isc_call_" + number(id); }
+std::string Program::environment(CompentRef id) const { return "IscEnvironment_" + number(id); }
 
 std::string Program::global(CompentRef id) {
     types.type(ctx.region_of(id)->type);
-    return globals.try_emplace(id, "is_static_" + number(id)).first->second;
+    return globals.try_emplace(id, "isc_static_" + number(id)).first->second;
 }
 
 std::string Program::signature(CompentRef id, bool wrapper) {
@@ -50,9 +50,9 @@ std::string Program::signature(CompentRef id, bool wrapper) {
     auto text = "static " + types.result(type.result) + " " +
         (wrapper ? thunk(id) : fn_name(id)) + "(";
     if (wrapper)
-        text += "IsOwner *is_environment";
+        text += "IscOwner *isc_environment";
     else if (captures_regions)
-        text += environment(id) + " *is_environment";
+        text += environment(id) + " *isc_environment";
     auto separated = wrapper || captures_regions;
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (separated)
@@ -72,14 +72,14 @@ void Program::write_environment(CompentRef id, std::ostream& out) {
     const auto type = environment(id);
     if (regions.empty())
         return;
-    out << "typedef struct {\n    IsOwner owner;\n";
+    out << "typedef struct {\n    IscOwner owner;\n";
     for (auto region : regions)
         out << "    " << types.cell(ctx.region_of(region)->type) << " *region_" << number(region) << ";\n";
     out << "} " << type << ";\n";
-    out << "static void is_destroy_environment_" << number(id) << "(IsOwner *owner) {\n"
+    out << "static void isc_destroy_environment_" << number(id) << "(IscOwner *owner) {\n"
         << "    " << type << " *environment = (" << type << " *)owner;\n";
     for (auto region : regions)
-        out << "    is_release(&environment->region_" << number(region) << "->owner);\n";
+        out << "    isc_release(&environment->region_" << number(region) << "->owner);\n";
     out << "}\n";
 }
 
@@ -89,13 +89,13 @@ void Program::write_thunk(CompentRef id, std::ostream& out) {
     const auto has_environment = !captures.at(id).empty();
     out << signature(id, true) << " {\n";
     if (!has_environment)
-        out << "    (void)is_environment;\n";
+        out << "    (void)isc_environment;\n";
     out << "    ";
     if (type.result != Compctx::unit && type.result != Compctx::never_type)
         out << "return ";
     out << fn_name(id) << '(';
     if (has_environment)
-        out << '(' << environment(id) << " *)is_environment";
+        out << '(' << environment(id) << " *)isc_environment";
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (i || has_environment)
             out << ", ";
@@ -109,7 +109,7 @@ void Program::write_thunk(CompentRef id, std::ostream& out) {
 Status Program::write_export(const FnExport& exported, std::ostream& out) {
     const auto& fn = std::get<Fn>(ctx[exported.target.id]);
     const auto& type = type_as<FnType>(ctx[fn.signature]);
-    const auto wrapper = "is_export_" + number(exported.target.id) + "_" +
+    const auto wrapper = "isc_export_" + number(exported.target.id) + "_" +
                          number(exported.symbol_span.begin);
     const auto safe_symbol = std::ranges::all_of(exported.symbol, [](unsigned char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -127,7 +127,7 @@ Status Program::write_export(const FnExport& exported, std::ostream& out) {
     if (type.parameters.empty())
         declaration += "void";
     declaration += ")";
-    out << declaration << " __asm__(IS_STRING(__USER_LABEL_PREFIX__) ";
+    out << declaration << " __asm__(ISC_STRING(__USER_LABEL_PREFIX__) ";
     // GCC exposes the target's ABI label prefix as a preprocessing token.
     // The source file stringizes it before concatenating the exported name.
     out << c_string(exported.symbol) << ");\n" << declaration << " {\n    ";
