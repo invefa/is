@@ -3,7 +3,6 @@
 #include "types.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/semantic/captures.hpp"
-#include <sstream>
 
 namespace islang::native_c {
 std::string number(std::size_t index);
@@ -64,6 +63,17 @@ struct Local {
 
 class Function {
     enum class Use { stored, immediate, initializer };
+    enum class Boundary { automatic, existing };
+
+    struct Line {
+        enum Kind { text, label, open, close, next, omitted } kind;
+        std::string code;
+    };
+
+    struct Block {
+        std::size_t opening;
+        bool required;
+    };
 
     struct Initializer {
         std::string designator;
@@ -92,16 +102,19 @@ class Function {
     std::optional<CompentRef> current_function;
     const Compctx& ctx;
     Types& types;
-    std::ostringstream body;
+    std::vector<Line> body;
+    std::vector<Block> blocks;
     std::map<CompentRef, Local> locals;
     std::map<ExitId, Target> targets;
     std::vector<ScopeFrame> scopes;
     std::size_t serial{};
-    unsigned indent{1};
 
     std::string fresh(std::string_view label, std::string_view binding = {});
     void line(std::string_view text);
     void label(std::string_view name);
+    void open_block(std::string code = "{", bool required = true);
+    void next_block(std::string code);
+    void close_block();
     void enter();
     void cleanup(std::size_t depth);
     void leave(bool normal);
@@ -137,10 +150,13 @@ class Function {
     Result<Value> expression(const Expr& expr, Span span, Use use);
     Result<Value> aggregate(CompentRef type, std::span<const Initializer> inputs, Use use,
                             std::optional<std::size_t> tag = {});
-    Result<Value> value(EntRef ref, Use use = Use::stored);
-    Result<Value> value_into(EntRef ref, const Value& destination);
+    static const SemTree* value_tree(const Compent& entity);
+    Result<Value> value(EntRef ref, Use use = Use::stored, Boundary boundary = Boundary::automatic);
+    Result<Value> value_into(EntRef ref, const Value& destination,
+                             Boundary boundary = Boundary::automatic);
     Result<bool> statement(const SemNode& node);
-    Result<Value> tree(const SemTree& tree, std::optional<Value> into = {});
+    Result<Value> tree(const SemTree& tree, std::optional<Value> into = {},
+                       Boundary boundary = Boundary::automatic);
 
     Status declare(const Declare& declaration, std::optional<std::string> parameter = {});
     void write_function(std::string_view signature, std::ostream& out);

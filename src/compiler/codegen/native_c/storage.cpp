@@ -21,16 +21,30 @@ std::string Function::fresh(std::string_view hint, std::string_view binding) {
 }
 
 void Function::line(std::string_view text) {
-    const auto prefix = std::string(indent * 4, ' ');
-    for (auto end = text.find('\n'); end != std::string_view::npos; end = text.find('\n')) {
-        body << prefix << text.substr(0, end) << '\n';
-        text.remove_prefix(end + 1);
-    }
-    body << prefix << text << '\n';
+    body.push_back({Line::text, std::string(text)});
 }
 
 void Function::label(std::string_view name) {
-    body << name << ": ;\n";
+    body.push_back({Line::label, std::string(name) + ": ;"});
+}
+
+void Function::open_block(std::string code, bool required) {
+    blocks.push_back({body.size(), required});
+    body.push_back({Line::open, std::move(code)});
+}
+
+void Function::next_block(std::string code) {
+    // An else arm replaces the preceding mandatory C block at the same depth.
+    body.push_back({Line::next, std::move(code)});
+}
+
+void Function::close_block() {
+    const auto block = blocks.back();
+    blocks.pop_back();
+    if (block.required)
+        body.push_back({Line::close, "}"});
+    else
+        body[block.opening].kind = Line::omitted;
 }
 
 void Function::enter() { scopes.emplace_back(); }
@@ -62,6 +76,8 @@ void Function::remember(CompentRef id, Local local) {
 
 std::string Function::variable(std::string_view type, std::string_view hint, std::string_view initial,
                                std::string_view binding) {
+    if (!blocks.empty())
+        blocks.back().required = true;
     auto name = fresh(hint, binding);
     auto declaration = std::string(type) + ' ' + name;
     if (!initial.empty())
@@ -382,14 +398,10 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
             if (declaration.initial && !declaration.components && !field) {
                 const auto& node = ctx[declaration.initial->id];
                 const auto* expr = std::get_if<Expr>(&node);
-                const auto* array = std::get_if<ArrayInit>(&node);
-                // Keep a shared destination for constructs that write their result across blocks.
-                const bool uses_blocks = std::holds_alternative<Scope>(node) ||
-                    std::holds_alternative<InstanceInit>(node) || (array && array->program) ||
-                    (expr && (std::holds_alternative<Conditional>(expr->as) ||
-                              std::holds_alternative<Match>(expr->as) ||
-                              std::holds_alternative<AssignmentExpr>(expr->as)));
-                if (!uses_blocks) {
+                // Keep a shared destination for control flow written as C statements.
+                const bool uses_statements = value_tree(node) ||
+                    (expr && std::holds_alternative<Conditional>(expr->as));
+                if (!uses_statements) {
                     auto initial = value(*declaration.initial, Use::initializer);
                     if (!initial)
                         return initial.error();

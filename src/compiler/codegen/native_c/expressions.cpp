@@ -215,14 +215,10 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
     }
     if (const auto* assignment = std::get_if<Assign>(&as))
         return assign(*assignment, true);
-    if (const auto* assignment = std::get_if<AssignmentExpr>(&as))
-        return tree(assignment->program);
     if (const auto* op = std::get_if<Update>(&as))
         return update(*op, span);
     if (const auto* conditional = std::get_if<Conditional>(&as))
         return branch(*conditional, expr.type);
-    if (const auto* match = std::get_if<Match>(&as))
-        return tree(match->program);
     if (const auto* repeated = std::get_if<While>(&as))
         return loop(*repeated, expr.type);
     if (const auto* transfer = std::get_if<Exit>(&as))
@@ -321,7 +317,23 @@ Result<Value> Function::aggregate(CompentRef type, std::span<const Initializer> 
     return result;
 }
 
-Result<Value> Function::value(EntRef ref, Use use) {
+const SemTree* Function::value_tree(const Compent& entity) {
+    if (const auto* scope = std::get_if<Scope>(&entity))
+        return &scope->body;
+    if (const auto* init = std::get_if<InstanceInit>(&entity))
+        return &init->program;
+    if (const auto* init = std::get_if<ArrayInit>(&entity); init && init->program)
+        return &*init->program;
+    if (const auto* expr = std::get_if<Expr>(&entity)) {
+        if (const auto* match = std::get_if<Match>(&expr->as))
+            return &match->program;
+        if (const auto* assignment = std::get_if<AssignmentExpr>(&expr->as))
+            return &assignment->program;
+    }
+    return nullptr;
+}
+
+Result<Value> Function::value(EntRef ref, Use use, Boundary boundary) {
     const auto& compent = ctx[ref.id];
     if (const auto* literal = std::get_if<Literal>(&compent))
         return Value{*ctx.type_of_value(ref.id), scalar(program.runtime, literal->value)};
@@ -329,18 +341,14 @@ Result<Value> Function::value(EntRef ref, Use use) {
         return Value{};
     if (std::holds_alternative<Fn>(compent))
         return fn_value(ref.id, ref.span, use == Use::initializer ? use : Use::stored);
+    if (const auto* steps = value_tree(compent))
+        return tree(*steps, {}, boundary);
     if (const auto* expr = std::get_if<Expr>(&compent))
         return expression(*expr, ref.span, use);
-    if (const auto* scope = std::get_if<Scope>(&compent))
-        return tree(scope->body);
-    if (const auto* init = std::get_if<InstanceInit>(&compent))
-        return tree(init->program);
     if (const auto* index = std::get_if<ArrayIndex>(&compent))
         return subscript(*index, ref.span, use);
 
     if (const auto* init = std::get_if<ArrayInit>(&compent)) {
-        if (init->program)
-            return tree(*init->program);
         std::vector<Initializer> inputs;
         for (std::size_t i = 0; i < init->elements.size(); ++i)
             inputs.push_back({".data[" + number(i) + "]", init->elements[i]});
@@ -422,25 +430,17 @@ Result<Value> Function::value(EntRef ref, Use use) {
     return read(*source, ref.span, use);
 }
 
-Result<Value> Function::value_into(EntRef ref, const Value& destination) {
+Result<Value> Function::value_into(EntRef ref, const Value& destination, Boundary boundary) {
     const auto& entity = ctx[ref.id];
     if (ctx.type_of_value(ref.id) == destination.type) {
-        if (const auto* scope = std::get_if<Scope>(&entity))
-            return tree(scope->body, destination);
-        if (const auto* init = std::get_if<InstanceInit>(&entity))
-            return tree(init->program, destination);
-        if (const auto* init = std::get_if<ArrayInit>(&entity); init && init->program)
-            return tree(*init->program, destination);
+        if (const auto* steps = value_tree(entity))
+            return tree(*steps, destination, boundary);
         if (const auto* expr = std::get_if<Expr>(&entity)) {
             if (const auto* conditional = std::get_if<Conditional>(&expr->as))
                 return branch(*conditional, expr->type, destination);
-            if (const auto* match = std::get_if<Match>(&expr->as))
-                return tree(match->program, destination);
-            if (const auto* assignment = std::get_if<AssignmentExpr>(&expr->as))
-                return tree(assignment->program, destination);
         }
     }
-    auto result = value(ref, Use::immediate);
+    auto result = value(ref, Use::immediate, boundary);
     if (!result || !result->reaches())
         return result;
     move(destination, *result);

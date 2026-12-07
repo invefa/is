@@ -116,6 +116,7 @@ let mut n = 1;
 assert(combine(n, { n = 2; n }) == 12);
 assert(combine({ n = 3; n }, n) == 33);
 assert(n + { n = 4; n } == 7);
+assert(combine(4, { let mut inner = 1; let pointer = &mut inner; *pointer += 1; inner }) == 42);
 let mut items = [20, 22];
 assert(items[{ items[0] = 0; 0 }] == 20);
 assert(({ items[1] = 42; items }).len == 2usize);
@@ -123,8 +124,12 @@ assert(items[1] == 42);
 ]=])
 compare_backends(scoped "${scoped}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scoped.c" scoped_c)
-if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n                int32_t isc_local[0-9]+")
-    message(FATAL_ERROR "Expected branch regions to stay in the generated C branch")
+if(NOT scoped_c MATCHES "int main[(]void[)] [{]\n    isc_assert" OR
+   NOT scoped_c MATCHES "\n    if [(][^\n]+[)] [{]\n        int32_t isc_local[0-9]+" OR
+   NOT scoped_c MATCHES "[}] else [{]\n        int32_t isc_local[0-9]+" OR
+   NOT scoped_c MATCHES "int32_t isc_scope_value[0-9]+;\n    isc_local[0-9]+_n =" OR
+   NOT scoped_c MATCHES "\n    [{]\n        int32_t isc_local[0-9]+ = [^\n]+\n        int32_t [*] isc_local[0-9]+ =")
+    message(FATAL_ERROR "Expected only standalone C blocks that bound local storage")
 endif()
 
 set(initializers "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.iss")
@@ -147,9 +152,9 @@ assert(dependent.second == 42);
 ]=])
 compare_backends(initializers "${initializers}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.c" initializers_c)
-if(NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_simple = [{]\n            [.]field0_first =[^\n]+,\n            [.]field1_second =[^\n]+,\n        [}]" OR
+if(NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_simple = [{]\n        [.]field0_first =[^\n]+,\n        [.]field1_second =[^\n]+,\n    [}]" OR
    NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_saved = [(]isc_local[0-9]+_simple[)]" OR
-   NOT initializers_c MATCHES "[.]tag = [0-9]+,\n            [.]payload[.]value[0-9]+")
+   NOT initializers_c MATCHES "[.]tag = [0-9]+,\n +[.]payload[.]value[0-9]+")
     message(FATAL_ERROR "Expected direct local initialization and aggregate literals")
 endif()
 

@@ -29,22 +29,20 @@ Result<Value> Function::branch(const Conditional& branch, CompentRef type, std::
         return condition;
     auto destination = into ? *into : temporary(type, "branch");
     auto arm = [&](EntRef ref) -> Status {
-        ++indent;
         enter();
-        auto result = value_into(ref, destination);
+        auto result = value_into(ref, destination, Boundary::existing);
         if (!result)
             return result.error();
         leave(result->reaches());
-        --indent;
         return std::monostate{};
     };
-    line("if (" + condition->text + ") {");
+    open_block("if (" + condition->text + ") {");
     if (auto status = arm(branch.consequent); !status)
         return status.error();
-    line("} else {");
+    next_block("} else {");
     if (auto status = arm(branch.alternative); !status)
         return status.error();
-    line("}");
+    close_block();
     return destination;
 }
 
@@ -54,8 +52,7 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
     const auto done = fresh("break");
     if (loop.target)
         targets.emplace(*loop.target, Target{result, done, repeat, scopes.size()});
-    line("while (true) {");
-    ++indent;
+    open_block("while (true) {");
     bool body_reachable = true;
     bool falls_through = false;
     if (loop.condition) {
@@ -66,23 +63,23 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
         body_reachable = condition->reaches();
         leave(body_reachable);
         if (body_reachable) {
-            line("if (!" + condition->text + ") {");
-            ++indent;
+            open_block("if (!" + condition->text + ") {");
             enter();
-            auto alternative = value_into(loop.alternative, result);
+            auto alternative = value_into(loop.alternative, result, Boundary::existing);
             if (!alternative)
                 return alternative.error();
             falls_through = alternative->reaches();
             leave(falls_through);
             if (falls_through)
                 line("break;");
-            --indent;
-            line("}");
+            close_block();
         }
     }
     if (body_reachable) {
         enter();
-        auto body = value(loop.body, Use::immediate);
+        // A while condition is evaluated in the C loop block before the body.
+        auto body = value(loop.body, Use::immediate,
+                          loop.condition ? Boundary::automatic : Boundary::existing);
         if (!body)
             return body.error();
         if (body->reaches())
@@ -91,8 +88,7 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
     }
     if (loop.target && targets.at(*loop.target).continued)
         label(repeat);
-    --indent;
-    line("}");
+    close_block();
     if (loop.target) {
         if (targets.at(*loop.target).used) {
             label(done);
@@ -126,15 +122,13 @@ Result<bool> Function::statement(const SemNode& node) {
         if (local == locals.end() || local->second.default_flag.empty())
             return Diag{DiagId::invalid_operation, initial->target.span,
                         "default initializer requires a stored field"};
-        line("if (!" + local->second.default_flag + ") {");
-        ++indent;
+        open_block("if (!" + local->second.default_flag + ") {");
         enter();
         auto result = assign({initial->target, initial->source, true}, false);
         if (!result)
             return result.error();
         leave(result->reaches());
-        --indent;
-        line("}");
+        close_block();
         return true;
     }
     if (std::holds_alternative<Finish>(node))
@@ -147,12 +141,14 @@ Result<bool> Function::statement(const SemNode& node) {
     return result->reaches();
 }
 
-Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into) {
+Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into, Boundary boundary) {
     auto result = into ? *into : temporary(tree.result, "scope_value");
     if (tree.done_target)
         targets.emplace(*tree.done_target, Target{result, fresh("done"), {}, scopes.size()});
-    line("{");
-    ++indent;
+    const bool own_block = boundary == Boundary::automatic;
+    if (own_block)
+        open_block("{", false);
+    // Keep the semantic scope even if the generated C shares its parent's braces.
     enter();
     bool reachable = true;
     for (const auto& step : tree.statements) {
@@ -170,8 +166,8 @@ Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into) {
         reachable = tail->reaches();
     }
     leave(reachable);
-    --indent;
-    line("}");
+    if (own_block)
+        close_block();
     if (tree.done_target) {
         const auto target = targets.extract(*tree.done_target);
         if (target.mapped().used) {
@@ -183,7 +179,28 @@ Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into) {
 }
 
 void Function::write_function(std::string_view signature, std::ostream& out) {
-    out << signature << " {\n" << body.str() << "}\n\n";
+    out << signature << " {\n";
+    std::size_t depth = 1;
+    for (const auto& entry : body) {
+        if (entry.kind == Line::omitted)
+            continue;
+        if (entry.kind == Line::label) {
+            out << entry.code << '\n';
+            continue;
+        }
+        if (entry.kind == Line::close || entry.kind == Line::next)
+            --depth;
+        const std::string prefix(depth * 4, ' ');
+        std::string_view text = entry.code;
+        for (auto end = text.find('\n'); end != std::string_view::npos; end = text.find('\n')) {
+            out << prefix << text.substr(0, end) << '\n';
+            text.remove_prefix(end + 1);
+        }
+        out << prefix << text << '\n';
+        if (entry.kind == Line::open || entry.kind == Line::next)
+            ++depth;
+    }
+    out << "}\n\n";
 }
 
 Status Function::write(CompentRef id, std::ostream& out) {
@@ -219,7 +236,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
             !status)
             return status;
     }
-    auto natural = value_into(*fn.body, result);
+    auto natural = value_into(*fn.body, result, Boundary::existing);
     if (!natural)
         return natural.error();
     bool may_return = natural->reaches();
@@ -242,7 +259,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
 }
 
 Status Function::entry(const SemTree& program_tree, std::ostream& out) {
-    auto result = tree(program_tree);
+    auto result = tree(program_tree, {}, Boundary::existing);
     if (!result)
         return result.error();
     if (result->reaches()) {

@@ -1,6 +1,7 @@
 #include "native_c.hpp"
 #include "emitter.hpp"
 #include <algorithm>
+#include <sstream>
 
 namespace islang {
 Status codegen_native_c(const SemTree& entry, const Compctx& ctx, const Bindings& bindings,
