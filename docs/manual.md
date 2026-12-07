@@ -1827,8 +1827,9 @@ ctest --preset gcc
 ## 生成 C 源码
 
 ```sh
-isc --emit-c -o build/route_costs.c examples/library/route_costs.iss
-gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm
+cmake -E make_directory .ignore/CArtifacts/Routes
+isc --emit-c -o .ignore/CArtifacts/Routes/route_costs.c examples/library/route_costs.iss
+gcc -std=c11 -O2 .ignore/CArtifacts/Routes/route_costs.c -o .ignore/CArtifacts/Routes/route_costs -lm
 ```
 
 `--emit-c` 从完成检查的语义结构生成带具体类型的 C。

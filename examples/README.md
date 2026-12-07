@@ -57,8 +57,9 @@ ctest --preset gcc -R '^examples$'
 [信号汇总](library/signal_totals.iss) 通过切片遍历带载荷枚举，并通过可变指针更新结果。
 
 ```sh
-isc --emit-c -o build/route_costs.c examples/library/route_costs.iss
-gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm
+cmake -E make_directory .ignore/CArtifacts/Routes
+isc --emit-c -o .ignore/CArtifacts/Routes/route_costs.c examples/library/route_costs.iss
+gcc -std=c11 -O2 .ignore/CArtifacts/Routes/route_costs.c -o .ignore/CArtifacts/Routes/route_costs -lm
 ```
 
 路线计分生成的 C 包含带整数签名的递归函数、C 枚举、结构体字段和数组索引。

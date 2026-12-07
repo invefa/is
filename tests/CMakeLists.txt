@@ -1,22 +1,21 @@
-add_test(NAME primitives COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/primitives.cmake)
-add_test(NAME c_backend COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -DCC=${CMAKE_CXX_COMPILER} -DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
-  -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/c_backend.cmake)
-add_test(NAME vm_execution COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/vm/execution.cmake)
-add_test(NAME isprim COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/isprim.cmake)
-add_test(NAME isprim_readable COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -DSUGAR=readable -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/isprim.cmake)
-add_test(NAME examples COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/examples/run.cmake)
-add_test(NAME compiler_controls COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/controls.cmake)
-add_test(NAME comptime_controls COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/comptime_loops.cmake)
-add_test(NAME modules COMMAND ${CMAKE_COMMAND}
-  -DPROGRAM=$<TARGET_FILE:isc> -P ${CMAKE_CURRENT_SOURCE_DIR}/compiler/modules.cmake)
+function(add_script_test name script)
+  set(work_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  file(MAKE_DIRECTORY "${work_dir}")
+  add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} ${ARGN}
+    -DPROGRAM=$<TARGET_FILE:isc> -P "${CMAKE_CURRENT_SOURCE_DIR}/${script}"
+    WORKING_DIRECTORY "${work_dir}")
+endfunction()
+
+add_script_test(primitives compiler/primitives.cmake)
+add_script_test(c_backend compiler/c_backend.cmake
+  -DCC=${CMAKE_CXX_COMPILER} -DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX})
+add_script_test(vm_execution vm/execution.cmake)
+add_script_test(isprim compiler/isprim.cmake)
+add_script_test(isprim_readable compiler/isprim.cmake -DSUGAR=readable)
+add_script_test(examples examples/run.cmake)
+add_script_test(compiler_controls compiler/controls.cmake)
+add_script_test(comptime_controls compiler/comptime_loops.cmake)
+add_script_test(modules compiler/modules.cmake)
 foreach(case IN ITEMS bindings calls captures categories composite comptime_loops control enum_regions literal_spans_calls lexical_dsl modules operators patterns staging sums unicode)
   add_test(NAME language_${case} COMMAND isc --run
     ${CMAKE_CURRENT_SOURCE_DIR}/language/${case}.iss)

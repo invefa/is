@@ -88,12 +88,13 @@ cmake --preset gcc -B build/gcc-release -D CMAKE_BUILD_TYPE=Release
 cmake --build build/gcc-release
 
 New-Item -Path editors/vscode/bin -ItemType Directory -Force | Out-Null
+New-Item -Path .ignore/Packages -ItemType Directory -Force | Out-Null
 Copy-Item build/gcc-release/isc.exe editors/vscode/bin/isc.exe
 Push-Location editors/vscode
-npm exec --yes --package @vscode/vsce@4.1.1 -- vsce package --no-dependencies --skip-license --target win32-x64 -o ../../build/islang-win32-x64.vsix
+npm exec --yes --package @vscode/vsce@4.1.1 -- vsce package --no-dependencies --skip-license --target win32-x64 -o ../../.ignore/Packages/islang-win32-x64.vsix
 Pop-Location
 
-code --install-extension build/islang-win32-x64.vsix
+code --install-extension .ignore/Packages/islang-win32-x64.vsix
 ~~~
 
 悬停先给出实体类别和带类型的 islang 写法。详细模式按需要显示求值结果、所属类型、定义和 isprim。类型沿用主题的类型色，模式名称使用枚举成员色，保留的 constscope 使用编译期修饰色。路径和成员分隔符维持标点色，实体名称由语义分析分别着色。

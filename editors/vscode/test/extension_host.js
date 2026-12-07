@@ -630,7 +630,9 @@ async function checkCompletions() {
 
 async function checkImportCompletion() {
     const repo = path.resolve(__dirname, "../../..");
-    const dir = await fs.mkdtemp(path.join(repo, "build", "vscode-completion-"));
+    const probeDir = path.join(repo, ".work", "probes");
+    await fs.mkdir(probeDir, { recursive: true });
+    const dir = await fs.mkdtemp(path.join(probeDir, "vscode-completion-"));
     const entry = path.join(dir, "example.iss");
     try {
         await fs.writeFile(entry, "let x = cei");

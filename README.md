@@ -80,11 +80,11 @@ Windows PowerShell 使用 `./build/gcc/isc.exe --run hello.iss`。终端应输�
 | 命令 | 用途 |
 | --- | --- |
 | `isc --run hello.iss` | 编译到 ISVM 并执行。 |
-| `isc --emit-c -o build/hello.c hello.iss` | 生成可交给 C 编译器的源码，使用 C 函数、结构体和控制流表达程序。 |
+| `isc --emit-c -o .ignore/CArtifacts/QuickStart/hello.c hello.iss` | 生成可交给 C 编译器的源码，使用 C 函数、结构体和控制流表达程序。 |
 | `isc --emit-vm hello.iss` | 查看 ISVM 指令。 |
 | `isc --emit-prim hello.iss` | 查看语法糖展开后的 isprim 源码。 |
 
-用 `gcc -std=c11 -O2 build/hello.c -o build/hello -lm` 可以把生成的 C 编译为可执行文件。对于包含递归、枚举和数组更新的程序，可参照[路线计分示例](examples/library/route_costs.iss)和 [C 后端说明](docs/manual.md#生成-c-源码)。
+生成 C 前，先运行 `cmake -E make_directory .ignore/CArtifacts/QuickStart`。然后用 `gcc -std=c11 -O2 .ignore/CArtifacts/QuickStart/hello.c -o .ignore/CArtifacts/QuickStart/hello -lm` 编译成可执行文件。对于包含递归、枚举和数组更新的程序，可参照[路线计分示例](examples/library/route_costs.iss)和 [C 后端说明](docs/manual.md#生成-c-源码)。
 
 ## 编辑器
 

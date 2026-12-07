@@ -12,7 +12,7 @@ async function moduleFiles(document, token) {
     const folder = vscode.workspace.getWorkspaceFolder(document.uri);
     if (!folder || document.uri.scheme !== "file") return [];
     const files = await vscode.workspace.findFiles(new vscode.RelativePattern(folder, "**/*.is"),
-        "**/{build,node_modules,.git}/**", 96, token);
+        "**/{build,.ignore,.work,node_modules,.git}/**", 96, token);
     return files.filter(file => file.fsPath !== document.uri.fsPath)
         .map(file => ({
             file,
