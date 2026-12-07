@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="22" viewBox="0 0 132 22" role="img" aria-labelledby="title">
+  <title id="title">Status: experimental</title>
+  <clipPath id="border"><rect width="132" height="22" rx="3"/></clipPath>
+  <g clip-path="url(#border)">
+    <rect width="132" height="22" fill="#6f5739"/>
+    <rect width="49" height="22" fill="#414951"/>
+  </g>
+  <g fill="#fff" font-family="system-ui, sans-serif" font-size="11" text-anchor="middle">
+    <text x="24.5" y="15">status</text>
+    <text x="90.5" y="15">experimental</text>
+  </g>
+</svg>

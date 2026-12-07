@@ -1,168 +1,106 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner_light.jpg">
+    <img src="assets/banner.jpg" alt="islang" width="200">
+  </picture>
+</p>
+
 # islang
 
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="assets/banner_light.jpg">
-  <img src="assets/banner.jpg" alt="islang" width="480">
-</picture>
+**一门可以在编译期构造和解构程序实体的静态类型编程语言。**
 
-[图标和横幅配色](assets/README.md)
+用 `form` 在编译期构造类型、函数和其他实体，用 `patt` 观察它们的语义结构。运行时程序可以交给 ISVM 执行，也可以生成带具体类型的 C 源码。
 
-islang 是语言名，编译器叫 isc。当前版本可以检查源码、执行编译期求值，并把程序编译到内存中的 ISVM 运行。
+[![开发阶段：实验性](assets/badge_status.svg)](#项目状态)
+[![后端：ISVM 和 C](assets/badge_targets.svg)](#编译目标)
+[![编辑器：VS Code 和 LSP](assets/badge_editors.svg)](#编辑器)
 
-[AI 快速导览](docs/ai-guide.md)概括语言模型和验证入口。[使用手册](docs/manual.md)解释现有语法、实体及编译期与运行时的规则。[示例索引](examples/README.md)提供可以独立运行的源码。
+[快速开始](#快速开始) · [语言手册](docs/manual.md) · [可运行示例](examples/README.md) · [源码库](lib/README.md) · [编辑器](#编辑器)
 
-[VS Code 扩展](editors/vscode/README.md)支持 `.is`、`.iss` 和 `.isp`，提供语法高亮、编译器诊断、补全、参数提示、定义跳转、实体悬停和语法树。
+## 看一段代码
 
-[通用 LSP 服务](editors/lsp/README.md)通过标准输入输出向其他编辑器提供增量诊断、补全、跳转和语义着色。
+```islang
+struct Box<T: type> {
+    value: T,
+};
 
-[islang 源码库](lib/README.md)提供整数算法、字符判断、类型泛式和泛型切片查询，以及可运行的示例。
+form Double<N: i32>: i32 => const (N * 2);
+fn unbox(box: Box<i32>): i32 => box.value;
 
-每个 `.is` 文件的顶层内容共同构成模块的 `space`。在 `calc.is` 顶层写 `pub fn add(a:i32, b:i32) { a + b }`，同目录的文件就可以用 `use mod calc;` 绑定模块，再调用 `calc::add(20, 22)`。在 `.iss` 脚本里可以直接执行顶层语句。模块提供无参数的 `fn main` 时也可以运行。库示例可直接用 `isc --run examples/library/batch_plan.iss` 运行。
+let answer = Box<i32>{Double<21>};
+unbox(answer)
+```
 
-## 编译器源码
+`Box<i32>` 在编译期构造类型，`Double<21>` 在编译期计算出 `42`。`unbox(answer)` 是运行时函数调用，脚本以它的结果作为输出。
 
-[编译器入口](src/compiler/compiler.cpp) 组装各个阶段。实现和测试的构建目标分别在 [src/CMakeLists.txt](src/CMakeLists.txt) 和 [tests/CMakeLists.txt](tests/CMakeLists.txt)。
+## 快速开始
 
-| 目录 | 职责 |
-| --- | --- |
-| [source](src/compiler/source) 与 [lexer](src/compiler/lexer) | 读取源文件和模块，记录位置并生成 token |
-| [syntax](src/compiler/syntax) 与 [parser](src/compiler/parser) | 语法数据、优先级和语法规则。解析器按绑定、表达式、调用、复合构造、控制流和编译器控制项组织 |
-| [semantic](src/compiler/semantic) | 实体和语义树。elab 解析名称并构造实体，eval 执行编译期求值 |
-| [isprim](src/compiler/isprim) 与 [analysis](src/compiler/analysis) | 原语输出、语法糖检查和编辑器分析 |
-| [project](src/compiler/project)、[lir](src/compiler/lir)、[codegen](src/compiler/codegen) 与 [vm](src/vm) | 投影运行时操作、保存 LIR、生成并执行 ISVM 指令 |
+需要支持 C++20 的 GCC、Ninja 和 CMake 3.21 或更高版本。确认 `g++` 和 `ninja` 在 `PATH` 上，然后在仓库根目录运行：
 
-## 构建 isc
-
-需要支持 C++20 的 GCC、Ninja 和 CMake 3.21 或更高版本。下面的命令在实现仓根目录执行。先用 `g++ --version` 确认终端能找到合适的 GCC，本仓已用 GCC 14.2 验证。
-
-```powershell
+```sh
 cmake --preset gcc
 cmake --build --preset gcc
-.\build\gcc\isc.exe --help
 ```
 
-如果 PowerShell 找到了旧版 GCC，可以在配置前把新版 GCC 的 `bin` 目录放到当前会话的 `PATH` 前面。下面的路径对应一套 MinGW-w64 GCC 14.2 安装，按本机位置替换。
+将示例保存为 `hello.iss`，然后执行：
 
-```powershell
-$env:Path = 'D:\Applications\MinGW\64\14.2\bin;' + $env:Path
+```sh
+./build/gcc/isc --run hello.iss
 ```
 
-Windows 上构建得到的 isc 已静态链接 MinGW 运行库，可以直接从普通终端启动。运行 CTest 时，请在当前终端保留构建所用的 MinGW `bin` 路径。C++ 测试程序需要加载同版本的运行库。若 Windows 报出 `0xc0000139`，请检查 `PATH` 中是否有旧版 MinGW 排在前面。Linux 上同一预设的可执行文件为 `./build/gcc/isc` 。
+Windows PowerShell 使用 `./build/gcc/isc.exe --run hello.iss`。终端应输出：
 
-## 写一个程序试试
-
-在 VS Code 里新建 `build/try.iss` ，用 UTF-8 保存下面的源码。先用这个文件试写，Git 会忽略 `build/` 下的内容。
-
-```is
-use double = fn(n:i32):i32 => n * 2;
-let mut 数值 = 20;
-数值 = 数值 + 1;
-let result = if(数值 > 0) double(数值) else 0;
-assert(result == 42);
+```text
+42
 ```
 
-```powershell
-.\build\gcc\isc.exe --run .\build\try.iss
-```
+`.iss` 是可直接执行顶层语句的脚本；`.is` 的顶层构成模块，可以用 `use mod` 导入，也可以提供无参的 `fn main` 作为运行入口。`.isp` 用于保存 [isprim 原语源码](examples/isprim/field_access.isp)。
 
-断言通过时入口返回 unit，isc 打印 `()` 并以状态码 `0` 退出。把最后一行改成尾表达式 `result`，isc 会直接打印 `42`。
+<details>
+<summary>Windows 上选择 GCC 和运行测试</summary>
 
-| 想做什么 | 从实现仓根目录执行 |
-|---|---|
-| 运行并打印结果 | `.\build\gcc\isc.exe --run .\build\try.iss` |
-| 生成带具体类型的 C 源码 | `isc --emit-c -o build/route_costs.c examples/library/route_costs.iss` |
-| 查看 ISVM 指令 | `.\build\gcc\isc.exe --emit-vm .\build\try.iss` |
-| 导出原语源码 | `.\build\gcc\isc.exe --emit-prim -o .\build\try.isp .\build\try.iss` |
-| 按可读预设生成原语 | `.\build\gcc\isc.exe --emit-prim --sugar readable .\build\try.iss` |
-| 查看顶层绑定和实体编号 | `.\build\gcc\isc.exe .\build\try.iss` |
+如果终端找到了旧版 GCC，把所用的 MinGW-w64 `bin` 目录放在 `PATH` 前面，再配置项目。可以用 `g++ --version` 确认实际选中的版本。运行 `ctest --preset gcc` 时也应保留同一个 `bin` 目录；测试程序需要加载与构建版本匹配的运行库。
 
-修改 `.iss` 源码后直接重新执行命令即可。语法或语义诊断由 isc 打印在终端，格式包含文件名、行和列。只想试一行表达式时，可以从标准输入传入源码。
+</details>
 
-```powershell
-'assert(20 + 22 == 42);' | .\build\gcc\isc.exe --run -
-```
+## 语言特性
 
-分组声明与调用可以逐层建立函数或泛式。返回的函数可以保留外层的局部存储。用 `isc --run examples/functions/closures.iss` 可以查看共享捕获和部分应用的断言示例。规则见[柯里化](docs/manual.md#柯里化)和[闭包](docs/manual.md#闭包)。
+| 特性 | 可以用它做什么 |
+| --- | --- |
+| [编译期构造](examples/comptime/form_entities.iss) | 用 `form` 接收和返回编译期实体，在同一语言中生成类型和值。 |
+| [语义解构](examples/composite/patterns.iss) | 用 `patt` 匹配类型、字段和表达式等实体结构，并捕获需要复用的部分。 |
+| [词法模式与 DSL](examples/comptime/lexical_dsl.iss) | 用 `patt$` 匹配词法单元、提取表达式和块。示例用 `form` 定义了 `for n in collection { ... }`。 |
+| [类型身份](examples/composite/type_entities.iss) | 等价的结构类型复用身份；显式 `type` 声明可以建立新的名义身份。 |
+| [存储与指针](examples/functions/pointer_lifetimes.iss) | `let` 建立存储，`use` 建立名称绑定。普通指针的初始化、权限和生存期在编译期检查，原生 C 中以普通地址表示。 |
 
-## 试试实体身份
+## 编译目标
 
-把 `build/try.iss` 改成下面的代码，再用 `--run` 检查两个名字是否引用同一个字段 region。
+同一份脚本可以交给不同的输出模式。以下命令假定 `isc` 已在 `PATH` 上；也可以使用上面的构建路径。
 
-```is
-use Pair = struct {
-    x:i32;
-    use alias = x;
-};
-use first = Pair::x;
-use second = Pair::alias;
-assert(const first == second);
-```
+| 命令 | 用途 |
+| --- | --- |
+| `isc --run hello.iss` | 编译到 ISVM 并执行。 |
+| `isc --emit-c -o build/hello.c hello.iss` | 生成可交给 C 编译器的源码，使用 C 函数、结构体和控制流表达程序。 |
+| `isc --emit-vm hello.iss` | 查看 ISVM 指令。 |
+| `isc --emit-prim hello.iss` | 查看语法糖展开后的 isprim 源码。 |
 
-用默认模式还可以看到 `Pair` 显示为 `struct fields=1`，`first` 和 `second` 的编号相同。编号只用于观察本次编译中的实体身份。
+用 `gcc -std=c11 -O2 build/hello.c -o build/hello -lm` 可以把生成的 C 编译为可执行文件。对于包含递归、枚举和数组更新的程序，可参照[路线计分示例](examples/library/route_costs.iss)和 [C 后端说明](docs/manual.md#生成-c-源码)。
 
-路径符 `::` 用来取得名称绑定，指派符 `.` 用来按位置取元组分量类型，或把字段 region 应用到实例。
+## 编辑器
 
-```is
-use T = (flag:bool, count:i32);
-struct S {
-    count: T.count,
-};
-let mut x = S{42};
-x.count = x.count + 1;
-assert(x.S::count == 43);
-assert(x.S::count == x.count);
-```
+- [VS Code 扩展](editors/vscode/README.md)为 `.is`、`.iss` 和 `.isp` 提供语义着色、诊断、补全、定义跳转和实体悬停。
+- [通用 LSP 服务](editors/lsp/README.md)通过标准输入输出与其他编辑器连接。
 
-`T::count` 得到位置 `1` ，`T.count` 得到类型 `i32` 。`x.S::count` 和 `x.count` 读取同一个字段。字段继承实例的可写性，`let mut x` 足以允许改写。结构体、数组和元组的实例都可整体传参和返回，也可以按各自的规则存取分量。
+## 项目状态
 
-## 在 islang 里写断言
+> [!NOTE]
+> islang 仍处于实验阶段，语法和工具链会随设计演进。请以[手册中的实现范围](docs/manual.md#当前运行时覆盖)和[仓库内的可运行示例](examples/README.md)为准。
 
-内置的 `assert` 是接收 bool 的运行时 fn。内置泛式 `assert_const` 在编译期验证它的布尔表达式。两者都会报告断言的失败位置。
+<details>
+<summary>从哪里阅读实现</summary>
 
-`const` 修饰后面的完整表达式，`const 1 + 2 * 3` 会在编译期得到 `7`。只想让一部分在编译期求值时，用括号围住整个 `const` 表达式，比如 `(const 1 + 2) * factor`。
+从[编译器入口](src/compiler/compiler.cpp)可以跟踪各个阶段：[解析](src/compiler/parser)生成语法结构，[语义分析与编译期求值](src/compiler/semantic)构造实体，[投影](src/compiler/project)将运行时操作降低到 [LIR](src/compiler/lir)，再由[后端](src/compiler/codegen)生成产物。
 
-```is
-assert(1 + 2 == 3);
-assert_const<1 + 2 == 3>;
+在仓库根目录运行 `ctest --preset gcc` 可以执行编译器、后端和语言示例的回归测试。面向代码助手的约定和验证入口见 [AI 快速导览](docs/ai-guide.md)。
 
-let via_expression = if(true) 42 else 0;
-let via_block = if true { 42 } else { 0 };
-
-assert(via_expression == via_block);
-assert(via_block == 42);
-```
-
-可以直接运行 [控制流示例](examples/basics/control.iss)，也可以通过 [示例索引](examples/README.md) 查看其他可运行程序和诊断用例。
-
-## 用泛式构造实体
-
-应用 `form` 时写 `S<i32>`，左尖括号紧接前件。编译器按指称检查实参与结果的类别或值类型，并在编译期执行构造。普通 `fn` 调用写作 `f(x)`，在运行时执行。
-
-```is
-struct Box<T> {
-    value:T,
-};
-
-use MakeBox = form<T: ::Kinds::Type>: ::Kinds::Type => struct { value:T };
-assert_const<const Box<i32> == MakeBox<i32>>;
-
-let box:Box<i32> = _{42};
-assert(box.value == 42);
-```
-
-更多用法见 [泛式示例](examples/comptime/form_entities.iss)。
-
-## 把试验保存成回归用例
-
-先用 CLI 确认结果或诊断。涉及执行结果或错误的用例可以加到 [VM 测试](tests/vm/execution.cmake) 。成功用例写退出码 `0` 和预期输出，失败用例写退出码 `1` 和诊断匹配式。
-
-```cmake
-check(--run "let n = 21; n * 2" 0 "42")
-check(--run "let n:i32; n" 1 "uninitialized region")
-```
-
-```powershell
-ctest --preset gcc -R vm_execution
-```
-
-只检查类型构造、名称绑定或实体身份的用例可以加到 [编译器原语测试](tests/compiler/primitives.cmake) ，用 `ctest --preset gcc -R primitives` 运行。运行全部测试用 `ctest --preset gcc` 。
+</details>

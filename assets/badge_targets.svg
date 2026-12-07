@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="118" height="22" viewBox="0 0 118 22" role="img" aria-labelledby="title">
+  <title id="title">Targets: ISVM and C</title>
+  <clipPath id="border"><rect width="118" height="22" rx="3"/></clipPath>
+  <g clip-path="url(#border)">
+    <rect width="118" height="22" fill="#366b83"/>
+    <rect width="52" height="22" fill="#414951"/>
+  </g>
+  <g fill="#fff" font-family="system-ui, sans-serif" font-size="11" text-anchor="middle">
+    <text x="26" y="15">targets</text>
+    <text x="85" y="15">ISVM / C</text>
+  </g>
+</svg>

@@ -7,3 +7,5 @@
 | 蓝色 | [PNG](../editors/vscode/assets/icon_blue.png) | [JPEG](banner_blue.jpg) | 带蓝色基调的页面或演示 |
 
 文件图标随 VS Code 的文件图标主题显示。当前主题提供了 islang 专用图标时，由主题决定显示效果。
+
+仓库首页的[状态](badge_status.svg)、[编译目标](badge_targets.svg)和[编辑器](badge_editors.svg)徽章使用本地 SVG，不依赖外部服务。修改徽章文字时同步更新首页的替代文本。
