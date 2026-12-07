@@ -11,12 +11,11 @@ fn pair() {
     let mut box = Box{40};
     let increase = fn() => ++box.value;
     let read = fn() => box.value;
-    (increase, read, &box.value)
+    (increase, read)
 }
 
 let keep = pair();
 assert((keep.0)() == 41);
-assert(*(keep.2) == 41);
 assert((keep.1)() == 41);
 
 let mut saved = [fn(): i32 => 0, fn(): i32 => 0];

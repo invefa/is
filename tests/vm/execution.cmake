@@ -455,8 +455,8 @@ check(--run "let mut a:i32; let p = &mut a; *p = 42;" 1 "taking an address requi
 check(--run "let c = true; let n:i32; if c { n = 42; } else { n = 0; }; *(&n)" 0 "42")
 check(--run "let c = true; let n:i32; if c { n = 42; }; let p = &n;" 1 "taking an address requires an initialized place")
 check(--run "fn make():i32[1] { [42] } &make()[0]" 1 "address requires a place")
-check(--run "let p = { let local = 42; done &local; }; *p" 1 "outside its lifetime")
-check(--run "fn make():i32* { let n = 42; return &n; } let p = make(); *p" 1 "outside its lifetime")
+check(--run "let p = { let local = 42; done &local; }; *p" 1 "pointer escapes the scope")
+check(--run "fn make():i32* { let n = 42; return &n; } let p = make(); *p" 1 "escape its region's lifetime")
 check(--run [=[
 let mut other = 0;
 let mut ptr = &other;
@@ -468,7 +468,7 @@ while i < 2 {
     i = i + 1;
     continue;
 };
-]=] 1 "outside its lifetime")
+]=] 1 "pointer escapes into storage")
 check(--run "use E = enum { a }; fn f():i64 { match E::a() { a => { done 42; } } } f()" 0 "42")
 check(--run "use E = enum { a, b }; match E::a() { a => 42 }" 1 "non-exhaustive match")
 check(--run "use E = enum { a, b }; use Alias = E::a; match E::a() { a => 0, Alias => 42, _ => 1 }" 1 "duplicate match variant")
@@ -523,19 +523,18 @@ check(--run [=[
 union U { byte:u8, word:u16 }
 struct P { value:U }
 let mut values = [P{U{word: 256}}];
-let byte = &mut values[0].value.byte;
-let word = &mut values[0].value.word;
-*byte = 41u8;
+let whole = &mut values[0].value;
+whole.byte = 41u8;
 values[0].value.byte++;
-assert(*word == 298u16);
+assert(whole.word == 298u16);
 values[0].value.word = 512u16;
-assert(*byte == 0u8);
-*(&mut *word) = 42u16;
+assert(whole.byte == 0u8);
+whole.word = 42u16;
 values[0].value.word
 ]=] 0 "42")
-check(--run "union U { word:u16 }; let mut u = U{word: 42}; let p = &mut u.word; let q = &*p; *q" 0 "42")
+check(--run "union U { word:u16 }; let mut u = U{word: 42}; let p = &mut u.word;" 1 "cannot take an ordinary pointer to a union member")
 check(--run "let mut a = [42]; let p = &mut a; let q = &(*p)[0]; *q" 0 "42")
-check(--run "union U { byte:u8, word:u16 } let u = U{byte: 1u8}; let p = &u.word; *p" 1 "uninitialized union bytes")
+check(--run "union U { byte:u8, word:u16 } let u = U{byte: 1u8}; let p = &u.word;" 1 "cannot take an ordinary pointer to a union member")
 check(--run "use Q = ((i32,i64),bool); const Q.0.1 == i64" 0 "true")
 
 # Scoped initialization, local bindings and checked updates.
@@ -725,7 +724,7 @@ check(--run "struct S { x:i32; use alias = x; }; use P = patt S { x: _, alias: _
 check(--run "struct S { x:i32, y:i32 }; let patt S { x: as x } = S{20,22};" 1
   "let pattern must match every value of the type")
 check(--run "fn addr():i32* { let local = 42; &local } *addr()" 1
-  "pointer refers to a region outside its lifetime")
+  "pointer escapes the scope")
 
 check(--run "use pattern = 42; pattern" 0 "42")
 check(--run "space S { pub form F<> {}; }; use let=S;" 1 "space member 'F' cannot initialize a region")

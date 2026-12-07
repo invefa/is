@@ -51,7 +51,8 @@ bool Function::simple_value(CompentRef id) const {
 
 bool Function::stable_local(CompentRef id) const {
     if (auto local = locals.find(id); local != locals.end())
-        return local->second.place.owner == "NULL" && !local->second.place.indirect;
+        return !program.addressed.contains(id) && local->second.place.owner == "NULL" &&
+               !local->second.place.indirect;
     if (const auto* field = std::get_if<FieldPlace>(&ctx[id]); field && !ctx.region_of(id)->is_static)
         return stable_local(field->base);
     if (const auto* index = std::get_if<ArrayIndex>(&ctx[id]); index && ctx.place_of(id) &&
@@ -175,15 +176,8 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
             return target.error();
         if (target->type == Compctx::never_type)
             return never;
-        if (target->owner != "NULL") {
-            program.runtime.require(Support::allocation);
-            line("isc_weak_retain(" + target->owner + ");");
-        }
-        auto result = computed(expr.type, "(" + types.type(expr.type) + "){ &(" + target->text + "), " +
-            target->owner + ", " + target->union_size + " }");
-        if (target->pointer)
-            discard(*target->pointer);
-        return result;
+        // Preserve the target qualification even when this expression is deferred.
+        return computed(expr.type, "(" + types.type(expr.type) + ")&(" + target->text + ")", use);
     }
     if (const auto* binary = std::get_if<BinaryExpr>(&as)) {
         const bool inline_left = std::holds_alternative<Literal>(ctx[binary->rhs.id]) ||

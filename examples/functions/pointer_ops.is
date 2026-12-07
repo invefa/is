@@ -1,0 +1,2 @@
+pub fn same(p: i32*): i32* => p;
+pub fn add(p: mut i32*, amount: i32) { *p += amount; }

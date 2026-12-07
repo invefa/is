@@ -87,6 +87,7 @@ add_library(islang_compiler STATIC
   compiler/analysis/syntax.cpp
 
   compiler/project/project.cpp
+  compiler/project/lifetimes.cpp
   compiler/isvm/representation.cpp
 
   compiler/codegen/c_stack.cpp

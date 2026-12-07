@@ -14,6 +14,9 @@ Result<CompentRef> Elaborator::elaborate_indirect(const parser::Indirect& syntax
             return Diag{DiagId::invalid_operation, operand->span, "address requires a place"};
         if (!type || !is_stored_value(isvm::type_representation(*type, ctx)))
             return Diag{DiagId::invalid_operation, operand->span, "place has no addressable storage"};
+        if (std::holds_alternative<UnionMember>(ctx[operand->id]))
+            return Diag{DiagId::invalid_operation, operand->span,
+                        "cannot take an ordinary pointer to a union member"};
         if (syntax.writable && !place->may_write())
             return Diag{DiagId::invalid_operation, operand->span, "mutable address requires a writable place"};
         auto pointer = ctx.intern_type(Pointer{*type, syntax.writable});

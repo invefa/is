@@ -18,6 +18,7 @@ struct Program {
     std::set<CompentRef> fn_values;
     FnCaptures captures;
     std::set<CompentRef> boxed;
+    std::set<CompentRef> addressed;
     std::map<CompentRef, std::string> names;
     std::map<CompentRef, std::size_t> fn_ids;
     std::map<CompentRef, std::string> globals;
@@ -50,9 +51,8 @@ struct Place {
     CompentRef type;
     std::string text;
     std::string owner{"NULL"};
-    std::string union_size{"NULL"};
+    std::string union_size{};
     bool indirect{};
-    std::optional<Value> pointer{};
 };
 
 struct Local {
@@ -123,7 +123,7 @@ class Function {
 
     Result<Place> place(EntRef ref);
     Result<std::string> index_access(CompentRef type, std::string_view base, EntRef index);
-    Result<Value> read(Place place, Span span, Use use = Use::stored, bool for_update = false);
+    Result<Value> read(Place place, Span span, Use use = Use::stored);
     Result<Value> subscript(const ArrayIndex& index, Span span, Use use);
     Result<Value> union_read(const Place& place);
     Result<Value> fn_value(CompentRef id, Span span, Use use);

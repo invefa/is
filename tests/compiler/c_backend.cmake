@@ -85,11 +85,11 @@ set(edges "${CMAKE_CURRENT_BINARY_DIR}/c-backend-edges.iss")
 file(WRITE "${edges}" [=[
 fn make() {
     let n = 42;
-    done (&n, fn(): i32 => n);
+    done (n, fn(): i32 => n);
 }
 let pair = make();
 assert(pair.1() == 42);
-assert(*pair.0 == 42);
+assert(pair.0 == 42);
 let mut i = 0;
 while ({ let p = &i; *p < 3 }) { i += 1; };
 assert(i == 3);
@@ -270,11 +270,23 @@ function(check_runtime_diagnostic label source diagnostic)
     endif()
 endfunction()
 
-check_runtime_diagnostic(expired [=[
+function(check_compile_diagnostic label source diagnostic)
+    set(path "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}.iss")
+    file(WRITE "${path}" "${source}\n")
+    foreach(mode --run --emit-c --emit-c-stack)
+        execute_process(COMMAND "${PROGRAM}" ${mode} "${path}"
+            RESULT_VARIABLE status ERROR_VARIABLE error)
+        if(NOT status EQUAL 1 OR NOT error MATCHES "${diagnostic}")
+            message(FATAL_ERROR "Expected ${mode} to reject ${label}: ${status}: ${error}")
+        endif()
+    endforeach()
+endfunction()
+
+check_compile_diagnostic(expired [=[
 fn make() { let local = 42; done &local; }
 *make()
-]=] "outside its lifetime")
-check_runtime_diagnostic(unregistered [=[
+]=] "pointer escapes the scope")
+check_compile_diagnostic(unregistered [=[
 fn register() {
     use idle = fn(_: bool): i32 => 0;
     let mut slot = idle;
@@ -288,12 +300,32 @@ assert(*registration.1 == 42);
 registration.0();
 assert(registration.2() == 0);
 *registration.1
-]=] "outside its lifetime")
-execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_BINARY_DIR}/c-backend-unregistered.iss"
-    RESULT_VARIABLE status ERROR_VARIABLE error)
-if(status EQUAL 0 OR NOT error MATCHES "outside its lifetime")
-    message(FATAL_ERROR "ISVM kept the unregistered callback's captured region alive: ${error}")
-endif()
+]=] "pointer escapes the scope")
+check_compile_diagnostic(pointer-joined-write [=[
+fn select(flag: bool, first: i32 mut**, second: i32 mut**): i32 mut** {
+    if flag { first } else { second }
+}
+let outer = 42;
+let escaped = {
+    let inner = 0;
+    let mut first = &inner;
+    let mut second = &outer;
+    *select(false, &mut first, &mut second) = &outer;
+    first
+};
+*escaped
+]=] "pointer escapes the scope")
+check_compile_diagnostic(pointer-union-neighbor [=[
+union Bits { word: i32 }
+struct Mixed { bits: Bits, ptr: i32* }
+let escaped = {
+    let inner = 42;
+    let mut value = Mixed{Bits{word:20}, &inner};
+    value.bits.word = 22;
+    value
+};
+*escaped.ptr
+]=] "pointer escapes the scope")
 set(uninitialized "${CMAKE_CURRENT_BINARY_DIR}/c-backend-uninitialized.iss")
 file(WRITE "${uninitialized}" [=[
 let mut n: i32;
@@ -318,10 +350,26 @@ assert(*ptr == 42);
 pair.first + pair.second
 ]=])
 compare_backends(initialized-addresses "${addresses}")
+set(pointer_overwrite "${CMAKE_CURRENT_BINARY_DIR}/c-backend-pointer-overwrite.iss")
+file(WRITE "${pointer_overwrite}" [=[
+fn same(p: i32 mut**): i32 mut** => p;
+fn forward(p: i32 mut**): i32 mut** => same(p);
+let outer = 42;
+let result = {
+    let inner = 0;
+    let mut pointer = &inner;
+    *forward(&mut pointer) = &outer;
+    pointer
+};
+*result
+]=])
+compare_backends(pointer-overwrite "${pointer_overwrite}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initialized-addresses.c" addresses_c)
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
-if("${addresses_c}${closures_c}" MATCHES "bool initialized|isc_initialized|IscFlag")
-    message(FATAL_ERROR "Plain pointers and captured storage must not carry initialization flags")
+if("${addresses_c}${closures_c}" MATCHES "bool initialized|isc_initialized|IscFlag|IscPointer|isc_live|weak_refs"
+   OR addresses_c MATCHES "isc_allocate|IscOwner|union_size"
+   OR NOT addresses_c MATCHES "int32_t const [*] isc_local[0-9]+_ptr")
+    message(FATAL_ERROR "Plain pointers must lower to C pointers without ownership or initialization state")
 endif()
 
 set(defaults "${CMAKE_CURRENT_BINARY_DIR}/c-backend-default-paths.iss")

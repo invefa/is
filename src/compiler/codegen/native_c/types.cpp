@@ -173,7 +173,8 @@ std::string Types::name(CompentRef id) const {
         else if constexpr (std::is_same_v<T, Tuple>) return named_type("IscTuple");
         else if constexpr (std::is_same_v<T, Array>) return named_type("IscArray");
         else if constexpr (std::is_same_v<T, Slice>) return named_type("IscSlice");
-        else if constexpr (std::is_same_v<T, Pointer>) return named_type("IscPointer");
+        else if constexpr (std::is_same_v<T, Pointer>)
+            return name(type.target) + (type.writable ? " *" : " const *");
         else if constexpr (std::is_same_v<T, Enum>) return named_type("IscEnum");
         else if constexpr (std::is_same_v<T, Union>) return named_type("IscUnion");
         else if constexpr (std::is_same_v<T, SumType>) return named_type("IscSumType");
@@ -274,7 +275,7 @@ std::string Types::payload(CompentRef id) const {
 
 bool Types::managed(CompentRef id) const {
     id = underlying(id);
-    if (has_type<FnType>(ctx[id]) || has_type<Slice>(ctx[id]) || has_type<Pointer>(ctx[id]))
+    if (has_type<FnType>(ctx[id]) || has_type<Slice>(ctx[id]))
         return true;
     if (const auto* array = type_if<Array>(&ctx[id]))
         return managed(array->element);
@@ -329,7 +330,8 @@ std::string Types::print_value(CompentRef id, std::string_view expression) {
 
 void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& emitted) const {
     id = underlying(id);
-    if (!emitted.insert(id).second || has_type<BaseType>(ctx[id]) || id == Compctx::unit || tag_only(id))
+    if (!emitted.insert(id).second || has_type<BaseType>(ctx[id]) || has_type<Pointer>(ctx[id]) ||
+        id == Compctx::unit || tag_only(id))
         return;
     const auto& type = std::get<Type>(ctx[id]).as;
     std::vector<CompentRef> parts;
@@ -350,13 +352,8 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
     if (const auto* array = std::get_if<Array>(&type)) {
         out << "    " << name(array->element) << " data[" << std::max<std::int64_t>(array->extent, 1) << "];\n";
     } else if (const auto* slice = std::get_if<Slice>(&type)) {
-        out << "    const " << name(slice->element) << " *data;\n"
+        out << "    " << name(slice->element) << " const *data;\n"
             << "    uint64_t length;\n    IscOwner *owner;\n";
-    } else if (const auto* pointer = std::get_if<Pointer>(&type)) {
-        const std::string_view readonly = pointer->writable ? "" : "const ";
-        out << "    " << readonly << name(pointer->target) << " *address;\n"
-            << "    IscOwner *owner;\n    "
-            << readonly << "uint8_t *union_size;\n";
     } else if (const auto* fn = std::get_if<FnType>(&type)) {
         out << "    " << (fn->result == Compctx::unit || fn->result == Compctx::never_type
                               ? "void" : name(fn->result))
@@ -407,8 +404,6 @@ void Types::write_ownership(CompentRef id, std::ostream& out, Ownership op) cons
         out << "    " << transfer << "(value.env);\n";
     else if (has_type<Slice>(ctx[id]))
         out << "    " << transfer << "(value.owner);\n";
-    else if (has_type<Pointer>(ctx[id]))
-        out << "    " << (retain ? "isc_weak_retain" : "isc_weak_release") << "(value.owner);\n";
     else if (const auto* array = type_if<Array>(&ctx[id])) {
         out << "    for (size_t i = 0; i < " << array->extent << "; ++i)\n";
         member(array->element, "value.data[i]");
@@ -487,8 +482,7 @@ void Types::print(CompentRef id, std::ostream& out, const FnNumbers& functions) 
     } else if (tag_only(id)) {
         out << "    printf(\"(%\" PRIu64 \",)\", (uint64_t)value);\n";
     } else if (has_type<Pointer>(ctx[id])) {
-        out << "    fputs(nested && value.owner && !value.owner->refs ? \"<expired pointer>\" : "
-            << "\"<pointer>\", stdout);\n";
+        out << "    fputs(\"<pointer>\", stdout);\n";
     } else if (has_type<FnType>(ctx[id])) {
         if (auto found = functions.find(id); found != functions.end())
             for (const auto& [entry, number] : found->second)
@@ -543,7 +537,7 @@ void Types::write(std::ostream& out) const {
                 out << "    " << enumerator(id, index) << " = " << index << ",\n";
             }
             out << "};\n";
-        } else if (id != Compctx::unit && !has_type<BaseType>(ctx[id])) {
+        } else if (id != Compctx::unit && !has_type<BaseType>(ctx[id]) && !has_type<Pointer>(ctx[id])) {
             out << "typedef struct " << name(id) << ' ' << name(id) << ";\n";
         }
     }

@@ -73,3 +73,5 @@ CTest 的 `c_backend` 对照执行这两份源码，并检查生成后的 C 源�
 - [编译期调用普通函数](diagnostics/comptime_fn.iss) 报告 `fn calls are only allowed at runtime`。
 - [运行时条件分支中的实体比较](diagnostics/nested_const_equality.iss) 报告 `expected a compile-time constant`。源码末尾给出可用的身份比较写法。
 - [改写不可变字段](diagnostics/immutable_field_write.iss) 报告 `cannot modify immutable region`。
+- [通过未知回调传递指针](diagnostics/pointer_indirect_call.iss) 缺少足够的生存期信息。同一个跨模块函数在[指针生存期示例](functions/pointer_lifetimes.iss)中直接调用时可以通过检查。
+- [闭包捕获保存指针的 region](diagnostics/pointer_closure_capture.iss) 超出当前静态检查的范围。可参照[指针生存期示例](functions/pointer_lifetimes.iss)，直接捕获数据并在调用时取址。

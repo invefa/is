@@ -83,9 +83,6 @@ void Runtime::require(Support support) {
         require(Support::owner);
         require(Support::trap);
         break;
-    case Support::live_check:
-        require(Support::allocation);
-        break;
     case Support::index:
     case Support::slice_bounds:
     case Support::assertion:

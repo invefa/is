@@ -4,6 +4,7 @@ if(NOT DEFINED SUGAR)
 endif()
 set(case_dir "${CMAKE_CURRENT_BINARY_DIR}/isprim_tests_${SUGAR}")
 file(COPY "${repo}/lib" DESTINATION "${case_dir}")
+file(COPY "${repo}/examples" DESTINATION "${case_dir}" FILES_MATCHING PATTERN "*.is")
 file(GLOB language_sources "${repo}/tests/language/*.iss")
 set(scripts ${example_sources} ${language_sources})
 

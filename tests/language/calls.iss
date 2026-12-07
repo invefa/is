@@ -20,17 +20,17 @@ assert(other(4, 2) == combine(4; 2));
 assert(combine(4)(2) == 42);
 assert((4->combine)(2) == other(4, 2));
 
-fn select(state:mut i32*):Combine {
-    *state = 1;
+let mut state = 0;
+fn select():Combine {
+    state = 1;
     fn(left:i32): (fn(i32):i32) {
-        assert(*state == 2);
-        *state = 3;
+        assert(state == 2);
+        state = 3;
         fn(right:i32) => left * 10 + right
     }
 }
 
-let mut state = 0;
-let dynamic = (select(&mut state))(
+let dynamic = (select())(
     { assert(state == 1); state = 2; 4 }
 )(
     { assert(state == 3); state = 4; 2 }

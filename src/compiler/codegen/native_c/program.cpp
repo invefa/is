@@ -24,9 +24,8 @@ Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& en
     for (std::size_t i = 0; i < ctx.size(); ++i)
         if (const auto* expression = std::get_if<Expr>(&ctx[CompentRef{i}]))
             if (const auto* address = std::get_if<Address>(&expression->as))
-                if (auto info = ctx.place_of(address->place.id))
-                    if (const auto* region = std::get_if<Region>(&ctx[info->root]); region && !region->is_static)
-                        boxed.insert(info->root);
+                if (auto place = ctx.place_of(address->place.id))
+                    addressed.insert(place->root);
 }
 
 std::string Program::fn_name(CompentRef id) const {

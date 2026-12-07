@@ -4,6 +4,7 @@
 #include "base/value.hpp"
 #include "compiler/lexer/location.hpp"
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <variant>
 #include <vector>
@@ -81,7 +82,7 @@ struct UnionAccess {
     std::size_t depth{};
 };
 
-struct ReadPointer {};
+struct ReadPointer { bool carries_address{}; };
 struct WritePointer {};
 
 struct Initialized {
@@ -92,7 +93,7 @@ struct CloseLocal {
     std::size_t slot;
 };
 
-struct ArrayGet {};
+struct ArrayGet { bool carries_address{true}; };
 
 struct ArraySet {
     std::size_t depth;
@@ -107,6 +108,9 @@ struct FnValue {
 
 struct IndirectCall {
     std::size_t arguments;
+    std::optional<std::size_t> known{};
+    ValueType result{ValueType::unit};
+    bool carries_address{};
 };
 
 struct FnCall {
@@ -166,6 +170,10 @@ struct Fn {
     std::vector<Block> blocks;
     std::size_t        parameters{};
     std::size_t        captures{};
+    // Source storage slots only; temporaries do not own an addressable place.
+    std::map<std::size_t, std::size_t> local_depths;
+    std::vector<bool> address_parameters;
+    ValueType         result{ValueType::unit};
 };
 
 struct Module {

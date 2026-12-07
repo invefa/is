@@ -1,6 +1,7 @@
 #include "project.hpp"
 #include "compiler/isvm/representation.hpp"
 #include "compiler/semantic/captures.hpp"
+#include "lifetimes.hpp"
 
 namespace islang {
 namespace {
@@ -42,8 +43,7 @@ class Projection {
 
     void emit(lir::Lir instruction) {
         auto& block = open_block(instruction.span);
-        if (record_instructions)
-            block.code.push_back(std::move(instruction));
+        block.code.push_back(std::move(instruction));
     }
 
     void terminate(lir::Terminator terminator) {
@@ -75,6 +75,7 @@ class Projection {
 
     std::size_t local_slot() {
         auto slot = routine.slots++;
+        routine.local_depths.emplace(slot, block_slots.size());
         if (!block_slots.empty())
             block_slots.back().push_back(slot);
         return slot;
@@ -140,10 +141,10 @@ class Projection {
         if (!completes(exit.value))
             return std::monostate{};
 
-        if (exit.kind != ExitKind::return_)
-            close_blocks(target->second.depth, span);
         auto keep = isvm::value_representation(exit.value.id, ctx) != ValueType::unit;
         emit({lir::UnwindStack{target->second.mark, keep}, span});
+        if (exit.kind != ExitKind::return_)
+            close_blocks(target->second.depth, span);
         if (exit.kind == ExitKind::return_) {
             emit_return(isvm::value_representation(exit.value.id, ctx), span);
         } else if (exit.kind == ExitKind::continue_) {
@@ -246,6 +247,11 @@ class Projection {
         return result;
     }
 
+    bool carries_address(CompentRef value) const {
+        const auto type = ctx.type_of_value(value);
+        return type && contains_pointer(*type, ctx);
+    }
+
     Status read(EntRef region) {
         if (ctx.region_of(region.id)->is_static) {
             emit({lir::LdStatic{static_slot(region.id)}, region.span});
@@ -259,15 +265,15 @@ class Projection {
             if (auto status = value({field->base, region.span}); !status)
                 return status;
             push_index(ctx.field_position(*field), region.span);
-            emit({lir::ArrayGet{}, region.span});
+            emit({lir::ArrayGet{carries_address(region.id)}, region.span});
             return std::monostate{};
         }
         if (!initialized(region.id))
             return invalid(region.span, "read of uninitialized region");
         emit({lir::LdV{local->second.slot}, region.span});
-        for (auto position : local->second.path) {
-            push_index(position, region.span);
-            emit({lir::ArrayGet{}, region.span});
+        for (std::size_t i = 0; i < local->second.path.size(); ++i) {
+            push_index(local->second.path[i], region.span);
+            emit({lir::ArrayGet{i + 1 < local->second.path.size() || carries_address(region.id)}, region.span});
         }
         return std::monostate{};
     }
@@ -415,8 +421,14 @@ class Projection {
             if (auto status = value(argument); !status)
                 return status;
         }
-        lir::Op op = direct ? lir::Op{lir::FnCall{fn_index(invocation.callee)}} :
-                              lir::Op{lir::IndirectCall{invocation.arguments.size()}};
+        const auto& type = type_as<FnType>(ctx[*ctx.type_of_value(invocation.callee.id)]);
+        std::optional<std::size_t> known;
+        if (auto function = known_fn(invocation.callee.id))
+            known = fn_index({*function, invocation.callee.span});
+        lir::Op op = direct ? lir::Op{lir::FnCall{*known}} :
+            lir::Op{lir::IndirectCall{invocation.arguments.size(), known,
+                                     isvm::type_representation(type.result, ctx),
+                                     contains_pointer(type.result, ctx)}};
         emit({op, span});
         return std::monostate{};
     }
@@ -450,7 +462,7 @@ class Projection {
         if (auto match = std::get_if<Match>(&expr))
             return body(match->program, span, true);
         if (auto component = std::get_if<EnumComponent>(&expr)) {
-            pending.emplace_back(lir::Lir{lir::ArrayGet{}, span});
+            pending.emplace_back(lir::Lir{lir::ArrayGet{!component->tag}, span});
             pending.emplace_back(lir::Lir{
                 lir::Push{Number{ValueType::usize, component->tag ? 0u : 1u}}, span});
             pending.emplace_back(component->subject);
@@ -564,11 +576,11 @@ class Projection {
             } else if (auto index = std::get_if<ArrayIndex>(&compent)) {
                 if (index->type == Compctx::unit)
                     pending.emplace_back(lir::Lir{lir::Drop{}, operand.span});
-                pending.emplace_back(lir::Lir{lir::ArrayGet{}, index->index.span});
+                pending.emplace_back(lir::Lir{lir::ArrayGet{carries_address(operand.id)}, index->index.span});
                 pending.emplace_back(index->index);
                 pending.emplace_back(index->base);
             } else if (auto place = std::get_if<Dereference>(&compent)) {
-                pending.emplace_back(lir::Lir{lir::ReadPointer{}, operand.span});
+                pending.emplace_back(lir::Lir{lir::ReadPointer{carries_address(operand.id)}, operand.span});
                 pending.emplace_back(place->pointer);
             } else if (auto expr = std::get_if<Expr>(&compent)) {
                 if (auto status = project_expr(expr->as, operand.span, pending); !status)
@@ -619,7 +631,7 @@ class Projection {
         if (!op.initial)
             return std::monostate{};
         auto status = statement(Assign{op.region, *op.initial});
-        if (status && warnings && std::holds_alternative<Region>(ctx[op.region.id]) &&
+        if (status && std::holds_alternative<Region>(ctx[op.region.id]) &&
             !ctx.writable(op.region.id))
             locals.at(op.region.id).stored_fn = known_fn(op.initial->id);
         return status;
@@ -945,8 +957,6 @@ class Projection {
     Status project_fn(EntRef ref) {
         const auto& fn = std::get<Fn>(ctx[ref.id]);
         if (fn.builtin == BuiltinFn::assert_) {
-            if (!record_instructions)
-                return std::monostate{};
             module.fns.push_back({1, {{lir::BlockId{0},
                                       {{lir::LdV{0}, ref.span}, {lir::Assert{}, ref.span}},
                                       lir::Terminator{lir::Return{ValueType::unit}, ref.span}}}, 1});
@@ -962,14 +972,20 @@ class Projection {
         next_block         = 0;
         start_block(reserve_block(), fn.body->span);
         routine.parameters = fn.parameters.size();
+        routine.result = isvm::type_representation(signature.result, ctx);
         for (auto parameter : fn.parameters) {
             auto slot = routine.slots++;
+            routine.local_depths.emplace(slot, 0);
+            routine.address_parameters.push_back(carries_address(parameter));
             locals.emplace(parameter, Local{slot, true, true});
         }
         const auto& captured_regions = captures.at(ref.id);
         routine.captures = captured_regions.size();
-        for (auto region : captured_regions)
+        for (auto region : captured_regions) {
+            if (carries_address(region))
+                return invalid(ref.span, "closure cannot capture a region containing ordinary pointers");
             locals.emplace(region, Local{routine.slots++, true, true});
+        }
         if (fn.return_target)
             begin_target(*fn.return_target, fn.body->span);
         if (auto status = value(*fn.body); !status)
@@ -979,8 +995,7 @@ class Projection {
         if (completes(*fn.body))
             emit_return(isvm::type_representation(signature.result, ctx), fn.body->span);
         close_block(fn.body->span);
-        if (record_instructions)
-            module.fns.push_back(std::move(routine));
+        module.fns.push_back(std::move(routine));
         return std::monostate{};
     }
 
@@ -1004,11 +1019,11 @@ public:
         if (auto status = body(entry, end); !status)
             return status.error();
         auto kind = isvm::type_representation(entry.result, ctx);
+        routine.result = kind;
         if (kind != ValueType::never)
             emit_return(kind, end);
         close_block(end);
-        if (record_instructions)
-            module.entry = std::move(routine);
+        module.entry = std::move(routine);
 
         for (const auto& exported : exports) {
             if (!record_instructions) {
@@ -1029,7 +1044,7 @@ public:
             if (auto status = project_fn(fns[i]); !status)
                 return status.error();
         }
-        return std::monostate{};
+        return check_lifetimes(module);
     }
 };
 } // namespace

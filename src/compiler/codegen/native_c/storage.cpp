@@ -147,27 +147,11 @@ void Function::move(const Value& destination, Value value) {
 }
 
 void Function::assign_value(const Place& destination, Value value) {
-    if (destination.indirect) {
-        program.runtime.require(Support::live_check);
-        line("isc_live(" + destination.owner + ");");
-    }
-    if (destination.union_size != "NULL" && representation_bytes(ctx.basetype_kind(destination.type))) {
+    if (!destination.union_size.empty()) {
         program.runtime.require(Support::union_write);
         auto stored = computed(destination.type, value.text);
-        if (destination.indirect) {
-            line("if (" + destination.union_size + ") {");
-            ++indent;
-        }
         line("isc_union_write(" + address(destination.text) + ", &" + stored.text +
              ", sizeof " + stored.text + ", " + destination.union_size + ");");
-        if (destination.indirect) {
-            --indent;
-            line("} else {");
-            ++indent;
-            move(destination, stored);
-            --indent;
-            line("}");
-        }
         return;
     }
     move(destination, std::move(value));
@@ -217,7 +201,7 @@ Result<Place> Function::place(EntRef ref) {
         const auto member = types.field(base->type, ctx.field_position(*field));
         projected.text = "(" + base->text + ")." + member;
         projected.type = ctx.region_of(ref.id)->type;
-        projected.union_size = "NULL";
+        projected.union_size.clear();
         return projected;
     }
     if (const auto* subscript = std::get_if<ArrayIndex>(&compent)) {
@@ -232,7 +216,7 @@ Result<Place> Function::place(EntRef ref) {
             return Place{Compctx::never_type, {}};
         projected.text = *selection;
         projected.type = subscript->type;
-        projected.union_size = "NULL";
+        projected.union_size.clear();
         return projected;
     }
     if (const auto* member = std::get_if<UnionMember>(&compent)) {
@@ -253,10 +237,7 @@ Result<Place> Function::place(EntRef ref) {
             return pointer.error();
         if (!pointer->reaches())
             return Place{Compctx::never_type, {}};
-        program.runtime.require(Support::live_check);
-        line("isc_live(" + pointer->text + ".owner);");
-        return Place{indirect->type, "(*" + pointer->text + ".address)", pointer->text + ".owner",
-                     pointer->text + ".union_size", true, *pointer};
+        return Place{indirect->type, "(*(" + pointer->text + "))", "NULL", {}, true};
     }
     return invalid(ref.span, "place has no storage in this function");
 }
@@ -266,37 +247,20 @@ Result<Value> Function::union_read(const Place& place) {
     auto result = temporary(place.type, "member");
     const auto read = "isc_union_read(&" + result.text + ", " + address(place.text) +
         ", sizeof " + result.text + ", " + place.union_size + ");";
-    if (place.indirect) {
-        line("if (" + place.union_size + ") {");
-        ++indent;
-    }
     if (place.type == Compctx::bool_type)
         line(result.text + " = isc_union_bool(" + address(place.text) + ", " + place.union_size + ");");
     else
         line(read);
-    if (place.indirect) {
-        --indent;
-        line("} else {");
-        ++indent;
-        line(result.text + " = " + place.text + ";");
-        --indent;
-        line("}");
-    }
     return result;
 }
 
-Result<Value> Function::read(Place place, Span, Use use, bool for_update) {
+Result<Value> Function::read(Place place, Span, Use use) {
     if (place.type == Compctx::never_type)
         return never;
     if (place.type == Compctx::unit)
         return Value{};
-    if (place.pointer)
-        use = Use::stored;
-    auto result = place.union_size != "NULL" && representation_bytes(ctx.basetype_kind(place.type))
+    return !place.union_size.empty()
         ? union_read(place) : Result<Value>{computed(place.type, std::move(place.text), use, true)};
-    if (place.pointer && !for_update)
-        discard(*place.pointer);
-    return result;
 }
 
 Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
@@ -311,8 +275,7 @@ Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
             return selection.error();
         if (selection->empty())
             return never;
-        return read({index.type, *selection, base->owner, "NULL",
-                     base->indirect, base->pointer}, span, use);
+        return read({index.type, *selection, base->owner, {}, base->indirect}, span, use);
     }
     auto base = value(index.base);
     if (!base || !base->reaches())
@@ -330,7 +293,7 @@ Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
 Result<Value> Function::assign(const Assign& assignment, bool yields_value) {
     const auto local = locals.find(assignment.target.id);
     const bool direct = local != locals.end() && !local->second.place.indirect &&
-                        local->second.place.union_size == "NULL";
+                        local->second.place.union_size.empty();
     auto source = value(assignment.source, !yields_value && direct ? Use::immediate : Use::stored);
     if (!source || !source->reaches())
         return source;
@@ -342,14 +305,10 @@ Result<Value> Function::assign(const Assign& assignment, bool yields_value) {
     if (yields_value) {
         // Copy the value into the destination while retaining the expression result.
         assign_value(*destination, {source->type, source->text, false});
-        if (destination->pointer)
-            discard(*destination->pointer);
         mark_field_written(assignment.target.id);
         return source;
     }
     assign_value(*destination, *source);
-    if (destination->pointer)
-        discard(*destination->pointer);
     mark_field_written(assignment.target.id);
     return Value{};
 }
@@ -361,7 +320,7 @@ Result<Value> Function::update(const Update& op, Span span) {
     if (target->type == Compctx::never_type)
         return never;
     const bool simple_operand = simple_value(op.operand.id);
-    auto before = read(*target, span, !op.old_value && simple_operand ? Use::immediate : Use::stored, true);
+    auto before = read(*target, span, !op.old_value && simple_operand ? Use::immediate : Use::stored);
     if (!before)
         return before.error();
     auto rhs = value(op.operand, simple_operand ? Use::immediate : Use::stored);
@@ -370,8 +329,6 @@ Result<Value> Function::update(const Update& op, Span span) {
     auto after = computed(target->type, arithmetic(program.runtime, op.op, ctx.basetype_kind(target->type),
                                                     before->text, rhs->text));
     assign_value(*target, after);
-    if (target->pointer)
-        discard(*target->pointer);
     return op.old_value ? *before : after;
 }
 

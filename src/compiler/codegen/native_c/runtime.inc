@@ -19,7 +19,6 @@ if (used.contains(Support::allocation)) out << R"C(
 struct IscOwner {
     size_t refs;
     void (*destroy)(IscOwner *);
-    size_t weak_refs;
 };
 
 typedef union IscAllocation IscAllocation;
@@ -72,31 +71,12 @@ static inline void isc_deallocate(void *data) {
     free(block);
 }
 
-static inline void isc_weak_retain(IscOwner *owner) {
-    if (owner)
-        ++owner->weak_refs;
-}
-
-static inline void isc_weak_release(IscOwner *owner) {
-    if (owner && --owner->weak_refs == 0 && owner->refs == 0)
-        isc_deallocate(owner);
-}
-
 static inline void isc_release(IscOwner *owner) {
     if (owner && --owner->refs == 0) {
-        // Destruction can release weak references to this cell from its own contents.
-        isc_weak_retain(owner);
         if (owner->destroy)
             owner->destroy(owner);
-        isc_weak_release(owner);
+        isc_deallocate(owner);
     }
-}
-)C";
-
-if (used.contains(Support::live_check)) out << R"C(
-static inline void isc_live(const IscOwner *owner) {
-    if (owner && !owner->refs)
-        isc_trap("pointer refers to a region outside its lifetime");
 }
 )C";
 
