@@ -1,21 +1,32 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="assets/banner_light.jpg">
-    <img src="assets/banner.jpg" alt="islang" width="200">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner_readme_light.jpg">
+    <img src="assets/banner_readme.jpg" alt="islang" width="420">
   </picture>
 </p>
 
-# islang
+<h1 align="center">islang</h1>
 
-**一门可以在编译期构造和解构程序实体的静态类型编程语言。**
+<p align="center"><strong>一门可以在编译期构造和解构程序实体的静态类型编程语言。</strong></p>
 
-用 `form` 在编译期构造类型、函数和其他实体，用 `patt` 观察它们的语义结构。运行时程序可以交给 ISVM 执行，也可以生成带具体类型的 C 源码。
+<p align="center">
+  用 <code>form</code> 在编译期构造类型、函数和其他实体，用 <code>patt</code> 观察它们的语义结构。<br>
+  运行时程序可以交给 ISVM 执行，也可以生成带具体类型的 C 源码。
+</p>
 
-[![开发阶段：实验性](assets/badge_status.svg)](#项目状态)
-[![后端：ISVM 和 C](assets/badge_targets.svg)](#编译目标)
-[![编辑器：VS Code 和 LSP](assets/badge_editors.svg)](#编辑器)
+<p align="center">
+  <a href="#项目状态"><img src="assets/badge_status.svg" alt="开发阶段：实验性"></a>
+  <a href="#编译目标"><img src="assets/badge_targets.svg" alt="后端：ISVM 和 C"></a>
+  <a href="#编辑器"><img src="assets/badge_editors.svg" alt="编辑器：VS Code 和 LSP"></a>
+</p>
 
-[快速开始](#快速开始) · [语言手册](docs/manual.md) · [可运行示例](examples/README.md) · [源码库](lib/README.md) · [编辑器](#编辑器)
+<p align="center">
+  <a href="#快速开始">快速开始</a> ·
+  <a href="docs/manual.md">语言手册</a> ·
+  <a href="examples/README.md">可运行示例</a> ·
+  <a href="lib/README.md">源码库</a> ·
+  <a href="#编辑器">编辑器</a>
+</p>
 
 ## 看一段代码
 
