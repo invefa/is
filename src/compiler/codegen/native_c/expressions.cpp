@@ -1,0 +1,335 @@
+#include "emitter.hpp"
+
+#include <algorithm>
+
+namespace islang::native_c {
+namespace {
+Diag invalid(Span span, std::string message) {
+    return {DiagId::invalid_operation, span, std::move(message)};
+}
+} // namespace
+
+Result<Value> Function::fn_value(CompentRef id, Span span) {
+    program.addressable_functions.insert(id);
+    const auto& fn = std::get<Fn>(ctx[id]);
+    const auto& captures = program.captures.at(id);
+    std::string environment = "NULL";
+    if (!captures.empty()) {
+        const auto env = variable(program.environment(id) + " *", "environment", "");
+        line(env + " = is_allocate(sizeof *" + env + ");");
+        line(env + "->owner = (IsOwner){1, is_destroy_environment_" + number(id) + "};");
+        for (auto region : captures) {
+            auto local = locals.find(region);
+            if (local == locals.end() || local->second.cell.empty())
+                return invalid(span, "capture requires storage in the enclosing function");
+            line(env + "->region_" + number(region) + " = " + local->second.cell + ";");
+            line("is_retain(&" + local->second.cell + "->owner);");
+        }
+        environment = "&" + env + "->owner";
+    }
+    return computed(fn.signature, "(" + types.type(fn.signature) + "){ " + program.thunk(id) +
+        ", " + environment + ", " + number(program.fn_ids.at(id)) + " }");
+}
+
+Result<Value> Function::call(const FnCall& invocation, CompentRef type, Span span) {
+    Value callable;
+    std::string name;
+    std::string arguments;
+    const auto* concrete = std::get_if<Fn>(&ctx[invocation.callee.id]);
+    if (concrete && program.captures.at(invocation.callee.id).empty()) {
+        name = program.fn_name(invocation.callee.id);
+    } else {
+        auto found = value(invocation.callee);
+        if (!found || !found->reaches())
+            return found;
+        callable = *found;
+        name = callable.text + ".call";
+        arguments = callable.text + ".environment";
+    }
+
+    std::vector<Value> parameters;
+    for (auto argument : invocation.arguments) {
+        auto result = value(argument);
+        if (!result || !result->reaches())
+            return result;
+        if (!arguments.empty())
+            arguments += ", ";
+        arguments += result->text;
+        parameters.push_back(*result);
+    }
+    auto result = computed(type, name + "(" + arguments + ")");
+    if (result.reaches()) {
+        for (auto parameter : parameters)
+            if (parameter.owned)
+                discard(parameter);
+        if (callable.owned)
+            discard(callable);
+    } else {
+        line("is_trap(\"function with no normal result returned\");");
+    }
+    (void)span;
+    return result;
+}
+
+Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
+    auto base = value(range.base);
+    if (!base || !base->reaches())
+        return base;
+    auto base_type = types.underlying(base->type);
+    const auto* array = type_if<Array>(&ctx[base_type]);
+    std::string length = array ? number(static_cast<std::size_t>(array->extent)) : base->text + ".length";
+    std::string lower = "0";
+    std::string upper = length;
+    if (range.lower) {
+        auto bound = value(*range.lower);
+        if (!bound || !bound->reaches())
+            return bound;
+        lower = "(uint64_t)" + bound->text;
+    }
+    if (range.upper) {
+        auto bound = value(*range.upper);
+        if (!bound || !bound->reaches())
+            return bound;
+        upper = "(uint64_t)" + bound->text;
+    }
+    line("is_check_slice(" + lower + ", " + upper + ", " + length + ");");
+    std::string data;
+    std::string owner;
+    if (array) {
+        auto snapshot = variable(types.snapshot(base->type) + " *", "snapshot", "");
+        line(snapshot + " = is_allocate(sizeof *" + snapshot + ");");
+        line(snapshot + "->owner.refs = 1;");
+        if (types.managed(base->type))
+            line(snapshot + "->owner.destroy = is_destroy_snapshot_" + number(base->type) + ";");
+        move(Place{base->type, snapshot + "->value"}, *base);
+        owner = "&" + snapshot + "->owner";
+        data = snapshot + "->value.data";
+    } else {
+        data = base->text + ".data";
+        owner = base->text + ".owner";
+        line("is_retain(" + owner + ");");
+    }
+    auto result = computed(type, "(" + types.type(type) + "){ " + data + " + (" + lower +
+        "), (" + upper + ") - (" + lower + "), " + owner + " }");
+    if (!array)
+        discard(*base);
+    return result;
+}
+
+Result<Value> Function::expression(const Expr& expr, Span span) {
+    const auto& as = expr.as;
+    if (const auto* read_expr = std::get_if<Read>(&as))
+        return value({read_expr->region, span});
+    if (const auto* address = std::get_if<Address>(&as)) {
+        auto target = place(address->place);
+        if (!target)
+            return target.error();
+        if (target->type == Compctx::never_type)
+            return never;
+        if (target->owner != "NULL")
+            line("is_weak_retain(" + target->owner + ");");
+        auto result = computed(expr.type, "(" + types.type(expr.type) + "){ &(" + target->text + "), " +
+            target->owner + ", " + target->initialized + ", " + target->union_size + " }");
+        if (target->pointer)
+            discard(*target->pointer);
+        return result;
+    }
+    if (const auto* binary = std::get_if<BinaryExpr>(&as)) {
+        auto lhs = value(binary->lhs);
+        if (!lhs || !lhs->reaches())
+            return lhs;
+        auto rhs = value(binary->rhs);
+        if (!rhs || !rhs->reaches())
+            return rhs;
+        return computed(expr.type, arithmetic(binary->op, ctx.basetype_kind(lhs->type), lhs->text, rhs->text));
+    }
+    if (const auto* compare = std::get_if<Comparison>(&as)) {
+        auto lhs = value(compare->lhs);
+        if (!lhs || !lhs->reaches())
+            return lhs;
+        auto rhs = value(compare->rhs);
+        if (!rhs || !rhs->reaches())
+            return rhs;
+        return computed(expr.type, comparison(compare->relation, ctx.basetype_kind(lhs->type),
+                                               lhs->text, rhs->text));
+    }
+    if (const auto* stride = std::get_if<SpanStride>(&as)) {
+        auto high = value(stride->high);
+        if (!high || !high->reaches())
+            return high;
+        auto low = value(stride->low);
+        if (!low || !low->reaches())
+            return low;
+        return computed(expr.type, "(((uint64_t)" + high->text + " - (uint64_t)" + low->text +
+                        ") % UINT64_C(" + number(stride->stride) + ") == 0)");
+    }
+    if (const auto* assignment = std::get_if<Assign>(&as))
+        return assign(*assignment, true);
+    if (const auto* assignment = std::get_if<AssignmentExpr>(&as))
+        return tree(assignment->program);
+    if (const auto* op = std::get_if<Update>(&as))
+        return update(*op, span);
+    if (const auto* conditional = std::get_if<Conditional>(&as))
+        return branch(*conditional, expr.type);
+    if (const auto* match = std::get_if<Match>(&as))
+        return tree(match->program);
+    if (const auto* repeated = std::get_if<While>(&as))
+        return loop(*repeated, expr.type);
+    if (const auto* transfer = std::get_if<Exit>(&as))
+        return exit(*transfer, span);
+    if (const auto* invoke = std::get_if<FnCall>(&as))
+        return call(*invoke, expr.type, span);
+    if (const auto* range = std::get_if<SliceRange>(&as))
+        return slice(*range, expr.type, span);
+    if (const auto* length = std::get_if<Length>(&as)) {
+        auto operand = value(length->operand);
+        if (!operand || !operand->reaches())
+            return operand;
+        const auto* array = type_if<Array>(&ctx[types.underlying(operand->type)]);
+        auto result = computed(expr.type, array ? "UINT64_C(" + number(array->extent) + ")"
+                                               : operand->text + ".length");
+        discard(*operand);
+        return result;
+    }
+    if (const auto* component = std::get_if<EnumComponent>(&as)) {
+        auto subject = value(component->subject);
+        if (!subject || !subject->reaches())
+            return subject;
+        auto selected = component->tag && types.tag_only(subject->type)
+            ? "(uint64_t)" + subject->text
+            : subject->text + (component->tag ? ".tag" : ".payload." + types.payload(expr.type));
+        auto result = computed(expr.type, std::move(selected), true);
+        discard(*subject);
+        return result;
+    }
+    if (const auto* assertion = std::get_if<Assert>(&as)) {
+        auto condition = value(assertion->condition);
+        if (!condition || !condition->reaches())
+            return condition;
+        line("is_assert(" + condition->text + ");");
+        return Value{};
+    }
+    return invalid(span, "C projection cannot lower this expression");
+}
+
+Result<Value> Function::value(EntRef ref) {
+    const auto& compent = ctx[ref.id];
+    if (const auto* literal = std::get_if<Literal>(&compent))
+        return Value{*ctx.type_of_value(ref.id), scalar(literal->value)};
+    if (has_type<Unit>(compent))
+        return Value{};
+    if (std::holds_alternative<Fn>(compent))
+        return fn_value(ref.id, ref.span);
+    if (const auto* expr = std::get_if<Expr>(&compent))
+        return expression(*expr, ref.span);
+    if (const auto* scope = std::get_if<Scope>(&compent))
+        return tree(scope->body);
+    if (const auto* init = std::get_if<InstanceInit>(&compent))
+        return tree(init->program);
+    if (const auto* index = std::get_if<ArrayIndex>(&compent))
+        return subscript(*index, ref.span);
+
+    auto start_aggregate = [&](CompentRef type) {
+        auto aggregate = temporary(type, "construct");
+        line(aggregate.text + " = (" + types.name(type) + "){0};");
+        return aggregate;
+    };
+    if (const auto* init = std::get_if<ArrayInit>(&compent)) {
+        if (init->program)
+            return tree(*init->program);
+        auto result = start_aggregate(init->type);
+        const auto element = type_as<Array>(ctx[init->type]).element;
+        for (std::size_t i = 0; i < init->elements.size(); ++i) {
+            auto part = value(init->elements[i]);
+            if (!part || !part->reaches())
+                return part;
+            move(Place{element, result.text + ".data[" + number(i) + "]"}, *part);
+        }
+        return result;
+    }
+    if (const auto* init = std::get_if<TupleInit>(&compent)) {
+        auto result = start_aggregate(init->type);
+        for (std::size_t i = 0; i < init->parts.size(); ++i) {
+            auto part = value(init->parts[i]);
+            if (!part || !part->reaches())
+                return part;
+            move(Place{part->type, result.text + "." + types.field(init->type, i)}, *part);
+        }
+        return result;
+    }
+    if (const auto* init = std::get_if<StructInit>(&compent)) {
+        auto result = start_aggregate(init->type);
+        const auto& structure = type_as<Struct>(ctx[init->type]);
+        for (std::size_t i = 0; i < structure.fields.size(); ++i) {
+            auto field = structure.fields[i];
+            auto initial = ctx.field_initializer(field, init->arguments, i, ref.span);
+            if (!initial)
+                return invalid(ref.span, "struct value requires every field to be initialized");
+            auto part = value(*initial);
+            if (!part || !part->reaches())
+                return part;
+            move(Place{part->type, result.text + "." + types.field(init->type, i)}, *part);
+        }
+        return result;
+    }
+    if (const auto* init = std::get_if<EnumInit>(&compent)) {
+        const auto& variant = std::get<EnumVariant>(ctx[init->variant]);
+        if (types.tag_only(variant.owner)) {
+            if (init->payload) {
+                auto payload = value(*init->payload);
+                if (!payload || !payload->reaches())
+                    return payload;
+            }
+            return computed(variant.owner, types.enumerator(variant.owner, variant.index));
+        }
+        auto result = start_aggregate(variant.owner);
+        line(result.text + ".tag = " + number(variant.index) + ";");
+        if (init->payload) {
+            auto part = value(*init->payload);
+            if (!part || !part->reaches())
+                return part;
+            if (variant.payload != Compctx::unit) {
+                const auto field = result.text + ".payload." + types.payload(variant.payload);
+                line(field + " = (" + types.name(part->type) + "){0};");
+                move(Place{part->type, field}, *part);
+                line(result.text + ".has_payload = true;");
+            }
+        }
+        return result;
+    }
+    if (const auto* init = std::get_if<UnionInit>(&compent)) {
+        auto result = start_aggregate(init->type);
+        if (init->initial) {
+            auto part = value(*init->initial);
+            if (!part || !part->reaches())
+                return part;
+            auto payload = computed(part->type, part->text);
+            line("is_union_write(&" + result.text + ".data, &" + payload.text + ", sizeof " +
+                payload.text + ", &" + result.text + ".initialized);");
+        }
+        return result;
+    }
+    if (const auto* member = std::get_if<UnionMember>(&compent); member && !ctx.place_of(ref.id)) {
+        auto base = value(member->base);
+        if (!base || !base->reaches())
+            return base;
+        const auto type = ctx.region_of(member->member)->type;
+        return union_read({type, base->text + ".data", "NULL", "NULL",
+                           "&" + base->text + ".initialized"});
+    }
+    if (const auto* field = std::get_if<FieldPlace>(&compent);
+        field && !ctx.region_of(ref.id)->is_static && !ctx.place_of(ref.id)) {
+        auto base = value({field->base, ref.span});
+        if (!base || !base->reaches())
+            return base;
+        auto result = computed(ctx.region_of(ref.id)->type,
+            base->text + "." + types.field(base->type, ctx.field_position(*field)), true);
+        discard(*base);
+        return result;
+    }
+    auto source = place(ref);
+    if (!source)
+        return source.error();
+    return read(*source, ref.span);
+}
+} // namespace islang::native_c

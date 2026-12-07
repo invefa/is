@@ -5,6 +5,8 @@
 #include "compiler/lir/lir.hpp"
 
 namespace islang {
+Result<std::vector<CompentRef>> check_projection(const SemTree& entry, const Compctx& ctx, Span end,
+                                                  std::span<const FnExport> exports = {});
 Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end,
                             std::span<const FnExport> exports = {});
 }

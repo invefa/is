@@ -1816,9 +1816,23 @@ ctest --preset gcc
 
 ## 生成 C 源码
 
-`isc --emit-c -o build/route_costs.c examples/library/route_costs.iss` 将 LIR 中的块和调用生成 C 源码。
-用 `gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm` 编译，生成程序打印脚本入口的结果。
+```sh
+isc --emit-c -o build/route_costs.c examples/library/route_costs.iss
+gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm
+```
 
-后端目前覆盖标量、函数与递归、分支、循环、数组和切片、复合值、枚举及和类型、普通指针。
-带捕获的闭包、union 存储和原生导出会在生成前以诊断报告。浮点运算沿用相应精度，结果的十进制打印格式由 C 运行库提供。
-生成的程序在退出时统一回收复合值和取址所需的堆存储。
+`--emit-c` 从完成检查的语义结构生成带具体类型的 C。
+普通函数生成带类型的参数与返回值，region 对应局部或静态 C 存储，结构体字段和数组下标直接生成 C 访问。
+无载荷枚举生成 C 枚举，带载荷枚举与和类型使用标签和联合载荷。
+编译期计算交付的结果直接作为常量、类型或展开后的操作参与生成。
+
+数组和复合值赋值保留复制语义。切片使用数据地址、长度和所持有的快照。
+指针保留取址时的类型和访问权限，并检查存储是否仍有效。
+带捕获的 fn 使用有具体类型的环境结构，多个闭包可共享同一个捕获 region。
+溢出、除零、越界及断言等仍按 islang 的规则检查。
+
+带有参数为空的 `fn main` 的模块以及脚本可以生成独立程序，运行时打印入口结果。
+只有 `#export(c, ...)` 而没有入口的模块可编译成 C 对象文件，再链接到 C 程序。
+导出保留已声明的 C 符号和固定宽度标量签名，unit 结果对应 `void`。
+
+`--emit-c-stack` 提供按 ISVM 操作数栈模型生成 C 的版本，接受相同的 `-o` 写法。

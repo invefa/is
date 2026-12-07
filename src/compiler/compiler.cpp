@@ -4,6 +4,7 @@
 #include "compiler/isprim/isprim.hpp"
 #include "compiler/project/project.hpp"
 #include "compiler/codegen/codegen.hpp"
+#include "compiler/codegen/native_c/native_c.hpp"
 #include <iomanip>
 #include <iterator>
 #include <ostream>
@@ -40,12 +41,28 @@ Result<Artifact> compile(const Sources& sources, std::vector<Diag>* warnings,
     return codegen(*lir);
 }
 
-std::optional<Diag> emit_c(const Sources& sources, std::ostream& output, std::vector<Diag>* warnings) {
-    auto lir = project_source(sources, warnings, CompileMode::emit);
-    if (!lir)
-        return lir.error();
+std::optional<Diag> emit_c(const Sources& sources, std::ostream& output,
+                           std::vector<Diag>* warnings, COutput mode) {
+    auto checked = require_checked(sources, warnings);
+    if (!checked)
+        return checked.error();
+    const auto& module = *checked->module;
+    if (module.entry_error && module.native_exports.empty())
+        return *module.entry_error;
     const auto end = sources.entry().text.size();
-    auto status = codegen_c(*lir, output, {end, end});
+    auto status = [&]() -> Status {
+        if (mode == COutput::stack) {
+            auto lir = project(module.entry, module.ctx, {end, end}, module.native_exports);
+            if (!lir)
+                return lir.error();
+            return codegen_c(*lir, output, {end, end});
+        }
+        auto functions = check_projection(module.entry, module.ctx, {end, end}, module.native_exports);
+        if (!functions)
+            return functions.error();
+        return codegen_native_c(module.entry, module.ctx, module.bindings, module.native_exports,
+                                *functions, !module.entry_error, output);
+    }();
     if (!status)
         return status.error();
     return {};

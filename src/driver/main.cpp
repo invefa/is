@@ -15,7 +15,7 @@
 #include <string_view>
 
 namespace {
-constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-c|--emit-prim|--analyze] "
+constexpr auto usage = "Usage: isc [--run|--emit-vm|--emit-c|--emit-c-stack|--emit-prim|--analyze] "
                        "[-o FILE] [--sugar PRESET|NAME,...] [--source-path PATH] [--comptime-loop-limit N] [--] FILE|-\n"
                        "       isc --analysis-server\n";
 
@@ -135,13 +135,15 @@ int run(std::span<const std::string> args) {
     std::string_view mode;
     if (argc > index) {
         auto option = std::string_view(args[index]);
-        if (option == "--run" || option == "--emit-vm" || option == "--emit-prim" || option == "--emit-c" || option == "--analyze")
+        if (option == "--run" || option == "--emit-vm" || option == "--emit-prim" || option == "--emit-c" ||
+            option == "--emit-c-stack" || option == "--analyze")
             mode = args[index++];
     }
     std::filesystem::path output_path;
     islang::parser::Sugars sugars;
     bool selected_sugars = false;
-    while ((mode == "--emit-prim" || mode == "--emit-c") && index + 1 < argc) {
+    const bool c_output = mode == "--emit-c" || mode == "--emit-c-stack";
+    while ((mode == "--emit-prim" || c_output) && index + 1 < argc) {
         if (args[index] == "-o" && output_path.empty())
             output_path = islang::source_path(args[index + 1]);
         else if (mode == "--emit-prim" && args[index] == "--sugar" && !selected_sugars) {
@@ -182,6 +184,7 @@ int run(std::span<const std::string> args) {
         std::cout << usage <<
                      "Inspect declarations, run an entry block, print VM instructions, "
                      "emit C or primitive source, or emit a JSON analysis report. Use - for stdin.\n"
+                     "--emit-c-stack selects the stack-based C backend.\n"
                      "--source-path sets the base file for modules imported from stdin.\n"
                      "--sugar selects strict (default), readable, or a comma-separated list "
                      "of syntax sugar names for --emit-prim.\n";
@@ -243,10 +246,11 @@ int run(std::span<const std::string> args) {
         for (const auto& warning : warnings)
             text.render(warning, std::cerr);
     };
-    if (mode == "--emit-prim" || mode == "--emit-c") {
+    if (mode == "--emit-prim" || c_output) {
         std::ostringstream generated;
-        auto diagnostic = mode == "--emit-c" ? islang::emit_c(text, generated, &warnings)
-                                              : islang::emit_prim(text, generated, &warnings, sugars);
+        const auto c_mode = mode == "--emit-c-stack" ? islang::COutput::stack : islang::COutput::native;
+        auto diagnostic = c_output ? islang::emit_c(text, generated, &warnings, c_mode)
+                                   : islang::emit_prim(text, generated, &warnings, sugars);
         render_warnings();
         if (diagnostic) {
             text.render(*diagnostic, std::cerr);

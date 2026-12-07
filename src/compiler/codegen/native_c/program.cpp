@@ -1,0 +1,145 @@
+#include "emitter.hpp"
+
+#include <algorithm>
+#include <ranges>
+
+namespace islang::native_c {
+std::string number(std::size_t index) { return std::to_string(index); }
+std::string number(CompentRef index) { return number(static_cast<std::size_t>(index)); }
+
+std::string operation(std::string_view prefix, CompentRef type, const Types& types) {
+    return std::string(prefix) + number(types.underlying(type));
+}
+
+Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
+                 std::span<const FnExport> exports, std::span<const CompentRef> function_order)
+    : ctx(ctx), types(ctx, bindings), captures(find_captures(entry, ctx, exports)) {
+    for (const auto& binding : bindings)
+        names.try_emplace(binding.target, identifier(binding.name));
+    for (auto id : function_order)
+        fn_ids.try_emplace(id, fn_ids.size());
+    for (const auto& [id, regions] : captures) {
+        fn_ids.try_emplace(id, fn_ids.size());
+        boxed.insert(regions.begin(), regions.end());
+    }
+    for (std::size_t i = 0; i < ctx.size(); ++i)
+        if (const auto* expression = std::get_if<Expr>(&ctx[CompentRef{i}]))
+            if (const auto* address = std::get_if<Address>(&expression->as))
+                if (auto info = ctx.place_of(address->place.id))
+                    if (const auto* region = std::get_if<Region>(&ctx[info->root]); region && !region->is_static)
+                        boxed.insert(info->root);
+}
+
+std::string Program::fn_name(CompentRef id) const {
+    auto name = names.find(id);
+    return "is_fn_" + (name == names.end() ? "" : name->second + "_") + number(id);
+}
+
+std::string Program::thunk(CompentRef id) const { return "is_call_" + number(id); }
+std::string Program::environment(CompentRef id) const { return "IsEnvironment_" + number(id); }
+
+std::string Program::global(CompentRef id) {
+    types.type(ctx.region_of(id)->type);
+    return globals.try_emplace(id, "is_static_" + number(id)).first->second;
+}
+
+std::string Program::signature(CompentRef id, bool wrapper) {
+    const auto& fn = std::get<Fn>(ctx[id]);
+    const auto& type = type_as<FnType>(ctx[fn.signature]);
+    const auto captures_regions = !captures.at(id).empty();
+    auto text = "static " + types.result(type.result) + " " +
+        (wrapper ? thunk(id) : fn_name(id)) + "(";
+    if (wrapper)
+        text += "IsOwner *is_environment";
+    else if (captures_regions)
+        text += environment(id) + " *is_environment";
+    auto separated = wrapper || captures_regions;
+    for (std::size_t i = 0; i < type.parameters.size(); ++i) {
+        if (separated)
+            text += ", ";
+        const auto argument = i < fn.names.size() && fn.names[i] != "_"
+            ? identifier(fn.names[i]) + "_" : "";
+        text += types.type(types.parameter(type, i)) + " arg_" + argument + number(i);
+        separated = true;
+    }
+    if (!separated)
+        text += "void";
+    return text + ")";
+}
+
+void Program::write_environment(CompentRef id, std::ostream& out) {
+    const auto& regions = captures.at(id);
+    const auto type = environment(id);
+    if (regions.empty())
+        return;
+    out << "typedef struct {\n    IsOwner owner;\n";
+    for (auto region : regions)
+        out << "    " << types.cell(ctx.region_of(region)->type) << " *region_" << number(region) << ";\n";
+    out << "} " << type << ";\n";
+    out << "static void is_destroy_environment_" << number(id) << "(IsOwner *owner) {\n"
+        << "    " << type << " *environment = (" << type << " *)owner;\n";
+    for (auto region : regions)
+        out << "    is_release(&environment->region_" << number(region) << "->owner);\n";
+    out << "}\n";
+}
+
+void Program::write_thunk(CompentRef id, std::ostream& out) {
+    const auto& fn = std::get<Fn>(ctx[id]);
+    const auto& type = type_as<FnType>(ctx[fn.signature]);
+    const auto has_environment = !captures.at(id).empty();
+    out << signature(id, true) << " {\n";
+    if (!has_environment)
+        out << "    (void)is_environment;\n";
+    out << "    ";
+    if (type.result != Compctx::unit && type.result != Compctx::never_type)
+        out << "return ";
+    out << fn_name(id) << '(';
+    if (has_environment)
+        out << '(' << environment(id) << " *)is_environment";
+    for (std::size_t i = 0; i < type.parameters.size(); ++i) {
+        if (i || has_environment)
+            out << ", ";
+        const auto argument = i < fn.names.size() && fn.names[i] != "_"
+            ? identifier(fn.names[i]) + "_" : "";
+        out << "arg_" << argument << i;
+    }
+    out << ");\n}\n";
+}
+
+Status Program::write_export(const FnExport& exported, std::ostream& out) {
+    const auto& fn = std::get<Fn>(ctx[exported.target.id]);
+    const auto& type = type_as<FnType>(ctx[fn.signature]);
+    const auto wrapper = "is_export_" + number(exported.target.id) + "_" +
+                         number(exported.symbol_span.begin);
+    const auto safe_symbol = std::ranges::all_of(exported.symbol, [](unsigned char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+               (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '$';
+    });
+    if (!safe_symbol || (exported.symbol[0] >= '0' && exported.symbol[0] <= '9'))
+        return Diag{DiagId::invalid_literal, exported.symbol_span,
+                    "C export symbol must use assembler identifier characters"};
+    std::string declaration = types.result(type.result) + " " + wrapper + "(";
+    for (std::size_t i = 0; i < type.parameters.size(); ++i) {
+        if (i)
+            declaration += ", ";
+        declaration += types.type(type.parameters[i]) + " arg_" + number(i);
+    }
+    if (type.parameters.empty())
+        declaration += "void";
+    declaration += ")";
+    out << declaration << " __asm__(IS_STRING(__USER_LABEL_PREFIX__) ";
+    // GCC exposes the target's ABI label prefix as a preprocessing token.
+    // The source file stringizes it before concatenating the exported name.
+    out << c_string(exported.symbol) << ");\n" << declaration << " {\n    ";
+    if (type.result != Compctx::unit)
+        out << "return ";
+    out << fn_name(exported.target.id) << '(';
+    for (std::size_t i = 0; i < type.parameters.size(); ++i) {
+        if (i)
+            out << ", ";
+        out << "arg_" << i;
+    }
+    out << ");\n}\n";
+    return std::monostate{};
+}
+} // namespace islang::native_c

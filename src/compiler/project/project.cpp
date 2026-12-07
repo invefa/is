@@ -11,6 +11,7 @@ Diag invalid(Span span, std::string message) {
 class Projection {
     const Compctx& ctx;
     const FnCaptures captures;
+    const bool record_instructions;
     lir::Module    module;
     lir::Fn        routine;
     std::size_t    next_block{};
@@ -37,7 +38,9 @@ class Projection {
     }
 
     void emit(lir::Lir instruction) {
-        open_block(instruction.span).code.push_back(std::move(instruction));
+        auto& block = open_block(instruction.span);
+        if (record_instructions)
+            block.code.push_back(std::move(instruction));
     }
 
     void terminate(lir::Terminator terminator) {
@@ -890,6 +893,8 @@ class Projection {
     Status project_fn(EntRef ref) {
         const auto& fn = std::get<Fn>(ctx[ref.id]);
         if (fn.builtin == BuiltinFn::assert_) {
+            if (!record_instructions)
+                return std::monostate{};
             module.fns.push_back({1, {{lir::BlockId{0},
                                       {{lir::LdV{0}, ref.span}, {lir::Assert{}, ref.span}},
                                       lir::Terminator{lir::Return{ValueType::unit}, ref.span}}}, 1});
@@ -922,15 +927,26 @@ class Projection {
         if (completes(*fn.body))
             emit_return(isvm::type_representation(signature.result, ctx), fn.body->span);
         close_block(fn.body->span);
-        module.fns.push_back(std::move(routine));
+        if (record_instructions)
+            module.fns.push_back(std::move(routine));
         return std::monostate{};
     }
 
 public:
-    Projection(const Compctx& ctx, const SemTree& entry, std::span<const FnExport> exports)
-        : ctx(ctx), captures(find_captures(entry, ctx, exports)) {}
+    Projection(const Compctx& ctx, const SemTree& entry, std::span<const FnExport> exports, bool record)
+        : ctx(ctx), captures(find_captures(entry, ctx, exports)), record_instructions(record) {}
 
-    Result<lir::Module> run(const SemTree& entry, Span end, std::span<const FnExport> exports) {
+    lir::Module take_module() { return std::move(module); }
+
+    std::vector<CompentRef> function_order() const {
+        std::vector<CompentRef> order;
+        order.reserve(fns.size());
+        for (auto function : fns)
+            order.push_back(function.id);
+        return order;
+    }
+
+    Status run(const SemTree& entry, Span end, std::span<const FnExport> exports) {
         start_block(reserve_block(), end);
         if (auto status = body(entry, end); !status)
             return status.error();
@@ -938,9 +954,14 @@ public:
         if (kind != ValueType::never)
             emit_return(kind, end);
         close_block(end);
-        module.entry = std::move(routine);
+        if (record_instructions)
+            module.entry = std::move(routine);
 
         for (const auto& exported : exports) {
+            if (!record_instructions) {
+                fn_index(exported.target);
+                continue;
+            }
             const auto& fn = std::get<Fn>(ctx[exported.target.id]);
             const auto& signature = type_as<FnType>(ctx[fn.signature]);
             NativeExport link{exported.abi, exported.symbol, fn_index(exported.target),
@@ -955,13 +976,24 @@ public:
             if (auto status = project_fn(fns[i]); !status)
                 return status.error();
         }
-        return std::move(module);
+        return std::monostate{};
     }
 };
 } // namespace
 
 Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end,
                             std::span<const FnExport> exports) {
-    return Projection(ctx, entry, exports).run(entry, end, exports);
+    Projection projection(ctx, entry, exports, true);
+    if (auto status = projection.run(entry, end, exports); !status)
+        return status.error();
+    return projection.take_module();
+}
+
+Result<std::vector<CompentRef>> check_projection(const SemTree& entry, const Compctx& ctx, Span end,
+                                                  std::span<const FnExport> exports) {
+    Projection projection(ctx, entry, exports, false);
+    if (auto status = projection.run(entry, end, exports); !status)
+        return status.error();
+    return projection.function_order();
 }
 } // namespace islang

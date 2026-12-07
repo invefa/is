@@ -9,11 +9,12 @@ namespace islang {
 class Sources;
 
 enum class CompileMode { run, emit };
+enum class COutput { native, stack };
 
 [[nodiscard]] Result<Artifact>    compile(const Sources& sources, std::vector<Diag>* warnings = nullptr,
                                           CompileMode mode = CompileMode::run);
 [[nodiscard]] std::optional<Diag> emit_c(const Sources& sources, std::ostream& output,
-                                        std::vector<Diag>* warnings = nullptr);
+                                        std::vector<Diag>* warnings = nullptr, COutput mode = COutput::native);
 [[nodiscard]] std::optional<Diag> emit_prim(const Sources& sources, std::ostream& output,
                               std::vector<Diag>* warnings = nullptr, const parser::Sugars& sugars = {});
 [[nodiscard]] std::optional<Diag> inspect(const Sources& sources, std::ostream& output,

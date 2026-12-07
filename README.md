@@ -70,7 +70,7 @@ assert(result == 42);
 | 想做什么 | 从实现仓根目录执行 |
 |---|---|
 | 运行并打印结果 | `.\build\gcc\isc.exe --run .\build\try.iss` |
-| 生成 C 源码 | `isc --emit-c -o build/route_costs.c examples/library/route_costs.iss` |
+| 生成带具体类型的 C 源码 | `isc --emit-c -o build/route_costs.c examples/library/route_costs.iss` |
 | 查看 ISVM 指令 | `.\build\gcc\isc.exe --emit-vm .\build\try.iss` |
 | 导出原语源码 | `.\build\gcc\isc.exe --emit-prim -o .\build\try.isp .\build\try.iss` |
 | 按可读预设生成原语 | `.\build\gcc\isc.exe --emit-prim --sugar readable .\build\try.iss` |

@@ -1,6 +1,6 @@
 #pragma once
 #include "base/linkage.hpp"
-#include "compent_ref.hpp"
+#include "semnode.hpp"
 #include "report/result.hpp"
 #include <span>
 

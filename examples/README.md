@@ -61,7 +61,9 @@ isc --emit-c -o build/route_costs.c examples/library/route_costs.iss
 gcc -std=c11 -O2 build/route_costs.c -o build/route_costs -lm
 ```
 
-这两份源码由 CTest 的 `c_backend` 用例分别在 ISVM 和 GCC 生成的程序中执行。
+路线计分生成的 C 包含带整数签名的递归函数、C 枚举、结构体字段和数组索引。
+CTest 的 `c_backend` 对照执行这两份源码，并检查生成后的 C 源码形态。
+用例也覆盖已有语言测试，并通过独立 C 程序链接并调用 `#export(c, ...)` 生成的符号。
 
 ## 诊断示例
 

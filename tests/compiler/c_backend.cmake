@@ -1,7 +1,11 @@
 function(compare_backends label source)
+    set(mode "--emit-c")
+    if(ARGC GREATER 2)
+        set(mode "${ARGV2}")
+    endif()
     set(output "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}.c")
     set(binary "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}${EXE_SUFFIX}")
-    execute_process(COMMAND "${PROGRAM}" --emit-c -o "${output}" "${source}"
+    execute_process(COMMAND "${PROGRAM}" "${mode}" -o "${output}" "${source}"
         RESULT_VARIABLE status ERROR_VARIABLE error)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "C emission failed: ${error}")
@@ -19,6 +23,13 @@ function(compare_backends label source)
     endif()
 endfunction()
 compare_backends(routes "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-routes.c" direct)
+if(NOT direct MATCHES "static int32_t is_fn_score_" OR
+   NOT direct MATCHES "struct IsType_Trip_" OR NOT direct MATCHES "field_road_" OR
+   NOT direct MATCHES "while [(]true[)]" OR direct MATCHES "Stack stack|push[(]&stack|static Value")
+    message(FATAL_ERROR "Expected typed C functions, struct fields and loops in route code")
+endif()
+compare_backends(stack "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss" --emit-c-stack)
 compare_backends(signals "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/signal_totals.iss")
 set(scalar "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scalar.iss")
 file(WRITE "${scalar}" [=[
@@ -34,9 +45,109 @@ assert(rest.len == 2usize);
 (rest[0] + rest[1], true, "snow \n", 'x')
 ]=])
 compare_backends(scalar "${scalar}")
-file(WRITE "${scalar}" "union U { x: i32, y: u32 }; let z = U{x: 42}; z.x\n")
-execute_process(COMMAND "${PROGRAM}" --emit-c "${scalar}"
-    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
-if(NOT status EQUAL 1 OR NOT output STREQUAL "" OR NOT error MATCHES "C backend does not support union storage")
-    message(FATAL_ERROR "Expected clear C backend diagnostic: ${output}${error}")
+
+set(edges "${CMAKE_CURRENT_BINARY_DIR}/c-backend-edges.iss")
+file(WRITE "${edges}" [=[
+fn make() {
+    let n = 42;
+    done (&n, fn(): i32 => n);
+}
+let pair = make();
+assert(pair.1() == 42);
+assert(*pair.0 == 42);
+let mut i = 0;
+while ({ let p = &i; *p < 3 }) { i += 1; };
+assert(i == 3);
+(0.0001f64, 100000.0f64, -0.0f64, 123456792.0f32, 123456789012345680.0f64,
+ 0.000001f32, 340282346638528859811704183484516925440.0f32)
+]=])
+compare_backends(edges "${edges}")
+
+file(GLOB language_sources "${CMAKE_CURRENT_LIST_DIR}/../language/*.iss")
+foreach(source IN LISTS language_sources)
+    get_filename_component(label "${source}" NAME_WE)
+    compare_backends("${label}" "${source}")
+endforeach()
+
+include("${CMAKE_CURRENT_LIST_DIR}/../examples/sources.cmake")
+foreach(source IN LISTS example_sources)
+    get_filename_component(label "${source}" NAME_WE)
+    if(NOT label MATCHES "^(route_costs|signal_totals)$")
+        compare_backends("example-${label}" "${source}")
+    endif()
+endforeach()
+
+function(check_runtime_diagnostic label source diagnostic)
+    set(path "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}.iss")
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}.c")
+    set(binary "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}${EXE_SUFFIX}")
+    file(WRITE "${path}" "${source}\n")
+    execute_process(COMMAND "${PROGRAM}" --emit-c -o "${output}" "${path}"
+        RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "C emission failed: ${error}")
+    endif()
+    execute_process(COMMAND "${CC}" -x c -std=c11 -O2 "${output}" -o "${binary}" -lm
+        RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(NOT status EQUAL 0)
+        message(FATAL_ERROR "Generated C failed to compile: ${error}")
+    endif()
+    execute_process(COMMAND "${binary}" RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(NOT status EQUAL 1 OR NOT error MATCHES "${diagnostic}")
+        message(FATAL_ERROR "Wrong runtime diagnostic: ${error}")
+    endif()
+endfunction()
+
+check_runtime_diagnostic(expired [=[
+fn make() { let local = 42; done &local; }
+*make()
+]=] "outside its lifetime")
+check_runtime_diagnostic(uninitialized [=[
+let mut n: i32;
+let p = &mut n;
+*p = 42;
+]=] "write through pointer requires an initialized place")
+check_runtime_diagnostic(overflow "2147483647 + 1" "i32 overflow")
+check_runtime_diagnostic(bounds "let a = [1]; let i = 2; a[i]" "array index out of bounds")
+
+set(module "${CMAKE_CURRENT_BINARY_DIR}/c-backend-exports.is")
+set(generated "${CMAKE_CURRENT_BINARY_DIR}/c-backend-exports.c")
+set(harness "${CMAKE_CURRENT_BINARY_DIR}/c-backend-harness.c")
+set(executable "${CMAKE_CURRENT_BINARY_DIR}/c-backend-exports${EXE_SUFFIX}")
+file(WRITE "${module}" [=[
+struct Counter { static mut stored: i32 = 40 }
+#[export(c)] fn advance(step: i32): i32 {
+    Counter::stored += step;
+    Counter::stored
+}
+#[export(c)] fn reset() { Counter::stored = 40; }
+#[export(c)] fn inverted(value: bool): bool => !value;
+#[export(c)] fn square(value: f64): f64 => value * value;
+]=])
+file(WRITE "${harness}" [=[
+#include <stdbool.h>
+#include <stdint.h>
+extern int32_t advance(int32_t);
+extern void reset(void);
+extern bool inverted(bool);
+extern double square(double);
+int main(void) {
+    if (advance(2) != 42 || advance(1) != 43) return 1;
+    reset();
+    return advance(0) != 40 || inverted(true) || !inverted(false) || square(2.5) != 6.25;
+}
+]=])
+execute_process(COMMAND "${PROGRAM}" --emit-c -o "${generated}" "${module}"
+    RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "C library emission failed: ${error}")
+endif()
+execute_process(COMMAND "${CC}" -x c -std=c11 -O2 "${generated}" -x c "${harness}" -o "${executable}" -lm
+    RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Generated exports failed to link: ${error}")
+endif()
+execute_process(COMMAND "${executable}" RESULT_VARIABLE status ERROR_VARIABLE error)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "C caller and generated library disagree: ${status} ${error}")
 endif()

@@ -89,7 +89,13 @@ add_library(islang_compiler STATIC
   compiler/project/project.cpp
   compiler/isvm/representation.cpp
 
-  compiler/codegen/c.cpp
+  compiler/codegen/c_stack.cpp
+  compiler/codegen/native_c/control.cpp
+  compiler/codegen/native_c/expressions.cpp
+  compiler/codegen/native_c/native_c.cpp
+  compiler/codegen/native_c/program.cpp
+  compiler/codegen/native_c/storage.cpp
+  compiler/codegen/native_c/types.cpp
   compiler/codegen/isvm.cpp
 
   report/diag.cpp
