@@ -1,6 +1,7 @@
 #include "emitter.hpp"
 
 #include <algorithm>
+#include <ranges>
 
 namespace islang::native_c {
 namespace {
@@ -15,8 +16,8 @@ Function::Function(Program& program) : program(program), ctx(program.ctx), types
     enter();
 }
 
-std::string Function::fresh(std::string_view hint) {
-    return "isc_" + std::string(hint) + "_" + number(serial++);
+std::string Function::fresh(std::string_view hint, std::string_view binding) {
+    return numbered("isc_" + std::string(hint), serial++, binding);
 }
 
 void Function::line(std::string_view text) {
@@ -32,7 +33,7 @@ void Function::enter() { scopes.emplace_back(); }
 void Function::cleanup(std::size_t depth) {
     for (auto i = scopes.size(); i > depth; --i)
         for (auto step = scopes[i - 1].cleanup.rbegin(); step != scopes[i - 1].cleanup.rend(); ++step)
-            line(*step);
+            line(step->code);
 }
 
 void Function::leave(bool normal) {
@@ -54,8 +55,9 @@ void Function::remember(CompentRef id, Local local) {
     locals.insert_or_assign(id, std::move(local));
 }
 
-std::string Function::variable(std::string_view type, std::string_view hint, std::string_view initial) {
-    auto name = fresh(hint);
+std::string Function::variable(std::string_view type, std::string_view hint, std::string_view initial,
+                               std::string_view binding) {
+    auto name = fresh(hint, binding);
     auto declaration = std::string(type) + ' ' + name;
     if (!initial.empty())
         declaration += " = " + std::string(initial);
@@ -63,10 +65,11 @@ std::string Function::variable(std::string_view type, std::string_view hint, std
     return name;
 }
 
-void Function::track(Value value) {
+void Function::track(const Value& value, bool temporary) {
     if (value.owned) {
-        const auto drop = operation("isc_drop_", value.type, types);
-        scopes.back().cleanup.push_back(drop + "(" + value.text + ");");
+        const auto drop = operation("isc_drop", value.type, types);
+        scopes.back().cleanup.push_back({drop + "(" + value.text + ");",
+                                         temporary ? value.text : std::string{}});
     }
 }
 
@@ -78,7 +81,7 @@ Value Function::temporary(CompentRef type, std::string_view hint, bool clean) {
     const auto managed = types.managed(type);
     Value result{type, variable(types.type(type), hint, managed ? "{0}" : ""), managed};
     if (clean)
-        track(result);
+        track(result, true);
     return result;
 }
 
@@ -87,23 +90,33 @@ Value Function::computed(CompentRef type, std::string expression, Use use, bool 
         line(expression + ";");
         return type == Compctx::unit ? Value{} : never;
     }
-    if (use == Use::immediate && !types.managed(type))
-        return {type, "(" + std::move(expression) + ")", false, true};
-    Value value{type, variable(types.type(type), "value", expression), types.managed(type)};
+    const auto managed = types.managed(type);
+    if (use == Use::initializer || (use == Use::immediate && !managed))
+        return {type, "(" + std::move(expression) + ")", false, true, {}, managed && !borrowed};
+    Value value{type, variable(types.type(type), "value", expression), managed};
     if (borrowed && value.owned)
-        line(operation("isc_copy_", type, types) + "(" + value.text + ");");
-    track(value);
+        line(operation("isc_copy", type, types) + "(" + value.text + ");");
+    track(value, true);
     return value;
 }
 
 void Function::clear(Value value) {
-    if (value.owned)
+    if (!value.owned)
+        return;
+    auto& pending = scopes.back().cleanup;
+    const auto step = std::ranges::find(pending | std::views::reverse, value.text,
+                                       &ScopeFrame::Cleanup::temporary);
+    // Earlier exits already have their cleanup emitted; this only changes code
+    // generated after consumption on the current path. Outer frames may be shared.
+    if (step != (pending | std::views::reverse).end())
+        pending.erase(std::prev(step.base()));
+    else
         line(value.text + " = (" + types.name(value.type) + "){0};");
 }
 
 void Function::discard(Value value) {
     if (value.owned) {
-        line(operation("isc_drop_", value.type, types) + "(" + value.text + ");");
+        line(operation("isc_drop", value.type, types) + "(" + value.text + ");");
         clear(value);
     } else if (value.deferred) {
         line("(void)" + value.text + ";");
@@ -117,8 +130,8 @@ void Function::move(const Place& destination, Value value) {
     }
     if (types.managed(destination.type)) {
         if (!value.owned)
-            line(operation("isc_copy_", value.type, types) + "(" + value.text + ");");
-        line(operation("isc_drop_", destination.type, types) + "(" + destination.text + ");");
+            line(operation("isc_copy", value.type, types) + "(" + value.text + ");");
+        line(operation("isc_drop", destination.type, types) + "(" + destination.text + ");");
     }
     line(destination.text + " = " + value.text + ";");
     clear(value);
@@ -415,21 +428,21 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
         }
     } else {
         auto named = program.names.find(id);
-        auto hint = named != program.names.end() && !named->second.empty() ? named->second : "local";
+        const std::string_view binding = named == program.names.end() ? std::string_view{} : named->second;
         if (program.boxed.contains(id)) {
             const auto cell_type = types.cell(type);
-            local.cell = variable(cell_type + " *", hint, "isc_allocate(sizeof(" + cell_type + "))");
+            local.cell = variable(cell_type + " *", "local", "isc_allocate(sizeof(" + cell_type + "))", binding);
             line(local.cell + "->owner.refs = 1;");
             if (types.managed(type))
-                line(local.cell + "->owner.destroy = isc_destroy_cell_" + number(type) + ";");
+                line(local.cell + "->owner.destroy = isc_destroy_cell" + number(type) + ";");
             local.place.text = local.cell + "->value";
             local.place.owner = "&" + local.cell + "->owner";
             local.place.initialized = "&" + local.cell + "->initialized";
-            scopes.back().cleanup.push_back("isc_release(" + local.place.owner + ");");
+            scopes.back().cleanup.push_back({"isc_release(" + local.place.owner + ");", {}});
         } else if (parameter) {
             local.place.text = *parameter;
             if (types.managed(type)) {
-                line(operation("isc_copy_", type, types) + "(" + local.place.text + ");");
+                line(operation("isc_copy", type, types) + "(" + local.place.text + ");");
                 track({type, local.place.text, true});
             }
             parameter.reset();
@@ -446,22 +459,22 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
                               std::holds_alternative<Match>(expr->as) ||
                               std::holds_alternative<AssignmentExpr>(expr->as)));
                 if (!uses_blocks) {
-                    auto initial = value(*declaration.initial, Use::immediate);
+                    auto initial = value(*declaration.initial, Use::initializer);
                     if (!initial)
                         return initial.error();
                     if (!initial->reaches())
                         return std::monostate{};
-                    local.place.text = variable(types.type(type), hint,
-                        initial->initializer.empty() ? initial->text : initial->initializer);
-                    if (managed && !initial->owned)
-                        line(operation("isc_copy_", type, types) + "(" + local.place.text + ");");
+                    local.place.text = variable(types.type(type), "local",
+                        initial->initializer.empty() ? initial->text : initial->initializer, binding);
+                    if (managed && !initial->owned && !initial->initializes_owned)
+                        line(operation("isc_copy", type, types) + "(" + local.place.text + ");");
                     clear(*initial);
                     track({type, local.place.text, managed});
                     remember(id, std::move(local));
                     return std::monostate{};
                 }
             }
-            local.place.text = variable(types.type(type), hint, managed ? "{0}" : "");
+            local.place.text = variable(types.type(type), "local", managed ? "{0}" : "", binding);
             track({type, local.place.text, managed});
         }
     }

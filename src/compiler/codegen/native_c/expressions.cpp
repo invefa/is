@@ -9,7 +9,7 @@ Diag invalid(Span span, std::string message) {
 }
 } // namespace
 
-Result<Value> Function::fn_value(CompentRef id, Span span) {
+Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
     program.addressable_functions.insert(id);
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& captures = program.captures.at(id);
@@ -19,18 +19,18 @@ Result<Value> Function::fn_value(CompentRef id, Span span) {
         const auto environment_type = program.environment(id);
         const auto env = variable(environment_type + " *", "environment",
                                   "isc_allocate(sizeof(" + environment_type + "))");
-        line(env + "->owner = (IscOwner){1, isc_destroy_environment_" + number(id) + "};");
+        line(env + "->owner = (IscOwner){1, isc_destroy_environment" + number(id) + "};");
         for (auto region : captures) {
             auto local = locals.find(region);
             if (local == locals.end() || local->second.cell.empty())
                 return invalid(span, "capture requires storage in the enclosing function");
-            line(env + "->region_" + number(region) + " = " + local->second.cell + ";");
+            line(env + "->region" + number(region) + " = " + local->second.cell + ";");
             line("isc_retain(&" + local->second.cell + "->owner);");
         }
         environment = "&" + env + "->owner";
     }
     return computed(fn.signature, "(" + types.type(fn.signature) + "){ " + program.thunk(id) +
-        ", " + environment + " }");
+        ", " + environment + " }", use);
 }
 
 bool Function::simple_value(CompentRef id) const {
@@ -51,6 +51,20 @@ bool Function::simple_value(CompentRef id) const {
     return false;
 }
 
+bool Function::stable_local(CompentRef id) const {
+    if (auto local = locals.find(id); local != locals.end())
+        return local->second.place.owner == "NULL" && !local->second.place.indirect;
+    if (const auto* field = std::get_if<FieldPlace>(&ctx[id]); field && !ctx.region_of(id)->is_static)
+        return stable_local(field->base);
+    if (const auto* index = std::get_if<ArrayIndex>(&ctx[id]); index && ctx.place_of(id) &&
+        simple_value(index->index.id) && ctx.integer_value(index->index.id))
+        return stable_local(index->base.id);
+    if (const auto* expr = std::get_if<Expr>(&ctx[id]))
+        if (const auto* read = std::get_if<Read>(&expr->as))
+            return stable_local(read->region);
+    return false;
+}
+
 Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use) {
     Value callable;
     std::string name;
@@ -62,7 +76,12 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
         if (!program.captures.at(invocation.callee.id).empty())
             arguments = "isc_environment";
     } else {
-        auto found = value(invocation.callee);
+        // A local which cannot be reached by address or capture will still hold
+        // the environment on return. Only borrow it if argument evaluation is
+        // also harmless; otherwise freeze the callee before evaluating arguments.
+        const bool borrow = stable_local(invocation.callee.id) && std::ranges::all_of(
+            invocation.arguments, [&](EntRef arg) { return simple_value(arg.id); });
+        auto found = value(invocation.callee, borrow ? Use::initializer : Use::stored);
         if (!found || !found->reaches())
             return found;
         callable = *found;
@@ -132,7 +151,7 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
                                  "isc_allocate(sizeof(" + snapshot_type + "))");
         line(snapshot + "->owner.refs = 1;");
         if (types.managed(base->type))
-            line(snapshot + "->owner.destroy = isc_destroy_snapshot_" + number(base->type) + ";");
+            line(snapshot + "->owner.destroy = isc_destroy_snapshot" + number(base->type) + ";");
         move(Place{base->type, snapshot + "->value"}, *base);
         owner = "&" + snapshot + "->owner";
         data = snapshot + "->value.data";
@@ -307,7 +326,7 @@ Result<Value> Function::value(EntRef ref, Use use) {
     if (has_type<Unit>(compent))
         return Value{};
     if (std::holds_alternative<Fn>(compent))
-        return fn_value(ref.id, ref.span);
+        return fn_value(ref.id, ref.span, use == Use::initializer ? use : Use::stored);
     if (const auto* expr = std::get_if<Expr>(&compent))
         return expression(*expr, ref.span, use);
     if (const auto* scope = std::get_if<Scope>(&compent))

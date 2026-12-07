@@ -195,10 +195,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
     const auto declaration = program.signature(id);
     if (fn.builtin == BuiltinFn::assert_) {
         program.runtime.require(Support::assertion);
-        out << declaration << " { isc_assert(arg_";
-        if (!fn.names.empty() && fn.names[0] != "_")
-            out << identifier(fn.names[0]) << '_';
-        out << "0); }\n\n";
+        out << declaration << " { isc_assert(" << program.argument(fn, 0) << "); }\n\n";
         return std::monostate{};
     }
     if (!fn.body)
@@ -207,15 +204,13 @@ Status Function::write(CompentRef id, std::ostream& out) {
     if (fn.return_target)
         targets.emplace(*fn.return_target, Target{result, fresh("return"), {}, scopes.size()});
     for (auto capture : program.captures.at(id)) {
-        auto cell = "isc_environment->region_" + number(capture);
+        auto cell = "isc_environment->region" + number(capture);
         auto type = ctx.region_of(capture)->type;
         remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner",
                                 "&" + cell + "->initialized"}, cell});
     }
     for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
-        const auto prefix = i < fn.names.size() && fn.names[i] != "_"
-            ? identifier(fn.names[i]) + "_" : "";
-        if (auto status = declare({{fn.parameters[i], fn.body->span}, {}}, "arg_" + prefix + number(i));
+        if (auto status = declare({{fn.parameters[i], fn.body->span}, {}}, program.argument(fn, i));
             !status)
             return status;
     }

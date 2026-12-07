@@ -8,6 +8,7 @@
 
 namespace islang::native_c {
 std::string identifier(std::string_view spelling);
+std::string numbered(std::string_view prefix, std::size_t index, std::string_view binding = {});
 std::string c_string(std::string_view value, bool octal = false);
 std::string scalar_type(ValueType type);
 std::string scalar(Runtime& runtime, const Scalar& value);

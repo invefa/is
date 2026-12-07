@@ -23,6 +23,7 @@ struct Program {
     Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
             std::span<const FnExport> exports, std::span<const CompentRef> function_order);
     std::string fn_name(CompentRef id) const;
+    static std::string argument(const Fn& fn, std::size_t index);
     std::string thunk(CompentRef id) const;
     std::string environment(CompentRef id) const;
     std::string global(CompentRef id);
@@ -38,6 +39,8 @@ struct Value {
     bool owned{};
     bool deferred{};
     std::string initializer{};
+    // A deferred initializer that hands its ownership directly to the declared slot.
+    bool initializes_owned{};
     bool reaches() const { return type != Compctx::never_type; }
 };
 inline const Value never{Compctx::never_type, {}};
@@ -59,7 +62,7 @@ struct Local {
 };
 
 class Function {
-    enum class Use { stored, immediate };
+    enum class Use { stored, immediate, initializer };
 
     struct Initializer {
         std::string designator;
@@ -67,7 +70,11 @@ class Function {
     };
 
     struct ScopeFrame {
-        std::vector<std::string> cleanup;
+        struct Cleanup {
+            std::string code;
+            std::string temporary;
+        };
+        std::vector<Cleanup> cleanup;
         std::vector<std::pair<CompentRef, std::optional<Local>>> replaced;
     };
 
@@ -91,19 +98,21 @@ class Function {
     std::size_t serial{};
     unsigned indent{1};
 
-    std::string fresh(std::string_view label);
+    std::string fresh(std::string_view label, std::string_view binding = {});
     void line(std::string_view text);
     void label(std::string_view name);
     void enter();
     void cleanup(std::size_t depth);
     void leave(bool normal);
     void remember(CompentRef id, Local local);
-    std::string variable(std::string_view type, std::string_view hint, std::string_view initial);
-    void track(Value value);
+    std::string variable(std::string_view type, std::string_view hint, std::string_view initial,
+                         std::string_view name = {});
+    void track(const Value& value, bool temporary = false);
     Value temporary(CompentRef type, std::string_view hint, bool clean = true);
     Value computed(CompentRef type, std::string expression, Use use = Use::stored,
                    bool borrowed = false);
     bool simple_value(CompentRef id) const;
+    bool stable_local(CompentRef id) const;
     void clear(Value value);
     void discard(Value value);
     void move(const Place& destination, Value value);
@@ -116,7 +125,7 @@ class Function {
     Result<Value> read(Place place, Span span, Use use = Use::stored, bool for_update = false);
     Result<Value> subscript(const ArrayIndex& index, Span span, Use use);
     Result<Value> union_read(const Place& place);
-    Result<Value> fn_value(CompentRef id, Span span);
+    Result<Value> fn_value(CompentRef id, Span span, Use use);
     Result<Value> call(const FnCall& call, CompentRef type, Use use);
     Result<Value> slice(const SliceRange& range, CompentRef type, Span span);
     Result<Value> assign(const Assign& assignment, bool yields_value);

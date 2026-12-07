@@ -32,15 +32,24 @@ Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& en
 
 std::string Program::fn_name(CompentRef id) const {
     auto name = names.find(id);
-    return "isc_fn_" + (name == names.end() ? "" : name->second + "_") + number(id);
+    return numbered("isc_fn", static_cast<std::size_t>(id),
+                    name == names.end() ? std::string_view{} : name->second);
 }
 
-std::string Program::thunk(CompentRef id) const { return "isc_call_" + number(id); }
-std::string Program::environment(CompentRef id) const { return "IscEnvironment_" + number(id); }
+std::string Program::argument(const Fn& fn, std::size_t index) {
+    if (index < fn.names.size() && fn.names[index] != "_")
+        return numbered("arg", index, identifier(fn.names[index]));
+    return numbered("arg", index);
+}
+
+std::string Program::thunk(CompentRef id) const { return "isc_call" + number(id); }
+std::string Program::environment(CompentRef id) const { return "IscEnvironment" + number(id); }
 
 std::string Program::global(CompentRef id) {
     types.type(ctx.region_of(id)->type);
-    return globals.try_emplace(id, "isc_static_" + number(id)).first->second;
+    auto name = names.find(id);
+    return globals.try_emplace(id, numbered("isc_static", static_cast<std::size_t>(id),
+        name == names.end() ? std::string_view{} : name->second)).first->second;
 }
 
 std::string Program::signature(CompentRef id, bool wrapper) {
@@ -58,9 +67,7 @@ std::string Program::signature(CompentRef id, bool wrapper) {
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (separated)
             text += ", ";
-        const auto argument = i < fn.names.size() && fn.names[i] != "_"
-            ? identifier(fn.names[i]) + "_" : "";
-        text += types.type(types.parameter(type, i)) + " arg_" + argument + number(i);
+        text += types.type(types.parameter(type, i)) + ' ' + argument(fn, i);
         separated = true;
     }
     if (!separated)
@@ -76,12 +83,12 @@ void Program::write_environment(CompentRef id, std::ostream& out) {
     runtime.require(Support::owner);
     out << "typedef struct {\n    IscOwner owner;\n";
     for (auto region : regions)
-        out << "    " << types.cell(ctx.region_of(region)->type) << " *region_" << number(region) << ";\n";
+        out << "    " << types.cell(ctx.region_of(region)->type) << " *region" << number(region) << ";\n";
     out << "} " << type << ";\n";
-    out << "static void isc_destroy_environment_" << number(id) << "(IscOwner *owner) {\n"
+    out << "static void isc_destroy_environment" << number(id) << "(IscOwner *owner) {\n"
         << "    " << type << " *environment = (" << type << " *)owner;\n";
     for (auto region : regions)
-        out << "    isc_release(&environment->region_" << number(region) << "->owner);\n";
+        out << "    isc_release(&environment->region" << number(region) << "->owner);\n";
     out << "}\n";
 }
 
@@ -101,9 +108,7 @@ void Program::write_thunk(CompentRef id, std::ostream& out) {
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (i || has_environment)
             out << ", ";
-        const auto argument = i < fn.names.size() && fn.names[i] != "_"
-            ? identifier(fn.names[i]) + "_" : "";
-        out << "arg_" << argument << i;
+        out << argument(fn, i);
     }
     out << ");\n}\n";
 }
@@ -111,7 +116,7 @@ void Program::write_thunk(CompentRef id, std::ostream& out) {
 Status Program::write_export(const FnExport& exported, std::ostream& out) {
     const auto& fn = std::get<Fn>(ctx[exported.target.id]);
     const auto& type = type_as<FnType>(ctx[fn.signature]);
-    const auto wrapper = "isc_export_" + number(exported.target.id) + "_" +
+    const auto wrapper = "isc_export" + number(exported.target.id) + "_" +
                          number(exported.symbol_span.begin);
     const auto safe_symbol = std::ranges::all_of(exported.symbol, [](unsigned char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -125,7 +130,7 @@ Status Program::write_export(const FnExport& exported, std::ostream& out) {
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (i)
             declaration += ", ";
-        declaration += types.type(type.parameters[i]) + " arg_" + number(i);
+        declaration += types.type(type.parameters[i]) + ' ' + argument(fn, i);
     }
     if (type.parameters.empty())
         declaration += "void";
@@ -140,7 +145,7 @@ Status Program::write_export(const FnExport& exported, std::ostream& out) {
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (i)
             out << ", ";
-        out << "arg_" << i;
+        out << argument(fn, i);
     }
     out << ");\n}\n";
     return std::monostate{};

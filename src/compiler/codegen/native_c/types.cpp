@@ -28,6 +28,15 @@ std::string scalar_type(ValueType type) {
     }
 }
 
+std::string numbered(std::string_view prefix, std::size_t index, std::string_view binding) {
+    auto result = std::string(prefix) + std::to_string(index);
+    if (!binding.empty()) {
+        result += '_';
+        result += binding;
+    }
+    return result;
+}
+
 namespace {
 std::string id_text(CompentRef id) {
     return std::to_string(static_cast<std::size_t>(id));
@@ -158,7 +167,8 @@ std::string Types::name(CompentRef id) const {
     if (id == Compctx::unit)
         return "void";
     const auto named = names.find(id);
-    return "IscType_" + (named == names.end() ? "" : named->second + "_") + id_text(id);
+    return numbered("IscType", static_cast<std::size_t>(id),
+                    named == names.end() ? std::string_view{} : named->second);
 }
 
 void Types::use(CompentRef id) {
@@ -226,8 +236,8 @@ std::string_view Types::tag_type(std::size_t max_tag) {
 std::string Types::enumerator(CompentRef id, std::size_t index) const {
     id = underlying(id);
     const auto& enumeration = type_as<Enum>(ctx[id]);
-    return "isc_variant_" + id_text(id) + "_" + identifier(enumeration.variants[index].name) +
-           "_" + std::to_string(index);
+    return "isc_variant" + id_text(id) + "_" +
+           numbered("", index, identifier(enumeration.variants[index].name));
 }
 
 std::string Types::field(CompentRef id, std::size_t index) const {
@@ -239,13 +249,13 @@ std::string Types::field(CompentRef id, std::size_t index) const {
         const auto region = structure ? structure->fields[index] : storage->regions[index];
         const auto selected = std::ranges::find(members, region, &Binding::target);
         if (selected != members.end() && !selected->name.empty())
-            return "field_" + identifier(selected->name) + "_" + std::to_string(index);
+            return numbered("field", index, identifier(selected->name));
     }
-    return "field_" + std::to_string(index);
+    return numbered("field", index);
 }
 
 std::string Types::payload(CompentRef id) const {
-    return "value_" + id_text(id);
+    return "value" + id_text(id);
 }
 
 bool Types::managed(CompentRef id) const {
@@ -269,14 +279,14 @@ std::string Types::cell(CompentRef id) {
     runtime.require(Support::allocation);
     use(id);
     cells.insert(id);
-    return "IscCell_" + id_text(id);
+    return "IscCell" + id_text(id);
 }
 
 std::string Types::snapshot(CompentRef id) {
     runtime.require(Support::allocation);
     use(id);
     snapshots.insert(id);
-    return "IscSnapshot_" + id_text(id);
+    return "IscSnapshot" + id_text(id);
 }
 
 void Types::use_printer(CompentRef id) {
@@ -299,8 +309,8 @@ void Types::use_printer(CompentRef id) {
 
 std::string Types::print_value(CompentRef id, std::string_view expression) {
     use_printer(id);
-    return underlying(id) == Compctx::unit ? "isc_print_" + id_text(Compctx::unit) + "();" :
-        "isc_print_" + id_text(underlying(id)) + "(" + std::string(expression) + ", false);";
+    return underlying(id) == Compctx::unit ? "isc_print" + id_text(Compctx::unit) + "();" :
+        "isc_print" + id_text(underlying(id)) + "(" + std::string(expression) + ", false);";
 }
 
 void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& emitted) const {
@@ -368,7 +378,7 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
 }
 
 void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
-    const auto operation = retain ? "isc_copy_" : "isc_drop_";
+    const auto operation = retain ? "isc_copy" : "isc_drop";
     const auto transfer = retain ? "isc_retain" : "isc_release";
     out << "static inline void " << operation << id_text(id) << "(" << name(id) << " value) {\n";
     auto member = [&](CompentRef part, std::string field) {
@@ -408,7 +418,7 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
 void Types::print(CompentRef id, std::ostream& out, const FnNumbers& functions) const {
     runtime.require(Support::stdio);
     if (id == Compctx::unit) {
-        out << "static void isc_print_" << id_text(id) << "(void) { fputs(\"()\", stdout); }\n";
+        out << "static void isc_print" << id_text(id) << "(void) { fputs(\"()\", stdout); }\n";
         return;
     }
     if (const auto* base = type_if<BaseType>(&ctx[id])) {
@@ -427,12 +437,12 @@ void Types::print(CompentRef id, std::ostream& out, const FnNumbers& functions) 
         runtime.require(Support::inttypes);
     }
     auto nested = [&](CompentRef part, std::string_view expression) {
-        out << "    isc_print_" << id_text(underlying(part)) << '(';
+        out << "    isc_print" << id_text(underlying(part)) << '(';
         if (part != Compctx::unit)
             out << expression << ", true";
         out << ");\n";
     };
-    out << "static void isc_print_" << id_text(id) << '(' << name(id) << " value, bool nested) {\n"
+    out << "static void isc_print" << id_text(id) << '(' << name(id) << " value, bool nested) {\n"
         << "    (void)value; (void)nested;\n";
     if (const auto* base = type_if<BaseType>(&ctx[id])) {
         switch (base->type) {
@@ -525,8 +535,8 @@ void Types::write(std::ostream& out) const {
     for (auto id : used)
         if (managed(id)) {
             runtime.require(Support::allocation);
-            out << "static inline void isc_copy_" << id_text(id) << '(' << name(id) << ");\n"
-                << "static inline void isc_drop_" << id_text(id) << '(' << name(id) << ");\n";
+            out << "static inline void isc_copy" << id_text(id) << '(' << name(id) << ");\n"
+                << "static inline void isc_drop" << id_text(id) << '(' << name(id) << ");\n";
         }
     for (auto id : used)
         if (managed(id)) {
@@ -534,27 +544,27 @@ void Types::write(std::ostream& out) const {
             ownership(id, out, false);
         }
     for (auto id : cells) {
-        const auto ctype = "IscCell_" + id_text(id);
+        const auto ctype = "IscCell" + id_text(id);
         out << "typedef struct { IscOwner owner; bool initialized; " << name(id)
             << " value; } " << ctype << ";\n";
         if (managed(id))
-            out << "static void isc_destroy_cell_" << id_text(id)
-                << "(IscOwner *owner) { isc_drop_" << id_text(underlying(id))
+            out << "static void isc_destroy_cell" << id_text(id)
+                << "(IscOwner *owner) { isc_drop" << id_text(underlying(id))
                 << "( ((" << ctype << " *)owner)->value); }\n";
     }
     for (auto id : snapshots) {
-        const auto ctype = "IscSnapshot_" + id_text(id);
+        const auto ctype = "IscSnapshot" + id_text(id);
         out << "typedef struct { IscOwner owner; " << name(id) << " value; } " << ctype << ";\n";
         if (managed(id))
-            out << "static void isc_destroy_snapshot_" << id_text(id)
-                << "(IscOwner *owner) { isc_drop_" << id_text(underlying(id))
+            out << "static void isc_destroy_snapshot" << id_text(id)
+                << "(IscOwner *owner) { isc_drop" << id_text(underlying(id))
                 << "( ((" << ctype << " *)owner)->value); }\n";
     }
 }
 
 void Types::write_printers(std::ostream& out, const FnNumbers& functions) const {
     for (auto id : print_types)
-        out << "static void isc_print_" << id_text(id) << '(' << name(id)
+        out << "static void isc_print" << id_text(id) << '(' << name(id)
             << (id == Compctx::unit ? ");\n" : ", bool);\n");
     for (auto id : print_types)
         print(id, out, functions);

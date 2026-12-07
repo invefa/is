@@ -24,8 +24,8 @@ function(compare_backends label source)
 endfunction()
 compare_backends(routes "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-routes.c" direct)
-if(NOT direct MATCHES "static int32_t isc_fn_score_" OR
-   NOT direct MATCHES "struct IscType_Trip_" OR NOT direct MATCHES "field_road_" OR
+if(NOT direct MATCHES "static int32_t isc_fn[0-9]+_score" OR
+   NOT direct MATCHES "struct IscType[0-9]+_Trip" OR NOT direct MATCHES "field[0-9]+_road" OR
    NOT direct MATCHES "while [(]true[)]" OR direct MATCHES "Stack stack|push[(]&stack|static Value")
     message(FATAL_ERROR "Expected typed C functions, struct fields and loops in route code")
 endif()
@@ -71,7 +71,7 @@ tuple.0;
 compare_backends(compact "${compact}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-compact.c" compact_c)
 if(compact_c MATCHES "IscUnit|has_payload|size_t identity|unsigned char empty" OR
-   NOT compact_c MATCHES "uint8_t tag;" OR NOT compact_c MATCHES "typedef uint8_t IscType_Color_")
+   NOT compact_c MATCHES "uint8_t tag;" OR NOT compact_c MATCHES "typedef uint8_t IscType[0-9]+_Color")
     message(FATAL_ERROR "Expected compact function, enum and unit layouts")
 endif()
 
@@ -117,7 +117,7 @@ assert(items[1] == 42);
 ]=])
 compare_backends(scoped "${scoped}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scoped.c" scoped_c)
-if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n                int32_t isc_(branch_region|local)_[0-9]+")
+if(NOT scoped_c MATCHES "\n        if [(][^\n]+[)] [{]\n            [{]\n                int32_t isc_local[0-9]+")
     message(FATAL_ERROR "Expected branch regions to stay in the generated C branch")
 endif()
 
@@ -141,9 +141,9 @@ assert(dependent.second == 42);
 ]=])
 compare_backends(initializers "${initializers}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.c" initializers_c)
-if(NOT initializers_c MATCHES "IscType_Pair_[0-9]+ isc_simple_[0-9]+ = [{][.]field_first_0 =" OR
-   NOT initializers_c MATCHES "IscType_Pair_[0-9]+ isc_saved_[0-9]+ = [(]isc_simple_[0-9]+[)]" OR
-   NOT initializers_c MATCHES "[.]tag = [0-9]+, [.]payload[.]value_")
+if(NOT initializers_c MATCHES "IscType[0-9]+_Pair isc_local[0-9]+_simple = [{][.]field0_first =" OR
+   NOT initializers_c MATCHES "IscType[0-9]+_Pair isc_local[0-9]+_saved = [(]isc_local[0-9]+_simple[)]" OR
+   NOT initializers_c MATCHES "[.]tag = [0-9]+, [.]payload[.]value[0-9]+")
     message(FATAL_ERROR "Expected direct local initialization and aggregate literals")
 endif()
 
@@ -162,7 +162,13 @@ foreach(source IN LISTS example_sources)
 endforeach()
 
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
-if(NOT closures_c MATCHES "static int32_t (isc_fn_[a-zA-Z0-9_]+)[(]IscEnvironment_[0-9]+ [*]isc_environment, int32_t arg_left_0[)] [{]")
+if(NOT closures_c MATCHES "IscType[0-9]+ isc_local[0-9]+_a = [(]isc_fn[0-9]+_counter[(]" OR
+   NOT closures_c MATCHES "IscType[0-9]+ isc_local[0-9]+_same = [(]isc_local[0-9]+_a[)];\n +isc_copy[0-9]+[(]isc_local[0-9]+_same[)];" OR
+   NOT closures_c MATCHES "[(]isc_local[0-9]+_a[)][.]call[(][(]isc_local[0-9]+_a[)][.]environment" OR
+   NOT closures_c MATCHES "[(][(]isc_local[0-9]+_pair[)][.]field0[)][.]call[(]")
+    message(FATAL_ERROR "Expected direct closure initialization, one retain for the copied binding and direct use of a stable callee")
+endif()
+if(NOT closures_c MATCHES "static int32_t (isc_fn[0-9]+(_[a-zA-Z0-9_]+)?)[(]IscEnvironment[0-9]+ [*]isc_environment, int32_t arg0_left[)] [{]")
     message(FATAL_ERROR "Missing capturing recursive function in generated C")
 endif()
 set(recursive_fn "${CMAKE_MATCH_1}")
@@ -174,6 +180,38 @@ if(NOT recursive_body MATCHES "${recursive_fn}[(]isc_environment," OR
    recursive_body MATCHES "isc_allocate[(]")
     message(FATAL_ERROR "Expected recursive calls to reuse the current C closure environment")
 endif()
+
+set(closure_calls "${CMAKE_CURRENT_BINARY_DIR}/c-backend-closure-calls.iss")
+file(WRITE "${closure_calls}" [=[
+fn make(n: i32) { fn(x: i32): i32 => n + x }
+let mut slot = make(20);
+// The callee is selected before the argument reassigns its storage.
+assert(slot({ slot = make(0); 22 }) == 42);
+assert(slot(22) == 22);
+
+fn register() {
+    use idle = fn(x: i32): i32 => x;
+    let mut current = idle;
+    let captured = 20;
+    current = fn(x: i32): i32 {
+        current = idle;
+        captured + x
+    };
+    fn(x: i32): i32 => current(x)
+}
+let dispatch = register();
+assert(dispatch(22) == 42);
+assert(dispatch(22) == 22);
+
+let mut factories = 0;
+fn counted() { factories += 1; make(20) }
+assert(counted()(22) == 42);
+assert(factories == 1);
+let stop_early = true;
+assert(@stop { counted()({ if (stop_early) done:stop 42 else 22 }); 0 } == 42);
+assert(factories == 2);
+]=])
+compare_backends(closure-calls "${closure_calls}")
 
 set(cycle "${CMAKE_CURRENT_BINARY_DIR}/c-backend-closure-cycle.iss")
 file(WRITE "${cycle}" [=[
