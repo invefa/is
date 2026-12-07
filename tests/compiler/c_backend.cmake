@@ -111,6 +111,45 @@ foreach(source IN LISTS example_sources)
     endif()
 endforeach()
 
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
+if(NOT closures_c MATCHES "static int32_t (isc_fn_[a-zA-Z0-9_]+)[(]IscEnvironment_[0-9]+ [*]isc_environment, int32_t arg_left_0[)] [{]")
+    message(FATAL_ERROR "Missing capturing recursive function in generated C")
+endif()
+set(recursive_fn "${CMAKE_MATCH_1}")
+string(FIND "${closures_c}" "${CMAKE_MATCH_0}" body_start)
+string(SUBSTRING "${closures_c}" ${body_start} -1 recursive_body)
+string(FIND "${recursive_body}" "\n}" body_end)
+string(SUBSTRING "${recursive_body}" 0 ${body_end} recursive_body)
+if(NOT recursive_body MATCHES "${recursive_fn}[(]isc_environment," OR
+   recursive_body MATCHES "isc_allocate[(]")
+    message(FATAL_ERROR "Expected recursive calls to reuse the current C closure environment")
+endif()
+
+set(cycle "${CMAKE_CURRENT_BINARY_DIR}/c-backend-closure-cycle.iss")
+file(WRITE "${cycle}" [=[
+use idle = fn(_: bool): i32 => 0;
+let mut slot = idle;
+let callback = fn(again: bool): i32 => if (again) slot(false) else 42;
+slot = callback;
+assert(slot(true) == 42);
+slot = idle;
+assert(slot(true) == 0);
+assert(callback(false) == 42);
+]=])
+compare_backends(closure-cycle "${cycle}")
+foreach(mode IN ITEMS --run --emit-c --analyze)
+    if(mode STREQUAL "--emit-c")
+        set(options -o "${CMAKE_CURRENT_BINARY_DIR}/c-backend-cycle-warning.c")
+    else()
+        set(options)
+    endif()
+    execute_process(COMMAND "${PROGRAM}" "${mode}" ${options} "${cycle}"
+        RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE error)
+    if(NOT status EQUAL 0 OR NOT "${output}${error}" MATCHES "creates a reference cycle")
+        message(FATAL_ERROR "Missing closure cycle warning in ${mode}: ${output}${error}")
+    endif()
+endforeach()
+
 function(check_runtime_diagnostic label source diagnostic)
     set(path "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}.iss")
     set(output "${CMAKE_CURRENT_BINARY_DIR}/c-backend-${label}.c")
@@ -136,6 +175,26 @@ check_runtime_diagnostic(expired [=[
 fn make() { let local = 42; done &local; }
 *make()
 ]=] "outside its lifetime")
+check_runtime_diagnostic(unregistered [=[
+fn register() {
+    use idle = fn(_: bool): i32 => 0;
+    let mut slot = idle;
+    let witness = 42;
+    slot = fn(again: bool): i32 => if (again) slot(false) else witness;
+    (fn() { slot = idle; }, &witness, fn(): i32 => slot(true))
+}
+let registration = register();
+assert(registration.2() == 42);
+assert(*registration.1 == 42);
+registration.0();
+assert(registration.2() == 0);
+*registration.1
+]=] "outside its lifetime")
+execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_BINARY_DIR}/c-backend-unregistered.iss"
+    RESULT_VARIABLE status ERROR_VARIABLE error)
+if(status EQUAL 0 OR NOT error MATCHES "outside its lifetime")
+    message(FATAL_ERROR "ISVM kept the unregistered callback's captured region alive: ${error}")
+endif()
 check_runtime_diagnostic(uninitialized [=[
 let mut n: i32;
 let p = &mut n;

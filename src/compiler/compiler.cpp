@@ -29,7 +29,7 @@ Result<lir::Module> project_source(const Sources& sources, std::vector<Diag>* wa
     if (module.entry_error && (mode == CompileMode::run || module.native_exports.empty()))
         return *module.entry_error;
     const auto end = sources.entry().text.size();
-    return project(module.entry, module.ctx, {end, end}, module.native_exports);
+    return project(module.entry, module.ctx, {end, end}, module.native_exports, warnings);
 }
 } // namespace
 
@@ -52,12 +52,12 @@ std::optional<Diag> emit_c(const Sources& sources, std::ostream& output,
     const auto end = sources.entry().text.size();
     auto status = [&]() -> Status {
         if (mode == COutput::stack) {
-            auto lir = project(module.entry, module.ctx, {end, end}, module.native_exports);
+            auto lir = project(module.entry, module.ctx, {end, end}, module.native_exports, warnings);
             if (!lir)
                 return lir.error();
             return codegen_c(*lir, output, {end, end});
         }
-        auto functions = check_projection(module.entry, module.ctx, {end, end}, module.native_exports);
+        auto functions = check_projection(module.entry, module.ctx, {end, end}, module.native_exports, warnings);
         if (!functions)
             return functions.error();
         return codegen_native_c(module.entry, module.ctx, module.bindings, module.native_exports,

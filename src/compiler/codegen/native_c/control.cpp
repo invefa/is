@@ -189,6 +189,7 @@ void Function::write_function(std::string_view signature, std::ostream& out) {
 }
 
 Status Function::write(CompentRef id, std::ostream& out) {
+    current_function = id;
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& signature = type_as<FnType>(ctx[fn.signature]);
     const auto declaration = program.signature(id);

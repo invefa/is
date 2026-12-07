@@ -55,8 +55,11 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
     std::string name;
     std::string arguments;
     const auto* concrete = std::get_if<Fn>(&ctx[invocation.callee.id]);
-    if (concrete && program.captures.at(invocation.callee.id).empty()) {
+    if (concrete && (current_function == invocation.callee.id ||
+                     program.captures.at(invocation.callee.id).empty())) {
         name = program.fn_name(invocation.callee.id);
+        if (!program.captures.at(invocation.callee.id).empty())
+            arguments = "isc_environment";
     } else {
         auto found = value(invocation.callee);
         if (!found || !found->reaches())

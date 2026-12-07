@@ -12,6 +12,8 @@ class Projection {
     const Compctx& ctx;
     const FnCaptures captures;
     const bool record_instructions;
+    std::vector<Diag>* const warnings;
+    std::set<std::pair<std::size_t, std::size_t>> warned_cycle_sites;
     lir::Module    module;
     lir::Fn        routine;
     std::size_t    next_block{};
@@ -57,6 +59,7 @@ class Projection {
         bool        possibly_initialized;
         bool        components{};
         std::vector<std::size_t> path{};
+        std::optional<CompentRef> stored_fn{};
     };
 
     using Locals = std::map<CompentRef, Local>;
@@ -96,6 +99,8 @@ class Projection {
             }
             it->second.initialized          &= other->second.initialized;
             it->second.possibly_initialized |= other->second.possibly_initialized;
+            if (it->second.stored_fn != other->second.stored_fn)
+                it->second.stored_fn.reset();
             ++it;
         }
     }
@@ -612,7 +617,11 @@ class Projection {
         locals.insert_or_assign(op.region.id, std::move(storage));
         if (!op.initial)
             return std::monostate{};
-        return statement(Assign{op.region, *op.initial});
+        auto status = statement(Assign{op.region, *op.initial});
+        if (status && warnings && std::holds_alternative<Region>(ctx[op.region.id]) &&
+            !ctx.writable(op.region.id))
+            locals.at(op.region.id).stored_fn = known_fn(op.initial->id);
+        return status;
     }
 
     struct Place {
@@ -738,6 +747,30 @@ class Projection {
         return write(place.root);
     }
 
+    std::optional<CompentRef> known_fn(CompentRef value) const {
+        if (std::holds_alternative<Fn>(ctx[value]))
+            return value;
+        if (const auto* expression = std::get_if<Expr>(&ctx[value])) {
+            if (const auto* read = std::get_if<Read>(&expression->as))
+                value = read->region;
+        }
+        auto local = locals.find(value);
+        return local == locals.end() ? std::nullopt : local->second.stored_fn;
+    }
+
+    void warn_capture_cycle(const Assign& assignment) {
+        if (!warnings || !std::holds_alternative<Region>(ctx[assignment.target.id]))
+            return;
+        auto fn = known_fn(assignment.source.id);
+        if (!fn || !captures.at(*fn).contains(assignment.target.id))
+            return;
+        if (warned_cycle_sites.emplace(assignment.target.span.begin, assignment.source.span.end).second)
+            warnings->push_back({DiagId::closure_capture_cycle, assignment.target.span,
+                "storing this closure in a region it captures creates a reference cycle",
+                Severity::warning,
+                {{assignment.source.span, "use _ for self-recursion, or replace the stored callback when unregistering"}}});
+    }
+
     Status assign(const Assign& op, bool yields_value) {
         if (auto status = value(op.source); !status)
             return status;
@@ -753,6 +786,7 @@ class Projection {
             emit({lir::Push{false}, op.source.span});
         if (auto status = assign_to(op); !status)
             return status;
+        warn_capture_cycle(op);
         if (result) {
             emit({lir::LdV{*result}, op.target.span});
             emit({lir::CloseLocal{*result}, op.target.span});
@@ -933,8 +967,9 @@ class Projection {
     }
 
 public:
-    Projection(const Compctx& ctx, const SemTree& entry, std::span<const FnExport> exports, bool record)
-        : ctx(ctx), captures(find_captures(entry, ctx, exports)), record_instructions(record) {}
+    Projection(const Compctx& ctx, const SemTree& entry, std::span<const FnExport> exports, bool record,
+               std::vector<Diag>* warnings)
+        : ctx(ctx), captures(find_captures(entry, ctx, exports)), record_instructions(record), warnings(warnings) {}
 
     lir::Module take_module() { return std::move(module); }
 
@@ -982,16 +1017,16 @@ public:
 } // namespace
 
 Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end,
-                            std::span<const FnExport> exports) {
-    Projection projection(ctx, entry, exports, true);
+                            std::span<const FnExport> exports, std::vector<Diag>* warnings) {
+    Projection projection(ctx, entry, exports, true, warnings);
     if (auto status = projection.run(entry, end, exports); !status)
         return status.error();
     return projection.take_module();
 }
 
 Result<std::vector<CompentRef>> check_projection(const SemTree& entry, const Compctx& ctx, Span end,
-                                                  std::span<const FnExport> exports) {
-    Projection projection(ctx, entry, exports, false);
+                                                  std::span<const FnExport> exports, std::vector<Diag>* warnings) {
+    Projection projection(ctx, entry, exports, false, warnings);
     if (auto status = projection.run(entry, end, exports); !status)
         return status.error();
     return projection.function_order();

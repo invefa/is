@@ -22,6 +22,7 @@ enum class DiagId {
     invalid_module,
     invalid_operation,
     runtime_dependency,
+    closure_capture_cycle,
     vm_error
 };
 

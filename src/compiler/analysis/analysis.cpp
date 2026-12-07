@@ -71,9 +71,12 @@ std::string diagnostics_for(const Sources& sources, const CheckedModule& checked
     if (first && checked.module) {
         const auto& module = checked.module;
         auto end = entry.text.size();
-        auto lir = project(module->entry, module->ctx, {end, end}, module->native_exports);
-        if (!lir)
-            emit("project", lir.error());
+        std::vector<Diag> warnings;
+        auto projection = check_projection(module->entry, module->ctx, {end, end}, module->native_exports, &warnings);
+        if (!projection)
+            emit("project", projection.error());
+        for (const auto& warning : warnings)
+            emit("project", warning);
     }
     for (const auto& warning : checked.warnings)
         emit("elab", warning);

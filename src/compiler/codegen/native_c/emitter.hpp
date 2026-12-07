@@ -75,6 +75,7 @@ class Function {
     };
 
     Program& program;
+    std::optional<CompentRef> current_function;
     const Compctx& ctx;
     Types& types;
     std::ostringstream body;
