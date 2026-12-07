@@ -12,13 +12,12 @@ Diag invalid(Span span, std::string message) {
 Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& captures = program.captures.at(id);
-    std::string environment = "NULL";
+    std::string env_owner = "NULL";
     if (!captures.empty()) {
         program.runtime.require(Support::allocation);
-        const auto environment_type = program.environment(id);
-        const auto env = variable(environment_type + " *", "environment",
-                                  "isc_allocate(sizeof(" + environment_type + "))");
-        line(env + "->owner = (IscOwner){1, isc_destroy_environment" + number(id) + "};");
+        const auto env_type = program.env_type(id);
+        const auto env = variable(env_type + " *", "env", "isc_allocate(sizeof(" + env_type + "))");
+        line(env + "->owner = (IscOwner){1, isc_destroy_env" + number(id) + "};");
         for (auto region : captures) {
             auto local = locals.find(region);
             if (local == locals.end() || local->second.cell.empty())
@@ -26,10 +25,10 @@ Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
             line(env + "->region" + number(region) + " = " + local->second.cell + ";");
             line("isc_retain(&" + local->second.cell + "->owner);");
         }
-        environment = "&" + env + "->owner";
+        env_owner = "&" + env + "->owner";
     }
     return computed(fn.signature, "(" + types.type(fn.signature) + "){ " + program.fn_name(id) +
-        ", " + environment + " }", use);
+        ", " + env_owner + " }", use);
 }
 
 bool Function::simple_value(CompentRef id) const {
@@ -72,11 +71,11 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
     if (concrete && (current_function == invocation.callee.id ||
                      program.captures.at(invocation.callee.id).empty())) {
         name = program.fn_name(invocation.callee.id);
-        if (program.takes_environment(invocation.callee.id))
+        if (program.takes_env(invocation.callee.id))
             arguments = program.captures.at(invocation.callee.id).empty() ? "NULL" : "isc_owner";
     } else {
         // A local which cannot be reached by address or capture will still hold
-        // the environment on return. Only borrow it if argument evaluation is
+        // the closure env on return. Only borrow it if argument evaluation is
         // also harmless; otherwise freeze the callee before evaluating arguments.
         const bool borrow = stable_local(invocation.callee.id) && std::ranges::all_of(
             invocation.arguments, [&](EntRef arg) { return simple_value(arg.id); });
@@ -85,7 +84,7 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
             return found;
         callable = *found;
         name = concrete ? program.fn_name(invocation.callee.id) : callable.text + ".call";
-        arguments = callable.text + ".environment";
+        arguments = callable.text + ".env";
     }
 
     std::vector<Value> parameters;

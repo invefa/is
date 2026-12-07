@@ -161,15 +161,28 @@ CompentRef Types::underlying(CompentRef id) const {
 }
 
 std::string Types::name(CompentRef id) const {
-    id = underlying(id);
-    if (const auto* base = type_if<BaseType>(&ctx[id]))
-        return scalar_type(base->type);
-    if (id == Compctx::unit)
-        return "void";
-    const auto named = names.find(id);
-    const auto prefix = has_type<FnType>(ctx[id]) ? "IscClosure" : "IscType";
-    return numbered(prefix, static_cast<std::size_t>(id),
-                    named == names.end() ? std::string_view{} : named->second);
+    auto named_type = [&](std::string_view prefix) {
+        const auto named = names.find(id);
+        return numbered(prefix, static_cast<std::size_t>(id),
+                        named == names.end() ? std::string_view{} : named->second);
+    };
+    return std::visit([&]<class T>(const T& type) -> std::string {
+        if constexpr (std::is_same_v<T, BaseType>) return scalar_type(type.type);
+        else if constexpr (std::is_same_v<T, Unit>) return "void";
+        else if constexpr (std::is_same_v<T, Struct>) return named_type("IscStruct");
+        else if constexpr (std::is_same_v<T, Tuple>) return named_type("IscTuple");
+        else if constexpr (std::is_same_v<T, Array>) return named_type("IscArray");
+        else if constexpr (std::is_same_v<T, Slice>) return named_type("IscSlice");
+        else if constexpr (std::is_same_v<T, Pointer>) return named_type("IscPointer");
+        else if constexpr (std::is_same_v<T, Enum>) return named_type("IscEnum");
+        else if constexpr (std::is_same_v<T, Union>) return named_type("IscUnion");
+        else if constexpr (std::is_same_v<T, SumType>) return named_type("IscSumType");
+        else if constexpr (std::is_same_v<T, FnType>) return named_type("IscClosure");
+        else {
+            static_assert(std::is_same_v<T, Nominal>);
+            return name(type.underlying);
+        }
+    }, std::get<Type>(ctx[id]).as);
 }
 
 void Types::use(CompentRef id) {
@@ -350,7 +363,7 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
             << " (*call)(IscOwner *";
         for (std::size_t i = 0; i < fn->parameters.size(); ++i)
             out << ", " << name(parameter(*fn, i));
-        out << ");\n    IscOwner *environment;\n";
+        out << ");\n    IscOwner *env;\n";
     } else if (std::holds_alternative<Enum>(type) || std::holds_alternative<SumType>(type)) {
         out << "    " << tag_type(parts.size()) << " tag;\n";
         const std::set<CompentRef> unique(parts.begin(), parts.end());
@@ -378,16 +391,20 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
     out << "};\n\n";
 }
 
-void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
-    const auto operation = retain ? "isc_copy" : "isc_drop";
+std::string Types::ownership_name(CompentRef id, Ownership op) const {
+    return name(id) + (op == Ownership::retain ? "_retain" : "_release");
+}
+
+void Types::write_ownership(CompentRef id, std::ostream& out, Ownership op) const {
+    const bool retain = op == Ownership::retain;
     const auto transfer = retain ? "isc_retain" : "isc_release";
-    out << "static inline void " << operation << id_text(id) << "(" << name(id) << " value) {\n";
+    out << "static inline void " << ownership_name(id, op) << '(' << name(id) << " value) {\n";
     auto member = [&](CompentRef part, std::string field) {
         if (managed(part))
-            out << "    " << operation << id_text(underlying(part)) << "(" << field << ");\n";
+            out << "    " << ownership_name(part, op) << '(' << field << ");\n";
     };
     if (has_type<FnType>(ctx[id]))
-        out << "    " << transfer << "(value.environment);\n";
+        out << "    " << transfer << "(value.env);\n";
     else if (has_type<Slice>(ctx[id]))
         out << "    " << transfer << "(value.owner);\n";
     else if (has_type<Pointer>(ctx[id]))
@@ -407,8 +424,8 @@ void Types::ownership(CompentRef id, std::ostream& out, bool retain) const {
             const auto& variant = std::get<EnumVariant>(ctx[item]);
             if (!managed(variant.payload))
                 continue;
-            out << "        case " << stored_tag(variant.index) << ": " << operation
-                << id_text(underlying(variant.payload)) << "(value.payload."
+            out << "        case " << stored_tag(variant.index) << ": "
+                << ownership_name(variant.payload, op) << "(value.payload."
                 << payload(variant.payload) << "); break;\n";
         }
         out << "        default: break;\n    }\n";
@@ -536,13 +553,13 @@ void Types::write(std::ostream& out) const {
     for (auto id : used)
         if (managed(id)) {
             runtime.require(Support::allocation);
-            out << "static inline void isc_copy" << id_text(id) << '(' << name(id) << ");\n"
-                << "static inline void isc_drop" << id_text(id) << '(' << name(id) << ");\n";
+            out << "static inline void " << ownership_name(id, Ownership::retain) << '(' << name(id) << ");\n"
+                << "static inline void " << ownership_name(id, Ownership::release) << '(' << name(id) << ");\n";
         }
     for (auto id : used)
         if (managed(id)) {
-            ownership(id, out, true);
-            ownership(id, out, false);
+            write_ownership(id, out, Ownership::retain);
+            write_ownership(id, out, Ownership::release);
         }
     for (auto id : cells) {
         const auto ctype = "IscCell" + id_text(id);
@@ -550,16 +567,16 @@ void Types::write(std::ostream& out) const {
             << " value; } " << ctype << ";\n";
         if (managed(id))
             out << "static void isc_destroy_cell" << id_text(id)
-                << "(IscOwner *owner) { isc_drop" << id_text(underlying(id))
-                << "( ((" << ctype << " *)owner)->value); }\n";
+                << "(IscOwner *owner) { " << ownership_name(id, Ownership::release)
+                << "(((" << ctype << " *)owner)->value); }\n";
     }
     for (auto id : snapshots) {
         const auto ctype = "IscSnapshot" + id_text(id);
         out << "typedef struct { IscOwner owner; " << name(id) << " value; } " << ctype << ";\n";
         if (managed(id))
             out << "static void isc_destroy_snapshot" << id_text(id)
-                << "(IscOwner *owner) { isc_drop" << id_text(underlying(id))
-                << "( ((" << ctype << " *)owner)->value); }\n";
+                << "(IscOwner *owner) { " << ownership_name(id, Ownership::release)
+                << "(((" << ctype << " *)owner)->value); }\n";
     }
 }
 

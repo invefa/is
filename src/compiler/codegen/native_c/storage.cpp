@@ -67,8 +67,8 @@ std::string Function::variable(std::string_view type, std::string_view hint, std
 
 void Function::track(const Value& value, bool temporary) {
     if (value.owned) {
-        const auto drop = operation("isc_drop", value.type, types);
-        scopes.back().cleanup.push_back({drop + "(" + value.text + ");",
+        const auto release = types.ownership_name(value.type, Ownership::release);
+        scopes.back().cleanup.push_back({release + "(" + value.text + ");",
                                          temporary ? value.text : std::string{}});
     }
 }
@@ -95,7 +95,7 @@ Value Function::computed(CompentRef type, std::string expression, Use use, bool 
         return {type, "(" + std::move(expression) + ")", false, true, {}, managed && !borrowed};
     Value value{type, variable(types.type(type), "value", expression), managed};
     if (borrowed && value.owned)
-        line(operation("isc_copy", type, types) + "(" + value.text + ");");
+        line(types.ownership_name(type, Ownership::retain) + "(" + value.text + ");");
     track(value, true);
     return value;
 }
@@ -116,7 +116,7 @@ void Function::clear(Value value) {
 
 void Function::discard(Value value) {
     if (value.owned) {
-        line(operation("isc_drop", value.type, types) + "(" + value.text + ");");
+        line(types.ownership_name(value.type, Ownership::release) + "(" + value.text + ");");
         clear(value);
     } else if (value.deferred) {
         line("(void)" + value.text + ";");
@@ -130,8 +130,8 @@ void Function::move(const Place& destination, Value value) {
     }
     if (types.managed(destination.type)) {
         if (!value.owned)
-            line(operation("isc_copy", value.type, types) + "(" + value.text + ");");
-        line(operation("isc_drop", destination.type, types) + "(" + destination.text + ");");
+            line(types.ownership_name(value.type, Ownership::retain) + "(" + value.text + ");");
+        line(types.ownership_name(destination.type, Ownership::release) + "(" + destination.text + ");");
     }
     line(destination.text + " = " + value.text + ";");
     clear(value);
@@ -442,7 +442,7 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
         } else if (parameter) {
             local.place.text = *parameter;
             if (types.managed(type)) {
-                line(operation("isc_copy", type, types) + "(" + local.place.text + ");");
+                line(types.ownership_name(type, Ownership::retain) + "(" + local.place.text + ");");
                 track({type, local.place.text, true});
             }
             parameter.reset();
@@ -467,7 +467,7 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
                     local.place.text = variable(types.type(type), "local",
                         initial->initializer.empty() ? initial->text : initial->initializer, binding);
                     if (managed && !initial->owned && !initial->initializes_owned)
-                        line(operation("isc_copy", type, types) + "(" + local.place.text + ");");
+                        line(types.ownership_name(type, Ownership::retain) + "(" + local.place.text + ");");
                     clear(*initial);
                     track({type, local.place.text, managed});
                     remember(id, std::move(local));

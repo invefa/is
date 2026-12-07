@@ -7,7 +7,7 @@ struct VmCell {
     VmWord value;
 };
 
-struct VmEnvironment {
+struct VmEnv {
     std::vector<std::shared_ptr<VmCell>> cells;
 };
 

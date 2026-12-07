@@ -948,9 +948,9 @@ class Projection {
             auto slot = routine.slots++;
             locals.emplace(parameter, Local{slot, true, true});
         }
-        const auto& environment = captures.at(ref.id);
-        routine.captures = environment.size();
-        for (auto region : environment)
+        const auto& captured_regions = captures.at(ref.id);
+        routine.captures = captured_regions.size();
+        for (auto region : captured_regions)
             locals.emplace(region, Local{routine.slots++, true, true});
         if (fn.return_target)
             begin_target(*fn.return_target, fn.body->span);

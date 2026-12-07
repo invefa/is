@@ -7,7 +7,6 @@
 namespace islang::native_c {
 std::string number(std::size_t index);
 std::string number(CompentRef index);
-std::string operation(std::string_view prefix, CompentRef type, const Types& types);
 
 struct Program {
     const Compctx& ctx;
@@ -24,11 +23,11 @@ struct Program {
             std::span<const FnExport> exports, std::span<const CompentRef> function_order);
     std::string fn_name(CompentRef id) const;
     static std::string argument(const Fn& fn, std::size_t index);
-    bool takes_environment(CompentRef id) const;
-    std::string environment(CompentRef id) const;
+    bool takes_env(CompentRef id) const;
+    std::string env_type(CompentRef id) const;
     std::string global(CompentRef id);
     std::string signature(CompentRef id);
-    void write_environment(CompentRef id, std::ostream& out);
+    void write_env(CompentRef id, std::ostream& out);
     Status write_export(const FnExport& symbol, std::ostream& out);
 };
 

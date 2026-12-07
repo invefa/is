@@ -21,7 +21,7 @@ Status codegen_native_c(const SemTree& entry, const Compctx& ctx, const Bindings
         if (auto status = native_c::Function(program).write(id, functions); !status)
             return status;
     for (const auto& [id, captures] : program.captures)
-        program.write_environment(id, declarations);
+        program.write_env(id, declarations);
     for (const auto& [id, captures] : program.captures)
         declarations << program.signature(id) << ";\n";
     for (auto id : program.fn_values) {

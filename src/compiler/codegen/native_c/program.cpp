@@ -7,10 +7,6 @@ namespace islang::native_c {
 std::string number(std::size_t index) { return std::to_string(index); }
 std::string number(CompentRef index) { return number(static_cast<std::size_t>(index)); }
 
-std::string operation(std::string_view prefix, CompentRef type, const Types& types) {
-    return std::string(prefix) + number(types.underlying(type));
-}
-
 Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
                  std::span<const FnExport> exports, std::span<const CompentRef> function_order)
     : ctx(ctx), types(ctx, bindings, runtime), captures(find_captures(entry, ctx, exports, &fn_values)) {
@@ -42,11 +38,11 @@ std::string Program::argument(const Fn& fn, std::size_t index) {
     return numbered("arg", index);
 }
 
-bool Program::takes_environment(CompentRef id) const {
+bool Program::takes_env(CompentRef id) const {
     return !captures.at(id).empty() || fn_values.contains(id);
 }
 
-std::string Program::environment(CompentRef id) const { return "IscClosureEnv" + number(id); }
+std::string Program::env_type(CompentRef id) const { return "IscClosureEnv" + number(id); }
 
 std::string Program::global(CompentRef id) {
     types.type(ctx.region_of(id)->type);
@@ -58,7 +54,7 @@ std::string Program::global(CompentRef id) {
 std::string Program::signature(CompentRef id) {
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& type = type_as<FnType>(ctx[fn.signature]);
-    auto separated = takes_environment(id);
+    auto separated = takes_env(id);
     auto text = "static " + types.result(type.result) + " " + fn_name(id) + "(";
     if (separated) {
         runtime.require(Support::owner);
@@ -75,9 +71,9 @@ std::string Program::signature(CompentRef id) {
     return text + ")";
 }
 
-void Program::write_environment(CompentRef id, std::ostream& out) {
+void Program::write_env(CompentRef id, std::ostream& out) {
     const auto& regions = captures.at(id);
-    const auto type = environment(id);
+    const auto type = env_type(id);
     if (regions.empty())
         return;
     runtime.require(Support::owner);
@@ -85,10 +81,10 @@ void Program::write_environment(CompentRef id, std::ostream& out) {
     for (auto region : regions)
         out << "    " << types.cell(ctx.region_of(region)->type) << " *region" << number(region) << ";\n";
     out << "} " << type << ";\n";
-    out << "static void isc_destroy_environment" << number(id) << "(IscOwner *owner) {\n"
-        << "    " << type << " *environment = (" << type << " *)owner;\n";
+    out << "static void isc_destroy_env" << number(id) << "(IscOwner *owner) {\n"
+        << "    " << type << " *env = (" << type << " *)owner;\n";
     for (auto region : regions)
-        out << "    isc_release(&environment->region" << number(region) << "->owner);\n";
+        out << "    isc_release(&env->region" << number(region) << "->owner);\n";
     out << "}\n";
 }
 
@@ -121,7 +117,7 @@ Status Program::write_export(const FnExport& exported, std::ostream& out) {
     if (type.result != Compctx::unit)
         out << "return ";
     out << fn_name(exported.target.id) << '(';
-    const auto takes_owner = takes_environment(exported.target.id);
+    const auto takes_owner = takes_env(exported.target.id);
     if (takes_owner)
         out << "NULL";
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {

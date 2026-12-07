@@ -25,7 +25,7 @@ endfunction()
 compare_backends(routes "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-routes.c" direct)
 if(NOT direct MATCHES "static int32_t isc_fn[0-9]+_score[(]int32_t " OR
-   NOT direct MATCHES "struct IscType[0-9]+_Trip" OR NOT direct MATCHES "field[0-9]+_road" OR
+   NOT direct MATCHES "struct IscStruct[0-9]+_Trip" OR NOT direct MATCHES "field[0-9]+_road" OR
    NOT direct MATCHES "while [(]true[)]" OR direct MATCHES "Stack stack|push[(]&stack|static Value")
     message(FATAL_ERROR "Expected typed C functions, struct fields and loops in route code")
 endif()
@@ -50,6 +50,12 @@ assert(rest.len == 2usize);
 (rest[0] + rest[1], true, "snow \n", 'x')
 ]=])
 compare_backends(scalar "${scalar}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scalar.c" scalar_c)
+if(NOT scalar_c MATCHES "struct IscArray[0-9]+ [{]" OR
+   NOT scalar_c MATCHES "struct IscSlice[0-9]+ [{]" OR
+   NOT scalar_c MATCHES "struct IscTuple[0-9]+ [{]")
+    message(FATAL_ERROR "Expected type-specific names for arrays, slices and tuples")
+endif()
 
 set(compact "${CMAKE_CURRENT_BINARY_DIR}/c-backend-compact.iss")
 file(WRITE "${compact}" [=[
@@ -71,7 +77,7 @@ tuple.0;
 compare_backends(compact "${compact}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-compact.c" compact_c)
 if(compact_c MATCHES "IscUnit|has_payload|size_t identity|unsigned char empty" OR
-   NOT compact_c MATCHES "uint8_t tag;" OR NOT compact_c MATCHES "typedef uint8_t IscType[0-9]+_Color")
+   NOT compact_c MATCHES "uint8_t tag;" OR NOT compact_c MATCHES "typedef uint8_t IscEnum[0-9]+_Color")
     message(FATAL_ERROR "Expected compact function, enum and unit layouts")
 endif()
 
@@ -141,8 +147,8 @@ assert(dependent.second == 42);
 ]=])
 compare_backends(initializers "${initializers}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.c" initializers_c)
-if(NOT initializers_c MATCHES "IscType[0-9]+_Pair isc_local[0-9]+_simple = [{][.]field0_first =" OR
-   NOT initializers_c MATCHES "IscType[0-9]+_Pair isc_local[0-9]+_saved = [(]isc_local[0-9]+_simple[)]" OR
+if(NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_simple = [{][.]field0_first =" OR
+   NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_saved = [(]isc_local[0-9]+_simple[)]" OR
    NOT initializers_c MATCHES "[.]tag = [0-9]+, [.]payload[.]value[0-9]+")
     message(FATAL_ERROR "Expected direct local initialization and aggregate literals")
 endif()
@@ -162,13 +168,15 @@ foreach(source IN LISTS example_sources)
 endforeach()
 
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
-if(closures_c MATCHES "isc_call[0-9]+" OR
-   NOT closures_c MATCHES "[(]IscClosure[0-9]+[)][{] isc_fn[0-9]+, &isc_environment[0-9]+->owner" OR
+if(closures_c MATCHES "isc_call[0-9]+|environment|isc_copy[0-9]+|isc_drop[0-9]+" OR
+   NOT closures_c MATCHES "IscOwner [*]env;" OR
+   NOT closures_c MATCHES "[(]IscClosure[0-9]+[)][{] isc_fn[0-9]+, &isc_env[0-9]+->owner" OR
    NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_a = [(]isc_fn[0-9]+_counter[(]" OR
-   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_same = [(]isc_local[0-9]+_a[)];\n +isc_copy[0-9]+[(]isc_local[0-9]+_same[)];" OR
-   NOT closures_c MATCHES "[(]isc_local[0-9]+_a[)][.]call[(][(]isc_local[0-9]+_a[)][.]environment" OR
+   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_same = [(]isc_local[0-9]+_a[)];\n +IscClosure[0-9]+_retain[(]isc_local[0-9]+_same[)];" OR
+   NOT closures_c MATCHES "IscTuple[0-9]+_release[(]isc_local[0-9]+_pair[)];" OR
+   NOT closures_c MATCHES "[(]isc_local[0-9]+_a[)][.]call[(][(]isc_local[0-9]+_a[)][.]env[)]" OR
    NOT closures_c MATCHES "[(][(]isc_local[0-9]+_pair[)][.]field0[)][.]call[(]")
-    message(FATAL_ERROR "Expected closure values to point directly to their function bodies")
+    message(FATAL_ERROR "Expected direct closure calls and type-specific ownership helpers")
 endif()
 if(NOT closures_c MATCHES "static int32_t (isc_fn[0-9]+(_[a-zA-Z0-9_]+)?)[(]IscOwner [*]isc_owner, int32_t arg0_left[)] [{]")
     message(FATAL_ERROR "Missing capturing recursive function in generated C")
@@ -178,10 +186,10 @@ string(FIND "${closures_c}" "${CMAKE_MATCH_0}" body_start)
 string(SUBSTRING "${closures_c}" ${body_start} -1 recursive_body)
 string(FIND "${recursive_body}" "\n}" body_end)
 string(SUBSTRING "${recursive_body}" 0 ${body_end} recursive_body)
-if(NOT recursive_body MATCHES "IscClosureEnv[0-9]+ [*]isc_environment = [(]IscClosureEnv[0-9]+ [*][)]isc_owner;" OR
+if(NOT recursive_body MATCHES "IscClosureEnv[0-9]+ [*]isc_env = [(]IscClosureEnv[0-9]+ [*][)]isc_owner;" OR
    NOT recursive_body MATCHES "${recursive_fn}[(]isc_owner," OR
    recursive_body MATCHES "isc_allocate[(]")
-    message(FATAL_ERROR "Expected recursive calls to reuse the current C closure environment")
+    message(FATAL_ERROR "Expected recursive calls to reuse the current C closure env")
 endif()
 
 set(closure_calls "${CMAKE_CURRENT_BINARY_DIR}/c-backend-closure-calls.iss")

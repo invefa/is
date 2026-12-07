@@ -297,14 +297,14 @@ RunResult execute(const Artifact& artifact) {
                     artifact.fns[layout.fn].captures != layout.slots.size())
                     return trap(ins.span, "invalid closure layout");
 
-                auto environment = std::make_shared<VmEnvironment>();
-                environment->cells.reserve(layout.slots.size());
+                auto env = std::make_shared<VmEnv>();
+                env->cells.reserve(layout.slots.size());
                 for (auto slot : layout.slots) {
                     if (slot >= slots.size() || !slots[slot])
                         return trap(ins.span, "capture of uninitialized region");
-                    environment->cells.push_back(slots[slot]);
+                    env->cells.push_back(slots[slot]);
                 }
-                stack.emplace_back(VmFnRef{layout.fn, std::move(environment)});
+                stack.emplace_back(VmFnRef{layout.fn, std::move(env)});
                 break;
             }
             case Opcode::constant_str:
@@ -690,7 +690,7 @@ RunResult execute(const Artifact& artifact) {
                     return trap(ins.span, "invalid call operand");
                 const bool indirect = ins.opcode == Opcode::call_indirect;
                 auto index = static_cast<std::size_t>(ins.operand);
-                const VmEnvironment* environment = nullptr;
+                const VmEnv* env = nullptr;
                 if (indirect) {
                     const auto count = index;
                     if (count >= stack.size())
@@ -699,7 +699,7 @@ RunResult execute(const Artifact& artifact) {
                     if (!fn || fn->index >= artifact.fns.size())
                         return trap(ins.span, "invalid indirect fn reference");
                     index = fn->index;
-                    environment = fn->environment.get();
+                    env = fn->env.get();
                     if (artifact.fns[index].parameters != count)
                         return trap(ins.span, "indirect call arity mismatch");
                 }
@@ -709,8 +709,8 @@ RunResult execute(const Artifact& artifact) {
                 if (callee.parameters > callee.slots || callee.parameters > stack.size())
                     return trap(ins.span, "invalid call arguments");
                 if (callee.captures > callee.slots - callee.parameters ||
-                    callee.captures != (environment ? environment->cells.size() : 0))
-                    return trap(ins.span, "invalid fn environment");
+                    callee.captures != (env ? env->cells.size() : 0))
+                    return trap(ins.span, "invalid closure env");
                 if (frames.size() >= max_call_frames)
                     return trap(ins.span, "VM call depth limit exceeded");
 
@@ -719,9 +719,9 @@ RunResult execute(const Artifact& artifact) {
                 const auto first = stack.size() - callee.parameters;
                 for (std::size_t i = 0; i < callee.parameters; ++i)
                     store(invocation.slots[i], stack[first + i]);
-                if (environment) {
+                if (env) {
                     for (std::size_t i = 0; i < callee.captures; ++i)
-                        invocation.slots[callee.parameters + i] = environment->cells[i];
+                        invocation.slots[callee.parameters + i] = env->cells[i];
                 }
                 stack.resize(first - static_cast<std::size_t>(indirect));
                 frames.push_back(std::move(invocation));
