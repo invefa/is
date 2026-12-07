@@ -14,6 +14,7 @@ class Projection {
     const bool record_instructions;
     std::vector<Diag>* const warnings;
     std::set<std::pair<std::size_t, std::size_t>> warned_cycle_sites;
+    std::map<const Default*, DefaultInit> defaults;
     lir::Module    module;
     lir::Fn        routine;
     std::size_t    next_block{};
@@ -693,6 +694,10 @@ class Projection {
         }
         if (auto status = push_path(place, target.span); !status)
             return status;
+        // Index evaluation can initialize the base. Check at the point where
+        // the pointer is formed, and use the tracked field when constructing.
+        if (!is_static && !initialized(place.root.id))
+            return invalid(target.span, "taking an address requires an initialized place");
         emit({lir::Address{slot, depth, writable, is_static}, target.span});
         return std::monostate{};
     }
@@ -827,11 +832,20 @@ class Projection {
         auto local = locals.find(op.target.id);
         if (local == locals.end() || local->second.components)
             return invalid(op.target.span, "default requires a stored field");
-        if (local->second.initialized)
+        const auto mode = local->second.initialized ? DefaultInit::skip :
+            local->second.possibly_initialized ? DefaultInit::conditional : DefaultInit::initialize;
+        if (!record_instructions) {
+            auto [site, inserted] = defaults.try_emplace(&op, mode);
+            if (!inserted && site->second != mode)
+                site->second = DefaultInit::conditional;
+        }
+        if (mode == DefaultInit::skip)
             return std::monostate{};
-        if (!local->second.possibly_initialized)
+        if (mode == DefaultInit::initialize)
             return statement(Assign{op.target, op.source, true});
 
+        auto bypass = locals;
+        bypass.at(op.target.id).initialized = true;
         push_storage_path(local->second, op.target.span);
         emit({lir::Initialized{local->second.slot, local->second.path.size()}, op.target.span});
         const auto initialize = reserve_block();
@@ -841,7 +855,11 @@ class Projection {
         local->second.possibly_initialized = false;
         if (auto status = statement(Assign{op.target, op.source, true}); !status)
             return status;
-        terminate({lir::Jump{join}, op.target.span});
+        if (completes(op.source)) {
+            terminate({lir::Jump{join}, op.target.span});
+            merge_locals(bypass, locals);
+        }
+        locals = std::move(bypass);
         start_block(join, op.target.span);
         return std::monostate{};
     }
@@ -973,12 +991,12 @@ public:
 
     lir::Module take_module() { return std::move(module); }
 
-    std::vector<CompentRef> function_order() const {
+    CheckedProjection take_check() {
         std::vector<CompentRef> order;
         order.reserve(fns.size());
         for (auto function : fns)
             order.push_back(function.id);
-        return order;
+        return {std::move(order), std::move(defaults)};
     }
 
     Status run(const SemTree& entry, Span end, std::span<const FnExport> exports) {
@@ -1024,11 +1042,11 @@ Result<lir::Module> project(const SemTree& entry, const Compctx& ctx, Span end,
     return projection.take_module();
 }
 
-Result<std::vector<CompentRef>> check_projection(const SemTree& entry, const Compctx& ctx, Span end,
+Result<CheckedProjection> check_projection(const SemTree& entry, const Compctx& ctx, Span end,
                                                   std::span<const FnExport> exports, std::vector<Diag>* warnings) {
     Projection projection(ctx, entry, exports, false, warnings);
     if (auto status = projection.run(entry, end, exports); !status)
         return status.error();
-    return projection.function_order();
+    return projection.take_check();
 }
 } // namespace islang

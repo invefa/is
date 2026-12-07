@@ -180,7 +180,7 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
             line("isc_weak_retain(" + target->owner + ");");
         }
         auto result = computed(expr.type, "(" + types.type(expr.type) + "){ &(" + target->text + "), " +
-            target->owner + ", " + target->initialized + ", " + target->union_size + " }");
+            target->owner + ", " + target->union_size + " }");
         if (target->pointer)
             discard(*target->pointer);
         return result;
@@ -397,7 +397,7 @@ Result<Value> Function::value(EntRef ref, Use use) {
         if (!base || !base->reaches())
             return base;
         const auto type = ctx.region_of(member->member)->type;
-        return union_read({type, base->text + ".data", "NULL", "NULL",
+        return union_read({type, base->text + ".data", "NULL",
                            "&" + base->text + ".initialized"});
     }
     if (const auto* field = std::get_if<FieldPlace>(&compent);

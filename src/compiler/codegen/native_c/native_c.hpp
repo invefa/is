@@ -6,7 +6,8 @@
 #include <iosfwd>
 
 namespace islang {
+struct CheckedProjection;
 Status codegen_native_c(const SemTree& entry, const Compctx& ctx, const Bindings& bindings,
-                        std::span<const FnExport> exports, std::span<const CompentRef> functions,
+                        std::span<const FnExport> exports, const CheckedProjection& checked,
                         bool executable, std::ostream& output);
 } // namespace islang

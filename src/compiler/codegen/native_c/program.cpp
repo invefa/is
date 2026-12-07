@@ -8,14 +8,17 @@ std::string number(std::size_t index) { return std::to_string(index); }
 std::string number(CompentRef index) { return number(static_cast<std::size_t>(index)); }
 
 Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
-                 std::span<const FnExport> exports, std::span<const CompentRef> function_order)
-    : ctx(ctx), types(ctx, bindings, runtime), captures(find_captures(entry, ctx, exports, &fn_values)) {
+                 std::span<const FnExport> exports, const CheckedProjection& checked)
+    : ctx(ctx), types(ctx, bindings, runtime), checked(checked),
+      captures(find_captures(entry, ctx, exports, &fn_values)) {
+    for (const auto& [step, mode] : checked.defaults)
+        if (mode == DefaultInit::conditional)
+            conditional_fields.insert(step->target.id);
     for (const auto& binding : bindings)
         names.try_emplace(binding.target, identifier(binding.name));
-    for (auto id : function_order)
+    for (auto id : checked.functions) {
         fn_ids.try_emplace(id, fn_ids.size());
-    for (const auto& [id, regions] : captures) {
-        fn_ids.try_emplace(id, fn_ids.size());
+        const auto& regions = captures.at(id);
         boxed.insert(regions.begin(), regions.end());
     }
     for (std::size_t i = 0; i < ctx.size(); ++i)

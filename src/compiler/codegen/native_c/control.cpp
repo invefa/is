@@ -117,13 +117,16 @@ Result<bool> Function::statement(const SemNode& node) {
         return result->reaches();
     }
     if (const auto* initial = std::get_if<Default>(&node)) {
-        auto destination = place(initial->target);
-        if (!destination)
-            return destination.error();
-        if (destination->initialized == "NULL")
+        const auto mode = program.checked.defaults.at(initial);
+        if (mode == DefaultInit::skip)
+            return true;
+        if (mode == DefaultInit::initialize)
+            return statement(Assign{initial->target, initial->source, true});
+        const auto local = locals.find(initial->target.id);
+        if (local == locals.end() || local->second.default_flag.empty())
             return Diag{DiagId::invalid_operation, initial->target.span,
                         "default initializer requires a stored field"};
-        line("if (!*(" + destination->initialized + ")) {");
+        line("if (!" + local->second.default_flag + ") {");
         ++indent;
         enter();
         auto result = assign({initial->target, initial->source, true}, false);
@@ -134,13 +137,8 @@ Result<bool> Function::statement(const SemNode& node) {
         line("}");
         return true;
     }
-    if (const auto* finish = std::get_if<Finish>(&node)) {
-        auto destination = place(finish->instance);
-        if (!destination)
-            return destination.error();
-        mark_initialized(finish->instance.id, true);
+    if (std::holds_alternative<Finish>(node))
         return true;
-    }
     auto result = value(std::get<DoStmt>(node).value, Use::immediate);
     if (!result)
         return result.error();
@@ -214,8 +212,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
     for (auto capture : captures) {
         auto cell = "isc_env->region" + number(capture);
         auto type = ctx.region_of(capture)->type;
-        remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner",
-                                "&" + cell + "->initialized"}, cell});
+        remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner"}, cell});
     }
     for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
         if (auto status = declare({{fn.parameters[i], fn.body->span}, {}}, program.argument(fn, i));

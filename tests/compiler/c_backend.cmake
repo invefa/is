@@ -294,11 +294,52 @@ execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_BINARY_DIR}/c-backen
 if(status EQUAL 0 OR NOT error MATCHES "outside its lifetime")
     message(FATAL_ERROR "ISVM kept the unregistered callback's captured region alive: ${error}")
 endif()
-check_runtime_diagnostic(uninitialized [=[
+set(uninitialized "${CMAKE_CURRENT_BINARY_DIR}/c-backend-uninitialized.iss")
+file(WRITE "${uninitialized}" [=[
 let mut n: i32;
 let p = &mut n;
 *p = 42;
-]=] "write through pointer requires an initialized place")
+]=])
+foreach(mode --run --emit-c --emit-c-stack)
+    execute_process(COMMAND "${PROGRAM}" ${mode} "${uninitialized}"
+        RESULT_VARIABLE status ERROR_VARIABLE error)
+    if(NOT status EQUAL 1 OR NOT error MATCHES "taking an address requires an initialized place")
+        message(FATAL_ERROR "Expected ${mode} to reject address of uninitialized place: ${error}")
+    endif()
+endforeach()
+
+set(addresses "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initialized-addresses.iss")
+file(WRITE "${addresses}" [=[
+struct Pair { first:i32, second:i32 }
+let pair = Pair{ _.first = 20; let p = &_.first; _.second = *p + 2; };
+let mut data:i32[1];
+let ptr = &data[{ data = [42]; 0 }];
+assert(*ptr == 42);
+pair.first + pair.second
+]=])
+compare_backends(initialized-addresses "${addresses}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initialized-addresses.c" addresses_c)
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
+if("${addresses_c}${closures_c}" MATCHES "bool initialized|isc_initialized|IscFlag")
+    message(FATAL_ERROR "Plain pointers and captured storage must not carry initialization flags")
+endif()
+
+set(defaults "${CMAKE_CURRENT_BINARY_DIR}/c-backend-default-paths.iss")
+file(WRITE "${defaults}" [=[
+struct Sample { value:i32 = 20 }
+fn build(explicit:bool): Sample { Sample{ if explicit { _.value = 22; }; } }
+assert(Sample{42}.value == 42);
+assert(build(true).value == 22);
+assert(build(false).value == 20);
+Sample{}.value
+]=])
+compare_backends(default-paths "${defaults}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-default-paths.c" defaults_c)
+string(REGEX MATCHALL "bool isc_field_written[0-9]+" default_flags "${defaults_c}")
+list(LENGTH default_flags default_flag_count)
+if(NOT default_flag_count EQUAL 1)
+    message(FATAL_ERROR "Only the constructor with a conditional field write needs a default-value flag")
+endif()
 check_runtime_diagnostic(overflow "2147483647 + 1" "i32 overflow")
 check_runtime_diagnostic(bounds "let a = [1]; let i = 2; a[i]" "array index out of bounds")
 

@@ -16,16 +16,10 @@ static _Noreturn void isc_trap(const char *message) {
 )C";
 
 if (used.contains(Support::allocation)) out << R"C(
-typedef struct IscFlag IscFlag;
-struct IscFlag {
-    IscFlag *next;
-    bool initialized;
-};
 struct IscOwner {
     size_t refs;
     void (*destroy)(IscOwner *);
     size_t weak_refs;
-    IscFlag *flags;
 };
 
 typedef union IscAllocation IscAllocation;
@@ -84,14 +78,8 @@ static inline void isc_weak_retain(IscOwner *owner) {
 }
 
 static inline void isc_weak_release(IscOwner *owner) {
-    if (owner && --owner->weak_refs == 0 && owner->refs == 0) {
-        while (owner->flags) {
-            IscFlag *flag = owner->flags;
-            owner->flags = flag->next;
-            isc_deallocate(flag);
-        }
+    if (owner && --owner->weak_refs == 0 && owner->refs == 0)
         isc_deallocate(owner);
-    }
 }
 
 static inline void isc_release(IscOwner *owner) {
@@ -105,27 +93,10 @@ static inline void isc_release(IscOwner *owner) {
 }
 )C";
 
-if (used.contains(Support::field_flag)) out << R"C(
-static inline bool *isc_new_flag(IscOwner *owner) {
-    IscFlag *flag = isc_allocate(sizeof *flag);
-    flag->next = owner->flags;
-    owner->flags = flag;
-    return &flag->initialized;
-}
-)C";
-
 if (used.contains(Support::live_check)) out << R"C(
 static inline void isc_live(const IscOwner *owner) {
     if (owner && !owner->refs)
         isc_trap("pointer refers to a region outside its lifetime");
-}
-)C";
-
-if (used.contains(Support::init_check)) out << R"C(
-static inline void isc_initialized(const bool *initialized, bool write) {
-    if (initialized && !*initialized)
-        isc_trap(write ? "write through pointer requires an initialized place" :
-                        "read of uninitialized region through pointer");
 }
 )C";
 

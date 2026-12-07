@@ -355,7 +355,7 @@ void Types::definition(CompentRef id, std::ostream& out, std::set<CompentRef>& e
     } else if (const auto* pointer = std::get_if<Pointer>(&type)) {
         const std::string_view readonly = pointer->writable ? "" : "const ";
         out << "    " << readonly << name(pointer->target) << " *address;\n"
-            << "    IscOwner *owner;\n    const bool *initialized;\n    "
+            << "    IscOwner *owner;\n    "
             << readonly << "uint8_t *union_size;\n";
     } else if (const auto* fn = std::get_if<FnType>(&type)) {
         out << "    " << (fn->result == Compctx::unit || fn->result == Compctx::never_type
@@ -563,7 +563,7 @@ void Types::write(std::ostream& out) const {
         }
     for (auto id : cells) {
         const auto ctype = "IscCell" + id_text(id);
-        out << "typedef struct { IscOwner owner; bool initialized; " << name(id)
+        out << "typedef struct { IscOwner owner; " << name(id)
             << " value; } " << ctype << ";\n";
         if (managed(id))
             out << "static void isc_destroy_cell" << id_text(id)

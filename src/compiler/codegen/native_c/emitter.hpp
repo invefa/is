@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.hpp"
+#include "compiler/project/project.hpp"
 #include "compiler/semantic/captures.hpp"
 #include <sstream>
 
@@ -12,6 +13,8 @@ struct Program {
     const Compctx& ctx;
     Runtime runtime;
     Types types;
+    const CheckedProjection& checked;
+    std::set<CompentRef> conditional_fields;
     std::set<CompentRef> fn_values;
     FnCaptures captures;
     std::set<CompentRef> boxed;
@@ -20,7 +23,7 @@ struct Program {
     std::map<CompentRef, std::string> globals;
 
     Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
-            std::span<const FnExport> exports, std::span<const CompentRef> function_order);
+            std::span<const FnExport> exports, const CheckedProjection& checked);
     std::string fn_name(CompentRef id) const;
     static std::string argument(const Fn& fn, std::size_t index);
     bool takes_env(CompentRef id) const;
@@ -47,7 +50,6 @@ struct Place {
     CompentRef type;
     std::string text;
     std::string owner{"NULL"};
-    std::string initialized{"NULL"};
     std::string union_size{"NULL"};
     bool indirect{};
     std::optional<Value> pointer{};
@@ -57,6 +59,7 @@ struct Local {
     Place place;
     std::string cell;
     bool components{};
+    std::string default_flag{};
 };
 
 class Function {
@@ -116,7 +119,7 @@ class Function {
     void move(const Place& destination, Value value);
     void move(const Value& destination, Value value);
     void assign_value(const Place& destination, Value value);
-    void mark_initialized(CompentRef id, bool whole);
+    void mark_field_written(CompentRef id);
 
     Result<Place> place(EntRef ref);
     Result<std::string> index_access(CompentRef type, std::string_view base, EntRef index);

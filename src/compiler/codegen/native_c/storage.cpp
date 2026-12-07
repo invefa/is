@@ -144,9 +144,7 @@ void Function::move(const Value& destination, Value value) {
 void Function::assign_value(const Place& destination, Value value) {
     if (destination.indirect) {
         program.runtime.require(Support::live_check);
-        program.runtime.require(Support::init_check);
         line("isc_live(" + destination.owner + ");");
-        line("isc_initialized(" + destination.initialized + ", true);");
     }
     if (destination.union_size != "NULL" && representation_bytes(ctx.basetype_kind(destination.type))) {
         program.runtime.require(Support::union_write);
@@ -168,8 +166,6 @@ void Function::assign_value(const Place& destination, Value value) {
         return;
     }
     move(destination, std::move(value));
-    if (!destination.indirect && destination.initialized != "NULL")
-        line("*(" + destination.initialized + ") = true;");
 }
 
 Result<std::string> Function::index_access(CompentRef type, std::string_view base, EntRef index) {
@@ -255,7 +251,7 @@ Result<Place> Function::place(EntRef ref) {
         program.runtime.require(Support::live_check);
         line("isc_live(" + pointer->text + ".owner);");
         return Place{indirect->type, "(*" + pointer->text + ".address)", pointer->text + ".owner",
-                     pointer->text + ".initialized", pointer->text + ".union_size", true, *pointer};
+                     pointer->text + ".union_size", true, *pointer};
     }
     return invalid(ref.span, "place has no storage in this function");
 }
@@ -289,12 +285,6 @@ Result<Value> Function::read(Place place, Span, Use use, bool for_update) {
         return never;
     if (place.type == Compctx::unit)
         return Value{};
-    if (place.indirect) {
-        program.runtime.require(Support::live_check);
-        program.runtime.require(Support::init_check);
-        line("isc_live(" + place.owner + ");");
-        line("isc_initialized(" + place.initialized + ", " + (for_update ? "true" : "false") + ");");
-    }
     if (place.pointer)
         use = Use::stored;
     auto result = place.union_size != "NULL" && representation_bytes(ctx.basetype_kind(place.type))
@@ -316,7 +306,7 @@ Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
             return selection.error();
         if (selection->empty())
             return never;
-        return read({index.type, *selection, base->owner, base->initialized, "NULL",
+        return read({index.type, *selection, base->owner, "NULL",
                      base->indirect, base->pointer}, span, use);
     }
     auto base = value(index.base);
@@ -349,13 +339,13 @@ Result<Value> Function::assign(const Assign& assignment, bool yields_value) {
         assign_value(*destination, {source->type, source->text, false});
         if (destination->pointer)
             discard(*destination->pointer);
-        mark_initialized(assignment.target.id, true);
+        mark_field_written(assignment.target.id);
         return source;
     }
     assign_value(*destination, *source);
     if (destination->pointer)
         discard(*destination->pointer);
-    mark_initialized(assignment.target.id, true);
+    mark_field_written(assignment.target.id);
     return Value{};
 }
 
@@ -380,32 +370,18 @@ Result<Value> Function::update(const Update& op, Span span) {
     return op.old_value ? *before : after;
 }
 
-void Function::mark_initialized(CompentRef id, bool whole) {
+void Function::mark_field_written(CompentRef id) {
     auto current = locals.find(id);
-    if (current != locals.end() && current->second.components) {
-        const auto& place = current->second.place;
-        const auto& structure = type_as<Struct>(ctx[types.underlying(place.type)]);
-        std::string ready = "true";
-        for (auto field : structure.fields) {
-            auto child_id = ctx.find_field_place(id, field);
-            auto child = child_id ? locals.find(*child_id) : locals.end();
-            if (child == locals.end()) {
-                ready = "false";
-                continue;
-            }
-            const auto& flag = child->second.place.initialized;
-            if (whole) {
-                if (flag != "NULL")
-                    line("*(" + flag + ") = true;");
-            } else if (flag != "NULL") {
-                ready += " && *(" + flag + ")";
-            }
-        }
-        if (place.initialized != "NULL")
-            line("*(" + place.initialized + ") = " + ready + ";");
+    if (current == locals.end())
+        return;
+    if (!current->second.default_flag.empty())
+        line(current->second.default_flag + " = true;");
+    if (current->second.components) {
+        const auto& structure = type_as<Struct>(ctx[types.underlying(current->second.place.type)]);
+        for (auto field : structure.fields)
+            if (auto child = ctx.find_field_place(id, field))
+                mark_field_written(*child);
     }
-    if (const auto* field = std::get_if<FieldPlace>(&ctx[id]); field && locals.contains(field->base))
-        mark_initialized(field->base, false);
 }
 
 Status Function::declare(const Declare& declaration, std::optional<std::string> parameter) {
@@ -418,14 +394,8 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
         const auto& parent = existing->second.place;
         local.place.text = "(" + parent.text + ")." + types.field(parent.type, ctx.field_position(*field));
         local.place.owner = parent.owner;
-        if (parent.owner == "NULL") {
-            auto flag = variable("bool", "field_initialized", "false");
-            local.place.initialized = "&" + flag;
-        } else {
-            program.runtime.require(Support::field_flag);
-            auto flag = variable("bool *", "field_initialized", "isc_new_flag(" + parent.owner + ")");
-            local.place.initialized = flag;
-        }
+        if (program.conditional_fields.contains(id))
+            local.default_flag = variable("bool", "field_written", "false");
     } else {
         auto named = program.names.find(id);
         const std::string_view binding = named == program.names.end() ? std::string_view{} : named->second;
@@ -437,7 +407,6 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
                 line(local.cell + "->owner.destroy = isc_destroy_cell" + number(type) + ";");
             local.place.text = local.cell + "->value";
             local.place.owner = "&" + local.cell + "->owner";
-            local.place.initialized = "&" + local.cell + "->initialized";
             scopes.back().cleanup.push_back({"isc_release(" + local.place.owner + ");", {}});
         } else if (parameter) {
             local.place.text = *parameter;
@@ -480,8 +449,6 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
     }
     const auto destination = local.place;
     remember(id, std::move(local));
-    if (declaration.components)
-        mark_initialized(id, false);
     if (parameter) {
         assign_value(destination, Value{type, std::move(*parameter), false});
     } else if (declaration.initial) {

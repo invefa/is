@@ -449,9 +449,11 @@ check(--run "let mut a = 0; let p = &mut a; let q = &p; *q = &mut a;" 1 "immutab
 check(--run "struct S { x: i32 }; let s = S{42}; let p = &s; p.x = 0;" 1 "immutable region through pointer")
 check(--run "use Bad = i32 mut*;" 1 "mut must qualify the target of a pointer")
 check(--run "use Bad = mut*^i32;" 1 "mut must qualify the target of a pointer")
-check(--run "let a:i32; let p = &a; a = 42; let q = &*p; *q" 0 "42")
-check(--run "let a:i32; let p = &a; *p" 1 "read of uninitialized region through pointer")
-check(--run "let mut a:i32; let p = &mut a; *p = 42;" 1 "write through pointer requires an initialized place")
+check(--run "let a:i32; a = 42; let p = &a; let q = &*p; *q" 0 "42")
+check(--run "let a:i32; let p = &a;" 1 "taking an address requires an initialized place")
+check(--run "let mut a:i32; let p = &mut a; *p = 42;" 1 "taking an address requires an initialized place")
+check(--run "let c = true; let n:i32; if c { n = 42; } else { n = 0; }; *(&n)" 0 "42")
+check(--run "let c = true; let n:i32; if c { n = 42; }; let p = &n;" 1 "taking an address requires an initialized place")
 check(--run "fn make():i32[1] { [42] } &make()[0]" 1 "address requires a place")
 check(--run "let p = { let local = 42; done &local; }; *p" 1 "outside its lifetime")
 check(--run "fn make():i32* { let n = 42; return &n; } let p = make(); *p" 1 "outside its lifetime")
@@ -557,15 +559,24 @@ check(--run [=[
 struct Coordinate { value:i32 }
 struct Point { coordinate:Coordinate, alias:i32* }
 let mut point = Point{
-    use whole = &_.coordinate;
-    use part = &_.coordinate.value;
     _.coordinate.value = 20;
+    let whole = &_.coordinate;
+    let part = &_.coordinate.value;
     alias: part;
     assert(whole.value == 20);
 };
 point.coordinate.value = 42;
 *point.alias
 ]=] 0 "42")
+check(--run [=[
+struct Pair { first:i32, second:i32 }
+let pair = Pair{ _.first = 20; let p = &_.first; _.second = *p + 2; };
+pair.second
+]=] 0 "22")
+check(--run [=[
+struct Pair { first:i32, second:i32 }
+let pair = Pair{ _.first = 20; let p = &_; _.second = 22; };
+]=] 1 "taking an address requires an initialized place")
 check(--run ".x" 1 "no construction subject")
 check(--run "let mut x=20; use { a=10,b=12 } in x+=a+b; x" 0 "42")
 check(--run "let mut x=20; use a=22 in x+=a; a" 1 "unknown name")

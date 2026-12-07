@@ -485,9 +485,6 @@ RunResult execute(const Artifact& artifact) {
                 const auto selected_value = selected(cell->value, pointer->path);
                 if (!selected_value)
                     return trap(ins.span, "invalid pointer location");
-                if (!initialized(*selected_value))
-                    return trap(ins.span, write ? "write through pointer requires an initialized place" :
-                                                  "read of uninitialized region through pointer");
                 if (write) {
                     if (!pointer->writable)
                         return trap(ins.span, "cannot modify immutable region through pointer");

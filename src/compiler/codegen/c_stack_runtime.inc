@@ -251,16 +251,12 @@ static inline void indirect(Stack *stack, int write) {
     Value pointer = pop(stack);
     if (!pointer.cell->live)
         trap("pointer refers to a region outside its lifetime");
-    Value value = selected(pointer.cell->value, pointer.items, pointer.length);
-    if (!initialized(value))
-        trap(write ? "write through pointer requires an initialized place" :
-                     "read of uninitialized region through pointer");
     if (write) {
         if (!pointer.bits)
             trap("cannot modify immutable region through pointer");
         pointer.cell->value = replace(pointer.cell->value, pointer.items, pointer.length, pop(stack));
     } else {
-        push(stack, value);
+        push(stack, selected(pointer.cell->value, pointer.items, pointer.length));
     }
 }
 

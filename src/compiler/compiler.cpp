@@ -57,11 +57,11 @@ std::optional<Diag> emit_c(const Sources& sources, std::ostream& output,
                 return lir.error();
             return codegen_c(*lir, output, {end, end});
         }
-        auto functions = check_projection(module.entry, module.ctx, {end, end}, module.native_exports, warnings);
-        if (!functions)
-            return functions.error();
+        auto projection = check_projection(module.entry, module.ctx, {end, end}, module.native_exports, warnings);
+        if (!projection)
+            return projection.error();
         return codegen_native_c(module.entry, module.ctx, module.bindings, module.native_exports,
-                                *functions, !module.entry_error, output);
+                                *projection, !module.entry_error, output);
     }();
     if (!status)
         return status.error();

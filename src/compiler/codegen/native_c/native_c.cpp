@@ -4,9 +4,9 @@
 
 namespace islang {
 Status codegen_native_c(const SemTree& entry, const Compctx& ctx, const Bindings& bindings,
-                        std::span<const FnExport> exports, std::span<const CompentRef> function_order,
+                        std::span<const FnExport> exports, const CheckedProjection& checked,
                         bool executable, std::ostream& output) {
-    native_c::Program program(ctx, bindings, entry, exports, function_order);
+    native_c::Program program(ctx, bindings, entry, exports, checked);
     std::ostringstream functions, linkage, declarations;
     native_c::Types::FnNumbers fn_numbers;
     if (executable) {
@@ -17,14 +17,16 @@ Status codegen_native_c(const SemTree& entry, const Compctx& ctx, const Bindings
         if (auto status = native_c::Function(program).entry(entry, functions); !status)
             return status;
     }
-    for (const auto& [id, captures] : program.captures)
+    for (auto id : checked.functions)
         if (auto status = native_c::Function(program).write(id, functions); !status)
             return status;
-    for (const auto& [id, captures] : program.captures)
+    for (auto id : checked.functions)
         program.write_env(id, declarations);
-    for (const auto& [id, captures] : program.captures)
+    for (auto id : checked.functions)
         declarations << program.signature(id) << ";\n";
-    for (auto id : program.fn_values) {
+    for (auto id : checked.functions) {
+        if (!program.fn_values.contains(id))
+            continue;
         const auto signature = program.types.underlying(std::get<Fn>(ctx[id]).signature);
         fn_numbers[signature].emplace_back(program.fn_name(id), program.fn_ids.at(id));
     }
