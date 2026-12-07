@@ -135,7 +135,8 @@ class Function {
     void mark_field_written(CompentRef id);
 
     Result<Place> place(EntRef ref);
-    Result<std::string> index_access(CompentRef type, std::string_view base, EntRef index);
+    Result<std::string> index_access(CompentRef type, std::string_view base, EntRef index,
+                                     bool bounds_proven);
     Result<Value> read(Place place, Span span, Use use = Use::stored);
     Result<Value> subscript(const ArrayIndex& index, Span span, Use use);
     Result<Value> union_read(const Place& place);

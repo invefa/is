@@ -28,7 +28,8 @@ PattKey patt_key(const Patt& pattern, const Compctx& ctx) {
     PattKey key{pattern.op, {}, {}, pattern.capture ? pattern.capture->text : "",
         pattern.shapes, pattern.writable, pattern.optional_access, pattern.optional_initial, {}, pattern.binding_kind, pattern.gaps,
         pattern.unordered, {}, pattern.operation, pattern.reference ? pattern.reference->text : "",
-        pattern.signature_kind, pattern.relations, pattern.repeats, pattern.span, {}, pattern.capture_exported};
+        pattern.signature_kind, pattern.relations, pattern.repeats, pattern.span, {}, pattern.capture_exported,
+        pattern.rest_capture ? pattern.rest_capture->text : ""};
     if (pattern.lexical)
         for (const auto& item : pattern.lexical->items)
             key.lexical.emplace_back(item.token ? item.token->spelling : "", item.pattern

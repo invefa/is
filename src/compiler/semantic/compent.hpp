@@ -132,6 +132,7 @@ struct TupleInit {
 struct ArrayIndex {
     CompentRef type;
     EntRef     base, index;
+    bool bounds_proven{};
 };
 
 struct FnType {

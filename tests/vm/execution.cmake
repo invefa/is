@@ -744,6 +744,13 @@ next()]=] 0 "42")
 check(--run "const { static let count: i32 = 42; done count; }" 1 "static declaration requires a runtime scope")
 check(--run "fn invalid(n: i32) { static let count: i32 = n; count }; invalid(42)" 1 "compile-time constant")
 check(--run "const match i32 { bool => 42 }" 1 "no matching compile-time arm")
+check(--run "let input = [1, 2]; match input { [2, ..?] => 42, _ => 0 }" 1
+      "runtime sequence pattern requires statically determined positions")
+check(--run "let input = [1, 2]; match input { [..., 2, ...] => 42, _ => 0 }" 1
+      "runtime sequence pattern requires statically determined positions")
+check(--run "match 2 { use n = 2; _ => 42 }" 1 "expected")
+check(--run "match true { patt:i32: _ => 42, _ => 0 }" 1 "match pattern cannot match the subject type")
+check(--run "const match [1, 2, 3] { [as first, 1, ..?] => first }" 0 "2")
 
 check(--run [=[fn next_in_space(): i32 {
     space Outer { pub space Inner { pub static mut ticks: i32 = 40; }; }

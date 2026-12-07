@@ -29,6 +29,8 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         }
         if (const auto* loop = std::get_if<parser::While>(&parsent[operand].as))
             return construct_loop(*loop, env, node.span, position);
+        if (const auto* match = std::get_if<parser::Match>(&parsent[operand].as))
+            return construct_match(*match, env, node.span, position);
     }
     if (auto exit = std::get_if<parser::Exit>(&node.as); exit &&
         (exit->kind == ExitKind::done || (mode == Construction::constscope &&

@@ -173,7 +173,8 @@ void Function::assign_value(const Place& destination, Value value) {
     move(destination, std::move(value));
 }
 
-Result<std::string> Function::index_access(CompentRef type, std::string_view base, EntRef index) {
+Result<std::string> Function::index_access(CompentRef type, std::string_view base, EntRef index,
+                                           bool bounds_proven) {
     type = types.underlying(type);
     if (has_type<Tuple>(ctx[type]) || has_type<Struct>(ctx[type])) {
         auto position = ctx.integer_value(index.id);
@@ -187,6 +188,8 @@ Result<std::string> Function::index_access(CompentRef type, std::string_view bas
     if (!offset->reaches())
         return std::string{};
     auto result = "(" + std::string(base) + ")";
+    if (bounds_proven)
+        return result + ".data[" + offset->text + "]";
     const auto* array = type_if<Array>(&ctx[type]);
     const auto extent = array ? number(static_cast<std::size_t>(array->extent)) : result + ".length";
     if (array) {
@@ -225,7 +228,7 @@ Result<Place> Function::place(EntRef ref) {
         if (!base || base->type == Compctx::never_type)
             return base;
         auto projected = *base;
-        auto selection = index_access(base->type, base->text, subscript->index);
+        auto selection = index_access(base->type, base->text, subscript->index, subscript->bounds_proven);
         if (!selection)
             return selection.error();
         if (selection->empty())
@@ -286,7 +289,7 @@ Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
             return base.error();
         if (base->type == Compctx::never_type)
             return never;
-        auto selection = index_access(base->type, base->text, index.index);
+        auto selection = index_access(base->type, base->text, index.index, index.bounds_proven);
         if (!selection)
             return selection.error();
         if (selection->empty())
@@ -296,7 +299,7 @@ Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
     auto base = value(index.base);
     if (!base || !base->reaches())
         return base;
-    auto selection = index_access(base->type, base->text, index.index);
+    auto selection = index_access(base->type, base->text, index.index, index.bounds_proven);
     if (!selection)
         return selection.error();
     if (selection->empty())

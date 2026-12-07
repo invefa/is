@@ -49,6 +49,7 @@ enum class Sugar {
     boundary_expansion,
     positional_initializer,
     external_application,
+    match_pattern_omission,
 };
 using Sugars = std::set<Sugar>;
 
@@ -99,6 +100,7 @@ inline constexpr std::pair<Sugar, std::string_view> sugar_names[]{
     {Sugar::boundary_expansion, "boundary_expansion"},
     {Sugar::positional_initializer, "positional_initializer"},
     {Sugar::external_application, "external_application"},
+    {Sugar::match_pattern_omission, "match_pattern_omission"},
 };
 
 constexpr std::optional<Sugar> find_sugar(std::string_view spelling) {

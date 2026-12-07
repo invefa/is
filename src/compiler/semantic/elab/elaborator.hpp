@@ -222,7 +222,7 @@ class Elaborator {
     Status validate_patt(CompentRef pattern, Span span) const;
     Result<PattMatch> match_patt(CompentRef pattern, EntRef subject, bool runtime = false,
                                        std::optional<CompentRef> variant = {},
-                                       std::span<const PattCapture> captures = {});
+                                       std::span<const PattCapture> captures = {}, bool comptime = false);
     Result<CompentRef> apply_patt(const parser::PattApplication& syntax, const semantic::LexicalScope& env,
                                 bool runtime = false);
     Status bind_captures(const std::vector<PattCapture>& captures, semantic::LexicalScope& env,

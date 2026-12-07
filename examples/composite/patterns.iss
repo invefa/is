@@ -40,6 +40,15 @@ assert_const<concept { value_region <=> count_region }!>;
 use patt [as first_other, 1, ..?] = [1, 2, 3];
 assert_const<first_other == 2>;
 
+// A value pattern uses the slice length to locate the fixed ends and the remainder.
+fn middle_length(items: i32[]): usize => match items {
+    patt:i32[]: [1, ... as middle, 2] => middle.len,
+    _ => 0usize,
+};
+let values = [1, 20, 22, 2];
+assert(middle_length(values[..]) == 2usize);
+assert(middle_length(values[0..1]) == 0usize);
+
 use SampleOrText = Sample | str;
 assert_const<concept { SampleOrText => patt |str, Sample| as: type }!>;
 
@@ -47,6 +56,11 @@ assert_const<concept { SampleOrText => patt |str, Sample| as: type }!>;
 use reading = first_ready(samples);
 use patt: ((as Inspect)(as Input, ...)) = reading;
 assert(Inspect(Input) == 20);
+fn add(a: i32, b: i32): i32 => a + b;
+use pending = add(20, 22);
+use patt: ((as Invoke)(... as Inputs)) = pending;
+assert_const<concept { Inputs => patt <20, 22> }!>;
+assert(Invoke(20, 22) == 42);
 
 // An initializer pattern captures the input to the field, before construction runs.
 use Build = Sample{count: 20};

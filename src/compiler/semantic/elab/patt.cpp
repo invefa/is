@@ -8,6 +8,8 @@ Elaborator::PattNames Elaborator::guaranteed_patt_names(CompentRef ref, bool rep
     PattNames names;
     if (pattern.capture)
         names.emplace(pattern.capture->text, pattern.capture->span);
+    if (pattern.rest_capture)
+        names.emplace(pattern.rest_capture->text, pattern.rest_capture->span);
     for (std::size_t i = 0; i < pattern.parts.size(); ++i) {
         const bool packed = repeated || std::ranges::binary_search(pattern.repeats, i);
         if (pattern.optional_initial && i == 1 && !packed)
@@ -48,6 +50,13 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     bool sum_child = false;
     Patt pattern{PattOp::any};
     pattern.gaps = syntax.gaps;
+    if (syntax.rest_capture && syntax.rest_capture->text != "_") {
+        if (syntax.gaps.size() != 1 || !syntax.repeats.empty())
+            return Diag{DiagId::invalid_operation, node.span,
+                        "rest capture requires a uniquely positioned gap"};
+        pattern.rest_capture = syntax.rest_capture;
+        pattern.capture_source = source;
+    }
     pattern.capture_exported = syntax.capture_exported;
     pattern.unordered = syntax.unordered;
     pattern.operation = syntax.operation;
@@ -71,6 +80,30 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     };
     switch (kind) {
         case Syntax::any: break;
+        case Syntax::typed_value: {
+            auto is_wildcard = [&](parser::ParsentRef ref) {
+                const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
+                return name && !name->builtin && name->text == "_";
+            };
+            pattern.op = PattOp::typed_value;
+            if (is_wildcard(*syntax.operand))
+                break;
+            auto type_ref = *syntax.operand;
+            if (const auto* array = std::get_if<parser::Subscript>(&parsent[type_ref].as);
+                array && is_wildcard(array->index)) {
+                pattern.op = PattOp::array_value;
+                type_ref = array->base;
+            }
+            auto type = elaborate_compent(type_ref, env);
+            if (!type)
+                return type.error();
+            if (!ctx.is_type(*type))
+                return Diag{DiagId::expected_type, parsent[type_ref].span,
+                            "expected a type in the value pattern head"};
+            pattern.operand = *type;
+            enumeration = has_type<Enum>(ctx[*type]) ? std::optional{*type} : std::nullopt;
+            break;
+        }
         case Syntax::place: pattern.op = PattOp::place; break;
         case Syntax::span: {
             auto scalar = [&](parser::ParsentRef ref) -> Result<Number> {
@@ -374,6 +407,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
     // A later pattern can only refer to captures guaranteed by every alternative.
     const auto prior = kind == Syntax::either ? names : PattNames{};
     for (std::size_t i = 0; i < syntax.parts.size(); ++i) {
+        if (pattern.rest_capture && pattern.gaps.front() == i)
+            names.try_emplace(pattern.rest_capture->text, pattern.rest_capture->span);
         const bool optional_initializer = pattern.optional_initial && i == 1;
         auto branch_names = optional_initializer ? names : prior;
         auto& captures = kind == Syntax::either || optional_initializer ? branch_names : names;
@@ -390,9 +425,10 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         }
         const auto child_domain = kind == Syntax::sum || sum_child || kind == Syntax::signature ||
             kind == Syntax::array_type || kind == Syntax::pointer_type || kind == Syntax::slice_type ||
-            kind == Syntax::nominal ? PattDomain::entity : domain;
+            kind == Syntax::nominal ? PattDomain::entity :
+            kind == Syntax::typed_value ? PattDomain::value : domain;
         auto child = elaborate_patt(syntax.parts[i], env, kind == Syntax::either ||
-            kind == Syntax::capture || kind == Syntax::constraint ? enumeration :
+            kind == Syntax::capture || kind == Syntax::constraint || kind == Syntax::typed_value ? enumeration :
             std::nullopt, captures, child_domain, sum_child);
         if (kind == Syntax::either) {
             if (i == 0)
@@ -431,6 +467,8 @@ Result<CompentRef> Elaborator::elaborate_patt(parser::ParsentRef ref, const sema
         return pattern.parts.front();
     if (pattern.capture)
         names.try_emplace(pattern.capture->text, pattern.capture->span);
+    if (pattern.rest_capture)
+        names.try_emplace(pattern.rest_capture->text, pattern.rest_capture->span);
 
     const auto any = [&](CompentRef part) { return std::get<Patt>(ctx[part]).op == PattOp::any; };
     if (pattern.op == PattOp::signature) {
@@ -524,6 +562,8 @@ Status Elaborator::validate_patt(CompentRef id, Span span) const {
         Names names;
         if (pattern.capture)
             names.insert(pattern.capture->text);
+        if (pattern.rest_capture)
+            names.insert(pattern.rest_capture->text);
         for (std::size_t i = 0; i < pattern.parts.size(); ++i) {
             auto inner = recurse(recurse, pattern.parts[i]);
             if (!inner)

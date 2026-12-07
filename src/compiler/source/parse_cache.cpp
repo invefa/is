@@ -70,7 +70,7 @@ struct Relocate {
     void operator()(PattTerm::TupleSelector& x) const { (*this)(x.name, x.pattern); }
     void operator()(PattTerm& x) const {
         (*this)(x.parts, x.operand, x.name, x.fields, x.binding_constraints,
-                x.tuple_selectors, x.initialization_targets);
+                x.tuple_selectors, x.initialization_targets, x.rest_capture);
     }
     void operator()(PattExpression& x) const { (*this)(x.term); }
     void operator()(PattApplication& x) const { (*this)(x.pattern, x.subject); }
@@ -78,7 +78,7 @@ struct Relocate {
     void operator()(Concept::Setup& x) const { (*this)(x.scope); }
     void operator()(Concept& x) const { (*this)(x.requirements, x.setup); }
     void operator()(MatchArm& x) const { (*this)(x.pattern, x.value); }
-    void operator()(Match& x) const { (*this)(x.subject, x.arms); }
+    void operator()(Match& x) const { (*this)(x.subject, x.arms, x.label); }
     void operator()(Conditional& x) const { (*this)(x.condition, x.consequent, x.alternative); }
     void operator()(While& x) const {
         (*this)(x.condition, x.body, x.alternative, x.label);

@@ -61,6 +61,7 @@ struct EnumComponent {
 struct SliceRange {
     EntRef                base;
     std::optional<EntRef> lower, upper;
+    bool bounds_proven{};
 };
 
 struct Length {

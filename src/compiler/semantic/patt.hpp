@@ -10,7 +10,7 @@ namespace parser { struct Parsent; }
 enum class PattOp { any, exact, constraint, capture, either, tuple, pack, array, structure,
                        variant, sum_variant, shape, bindings, array_type, slice_type, pointer_type,
                        region, expr_operation, name_binding, reference, signature, nominal, sum, concept_structure,
-                       construction, pattern_structure, span, lexical, place, tuple_type, expression, predicate, scope_body, constscope_result };
+                       construction, pattern_structure, span, lexical, place, tuple_type, expression, predicate, scope_body, constscope_result, typed_value, array_value };
 
 struct SpanPattern {
     Number first, last;
@@ -63,6 +63,7 @@ struct Patt {
     std::optional<SpanPattern> span{};
     std::shared_ptr<const LexicalMatcher> lexical{};
     bool capture_exported{true};
+    std::optional<parser::Name> rest_capture;
 
     std::uint64_t category_mask() const {
         return !writable && parts.empty() ? shapes : 0;
@@ -92,6 +93,7 @@ struct PattKey {
     std::vector<std::pair<std::string, std::optional<std::size_t>>> lexical;
 
     bool capture_exported;
+    std::string rest_capture;
     auto operator<=>(const PattKey&) const = default;
 };
 

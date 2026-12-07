@@ -142,7 +142,7 @@ assert(px + py == 42);
 assert(calls == 3);
 assert(match read_points() {
     [Point { horizontal: 21, ... }, ...] => 0,
-    [Point { y: as n, x: 20, ..? }, Point { ..., y: 1 }] => n + 20,
+    [Point { y: as n, x: 20, ... }, Point { ..., y: 1 }] => n + 20,
     _ => 0,
 } == 42);
 assert(calls == 4);
@@ -313,13 +313,13 @@ fn sequence() {
     pattern_calls += 1;
     [1, 2, 3]
 }
-assert((match sequence() { [as found, 1, ..?] => found, _ => 0 }) == 2);
+assert((match sequence() { [1, as found, ...] => found, _ => 0 }) == 2);
 assert((match sequence() { [..., 2, as following] => following, _ => 0 }) == 3);
 assert(pattern_calls == 2);
-let many = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1];
-assert(match many { [0, 1, 1, 3, 5, 10, ..?] => true, _ => false });
-assert(!(match many { [0, 1, 1, 1, 5, 10, ..?] => true, _ => false }));
-assert((match many { [as spare, 0, 1, 1, 3, 5, 10, ..?] => spare, _ => -1 }) == 2);
+use Many = const [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 1];
+assert_const<const match Many { [0, 1, 1, 3, 5, 10, ..?] => true, _ => false }>;
+assert_const<!const match Many { [0, 1, 1, 1, 5, 10, ..?] => true, _ => false }>;
+assert_const<(const match Many { [as spare, 0, 1, 1, 3, 5, 10, ..?] => spare, _ => -1 }) == 2>;
 
 let mut total_expr = 20;
 use Addition = total_expr + 22;
@@ -715,7 +715,31 @@ use MatchExit = const {
     match i32 { i32 => done 42, _ => missing };
     0
 };
-assert_const<MatchExit == 42>;
+assert_const<MatchExit == 0>;
+assert_const<(const { match@_ i32 { i32 => { done 42; } }; 0 }) == 42>;
+assert_const<(const match@selected_type i32 { i32 => done:selected_type 42 }) == 42>;
+use Head = patt:i32: (1 | 2) as hit;
+assert_const<concept { (1 + 1) => Head }!>;
+assert_const<!concept { (1 + 2) => Head }!>;
+assert(match 2 { patt:_: Head => hit == 2, _ => false });
+assert(match (20, 22) { patt:(i32, i32): (as x, as y) => { done x + y; } } == 42);
+assert({ match@_ true { _ => { done 42; } }; 0 } == 42);
+assert(match [1, 20, 22, 2] {
+    patt:i32[_]: [1, ... as middle, 2] => middle[0] + middle[1],
+    _ => 0,
+} == 42);
+fn read_middle(items: i32[]): i32 => match items {
+    patt:i32[]: [1, ... as middle, 2] => middle[0] + middle[1],
+    _ => 0,
+};
+let sequence_items = [1, 20, 22, 2];
+assert(read_middle(sequence_items[..]) == 42);
+assert(read_middle(sequence_items[0..1]) == 0);
+use patt <i32, ... as Middle, bool> = <i32, str, u8, bool>;
+assert_const<concept { Middle => patt <str, u8> }!>;
+use patt: (... as HeadItems, as Ends) = (20, 22);
+assert_const<Ends == 22>;
+assert_const<concept { HeadItems => patt <20> }!>;
 
 use HiddenCapture = patt <as !pub seed, seed as kept> = <42, 42>;
 assert_const<HiddenCapture::kept == 42>;
@@ -741,3 +765,17 @@ fn choose_with_hidden_captures(x: i32): i32 {
 }
 assert(choose_with_hidden_captures(20) == 22);
 assert(choose_with_hidden_captures(42) == 42);
+
+fn by_sign(x: i8): bool => match x {
+    -128i8..=-1i8 => false,
+    0i8..=127i8 => true,
+};
+assert(!by_sign(-128i8) && by_sign(127i8));
+fn length_class(items: i32[]): i32 => match items {
+    [] => 0,
+    [_] => 1,
+    [_, ..., _] => 2,
+};
+assert(length_class(sequence_items[0..0]) == 0);
+assert(length_class(sequence_items[0..1]) == 1);
+assert(length_class(sequence_items[..]) == 2);

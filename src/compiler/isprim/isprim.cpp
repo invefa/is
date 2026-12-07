@@ -1336,9 +1336,13 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             return output;
         } else if constexpr (std::is_same_v<T, Match>) {
             auto arms = join(item.arms, ",\n", [&](const auto& arm) {
-                return indent(expression(arm.pattern) + " => " + expression(arm.value));
+                auto pattern = expression(arm.pattern);
+                if (!retain(Sugar::match_pattern_omission))
+                    pattern = (pattern.starts_with(':') ? "patt" : "patt ") + pattern;
+                return indent(pattern + " => " + expression(arm.value));
             });
-            return "match " + operand(item.subject) + " {\n" + arms + "\n}";
+            auto label = item.label ? expression(*item.label) : std::string{};
+            return "match" + label + " " + operand(item.subject) + " {\n" + arms + "\n}";
         } else if constexpr (std::is_same_v<T, PattExpression>) {
             auto term = expression(item.term);
             return (term.starts_with(':') ? "patt" : "patt ") + term;
@@ -1359,6 +1363,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             };
             switch (item.kind) {
                 case Syntax::any: return "_";
+                case Syntax::typed_value:
+                    return ":" + expression(*item.operand) + ": " + expression(item.parts.front());
                 case Syntax::place:
                     return (item.optional_access ? "mut? " : item.writable ? "mut " : "") + description(item.parts.front()) + " = ...";
                 case Syntax::span: {
@@ -1506,7 +1512,7 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     std::vector<std::string> entries;
                     for (std::size_t i = 0; i <= item.parts.size(); ++i) {
                         if (std::ranges::binary_search(item.gaps, i))
-                            entries.emplace_back("...");
+                            entries.push_back(item.rest_capture ? "... as " + item.rest_capture->text : "...");
                         if (i == item.parts.size())
                             break;
                         auto part = expression(item.parts[i]);
@@ -1584,9 +1590,13 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                         std::vector<std::string> arguments;
                         for (std::size_t i = 0; i <= item.parts.size(); ++i) {
                             if (std::ranges::binary_search(item.gaps, i))
-                                arguments.emplace_back("...");
-                            if (i < item.parts.size())
-                                arguments.push_back(expression(item.parts[i]));
+                                arguments.push_back(item.rest_capture ? "... as " + item.rest_capture->text : "...");
+                            if (i < item.parts.size()) {
+                                auto argument = expression(item.parts[i]);
+                                if (std::ranges::binary_search(item.repeats, i))
+                                    argument += " ...";
+                                arguments.push_back(std::move(argument));
+                            }
                         }
                         if (item.unordered)
                             arguments.emplace_back("..?");

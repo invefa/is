@@ -264,7 +264,10 @@ if(NOT labels MATCHES "@__exit0" OR labels MATCHES "@__exit[1-9]" OR
 endif()
 
 file(READ "${case_dir}/tests/language/patterns.isp" patterns)
-if(NOT patterns MATCHES "patt: [(]_ as a: i32, _ as b: i32[)]" OR
+if(NOT patterns MATCHES "patt:i32\\[\\]: [[]" OR
+   NOT patterns MATCHES "match@_ true" OR
+   NOT patterns MATCHES "[.][.][.] as middle" OR
+   NOT patterns MATCHES "patt: [(]_ as a: i32, _ as b: i32[)]" OR
    NOT patterns MATCHES "R.*got[(][(]_ as n: _, true[)][)]" OR
    NOT patterns MATCHES "[(]_ as _: i32[)] as twice_checked: [(]patt const _[)]")
   message(FATAL_ERROR "isprim must expand constrained captures and enum payload patterns")

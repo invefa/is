@@ -228,6 +228,7 @@ class SyntaxTree {
                 node.children = {item.prototype, item.body};
             } else if constexpr (std::is_same_v<T, Match>) {
                 node.kind = "match";
+                node.child(item.label);
                 node.child(item.subject);
                 for (const auto& arm : item.arms) {
                     node.child(arm.pattern);
@@ -249,7 +250,7 @@ class SyntaxTree {
                     "Expression pattern", "Expression operation pattern", "Name binding pattern",
                     "Signature pattern", "Nominal type pattern", "Sum type pattern", "Concept pattern",
                     "Pattern category", "Constructor pattern", "Keyword category", "Pattern structure",
-                    "Span pattern", "Place pattern",
+                    "Span pattern", "Place pattern", "Typed value pattern",
                 };
                 node.label = patterns[static_cast<std::size_t>(item.kind)];
                 if (trace.sum_patterns.contains(ref))
@@ -273,6 +274,8 @@ class SyntaxTree {
                         node.children = item.parts;
                     node.child(item.operand);
                 }
+                if (item.rest_capture && item.rest_capture->text != "_")
+                    named_child(node, "pattern rest capture", *item.rest_capture, {});
                 if (item.name && item.name->text != "_")
                     named_child(node, "pattern capture", *item.name, item.parts.front());
                 else if (item.name)

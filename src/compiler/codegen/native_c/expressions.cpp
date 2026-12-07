@@ -140,8 +140,10 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
             return bound;
         upper = "(uint64_t)" + bound->text;
     }
-    program.runtime.require(Support::slice_bounds);
-    line("isc_check_slice(" + lower + ", " + upper + ", " + length + ");");
+    if (!range.bounds_proven) {
+        program.runtime.require(Support::slice_bounds);
+        line("isc_check_slice(" + lower + ", " + upper + ", " + length + ");");
+    }
     std::string data;
     std::string owner;
     if (array) {

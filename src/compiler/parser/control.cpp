@@ -150,7 +150,6 @@ Result<ParsentRef> Parser::parse_const(std::size_t begin, bool allow_struct_init
 Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
     std::optional<ParsentRef> marker;
     if (starts_control_label()) {
-        use_sugar(Sugar::control_label_prefix, token.span);
         auto label = control_label();
         if (!label)
             return label.error();
@@ -162,9 +161,13 @@ Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
     if (!take("{"))
         return expected("expected '{' after match subject");
     auto body_start = previous().begin;
-    Match match{*subject, {}};
+    Match match{*subject, {}, marker};
     std::vector<Span> operators{keyword, previous()};
     while (token.text != "}") {
+        if (!take("patt"))
+            use_sugar(Sugar::match_pattern_omission, token.span);
+        else
+            operators.push_back(previous());
         auto pattern = parse_patt(true);
         if (!pattern)
             return pattern.error();
@@ -174,6 +177,14 @@ Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
         auto value = expression();
         if (!value)
             return value.error();
+        auto branch = *value;
+        while (const auto* group = std::get_if<Group>(&parsent[branch].as)) {
+            if (!group->inner)
+                break;
+            branch = *group->inner;
+        }
+        if (auto* scope = std::get_if<Scope>(&parsent.nodes[static_cast<std::size_t>(branch)].as); scope && !scope->label)
+            scope->introduces_done = false;
         match.arms.push_back({*pattern, *value});
         if (!take(",") && !take(";"))
             break;
@@ -181,13 +192,7 @@ Result<ParsentRef> Parser::parse_match(std::size_t begin, Span keyword) {
     if (!take("}"))
         return expected("expected '}' after match arms");
     operators.push_back(previous());
-    auto result = node(begin, std::move(match), std::move(operators), body_start);
-    if (!marker)
-        return result;
-    Scope marked;
-    marked.label = marker;
-    marked.tail = result;
-    return node(begin, std::move(marked));
+    return node(begin, std::move(match), std::move(operators), body_start);
 }
 
 Result<ParsentRef> Parser::parse_control(std::size_t begin, bool is_while) {

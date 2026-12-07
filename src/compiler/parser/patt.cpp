@@ -49,6 +49,38 @@ Result<ParsentRef> Parser::lexical_pattern(Token keyword) {
 }
 
 Result<ParsentRef> Parser::parse_patt(bool match_arm) {
+    if (token.text == ":") {
+        // Only a second colon outside groups selects a value pattern.
+        for (auto i = index + 1; i < tokens.size(); ++i) {
+            const auto text = tokens[i].text;
+            if (group_closes[i] > i) {
+                i = group_closes[i];
+                continue;
+            }
+            if (text == "<" && angle_closes[i]) {
+                i = *angle_closes[i];
+                continue;
+            }
+            if (text == ":") {
+                const auto marker = token.span;
+                advance();
+                auto head = type_operand();
+                if (!head)
+                    return head.error();
+                if (!take(":"))
+                    return expected("expected ':' after the value pattern type");
+                auto separator = previous();
+                auto body = parse_patt(true);
+                if (!body)
+                    return body.error();
+                return node(marker.begin, PattTerm{PattSyntax::typed_value, {*body}, *head},
+                            {marker, separator});
+            }
+            if (tokens[i].kind == TokenKind::end || text == "," || text == ")" || text == "]" ||
+                text == "}" || text == ";" || text == ">" || text == "=>" || text == "=" || text == "as" || text == "|")
+                break;
+        }
+    }
     auto first = pattern_item(match_arm);
     if (!first || token.text != "|")
         return first;
@@ -245,6 +277,16 @@ Result<ParsentRef> Parser::pattern_sequence(std::size_t begin, PattTerm term, bo
                             "write '..?' for extra sum alternatives"};
             if (term.gaps.empty() || term.gaps.back() != term.parts.size())
                 term.gaps.push_back(term.parts.size());
+            if (term.rest_capture && term.gaps.size() != 1)
+                return expected("rest capture requires a single positional gap");
+            if (take("as")) {
+                if (structure || term.gaps.size() != 1 || term.rest_capture)
+                    return expected("rest capture requires a single positional gap");
+                auto capture = name();
+                if (!capture)
+                    return capture.error();
+                term.rest_capture = std::move(*capture);
+            }
             if (take(","))
                 continue;
             break;

@@ -44,13 +44,20 @@ std::optional<ScopedInitializers> select_initializers(const ExplicitInitializers
 
 Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subject,
     bool runtime, std::optional<CompentRef> assumed_variant,
-    std::span<const PattCapture> captures) {
+    std::span<const PattCapture> captures, bool comptime) {
     const auto span = subject.span;
     auto pattern = std::get<Patt>(ctx[id]);
     const PattMatch unmatched{false, {}, {}};
     auto boolean = [](bool value, Span span) { return EntRef{Compctx::boolean(value), span}; };
     auto select = [&](CompentRef type, EntRef condition, EntRef yes, EntRef no) {
         return EntRef{ctx.add(Expr{type, Conditional{condition, yes, no}}), span};
+    };
+    auto logical = [&](EntRef lhs, EntRef rhs, LogicalOperator op) {
+        const bool disjunction = op == LogicalOperator::short_or;
+        auto constant = boolean(disjunction, span);
+        auto branch = disjunction ? Conditional{lhs, constant, rhs, op}
+                                  : Conditional{lhs, rhs, constant, op};
+        return EntRef{ctx.add(Expr{Compctx::bool_type, branch}), span};
     };
     auto compare = [&](EntRef lhs, EntRef rhs) {
         return EntRef{ctx.add(Expr{Compctx::bool_type, Comparison{Relation::equal, lhs, rhs}}), span};
@@ -61,8 +68,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             return;
         }
         if (current.condition && next.condition)
-            current.condition = select(Compctx::bool_type, *current.condition,
-                                       *next.condition, boolean(false, span));
+            current.condition = logical(*current.condition, *next.condition, LogicalOperator::short_and);
         else if (next.condition)
             current.condition = next.condition;
         for (auto& item : next.captures)
@@ -80,8 +86,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                             "runtime pattern alternatives must capture the same names"};
             auto test = *it->condition;
             if (result.condition)
-                result.condition = select(Compctx::bool_type, test, boolean(true, span),
-                                          *result.condition);
+                result.condition = logical(test, *result.condition, LogicalOperator::short_or);
             const auto counterpart = [&](const auto& capture) {
                 return std::ranges::find_if(it->captures, [&](const auto& item) {
                     return item.name.text == capture.name.text && item.exported == capture.exported;
@@ -130,6 +135,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                            const std::vector<std::string>* labels = nullptr,
                            const Bindings* name_targets = nullptr) -> Result<PattMatch> {
         const auto count = pattern.parts.size();
+        if (!pattern.repeats.empty() && extent < count - pattern.repeats.size())
+            return unmatched;
         if (pattern.repeats.empty() &&
             (extent < count || (!pattern.unordered && pattern.gaps.empty() && extent != count)))
             return unmatched;
@@ -166,12 +173,82 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 result = std::move(*matched);
             }
             auto local = extend(available, result);
-            auto matched = match_patt(pattern.parts[item], *component, runtime, {}, local);
+            auto matched = match_patt(pattern.parts[item], *component, runtime, {}, local, comptime);
             if (!matched)
                 return matched.error();
             merge(result, std::move(*matched));
             return result;
         };
+
+        const bool fixed_selectors = (count != 0 || pattern.op == PattOp::structure) &&
+            pins.size() == count &&
+            std::ranges::all_of(pins, [](const auto& pin) { return pin.has_value(); });
+        if (runtime && !comptime &&
+            ((pattern.unordered && !fixed_selectors) || pattern.gaps.size() > 1 ||
+             pattern.repeats.size() > 1 || (!pattern.repeats.empty() && !pattern.gaps.empty())))
+            return Diag{DiagId::invalid_operation, span,
+                        "runtime sequence pattern requires statically determined positions"};
+
+        const bool fixed_fields = fixed_selectors && (pattern.unordered ||
+            (runtime && pattern.op == PattOp::structure));
+        if (fixed_fields && std::set<Position>(pins.begin(), pins.end()).size() != count)
+            return unmatched;
+        if (runtime && !comptime && !fixed_fields && !pattern.gaps.empty() &&
+            std::ranges::any_of(pins, [](const auto& pin) { return pin.has_value(); }))
+            return Diag{DiagId::invalid_operation, span,
+                        "runtime sequence pattern cannot search around a selected position"};
+        const bool positional_gap = pattern.gaps.size() == 1 &&
+            std::ranges::none_of(pins, [](const auto& pin) { return pin.has_value(); });
+        if (pattern.repeats.empty() && (fixed_fields || positional_gap || pattern.rest_capture)) {
+            if (pattern.rest_capture && std::ranges::any_of(pins, [](const auto& pin) { return pin.has_value(); }))
+                return Diag{DiagId::invalid_operation, span,
+                            "rest capture cannot be combined with named or indexed selectors"};
+            const auto skipped = extent - count;
+            const auto boundary = pattern.gaps.empty() ? count : pattern.gaps.front();
+            PattMatch result;
+            for (std::size_t i = 0; i <= count && result.possible; ++i) {
+                if (i == boundary && pattern.rest_capture) {
+                    std::vector<EntRef> rest;
+                    for (std::size_t j = boundary; j < boundary + skipped; ++j) {
+                        auto value = part_at(j);
+                        if (!value)
+                            return unmatched;
+                        rest.push_back(*value);
+                    }
+                    CompentRef collected;
+                    if (pattern.op == PattOp::array) {
+                        auto type = ctx.type_of_value(subject.id);
+                        const auto element = type_as<Array>(ctx[*type]).element;
+                        auto array = ctx.intern_type(Array{element, static_cast<std::int64_t>(skipped)});
+                        collected = ctx.add(ArrayInit{array, std::move(rest)});
+                    } else if (runtime && !comptime) {
+                        Tuple tuple;
+                        for (auto& value : rest) {
+                            tuple.parts.push_back(*ctx.type_of_value(value.id));
+                            value = read_value(value);
+                        }
+                        auto type = ctx.intern_type(std::move(tuple));
+                        collected = rest.empty() ? Compctx::unit : ctx.add(TupleInit{type, std::move(rest)});
+                    } else {
+                        Pack pack;
+                        for (auto value : rest)
+                            pack.parts.push_back(value.id);
+                        collected = ctx.intern_pack(std::move(pack));
+                    }
+                    result.captures.push_back({*pattern.rest_capture, {collected, span}, pattern.capture_source});
+                }
+                if (i == count)
+                    break;
+                const auto position = fixed_fields ? *pins[i] : i + (i >= boundary ? skipped : 0);
+                auto local = pattern.depends_on_capture ? extend(captures, result)
+                                                        : std::vector<PattCapture>{};
+                auto matched = edge(i, position, local);
+                if (!matched)
+                    return matched.error();
+                merge(result, std::move(*matched));
+            }
+            return result;
+        }
 
         if (!pattern.repeats.empty()) {
             if (pattern.unordered)
@@ -184,6 +261,9 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                         PattCapture{*child.capture, {}, child.capture_source, child.capture_exported}).first;
                     entry->second.exported |= child.capture_exported;
                 }
+                if (child.rest_capture)
+                    names.try_emplace(child.rest_capture->text,
+                        PattCapture{*child.rest_capture, {}, child.capture_source});
                 for (auto part : child.parts)
                     self(self, part, names);
                 for (auto selector : child.tuple_indices)
@@ -197,7 +277,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 if (pattern.tuple_indices.size() > item && pattern.tuple_indices[item])
                     gather(gather, *pattern.tuple_indices[item], names);
                 auto pack = [&](std::vector<EntRef> values) -> Result<EntRef> {
-                    if (!runtime) {
+                    if (!runtime || comptime) {
                         Pack pack;
                         for (auto value : values)
                             pack.parts.push_back(value.id);
@@ -242,6 +322,33 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 }
                 return std::monostate{};
             };
+            if (runtime && !comptime) {
+                const auto repetitions = extent - (count - 1);
+                const auto repeated = pattern.repeats.front();
+                PattMatch result;
+                std::size_t offset = 0;
+                for (std::size_t i = 0; i < count && result.possible; ++i) {
+                    auto available = extend(captures, result);
+                    if (i != repeated) {
+                        auto item = edge(i, offset++, available);
+                        if (!item)
+                            return item.error();
+                        merge(result, std::move(*item));
+                        continue;
+                    }
+                    std::vector<PattMatch> occurrences;
+                    for (std::size_t n = 0; n < repetitions; ++n) {
+                        auto item = edge(i, offset++, available);
+                        if (!item || !item->possible)
+                            return item;
+                        merge(result, PattMatch{true, item->condition, {}});
+                        occurrences.push_back(std::move(*item));
+                    }
+                    if (auto status = pack_captures(i, result, occurrences, repetitions); !status)
+                        return status.error();
+                }
+                return result;
+            }
             const auto gap = [&](std::size_t item) {
                 return std::ranges::binary_search(pattern.gaps, item);
             };
@@ -618,6 +725,37 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return result.error();
             return *result ? PattMatch{} : unmatched;
         }
+        case PattOp::typed_value:
+        case PattOp::array_value: {
+            const auto type = ctx.type_of_value(subject.id);
+            if (!type || (!runtime && ctx.is_type(subject.id)))
+                return unmatched;
+            if (pattern.op == PattOp::typed_value) {
+                if (pattern.operand && type != pattern.operand)
+                    return unmatched;
+            } else {
+                const auto* array = type_if<Array>(&ctx[*type]);
+                if (!array || array->element != pattern.operand)
+                    return unmatched;
+            }
+            if (runtime)
+                return match_patt(pattern.parts.front(), subject, true, assumed_variant, captures, comptime);
+            auto constant = evaluate_value(read_value(subject));
+            if (!constant) {
+                if (std::holds_alternative<RuntimeDependency>(constant.error()))
+                    return unmatched;
+                return evaluation_diagnostic(constant.error());
+            }
+            auto result = match_patt(pattern.parts.front(), {*constant, span}, true, {}, captures, true);
+            if (!result || !result->possible || !result->condition)
+                return result;
+            auto condition = eval_constant(*result->condition);
+            if (!condition)
+                return condition.error();
+            if (*condition == Compctx::boolean(false))
+                return unmatched;
+            return PattMatch{true, {}, result->captures};
+        }
         case PattOp::lexical:
             return Diag{DiagId::invalid_operation, span, "lexical pattern requires a token input"};
         case PattOp::place: {
@@ -665,23 +803,22 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             const auto test = [&](Relation relation, EntRef limit) {
                 return EntRef{ctx.add(Expr{Compctx::bool_type, Comparison{relation, subject, limit}}), span};
             };
-            const auto no = boolean(false, span);
             auto check_end = test(end, to);
             if (bounds.stride != 1) {
                 const auto [high, low] = bounds.descending ? std::pair{from, subject}
                                                            : std::pair{subject, from};
                 const EntRef aligned{ctx.add(Expr{Compctx::bool_type,
                     SpanStride{high, low, bounds.stride}}), span};
-                check_end = select(Compctx::bool_type, check_end, aligned, no);
+                check_end = logical(check_end, aligned, LogicalOperator::short_and);
             }
-            return PattMatch{true, select(Compctx::bool_type, test(start, from), check_end, no), {}};
+            return PattMatch{true, logical(test(start, from), check_end, LogicalOperator::short_and), {}};
         }
         case PattOp::expression:
             if (!runtime && !(compent_shape(subject.id, ctx) & pattern.shapes))
                 return unmatched;
             if (pattern.parts.empty())
                 return PattMatch{};
-            return match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures);
+            return match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures, comptime);
         case PattOp::pattern_structure: {
             if (runtime || !std::holds_alternative<Patt>(ctx[subject.id]))
                 return unmatched;
@@ -755,12 +892,12 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return selected.error();
             const auto constraint = selected->id;
             if (runtime && std::holds_alternative<Patt>(ctx[constraint])) {
-                auto result = match_patt(constraint, subject, true, assumed_variant, captures);
+                auto result = match_patt(constraint, subject, true, assumed_variant, captures, comptime);
                 if (!result || !result->possible)
                     return result;
                 auto checked = std::move(result).value();
                 checked.captures.clear();
-                auto inner = match_patt(pattern.parts.front(), subject, true, assumed_variant, captures);
+                auto inner = match_patt(pattern.parts.front(), subject, true, assumed_variant, captures, comptime);
                 if (!inner)
                     return inner.error();
                 merge(checked, std::move(inner).value());
@@ -771,10 +908,10 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return check.error();
             if (!*check)
                 return unmatched;
-            return match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures);
+            return match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures, comptime);
         }
         case PattOp::capture: {
-            auto result = match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures);
+            auto result = match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures, comptime);
             if (!result || !result->possible)
                 return result;
             auto matched = std::move(result).value();
@@ -784,7 +921,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
         case PattOp::either: {
             std::vector<PattMatch> alternatives;
             for (auto part : pattern.parts) {
-                auto candidate = match_patt(part, subject, runtime, assumed_variant, captures);
+                auto candidate = match_patt(part, subject, runtime, assumed_variant, captures, comptime);
                 if (!candidate)
                     return candidate.error();
                 if (candidate->possible) {
@@ -894,8 +1031,52 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             }
             auto type = ctx.type_of_value(subject.id);
             auto array = runtime && type ? type_if<Array>(&ctx[*type]) : nullptr;
-            if (!array)
-                return unmatched;
+            if (!array) {
+                const auto* slice = runtime && type ? type_if<Slice>(&ctx[*type]) : nullptr;
+                if (!slice)
+                    return unmatched;
+                if (pattern.unordered || pattern.gaps.size() > 1 || !pattern.repeats.empty())
+                    return Diag{DiagId::invalid_operation, span,
+                                "slice pattern requires fixed positions and at most one gap"};
+                const auto usize = ctx.basetype(ValueType::usize);
+                const auto element = slice->element;
+                const auto count = pattern.parts.size();
+                const auto boundary = pattern.gaps.empty() ? count : pattern.gaps.front();
+                const auto number = [&](std::size_t n) {
+                    return EntRef{ctx.intern_literal(Number{ValueType::usize, n}), span};
+                };
+                const EntRef length{ctx.add(Expr{usize, Length{subject}}), span};
+                const auto from_end = [&](std::size_t offset) {
+                    if (offset == 0)
+                        return length;
+                    return EntRef{ctx.add(Expr{usize, BinaryExpr{BinaryOp::subtract, span,
+                                                               length, number(offset)}}), span};
+                };
+                PattMatch result;
+                if (count != 0 || pattern.gaps.empty()) {
+                    auto comparison = pattern.gaps.empty() ? Relation::equal : Relation::greater_equal;
+                    result.condition = EntRef{ctx.add(Expr{Compctx::bool_type,
+                        Comparison{comparison, length, number(count)}}), span};
+                }
+                for (std::size_t i = 0; i <= count && result.possible; ++i) {
+                    if (i == boundary && pattern.rest_capture) {
+                        auto middle = ctx.add(Expr{*type, SliceRange{subject, number(boundary),
+                                                                   from_end(count - boundary), true}});
+                        result.captures.push_back({*pattern.rest_capture, {middle, span}, pattern.capture_source});
+                    }
+                    if (i == count)
+                        break;
+                    const auto index = i < boundary ? number(i) : from_end(count - i);
+                    const auto component = ctx.add(ArrayIndex{element, subject, index, true});
+                    auto local = pattern.depends_on_capture ? extend(captures, result)
+                                                            : std::vector<PattCapture>{};
+                    auto matched = match_patt(pattern.parts[i], {component, span}, runtime, {}, local, comptime);
+                    if (!matched)
+                        return matched.error();
+                    merge(result, std::move(*matched));
+                }
+                return result;
+            }
             const auto element = array->element;
             return match_parts(static_cast<std::size_t>(array->extent), [&](std::size_t i) {
                 return std::optional{project(element, i)};
@@ -1417,7 +1598,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     return unmatched;
                 if (pattern.parts.empty())
                     return PattMatch{};
-                return match_patt(pattern.parts.front(), *init->payload, runtime, {}, captures);
+                return match_patt(pattern.parts.front(), *init->payload, runtime, {}, captures, comptime);
             }
             if (!runtime || type != variant.owner)
                 return unmatched;
@@ -1425,7 +1606,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             if (!assumed_variant)
                 result.condition = variant_test(subject, variant);
             if (!pattern.parts.empty()) {
-                auto next = match_patt(pattern.parts.front(), variant_payload(subject, variant), true, {}, captures);
+                auto next = match_patt(pattern.parts.front(), variant_payload(subject, variant), true, {}, captures, comptime);
                 if (!next)
                     return next.error();
                 merge(result, std::move(next).value());
