@@ -13,7 +13,7 @@ std::string operation(std::string_view prefix, CompentRef type, const Types& typ
 
 Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
                  std::span<const FnExport> exports, std::span<const CompentRef> function_order)
-    : ctx(ctx), types(ctx, bindings, runtime), captures(find_captures(entry, ctx, exports)) {
+    : ctx(ctx), types(ctx, bindings, runtime), captures(find_captures(entry, ctx, exports, &fn_values)) {
     for (const auto& binding : bindings)
         names.try_emplace(binding.target, identifier(binding.name));
     for (auto id : function_order)
@@ -42,8 +42,11 @@ std::string Program::argument(const Fn& fn, std::size_t index) {
     return numbered("arg", index);
 }
 
-std::string Program::thunk(CompentRef id) const { return "isc_call" + number(id); }
-std::string Program::environment(CompentRef id) const { return "IscEnvironment" + number(id); }
+bool Program::takes_environment(CompentRef id) const {
+    return !captures.at(id).empty() || fn_values.contains(id);
+}
+
+std::string Program::environment(CompentRef id) const { return "IscClosureEnv" + number(id); }
 
 std::string Program::global(CompentRef id) {
     types.type(ctx.region_of(id)->type);
@@ -52,18 +55,15 @@ std::string Program::global(CompentRef id) {
         name == names.end() ? std::string_view{} : name->second)).first->second;
 }
 
-std::string Program::signature(CompentRef id, bool wrapper) {
+std::string Program::signature(CompentRef id) {
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& type = type_as<FnType>(ctx[fn.signature]);
-    const auto captures_regions = !captures.at(id).empty();
-    auto text = "static " + types.result(type.result) + " " +
-        (wrapper ? thunk(id) : fn_name(id)) + "(";
-    if (wrapper) {
+    auto separated = takes_environment(id);
+    auto text = "static " + types.result(type.result) + " " + fn_name(id) + "(";
+    if (separated) {
         runtime.require(Support::owner);
-        text += "IscOwner *isc_environment";
-    } else if (captures_regions)
-        text += environment(id) + " *isc_environment";
-    auto separated = wrapper || captures_regions;
+        text += "IscOwner *isc_owner";
+    }
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (separated)
             text += ", ";
@@ -90,27 +90,6 @@ void Program::write_environment(CompentRef id, std::ostream& out) {
     for (auto region : regions)
         out << "    isc_release(&environment->region" << number(region) << "->owner);\n";
     out << "}\n";
-}
-
-void Program::write_thunk(CompentRef id, std::ostream& out) {
-    const auto& fn = std::get<Fn>(ctx[id]);
-    const auto& type = type_as<FnType>(ctx[fn.signature]);
-    const auto has_environment = !captures.at(id).empty();
-    out << signature(id, true) << " {\n";
-    if (!has_environment)
-        out << "    (void)isc_environment;\n";
-    out << "    ";
-    if (type.result != Compctx::unit && type.result != Compctx::never_type)
-        out << "return ";
-    out << fn_name(id) << '(';
-    if (has_environment)
-        out << '(' << environment(id) << " *)isc_environment";
-    for (std::size_t i = 0; i < type.parameters.size(); ++i) {
-        if (i || has_environment)
-            out << ", ";
-        out << argument(fn, i);
-    }
-    out << ");\n}\n";
 }
 
 Status Program::write_export(const FnExport& exported, std::ostream& out) {
@@ -142,8 +121,11 @@ Status Program::write_export(const FnExport& exported, std::ostream& out) {
     if (type.result != Compctx::unit)
         out << "return ";
     out << fn_name(exported.target.id) << '(';
+    const auto takes_owner = takes_environment(exported.target.id);
+    if (takes_owner)
+        out << "NULL";
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
-        if (i)
+        if (i || takes_owner)
             out << ", ";
         out << argument(fn, i);
     }

@@ -167,7 +167,8 @@ std::string Types::name(CompentRef id) const {
     if (id == Compctx::unit)
         return "void";
     const auto named = names.find(id);
-    return numbered("IscType", static_cast<std::size_t>(id),
+    const auto prefix = has_type<FnType>(ctx[id]) ? "IscClosure" : "IscType";
+    return numbered(prefix, static_cast<std::size_t>(id),
                     named == names.end() ? std::string_view{} : named->second);
 }
 
@@ -473,8 +474,8 @@ void Types::print(CompentRef id, std::ostream& out, const FnNumbers& functions) 
             << "\"<pointer>\", stdout);\n";
     } else if (has_type<FnType>(ctx[id])) {
         if (auto found = functions.find(id); found != functions.end())
-            for (const auto& [thunk, number] : found->second)
-                out << "    if (value.call == " << thunk << ") { fputs(\"<fn " << number
+            for (const auto& [entry, number] : found->second)
+                out << "    if (value.call == " << entry << ") { fputs(\"<fn " << number
                     << ">\", stdout); return; }\n";
         out << "    fputs(\"<fn>\", stdout);\n";
     } else if (has_type<Union>(ctx[id])) {

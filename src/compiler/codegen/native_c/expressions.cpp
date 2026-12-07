@@ -10,7 +10,6 @@ Diag invalid(Span span, std::string message) {
 } // namespace
 
 Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
-    program.addressable_functions.insert(id);
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& captures = program.captures.at(id);
     std::string environment = "NULL";
@@ -29,7 +28,7 @@ Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
         }
         environment = "&" + env + "->owner";
     }
-    return computed(fn.signature, "(" + types.type(fn.signature) + "){ " + program.thunk(id) +
+    return computed(fn.signature, "(" + types.type(fn.signature) + "){ " + program.fn_name(id) +
         ", " + environment + " }", use);
 }
 
@@ -73,8 +72,8 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
     if (concrete && (current_function == invocation.callee.id ||
                      program.captures.at(invocation.callee.id).empty())) {
         name = program.fn_name(invocation.callee.id);
-        if (!program.captures.at(invocation.callee.id).empty())
-            arguments = "isc_environment";
+        if (program.takes_environment(invocation.callee.id))
+            arguments = program.captures.at(invocation.callee.id).empty() ? "NULL" : "isc_owner";
     } else {
         // A local which cannot be reached by address or capture will still hold
         // the environment on return. Only borrow it if argument evaluation is
@@ -85,7 +84,7 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
         if (!found || !found->reaches())
             return found;
         callable = *found;
-        name = callable.text + ".call";
+        name = concrete ? program.fn_name(invocation.callee.id) : callable.text + ".call";
         arguments = callable.text + ".environment";
     }
 

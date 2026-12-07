@@ -24,11 +24,9 @@ Status codegen_native_c(const SemTree& entry, const Compctx& ctx, const Bindings
         program.write_environment(id, declarations);
     for (const auto& [id, captures] : program.captures)
         declarations << program.signature(id) << ";\n";
-    for (auto id : program.addressable_functions) {
-        declarations << program.signature(id, true) << ";\n";
-        program.write_thunk(id, linkage);
+    for (auto id : program.fn_values) {
         const auto signature = program.types.underlying(std::get<Fn>(ctx[id]).signature);
-        fn_numbers[signature].emplace_back(program.thunk(id), program.fn_ids.at(id));
+        fn_numbers[signature].emplace_back(program.fn_name(id), program.fn_ids.at(id));
     }
     for (const auto& item : exports)
         if (auto status = program.write_export(item, linkage); !status)

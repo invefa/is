@@ -193,9 +193,17 @@ Status Function::write(CompentRef id, std::ostream& out) {
     const auto& fn = std::get<Fn>(ctx[id]);
     const auto& signature = type_as<FnType>(ctx[fn.signature]);
     const auto declaration = program.signature(id);
+    const auto& captures = program.captures.at(id);
+    if (!captures.empty()) {
+        const auto env = program.environment(id);
+        line(env + " *isc_environment = (" + env + " *)isc_owner;");
+    } else if (program.takes_environment(id)) {
+        line("(void)isc_owner;");
+    }
     if (fn.builtin == BuiltinFn::assert_) {
         program.runtime.require(Support::assertion);
-        out << declaration << " { isc_assert(" << program.argument(fn, 0) << "); }\n\n";
+        line("isc_assert(" + program.argument(fn, 0) + ");");
+        write_function(declaration, out);
         return std::monostate{};
     }
     if (!fn.body)
@@ -203,7 +211,7 @@ Status Function::write(CompentRef id, std::ostream& out) {
     auto result = temporary(signature.result, "result", false);
     if (fn.return_target)
         targets.emplace(*fn.return_target, Target{result, fresh("return"), {}, scopes.size()});
-    for (auto capture : program.captures.at(id)) {
+    for (auto capture : captures) {
         auto cell = "isc_environment->region" + number(capture);
         auto type = ctx.region_of(capture)->type;
         remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner",

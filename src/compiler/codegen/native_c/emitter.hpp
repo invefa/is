@@ -13,23 +13,22 @@ struct Program {
     const Compctx& ctx;
     Runtime runtime;
     Types types;
+    std::set<CompentRef> fn_values;
     FnCaptures captures;
     std::set<CompentRef> boxed;
     std::map<CompentRef, std::string> names;
     std::map<CompentRef, std::size_t> fn_ids;
     std::map<CompentRef, std::string> globals;
-    std::set<CompentRef> addressable_functions;
 
     Program(const Compctx& ctx, const Bindings& bindings, const SemTree& entry,
             std::span<const FnExport> exports, std::span<const CompentRef> function_order);
     std::string fn_name(CompentRef id) const;
     static std::string argument(const Fn& fn, std::size_t index);
-    std::string thunk(CompentRef id) const;
+    bool takes_environment(CompentRef id) const;
     std::string environment(CompentRef id) const;
     std::string global(CompentRef id);
-    std::string signature(CompentRef id, bool thunk = false);
+    std::string signature(CompentRef id);
     void write_environment(CompentRef id, std::ostream& out);
-    void write_thunk(CompentRef id, std::ostream& out);
     Status write_export(const FnExport& symbol, std::ostream& out);
 };
 

@@ -7,6 +7,7 @@ struct References {
     std::set<CompentRef> locals;
     std::set<CompentRef> regions;
     std::set<CompentRef> fns;
+    std::set<CompentRef> fn_values;
 };
 
 class Collect {
@@ -65,7 +66,14 @@ class Collect {
     void visit(const Assert& item) { add(item.condition); }
     void visit(const While& item) { add(item.condition); add(item.body); add(item.alternative); }
     void visit(const Exit& item) { add(item.value); }
-    void visit(const FnCall& item) { add(item.callee); add(item.arguments); }
+    void visit(const FnCall& item) {
+        // A known call target is a dependency, but does not itself escape as a value.
+        if (std::holds_alternative<Fn>(ctx[item.callee.id]))
+            refs.fns.insert(item.callee.id);
+        else
+            add(item.callee);
+        add(item.arguments);
+    }
 
     void visit(CompentRef id) {
         const auto& compent = ctx[id];
@@ -74,6 +82,7 @@ class Collect {
                 refs.regions.insert(id);
         } else if (std::holds_alternative<Fn>(compent)) {
             refs.fns.insert(id);
+            refs.fn_values.insert(id);
         } else if (include_local && std::holds_alternative<Pack>(compent)) {
             for (auto part : std::get<Pack>(compent).parts)
                 add(part);
@@ -151,8 +160,10 @@ public:
 } // namespace
 
 FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
-                         std::span<const FnExport> exports) {
+                         std::span<const FnExport> exports, std::set<CompentRef>* fn_values) {
     auto roots = Collect(ctx).scan(entry);
+    if (fn_values)
+        fn_values->merge(roots.fn_values);
     std::vector<CompentRef> pending(roots.fns.begin(), roots.fns.end());
     for (const auto& item : exports)
         pending.push_back(item.target.id);
@@ -163,6 +174,8 @@ FnCaptures find_captures(const SemTree& entry, const Compctx& ctx,
         if (functions.contains(id))
             continue;
         auto refs = Collect(ctx).scan(std::get<Fn>(ctx[id]));
+        if (fn_values)
+            fn_values->merge(refs.fn_values);
         pending.insert(pending.end(), refs.fns.begin(), refs.fns.end());
         functions.emplace(id, std::move(refs));
     }

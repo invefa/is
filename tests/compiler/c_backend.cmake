@@ -24,7 +24,7 @@ function(compare_backends label source)
 endfunction()
 compare_backends(routes "${CMAKE_CURRENT_LIST_DIR}/../../examples/library/route_costs.iss")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-routes.c" direct)
-if(NOT direct MATCHES "static int32_t isc_fn[0-9]+_score" OR
+if(NOT direct MATCHES "static int32_t isc_fn[0-9]+_score[(]int32_t " OR
    NOT direct MATCHES "struct IscType[0-9]+_Trip" OR NOT direct MATCHES "field[0-9]+_road" OR
    NOT direct MATCHES "while [(]true[)]" OR direct MATCHES "Stack stack|push[(]&stack|static Value")
     message(FATAL_ERROR "Expected typed C functions, struct fields and loops in route code")
@@ -162,13 +162,15 @@ foreach(source IN LISTS example_sources)
 endforeach()
 
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
-if(NOT closures_c MATCHES "IscType[0-9]+ isc_local[0-9]+_a = [(]isc_fn[0-9]+_counter[(]" OR
-   NOT closures_c MATCHES "IscType[0-9]+ isc_local[0-9]+_same = [(]isc_local[0-9]+_a[)];\n +isc_copy[0-9]+[(]isc_local[0-9]+_same[)];" OR
+if(closures_c MATCHES "isc_call[0-9]+" OR
+   NOT closures_c MATCHES "[(]IscClosure[0-9]+[)][{] isc_fn[0-9]+, &isc_environment[0-9]+->owner" OR
+   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_a = [(]isc_fn[0-9]+_counter[(]" OR
+   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_same = [(]isc_local[0-9]+_a[)];\n +isc_copy[0-9]+[(]isc_local[0-9]+_same[)];" OR
    NOT closures_c MATCHES "[(]isc_local[0-9]+_a[)][.]call[(][(]isc_local[0-9]+_a[)][.]environment" OR
    NOT closures_c MATCHES "[(][(]isc_local[0-9]+_pair[)][.]field0[)][.]call[(]")
-    message(FATAL_ERROR "Expected direct closure initialization, one retain for the copied binding and direct use of a stable callee")
+    message(FATAL_ERROR "Expected closure values to point directly to their function bodies")
 endif()
-if(NOT closures_c MATCHES "static int32_t (isc_fn[0-9]+(_[a-zA-Z0-9_]+)?)[(]IscEnvironment[0-9]+ [*]isc_environment, int32_t arg0_left[)] [{]")
+if(NOT closures_c MATCHES "static int32_t (isc_fn[0-9]+(_[a-zA-Z0-9_]+)?)[(]IscOwner [*]isc_owner, int32_t arg0_left[)] [{]")
     message(FATAL_ERROR "Missing capturing recursive function in generated C")
 endif()
 set(recursive_fn "${CMAKE_MATCH_1}")
@@ -176,7 +178,8 @@ string(FIND "${closures_c}" "${CMAKE_MATCH_0}" body_start)
 string(SUBSTRING "${closures_c}" ${body_start} -1 recursive_body)
 string(FIND "${recursive_body}" "\n}" body_end)
 string(SUBSTRING "${recursive_body}" 0 ${body_end} recursive_body)
-if(NOT recursive_body MATCHES "${recursive_fn}[(]isc_environment," OR
+if(NOT recursive_body MATCHES "IscClosureEnv[0-9]+ [*]isc_environment = [(]IscClosureEnv[0-9]+ [*][)]isc_owner;" OR
+   NOT recursive_body MATCHES "${recursive_fn}[(]isc_owner," OR
    recursive_body MATCHES "isc_allocate[(]")
     message(FATAL_ERROR "Expected recursive calls to reuse the current C closure environment")
 endif()
@@ -304,6 +307,8 @@ struct Counter { static mut stored: i32 = 40 }
 #[export(c)] fn reset() { Counter::stored = 40; }
 #[export(c)] fn inverted(value: bool): bool => !value;
 #[export(c)] fn square(value: f64): f64 => value * value;
+fn apply(f: fn(f64): f64, value: f64): f64 => f(value);
+#[export(c)] fn square_twice(value: f64): f64 => apply(square, square(value));
 ]=])
 file(WRITE "${harness}" [=[
 #include <stdbool.h>
@@ -312,10 +317,12 @@ extern int32_t advance(int32_t);
 extern void reset(void);
 extern bool inverted(bool);
 extern double square(double);
+extern double square_twice(double);
 int main(void) {
     if (advance(2) != 42 || advance(1) != 43) return 1;
     reset();
-    return advance(0) != 40 || inverted(true) || !inverted(false) || square(2.5) != 6.25;
+    return advance(0) != 40 || inverted(true) || !inverted(false) || square(2.5) != 6.25 ||
+           square_twice(3.0) != 81.0;
 }
 ]=])
 execute_process(COMMAND "${PROGRAM}" --emit-c -o "${generated}" "${module}"
