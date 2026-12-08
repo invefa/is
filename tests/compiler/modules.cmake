@@ -40,6 +40,37 @@ use core = mod "lib/core.is" in answer = core::increment(41);
 answer
 ]=])
 file(WRITE "${case_dir}/privacy.iss" "use core = mod \"lib/core.is\"; core::add(1)")
+file(WRITE "${case_dir}/lib/capture.is" [=[
+fn hidden(x: i32) => x + 1;
+pub use Result = hidden(41);
+]=])
+file(WRITE "${case_dir}/capture_privacy.iss" [=[
+use api = mod "lib/capture.is";
+use patt: ((as Hidden)(...)) = api::Result;
+]=])
+file(WRITE "${case_dir}/rest_privacy.iss" [=[
+space API {
+    fn hidden(x: i32) => x + 1;
+    pub fn keep(step: fn(i32):i32) => step(41);
+    pub use Result = keep(hidden);
+}
+use patt: ((_)(... as Hidden)) = API::Result;
+]=])
+file(WRITE "${case_dir}/dispatch_ambiguity.iss" [=[
+use select => form<X: i32> => 42;
+use select => form<X: i32, Y: i32 = 0> => missing;
+select<1>
+]=])
+file(WRITE "${case_dir}/dispatch_body.iss" [=[
+use select => form<X: i32> => missing;
+use select => form<X: bool> => 42;
+select<1>
+]=])
+file(WRITE "${case_dir}/runtime_default.iss" [=[
+let mut input = 40;
+fn f(x: i32 = input) => x;
+f()
+]=])
 file(WRITE "${case_dir}/runtime_error.iss" "use core = mod \"lib/core.is\"; core::fail()")
 file(WRITE "${case_dir}/a.is" "use mod b;")
 file(WRITE "${case_dir}/b.is" "use mod a;")
@@ -60,6 +91,11 @@ check(main.iss 0 "^3\n$")
 check(unicode.iss 0 "^42\n$")
 check(scoped.iss 0 "^42\n$")
 check(privacy.iss 1 "privacy\\.iss:1:.*member 'add' is private")
+check(capture_privacy.iss 1 "use destructuring pattern did not match")
+check(rest_privacy.iss 1 "use destructuring pattern did not match")
+check(dispatch_ambiguity.iss 1 "ambiguous overload")
+check(dispatch_body.iss 1 "unknown name 'missing'")
+check(runtime_default.iss 1 "expected a compile-time constant")
 check(runtime_error.iss 1 "core\\.is:5:.*assertion failed")
 check(a.is 1 "b\\.is:1:5: cyclic module dependency")
 check(missing.iss 1 "missing\\.iss:1:5: cannot open module 'absent\\.is'")

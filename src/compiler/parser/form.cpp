@@ -77,6 +77,7 @@ bool Parser::starts_right_shift(std::size_t i, std::size_t depth) const {
 }
 
 Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
+    const auto closing = angle_closes[index];
     if (!take("<"))
         return expected("expected '<' after form");
     FormGroups groups(1);
@@ -91,6 +92,9 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
             if (!label)
                 return label.error();
             const bool external = take("!");
+            const bool inferred = take("?");
+            if (external && inferred)
+                return expected("an external parameter cannot be inferred");
             std::optional<ParsentRef> constraint;
             if (take(":")) {
                 // The parameter list has its own delimiters, so a bar in a
@@ -108,7 +112,20 @@ Result<Parser::FormGroups> Parser::form_parameters(bool default_type) {
                 return expected("expected ':' after form parameter");
             }
             const auto tail = take("...") ? ParameterTail::repeat : ParameterTail::none;
-            groups.back().push_back({std::move(label).value(), *constraint, tail, external});
+            if (inferred && tail != ParameterTail::none)
+                return expected("an inferred parameter must be fixed");
+            std::optional<ParsentRef> initial;
+            if (take("=")) {
+                if (external || tail != ParameterTail::none)
+                    return expected("default requires a non-external fixed parameter");
+                const auto previous_end = std::exchange(angle_end, closing);
+                auto value = expression();
+                angle_end = previous_end;
+                if (!value)
+                    return value.error();
+                initial = *value;
+            }
+            groups.back().push_back({std::move(label).value(), *constraint, tail, external, inferred, initial});
 
         }
         if (take(";")) {
@@ -278,7 +295,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
             valid = false;
             break;
         }
-        append_argument(arguments, *argument, first);
+        arguments.push_back(*argument);
         if (take(";")) {
             if (index == close) {
                 valid = false;
@@ -287,8 +304,8 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
             const auto boundary = previous();
             use_sugar(Sugar::argument_groups, boundary);
             operators.push_back(boundary);
-            prepend_argument(arguments, first);
-            callee = node(begin, FormApplication{callee, std::move(arguments), explicit_expansion},
+            callee = node(begin, FormApplication{callee, std::move(arguments), explicit_expansion,
+                          std::exchange(first, {})},
                           std::move(operators));
             arguments.clear();
             operators = {boundary};
@@ -300,8 +317,7 @@ std::optional<ParsentRef> Parser::try_form_application(ParsentRef callee, std::s
     if (valid && index == close) {
         advance();
         operators.push_back(previous());
-        prepend_argument(arguments, first);
-        return node(begin, FormApplication{callee, std::move(arguments), explicit_expansion}, std::move(operators));
+        return node(begin, FormApplication{callee, std::move(arguments), explicit_expansion, first}, std::move(operators));
     }
 
     // An unmatched comparison must leave the ordinary infix parse intact.

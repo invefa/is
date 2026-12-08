@@ -20,5 +20,7 @@ struct Form {
     parser::ParameterTail tail{};
     std::optional<std::size_t> repeated{};
     std::vector<std::size_t> external{};
+    std::vector<std::size_t> inferred{};
+    std::vector<std::optional<CompentRef>> defaults{};
 };
 } // namespace islang

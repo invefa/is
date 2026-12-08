@@ -92,6 +92,8 @@ struct SemanticTrace {
     };
     // A source site can use different application forms across instantiations.
     std::map<std::pair<std::size_t, std::size_t>, std::optional<ExternalCall>> external_calls;
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<parser::ParsentRef>> routed_arguments;
+    std::map<std::pair<std::size_t, std::size_t>, std::optional<std::size_t>> implicit_form_arguments;
     struct ListExpansion {
         std::optional<CompentRef> runtime_type;
         std::vector<std::string> names;

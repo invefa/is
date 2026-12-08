@@ -122,6 +122,7 @@ struct Parameter {
     ParsentRef          type;
     ParameterTail       tail{};
     bool                external{};
+    std::optional<ParsentRef> initial{};
 };
 
 struct Fn {
@@ -137,12 +138,14 @@ struct FnFromProto {
 struct Call {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
+    std::optional<ParsentRef> inserted{};
 };
 
 struct FormApplication {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
     bool                    explicit_expansion{};
+    std::optional<ParsentRef> inserted{};
 };
 
 struct Lexeme {
@@ -337,6 +340,7 @@ struct Declaration {
     std::optional<ParsentRef> computed_name{};
     std::optional<Span> unowned_region_warning{};
     bool injected{};
+    bool overload{};
 };
 
 struct Import {
@@ -391,6 +395,8 @@ struct FormParameter {
     ParsentRef constraint;
     ParameterTail tail{};
     bool external{};
+    bool inferred{};
+    std::optional<ParsentRef> initial{};
 };
 
 struct Form {

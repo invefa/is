@@ -56,6 +56,17 @@ Result<Value> Function::branch(const Conditional& branch, CompentRef type, std::
         next_block("} else if (" + test->text + ") {");
         current = next;
     }
+    auto empty_unit = [&](auto&& self, CompentRef id) -> bool {
+        if (id == Compctx::unit)
+            return true;
+        const auto* scope = std::get_if<Scope>(&ctx[id]);
+        return scope && scope->body.result == Compctx::unit && !scope->body.done_target && scope->body.statements.empty() &&
+            (!scope->body.tail || self(self, scope->body.tail->id));
+    };
+    if (sink == Sink::store && type == Compctx::unit && empty_unit(empty_unit, current->alternative.id)) {
+        close_block();
+        return destination;
+    }
     next_block("} else {");
     if (auto status = arm(current->alternative); !status)
         return status.error();

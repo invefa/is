@@ -149,9 +149,6 @@ class Parser {
     Result<ParsentRef> parse_call(ParsentRef callee, std::size_t begin,
                                   std::optional<ParsentRef> first = {},
                                   std::vector<Span> operators = {});
-    void append_argument(std::vector<ParsentRef>& arguments, ParsentRef argument,
-                         std::optional<ParsentRef>& first) const;
-    static void prepend_argument(std::vector<ParsentRef>& arguments, std::optional<ParsentRef>& first);
     Result<ParsentRef> parse_call_sugar(ParsentRef first, std::size_t begin);
 
     Result<TuplePart> tuple_part();

@@ -29,6 +29,7 @@ class Elaborator {
     std::size_t form_depth{};
     std::vector<Span> form_definitions;
     std::vector<Span> redirected_scopes;
+    std::optional<Span> pattern_subject_site;
 
     struct Pending {
         parser::ParsentRef     definition;
@@ -38,6 +39,9 @@ class Elaborator {
         std::optional<parser::BindingConstraint> constraint;
         const parser::Name* retained_binding{};
         std::vector<EntRef>* regions{};
+        std::vector<parser::ParsentRef> overloads{};
+        std::optional<Span> private_owner{};
+        bool exported{};
     };
 
     std::map<CompentRef, Pending> pending;
@@ -238,17 +242,28 @@ class Elaborator {
                                       Access access, bool* constructed_region);
 
     Result<CompentRef> call_fn(const parser::Call& call, const semantic::LexicalScope& env, Span span,
-                               std::optional<CompentRef> known_callee = {});
+                               std::optional<CompentRef> known_callee = {}, bool check_only = false);
+    Result<CompentRef> apply_form_for_call(const parser::FormApplication& application, CompentRef callee,
+        const parser::Call& call, const semantic::LexicalScope& env, Span span);
+    Result<CompentRef> select_overload(const Symbol& symbol, const semantic::LexicalScope& env, Span span,
+        const std::function<Result<CompentRef>(Elaborator&, EntRef, bool)>& attempt);
+    Status add_overload(CompentRef symbol, EntRef candidate);
+    Result<std::vector<parser::ParsentRef>> route_argument(std::vector<parser::ParsentRef> inputs,
+        parser::ParsentRef inserted, Span span, std::span<const std::size_t> inferred,
+        std::span<const std::size_t> external, std::span<const std::optional<CompentRef>> defaults);
 
     Result<CompentRef> elaborate_form(parser::ParsentRef ref, const semantic::LexicalScope& env);
 
     Result<CompentRef> apply_form_arguments(const Form& form,
         std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
-        FormExpansion* expansion = nullptr);
+        FormExpansion* expansion = nullptr, bool check_only = false);
+    Result<CompentRef> apply_inferred_form(const Form& form,
+        std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
+        FormExpansion* expansion, const parser::Call* call = nullptr, bool check_only = false);
     Result<CompentRef> apply_form(const parser::FormApplication& application,
                                  const semantic::LexicalScope& env, Span span,
                                  bool* constructed_region, std::optional<CompentRef> known_callee = {},
-                                 FormExpansion* expansion = nullptr);
+                                 FormExpansion* expansion = nullptr, bool check_only = false);
 
     Result<CompentRef> run_form(const FormBody& body, const std::vector<EntRef>& arguments, Span span,
                                 const ConceptMembers* evidence, const semantic::LexicalScope* caller, FormExpansion* expansion);

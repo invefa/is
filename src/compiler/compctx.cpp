@@ -137,6 +137,40 @@ CompentRef Compctx::add(Compent value) {
     return id;
 }
 
+bool Compctx::capture_visible(CompentRef id, Span use) const {
+    auto visible = [&](auto&& self, CompentRef ref, std::set<CompentRef>& seen) -> bool {
+        if (!seen.insert(ref).second)
+            return true;
+        auto owner = private_entities.find(ref);
+        if (owner != private_entities.end() && !public_entities.contains(ref) &&
+            (use.begin < owner->second.begin || owner->second.end < use.end))
+            return false;
+        const auto& entity = (*this)[ref];
+        if (const auto* name = std::get_if<Name>(&entity))
+            return !name->target || self(self, *name->target, seen);
+        if (const auto* pack = std::get_if<Pack>(&entity)) {
+            for (auto part : pack->parts)
+                if (!self(self, part, seen))
+                    return false;
+            for (const auto& member : pack->members)
+                if (!self(self, member.target, seen))
+                    return false;
+        }
+        if (const auto* field = std::get_if<FieldPlace>(&entity))
+            return self(self, field->base, seen) && self(self, field->field, seen);
+        if (const auto* index = std::get_if<ArrayIndex>(&entity))
+            return self(self, index->base.id, seen);
+        if (const auto* member = std::get_if<UnionMember>(&entity))
+            return self(self, member->base.id, seen);
+        if (const auto* expr = std::get_if<Expr>(&entity))
+            if (const auto* read = std::get_if<Read>(&expr->as))
+                return self(self, read->region, seen);
+        return true;
+    };
+    std::set<CompentRef> seen;
+    return visible(visible, id, seen);
+}
+
 Compctx::RegionCreations::RegionCreations(Compctx& ctx)
     : ctx(ctx), begin(ctx.created_regions.size()) {
     ++ctx.region_observers;

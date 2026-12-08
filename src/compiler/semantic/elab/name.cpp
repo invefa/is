@@ -37,6 +37,27 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
     item->second.active    = true;
     auto        definition = item->second.definition;
     const auto& env        = *item->second.environment;
+    const auto mark_visibility = [&](CompentRef id, bool declared) {
+        if (item->second.exported)
+            ctx.expose_entity(id);
+        else if (declared && item->second.private_owner)
+            ctx.protect_entity(id, *item->second.private_owner);
+    };
+    if (!item->second.overloads.empty()) {
+        const auto requests = item->second.overloads;
+        const auto symbol = ctx.add(Symbol{});
+        for (auto request : requests) {
+            auto candidate = resolve_compent(request, env);
+            if (!candidate)
+                return candidate.error();
+            if (auto status = add_overload(symbol, *candidate); !status)
+                return status.error();
+        }
+        ctx.bind_name(slot, symbol);
+        mark_visibility(symbol, true);
+        pending.erase(item);
+        return symbol;
+    }
     const auto* node       = &parsent[definition];
     while (auto group = std::get_if<parser::Group>(&node->as)) {
         if (!group->inner)
@@ -57,6 +78,11 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
                     : elaborate_compent(definition, env, Access::normal, &constructed_region);
     if (!value)
         return value.error();
+    mark_visibility(slot, true);
+    mark_visibility(*value, fn || constructed_region || std::holds_alternative<parser::Form>(node->as) ||
+                    std::holds_alternative<parser::Space>(node->as) || std::holds_alternative<parser::Type>(node->as) ||
+                    std::holds_alternative<parser::Struct>(node->as) || std::holds_alternative<parser::Enum>(node->as) ||
+                    std::holds_alternative<parser::Union>(node->as));
     if (auto status = check_constraint(item->second.constraint, *value, env); !status)
         return status.error();
     if (item->second.regions && constructed_region && std::holds_alternative<Region>(ctx[*value])) {

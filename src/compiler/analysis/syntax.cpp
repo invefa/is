@@ -426,6 +426,7 @@ class SyntaxTree {
                         named_child(node, "parameter", *parameter.name, parameter.type);
                     else
                         node.child(parameter.type);
+                    node.child(parameter.initial);
                 }
                 if (item.result)
                     node.child(*item.result);
@@ -439,6 +440,10 @@ class SyntaxTree {
                     auto constraint = parameter.constraint;
                     constraint_child(param, constraint);
                     param.span.end = std::max(parameter.name.span.end, parsent[constraint].span.end);
+                    if (parameter.initial) {
+                        param.span.end = std::max(param.span.end, parsent[*parameter.initial].span.end);
+                        param.child(*parameter.initial);
+                    }
                     node.child(add(std::move(param)));
                 }
                 if (item.result)
@@ -509,6 +514,7 @@ class SyntaxTree {
                 node.child(item.operand);
             } else if constexpr (std::is_same_v<T, Call> || std::is_same_v<T, FormApplication>) {
                 node.kind = std::is_same_v<T, Call> ? "call" : "form application";
+                node.child(item.inserted);
                 node.child(item.callee);
                 node.append(item.arguments);
             } else {

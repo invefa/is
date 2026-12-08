@@ -60,13 +60,23 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
     declarations.reserve(block.statements.size());
     auto register_member = [&](const parser::Declaration& declaration, std::size_t position) -> Status {
         const auto& name = *declaration.label;
-        if (lookup(local.bindings, name.text))
+        if (auto previous = lookup(local.bindings, name.text)) {
+            auto item = pending.find(*previous);
+            if (declaration.overload && item != pending.end() && !item->second.overloads.empty()) {
+                item->second.overloads.push_back(declaration.target);
+                return std::monostate{};
+            }
             return Diag{DiagId::duplicate_binding, name.span, "duplicate binding '" + name.text + "'"};
+        }
         auto slot = ctx.add(Name{name.text, {}});
         local.bindings.emplace_back(name.text, slot, name.span, slot, declaration.computed_name.has_value());
         auto& member = declarations.emplace_back(Member{&declaration, slot, position});
         pending.emplace(slot, Pending{declaration.target, &local, false, file_scope, declaration.constraint,
                                       retained_binding(declaration, local), &member.regions});
+        pending.at(slot).private_owner = span;
+        pending.at(slot).exported = declaration.exported;
+        if (declaration.overload)
+            pending.at(slot).overloads.push_back(declaration.target);
         return std::monostate{};
     };
     auto report = [&](const Status& status) {

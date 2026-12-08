@@ -1,4 +1,5 @@
 #include "state.hpp"
+#include "compiler/syntax/operators.hpp"
 #include <iterator>
 #include <utility>
 
@@ -180,11 +181,17 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (token.kind == TokenKind::word && !is_name(token) &&
             token.text != "let" && tokens[index + 1].text == "=")
             return expected("expected identifier");
+        const auto operator_binding = [&](std::size_t i) {
+            return i + 3 < tokens.size() && tokens[i].text == "(" && binary_precedence(tokens[i + 1].text) > 0 &&
+                   tokens[i + 2].text == ")" && tokens[i + 3].text == "=>";
+        };
+        const auto binding_head = [&](std::size_t i) {
+            return i + 1 < tokens.size() && is_name(tokens[i]) && (tokens[i + 1].text == "=" ||
+                tokens[i + 1].text == ":" || tokens[i + 1].text == "=>");
+        };
         const auto grouped = token.text == "{" && (computed_binding(index + 1) ||
-            (is_name(tokens[index + 1]) &&
-             (tokens[index + 2].text == "=" || tokens[index + 2].text == ":")));
-        if (!grouped && !computed_binding(index) && !(is_name(token) &&
-                         (tokens[index + 1].text == "=" || tokens[index + 1].text == ":"))) {
+            binding_head(index + 1) || operator_binding(index + 1));
+        if (!grouped && !computed_binding(index) && !binding_head(index) && !operator_binding(index)) {
             auto target = expression();
             if (!target)
                 return target.error();
@@ -598,7 +605,13 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
         bool mut   = regions && take("mut");
         std::optional<Name> label;
         std::optional<ParsentRef> computed;
-        if (computed_binding(index)) {
+        if (!regions && index + 3 < tokens.size() && token.text == "(" && binary_precedence(tokens[index + 1].text) > 0 &&
+            tokens[index + 2].text == ")" && tokens[index + 3].text == "=>") {
+            advance();
+            label = Name{std::string(token.text), token.span};
+            advance();
+            advance();
+        } else if (computed_binding(index)) {
             auto expression = postfix(false);
             if (!expression)
                 return expression.error();
@@ -615,6 +628,7 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
                 return Diag{DiagId::expected_name, identifier->span, "public region requires a name"};
         }
         std::optional<BindingConstraint> constraint;
+        bool overload = false;
         if (regions) {
             constraint = binding_kind("region", begin);
         } else {
@@ -624,7 +638,9 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
                     return result.error();
                 constraint = *result;
             }
-            if (!take("="))
+            if (!constraint && take("=>"))
+                overload = true;
+            else if (!take("="))
                 return expected("expected '='");
         }
         auto binding_operator = regions ? std::nullopt : std::optional{previous()};
@@ -636,7 +652,7 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
             Declaration{std::move(label), *value, public_binding, is_static, binding_operator, constraint,
                         false, computed, regions && binding_begin && !allow_unowned_region
                             ? std::optional{Span{*binding_begin, *binding_begin + 3}} : std::nullopt,
-                        injected});
+                        injected, overload});
         if (implicit_fields && take(","))
             return std::monostate{};
         if (!take(","))

@@ -3,6 +3,39 @@
 #include <algorithm>
 
 namespace islang {
+Result<std::vector<parser::ParsentRef>> Elaborator::route_argument(std::vector<parser::ParsentRef> inputs,
+    parser::ParsentRef inserted, Span span, std::span<const std::size_t> inferred,
+    std::span<const std::size_t> external, std::span<const std::optional<CompentRef>> defaults) {
+    const auto hole = [&](parser::ParsentRef ref) {
+        const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
+        return name && !name->builtin && name->text == "_";
+    };
+    std::optional<std::size_t> explicit_seat, required_seat;
+    bool saw_hole = false;
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const auto* group = std::get_if<parser::Group>(&parsent[inputs[i]].as);
+        if (group && group->inner && hole(*group->inner)) {
+            if (explicit_seat)
+                return Diag{DiagId::invalid_operation, span, "only one explicit insertion seat is allowed"};
+            explicit_seat = i;
+        } else if (hole(inputs[i])) {
+            saw_hole = true;
+            if (!required_seat && !std::ranges::binary_search(inferred, i) &&
+                !std::ranges::binary_search(external, i) && (i >= defaults.size() || !defaults[i]))
+                required_seat = i;
+        }
+    }
+    if (auto seat = explicit_seat ? explicit_seat : required_seat)
+        inputs[*seat] = inserted;
+    else if (!saw_hole)
+        inputs.insert(inputs.begin(), inserted);
+    else
+        return Diag{DiagId::invalid_operation, span, "no insertion seat; use '(_)' to select an optional parameter"};
+    if (trace)
+        trace->routed_arguments.insert_or_assign(std::pair{span.begin, span.end}, inputs);
+    return inputs;
+}
+
 Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax, const semantic::LexicalScope& env,
                                             Span span, bool defer_body) {
     FnType                   signature{};
@@ -10,6 +43,7 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
     std::vector<std::optional<Span>> declarations;
     std::vector<CompentRef>  parameters;
     std::vector<std::size_t> external;
+    std::vector<std::optional<CompentRef>> defaults;
     semantic::LexicalScope          local{&env};
     bool                     named = false;
     using parser::ParameterTail;
@@ -28,6 +62,19 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
         if (!type)
             return type.error();
         signature.parameters.push_back(*type);
+        defaults.emplace_back();
+        if (parameter.initial) {
+            auto initial = runtime_value(*parameter.initial, env, *type);
+            if (!initial)
+                return initial.error();
+            if (ctx.type_of_value(initial->id) != *type)
+                return type_mismatch(initial->span, "fn default type mismatch", *type,
+                    ctx.type_of_value(initial->id).value_or(Compctx::never_type));
+            auto constant = eval_constant(*initial);
+            if (!constant)
+                return constant.error();
+            defaults.back() = *constant;
+        }
         if (declaration_syntax.body && !is_stored_value(isvm::type_representation(*type, ctx)))
             return Diag{DiagId::invalid_operation, span, "fn parameter type has no runtime storage"};
         named |= parameter.name.has_value();
@@ -74,12 +121,14 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
     auto type = ctx.intern_type(std::move(signature));
     if (!declaration_syntax.body) {
         auto id = named || result_proto
-            ? ctx.add(FnProto{type, std::move(names), std::move(declarations), result_proto, external})
+            ? ctx.add(FnProto{type, std::move(names), std::move(declarations), result_proto, external,
+                             std::move(defaults)})
             : type;
         record(span, id, OccurrenceRole::definition);
         return id;
     }
-    auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names), external});
+    auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names), external,
+                           std::move(defaults)});
     record(span, id, OccurrenceRole::definition);
     FnBody body{*declaration_syntax.body, std::move(local), !declaration_syntax.result, span};
     if (defer_body) {
@@ -113,7 +162,8 @@ Result<CompentRef> Elaborator::fn_from_proto(const FnProto& proto, FnDefinition 
             local.bindings.emplace_back(name, slot, i < description.declarations.size() ?
                                          description.declarations[i] : std::nullopt);
     }
-    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}, {}, {}, description.names, description.external});
+    auto id = ctx.add(Fn{description.signature, std::move(parameters), {}, {}, {}, description.names,
+                         description.external, description.defaults});
     if (description.result_proto) {
         const auto& next = std::get<FnProto>(ctx[*description.result_proto]);
         auto result = fn_from_proto(next, std::move(definition), local, span);
@@ -192,13 +242,98 @@ Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
     return std::monostate{};
 }
 
+Result<CompentRef> Elaborator::apply_form_for_call(const parser::FormApplication& application,
+    CompentRef callee, const parser::Call& call, const semantic::LexicalScope& env, Span span) {
+    const auto* candidate = std::get_if<Form>(&ctx[callee]);
+    if (!candidate || candidate->inferred.empty() || application.explicit_expansion)
+        return apply_form(application, env, span, nullptr, callee);
+    const auto form = *candidate;
+    const auto& body = std::get<FormBody>(form.body);
+    if (std::get<parser::Form>((*body.source)[body.definition].as).expanding)
+        return Diag{DiagId::invalid_operation, span, "form! requires an explicit '!<' application"};
+    auto arguments = application.arguments;
+    if (application.inserted) {
+        auto routed = route_argument(std::move(arguments), *application.inserted, span,
+                                     form.inferred, form.external, form.defaults);
+        if (!routed)
+            return routed.error();
+        arguments = std::move(routed).value();
+    }
+    auto result = apply_inferred_form(form, arguments, env, span, nullptr, &call);
+    if (!result)
+        return result.error();
+    record(span, *result, OccurrenceRole::expression);
+    if (trace)
+        trace->form_calls.push_back({span, parsent[application.callee].span, *result});
+    return result;
+}
+
 Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
                                        const semantic::LexicalScope& env, Span span,
-                                       std::optional<CompentRef> known_callee) {
-    auto callee = known_callee ? Result<EntRef>{EntRef{*known_callee, parsent[syntax.callee].span}}
-                              : resolve_compent(syntax.callee, env);
+                                       std::optional<CompentRef> known_callee, bool check_only) {
+    auto callee = [&]() -> Result<EntRef> {
+        const auto& head = parsent[syntax.callee];
+        if (known_callee)
+            return EntRef{*known_callee, head.span};
+        if (const auto* application = std::get_if<parser::FormApplication>(&head.as);
+            application && !application->explicit_expansion) {
+            auto entity = resolve_compent(application->callee, env);
+            if (!entity)
+                return entity.error();
+            if (std::holds_alternative<Symbol>(ctx[entity->id])) {
+                // Resolve the generic and value argument groups as one call.
+                return *entity;
+            }
+            auto output = apply_form_for_call(*application, entity->id, syntax, env, head.span);
+            if (!output)
+                return output.error();
+            return EntRef{*output, head.span};
+        }
+        return resolve_compent(syntax.callee, env);
+    }();
     if (!callee)
         return callee.error();
+    if (const auto* symbol = std::get_if<Symbol>(&ctx[callee->id])) {
+        const auto* application = known_callee ? nullptr :
+            std::get_if<parser::FormApplication>(&parsent[syntax.callee].as);
+        return select_overload(*symbol, env, span, [&](Elaborator& elab, EntRef candidate, bool checking) -> Result<CompentRef> {
+            auto id = candidate.id;
+            if (application) {
+                const auto head = parsent[syntax.callee].span;
+                auto output = elab.apply_form_for_call(*application, id, syntax, env, head);
+                if (!output)
+                    return output.error();
+                id = *output;
+            }
+            auto result = elab.call_fn(syntax, env, span, id, check_only || checking);
+            if (result && !checking)
+                elab.record(parsent[syntax.callee].span, id, OccurrenceRole::reference);
+            return result;
+        });
+    }
+    for (std::size_t depth = 0; const auto* candidate = std::get_if<Form>(&ctx[callee->id]); ++depth) {
+        if (depth == 64)
+            return Diag{DiagId::invalid_operation, span, "call forwarding exceeds the form application depth limit"};
+        const auto form = *candidate;
+        const auto* body = std::get_if<FormBody>(&form.body);
+        if (!body || std::get<parser::Form>((*body->source)[body->definition].as).expanding)
+            return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
+        if (form.inferred.empty() &&
+            (form.parameters.size() != form.defaults.size() ||
+             std::ranges::any_of(form.defaults, [](const auto& value) { return !value; })))
+            return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
+        auto output = apply_inferred_form(form, {}, env, span, nullptr, &syntax);
+        if (!output)
+            return output.error();
+        if (trace && depth == 0 && !std::holds_alternative<parser::FormApplication>(parsent[syntax.callee].as)) {
+            const auto count = form.parameters.size();
+            auto [entry, fresh] = trace->implicit_form_arguments.try_emplace(std::pair{span.begin, span.end}, count);
+            if (!fresh && entry->second != count)
+                entry->second.reset();
+            trace->form_calls.push_back({span, parsent[syntax.callee].span, *output});
+        }
+        callee = EntRef{*output, callee->span};
+    }
     const auto& target = ctx[callee->id];
     if (auto signature = type_if<FnType>(&target)) {
         if (signature->parameters.size() != syntax.arguments.size())
@@ -247,6 +382,15 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
                     "expected callable fn, found " + ctx.describe_compent(callee->id)};
     auto signature = *callable;
     auto builtin = fn ? fn->builtin : std::nullopt;
+    const auto defaults = fn ? fn->defaults : std::vector<std::optional<CompentRef>>{};
+    auto arguments = syntax.arguments;
+    if (syntax.inserted) {
+        auto routed = route_argument(std::move(arguments), *syntax.inserted, span, {},
+            fn ? std::span<const std::size_t>{fn->external} : std::span<const std::size_t>{}, defaults);
+        if (!routed)
+            return routed.error();
+        arguments = std::move(routed).value();
+    }
     const bool direct = fn != nullptr;
     if (signature.tail == parser::ParameterTail::rest)
         return Diag{DiagId::invalid_operation, span, "unconstrained variadic fn calls have no defined calling convention"};
@@ -259,7 +403,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
 
     std::vector<std::variant<parser::ParsentRef, EntRef, SemTree>> inputs;
     std::size_t arity = 0;
-    for (auto argument : syntax.arguments) {
+    for (auto argument : arguments) {
         SemTree preparation;
         auto expanded = expand_tuple(argument, env, preparation);
         if (!expanded)
@@ -274,6 +418,14 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
         for (auto part : (**expanded).parts)
             inputs.emplace_back(part);
         arity += (**expanded).parts.size();
+    }
+    // A trailing omission is valid only if each missing fixed slot has a default.
+    while (arity < fixed && !defaults.empty()) {
+        const auto parameter = signature.repeated && arity >= *signature.repeated ? arity + 1 : arity;
+        if (!defaults[parameter])
+            break;
+        inputs.emplace_back(EntRef{*defaults[parameter], span});
+        ++arity;
     }
     if (arity < fixed || (!signature.repeated && arity != fixed))
         return count_error(arity);
@@ -321,9 +473,16 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
             }
         }
         const auto expected = signature.parameters[parameter];
-        auto value = std::holds_alternative<EntRef>(input)
-            ? Result<EntRef>{std::get<EntRef>(input)}
-            : runtime_value(std::get<parser::ParsentRef>(input), env, expected);
+        auto value = [&]() -> Result<EntRef> {
+            if (const auto* resolved = std::get_if<EntRef>(&input))
+                return *resolved;
+            const auto argument = std::get<parser::ParsentRef>(input);
+            const auto* omitted = std::get_if<parser::Name>(&parsent[argument].as);
+            if (omitted && !omitted->builtin && omitted->text == "_" &&
+                signature.repeated != parameter && !defaults.empty() && defaults[parameter])
+                return EntRef{*defaults[parameter], omitted->span};
+            return runtime_value(argument, env, expected);
+        }();
         if (!value)
             return value.error();
         if (const auto actual = ctx.type_of_value(value->id); actual != expected)
@@ -335,6 +494,8 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
     }
     if (signature.repeated && !pack_ready)
         finish_repeat();
+    if (check_only)
+        return Compctx::unit;
     if (direct) {
         if (auto status = complete_fn(callee->id); !status)
             return status.error();

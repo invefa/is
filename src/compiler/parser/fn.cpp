@@ -38,11 +38,20 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
                     external = take("!");
                     advance();
                 }
-                auto type = expression();
+                auto type = expression(1, true, false);
                 if (!type)
                     return type.error();
                 const auto tail = take("...") ? ParameterTail::repeat : ParameterTail::none;
-                groups.back().push_back({std::move(label), *type, tail, external});
+                std::optional<ParsentRef> initial;
+                if (take("=")) {
+                    if (!label || external || tail != ParameterTail::none)
+                        return expected("default requires a named, non-external fixed parameter");
+                    auto value = expression();
+                    if (!value)
+                        return value.error();
+                    initial = *value;
+                }
+                groups.back().push_back({std::move(label), *type, tail, external, initial});
             }
             if (take(";")) {
                 use_sugar(Sugar::parameter_groups, previous());
@@ -97,8 +106,10 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
         if (body) {
             next = node(start, Fn{parameters, result, next}, {}, body_start);
             if (type) {
-                for (auto& parameter : parameters)
+                for (auto& parameter : parameters) {
                     parameter.name.reset();
+                    parameter.initial.reset();
+                }
                 auto signature = node(start, Fn{std::move(parameters), type, {}});
                 type = node(start, Group{signature});
             }

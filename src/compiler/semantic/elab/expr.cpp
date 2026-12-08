@@ -16,6 +16,22 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
 
 Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
                                                  const semantic::LexicalScope& env, bool fold_literals) {
+    // Short circuit and entity composition retain their own evaluation rules.
+    if (syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
+        if (const auto* binding = env.resolve(syntax.op)) {
+            auto id = resolve_name(binding->target, syntax.location);
+            if (!id)
+                return id.error();
+            if (std::holds_alternative<Symbol>(ctx[*id])) {
+                const parser::Call call{syntax.lhs, {syntax.lhs, syntax.rhs}};
+                auto result = call_fn(call, env, syntax.location, *id);
+                if (result)
+                    return result;
+                if (result.error().message != "no applicable overload")
+                    return result.error();
+            }
+        }
+    }
     static const std::map<std::string, Relation> relations{
         {"==", Relation::equal},  {"!=", Relation::unequal},    {"<", Relation::less},
         {">", Relation::greater}, {"<=", Relation::less_equal}, {">=", Relation::greater_equal}};

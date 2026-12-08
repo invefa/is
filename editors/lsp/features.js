@@ -108,7 +108,8 @@ function describe(entity, name) {
 
 function hover(document, job, position) {
     const semantics = job.report.semantics;
-    const match = occurrencesAt(document, job, position)[0];
+    const matches = occurrencesAt(document, job, position);
+    const match = matches.find(item => semantics.entities[item.target]?.kind === "fn") ?? matches[0];
     if (!match) return null;
     const [start, end] = document.text.offsets(match.range);
     const spelling = document.text.value.slice(start, end);

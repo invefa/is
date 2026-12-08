@@ -95,7 +95,8 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     assert.equal(init.result.capabilities.positionEncoding, "utf-16");
     lsp.send({ method: "initialized", params: {} });
 
-    const text = 'use dep = mod "dep";\r\nlet 名 = "🙂"; assert(dep::value == 42);\r\n';
+    const text = 'use dep = mod "dep";\r\nlet 名 = "🙂"; assert(dep::value == 42);\r\n' +
+        'use pick => fn(x: i32 = 42) => x;\r\nuse pick => fn(x: bool) => x;\r\nassert(pick() == 42);\r\n';
     lsp.send({ method: "textDocument/didOpen", params: {
         textDocument: { uri, version: 1, languageId: "islang", text },
     } });
@@ -109,6 +110,9 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     assert.match(hover.result.contents.value, /value.*literal/s);
     assert.match(hover.result.contents.value, /20/);
     assert.equal(hover.result.range.start.character, reference);
+    const selected = await lsp.request("textDocument/hover", { textDocument: { uri },
+        position: { line: 4, character: 8 } });
+    assert.match(selected.result.contents.value, /fn pick\(x: i32 = 42\): i32/);
     const definition = await requestAt("definition", reference + 1);
     assert.equal(definition.result[0].uri, depUri);
     assert.deepEqual(definition.result[0].range.start, { line: 0, character: 8 });

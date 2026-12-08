@@ -149,6 +149,7 @@ struct FnProto {
     std::vector<std::optional<Span>> declarations{};
     std::optional<CompentRef> result_proto{};
     std::vector<std::size_t> external{};
+    std::vector<std::optional<CompentRef>> defaults{};
 };
 
 enum class BuiltinFn { assert_ };
@@ -161,6 +162,7 @@ struct Fn {
     std::optional<ExitId>    return_target;
     std::vector<std::string> names{};
     std::vector<std::size_t> external{};
+    std::vector<std::optional<CompentRef>> defaults{};
 };
 
 struct Nominal {
@@ -265,10 +267,14 @@ struct LexicalTokens {
     Span source;
 };
 
+struct Symbol {
+    std::vector<EntRef> candidates;
+};
+
 using Compent = std::variant<Type, Literal, Region, FieldPlace, Expr, StructInit, InstanceInit,
                              UnionInit, UnionMember, EnumVariant, EnumInit, Scope, Name, ConstScope, Space,
                              Dereference, ArrayInit, TupleInit, ArrayIndex,
-                             FnProto, Fn, Form, Patt, Concept, Pack, ParameterReference, LexicalToken, LexicalTokens>;
+                             FnProto, Fn, Form, Patt, Concept, Pack, ParameterReference, LexicalToken, LexicalTokens, Symbol>;
 
 template <class Facet>
 const Facet* type_if(const Compent* compent) {

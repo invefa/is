@@ -284,6 +284,11 @@ std::string Isprim::constraint_spelling(ParsentRef ref) const {
 std::string Isprim::binding(const Declaration& declaration) const {
     std::string output = declaration.computed_name ? "(" + expression(*declaration.computed_name) + ")!"
                                                    : declaration.label->text;
+    if (declaration.overload) {
+        if (binary_precedence(output))
+            output = "(" + output + ")";
+        return output + " => " + expression(declaration.target);
+    }
     if (declaration.constraint) {
         const auto& constraint = *declaration.constraint;
         if (!constraint.term && retain(Sugar::use_constraint_omission))
@@ -1200,7 +1205,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 return (parameter.name ? parameter.name->text + (parameter.external ? "!: " : ": ")
                                        : std::string{}) +
                     expression(parameter.type) +
-                    (parameter.tail == ParameterTail::repeat ? " ..." : "");
+                    (parameter.tail == ParameterTail::repeat ? " ..." : "") +
+                    (parameter.initial ? " = " + expression(*parameter.initial) : "");
             });
             auto output = "fn(" + parameters + ")";
             auto result = item.result ? expression(*item.result) : std::string{};
@@ -1227,8 +1233,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                 if (parameter.tail == ParameterTail::rest)
                     return std::string("...");
                 auto term = constraint_spelling(parameter.constraint);
-                return parameter.name.text + (parameter.external ? "!" : "") + constraint_suffix(term) +
-                    (parameter.tail == ParameterTail::repeat ? " ..." : "");
+                return parameter.name.text + (parameter.external ? "!" : parameter.inferred ? "?" : "") +
+                    constraint_suffix(term) + (parameter.tail == ParameterTail::repeat ? " ..." : "") +
+                    (parameter.initial ? " = " + expression(*parameter.initial) : "");
             });
             auto output = std::string(item.expanding ? "form!<" : "form<") + parameters + ">";
             auto term = item.result ? constraint_spelling(*item.result) : std::string{};
@@ -1281,8 +1288,33 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     emitted_sugars.insert(Sugar::enum_variant_call);
                 }
             }
+            if (trace && !item.inserted)
+                if (auto inferred = trace->implicit_form_arguments.find(key(parsent[ref].span));
+                    inferred != trace->implicit_form_arguments.end() && inferred->second) {
+                    auto call = application(item.callee, item.arguments, false);
+                    auto callee = expression(item.callee);
+                    if (call.starts_with(callee + "(")) {
+                        std::string arguments;
+                        for (std::size_t i = 0; i < *inferred->second; ++i)
+                            arguments += i ? ", _" : "_";
+                        call.insert(callee.size(), "<" + arguments + ">");
+                        return call;
+                    }
+                }
+            if (trace && item.inserted)
+                if (auto routed = trace->routed_arguments.find(key(parsent[ref].span));
+                    routed != trace->routed_arguments.end())
+                    return application(item.callee, routed->second, false);
+            if (item.inserted)
+                return expression(*item.inserted) + "->" + application(item.callee, item.arguments, false);
             return application(item.callee, item.arguments, false);
         } else if constexpr (std::is_same_v<T, FormApplication>) {
+            if (trace && item.inserted)
+                if (auto routed = trace->routed_arguments.find(key(parsent[ref].span));
+                    routed != trace->routed_arguments.end())
+                    return application(item.callee, routed->second, true, item.explicit_expansion);
+            if (item.inserted)
+                return expression(*item.inserted) + "^" + application(item.callee, item.arguments, true, item.explicit_expansion);
             return application(item.callee, item.arguments, true, item.explicit_expansion);
         } else if constexpr (std::is_same_v<T, Conditional>) {
             auto condition = expression(item.condition);

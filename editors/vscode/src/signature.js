@@ -61,12 +61,13 @@ function signatureInfo(entity, definition) {
     const source = declared?.parameters.length === semantic?.parameters.length ? declared : semantic ?? declared;
     const parameters = source.parameters.map((parameter, index) => {
         const actual = semantic?.parameters[index]?.spelling;
-        const specific = /^(\p{XID_Continue}+!?):(?!=|:)/u.exec(parameter.spelling);
+        const specific = /^(\p{XID_Continue}+)[!?]?\s*:(?!=|:)/u.exec(parameter.spelling);
+        const hasName = actual && /^(\p{XID_Continue}+)[!?]?\s*:(?!=|:)/u.test(actual);
         return {
             separator: parameter.separator || (index ? "," : ""),
             name: specific?.[1],
-            text: formatTerm(actual && specific && !actual.startsWith(specific[0])
-                ? specific[1] + ": " + actual : actual || parameter.spelling),
+            text: formatTerm(actual && specific && !hasName
+                ? specific[0] + " " + actual : actual || parameter.spelling),
         };
     });
     // The completed signature supplies the return type or kind when syntax omits it.

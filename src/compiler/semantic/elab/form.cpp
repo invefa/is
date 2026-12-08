@@ -94,8 +94,11 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
         }
         if (const auto* identifier = std::get_if<parser::Name>(&parsent[ref].as);
             identifier && !identifier->builtin && identifier->text != "_") {
-            for (std::size_t i = 0; i < form.parameters.size(); ++i)
+            for (std::size_t i = 0; i < definition.parameters.size(); ++i)
                 if (definition.parameters[i].name.text == identifier->text) {
+                    if (definition.parameters[i].tail == parser::ParameterTail::rest ||
+                        (i >= form.parameters.size() && !definition.parameters[i].inferred))
+                        break;
                     auto reference = ctx.add(ParameterReference{i, identifier->text});
                     record(identifier->span, reference, OccurrenceRole::reference,
                            definition.parameters[i].name.span);
@@ -117,12 +120,28 @@ Result<CompentRef> Elaborator::elaborate_form(parser::ParsentRef ref,
         }
         if (parameter.external)
             form.external.push_back(form.parameters.size());
+        if (parameter.inferred)
+            form.inferred.push_back(form.parameters.size());
         if (parameter.name.text != "_" && !names.insert(parameter.name.text).second)
             return Diag{DiagId::duplicate_binding, parameter.name.span, "duplicate form parameter"};
         auto kind = designation(parameter.constraint);
         if (!kind)
             return kind.error();
         form.parameters.push_back(*kind);
+        form.defaults.emplace_back();
+        if (parameter.initial) {
+            auto initial = resolve_compent(*parameter.initial, env);
+            if (!initial)
+                return initial.error();
+            auto id = initial->id;
+            if (ctx.type_of_value(id) && !std::holds_alternative<Fn>(ctx[id])) {
+                auto constant = eval_constant(*initial);
+                if (!constant)
+                    return constant.error();
+                id = *constant;
+            }
+            form.defaults.back() = id;
+        }
     }
     if (definition.result) {
         auto kind = designation(*definition.result);
@@ -231,14 +250,59 @@ Result<Elaborator::FormMembers> Elaborator::expand_form_members(parser::ParsentR
 Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& application,
                                          const semantic::LexicalScope& env, Span span,
                                          bool* constructed_region, std::optional<CompentRef> known_callee,
-                                         FormExpansion* expansion) {
+                                         FormExpansion* expansion, bool check_only) {
     std::optional<Compctx::RegionCreations> created;
     if (constructed_region)
         created.emplace(ctx);
+    if (!known_callee && !expansion) {
+        std::vector<std::pair<const parser::FormApplication*, Span>> groups{{&application, span}};
+        auto head = application.callee;
+        while (const auto* inner = std::get_if<parser::FormApplication>(&parsent[head].as)) {
+            groups.emplace_back(inner, parsent[head].span);
+            head = inner->callee;
+        }
+        if (groups.size() > 1) {
+            auto root = resolve_compent(head, env);
+            if (!root)
+                return root.error();
+            auto apply_groups = [&](Elaborator& elab, CompentRef id, bool checking) -> Result<CompentRef> {
+                for (auto it = groups.rbegin(); it != groups.rend(); ++it) {
+                    const bool last = std::next(it) == groups.rend();
+                    auto result = elab.apply_form(*it->first, env, it->second,
+                        nullptr, id, nullptr,
+                        last && (checking || check_only));
+                    if (!result)
+                        return result.error();
+                    id = *result;
+                }
+                return id;
+            };
+            auto forwarded = [&]() -> Result<CompentRef> {
+                if (const auto* symbol = std::get_if<Symbol>(&ctx[root->id]))
+                    return select_overload(*symbol, env, span, [&](Elaborator& elab, EntRef candidate, bool checking) {
+                        return apply_groups(elab, candidate.id, checking);
+                    });
+                return apply_groups(*this, root->id, false);
+            }();
+            if (forwarded && created && created->contains(*forwarded))
+                *constructed_region = true;
+            return forwarded;
+        }
+    }
     auto callee = known_callee ? Result<EntRef>{EntRef{*known_callee, parsent[application.callee].span}}
                               : resolve_compent(application.callee, env);
     if (!callee)
         return callee.error();
+    if (const auto* symbol = std::get_if<Symbol>(&ctx[callee->id])) {
+        if (expansion)
+            return Diag{DiagId::invalid_operation, span, "expanding form cannot be dispatched through a symbol"};
+        return select_overload(*symbol, env, span, [&](Elaborator& elab, EntRef candidate, bool checking) {
+            if (!std::holds_alternative<Form>(elab.ctx[candidate.id]))
+                return Result<CompentRef>{Diag{DiagId::invalid_operation, candidate.span, "expected form candidate"}};
+            return elab.apply_form(application, env, span, checking ? nullptr : constructed_region,
+                                   candidate.id, nullptr, check_only || checking);
+        });
+    }
     auto target = std::get_if<Form>(&ctx[callee->id]);
     if (!target)
         return Diag{DiagId::invalid_operation, span, "form application requires a form"};
@@ -246,9 +310,18 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
     const bool expanding = defined && std::get<parser::Form>((*defined->source)[defined->definition].as).expanding;
     if (application.explicit_expansion && !expanding)
         return Diag{DiagId::invalid_operation, span, "'!<' application requires form!"};
-    if (expanding && !application.explicit_expansion && !known_callee)
+    if (expanding && !application.explicit_expansion)
         return Diag{DiagId::invalid_operation, span, "form! requires an explicit '!<' application"};
-    auto result = apply_form_arguments(*target, application.arguments, env, span, expansion);
+    const auto form = *target;
+    auto inputs = application.arguments;
+    if (application.inserted) {
+        auto routed = route_argument(std::move(inputs), *application.inserted, span,
+                                     form.inferred, form.external, form.defaults);
+        if (!routed)
+            return routed.error();
+        inputs = std::move(routed).value();
+    }
+    auto result = apply_form_arguments(form, inputs, env, span, expansion, check_only);
     if (!result)
         return result.error();
     if (trace) {
@@ -266,8 +339,10 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
 
 Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
     std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
-    FormExpansion* expansion) {
+    FormExpansion* expansion, bool check_only) {
     const auto form = description;
+    if (!form.inferred.empty() || std::ranges::any_of(form.defaults, [](auto value) { return value.has_value(); }))
+        return apply_inferred_form(form, inputs, env, span, expansion, nullptr, check_only);
     std::vector<std::variant<parser::ParsentRef, EntRef>> flattened;
     std::size_t cursor = 0;
     auto fill = [&](bool reserve_suffix = false) -> Status {
@@ -374,7 +449,192 @@ Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
             if (auto value = resolve_compent(*ref, env); !value)
                 return value.error();
     }
-    return invoke_form(form, arguments, span, &evidence, &env, expansion);
+    return check_only ? Result<CompentRef>{Compctx::unit}
+                      : invoke_form(form, arguments, span, &evidence, &env, expansion);
+}
+
+Result<CompentRef> Elaborator::apply_inferred_form(const Form& form,
+    std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
+    FormExpansion* expansion, const parser::Call* call, bool check_only) {
+    const auto& body = std::get<FormBody>(form.body);
+    const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
+    const auto count = form.parameters.size();
+    if (form.tail != parser::ParameterTail::none || inputs.size() > count)
+        return Diag{DiagId::invalid_operation, span,
+                    "inference and defaults currently require a fixed form parameter list"};
+    std::vector<std::optional<EntRef>> slots(count);
+    const auto inferred = [&](std::size_t i) { return std::ranges::binary_search(form.inferred, i); };
+    const auto parameter = [&](std::string_view name) -> std::optional<std::size_t> {
+        for (std::size_t i = 0; i < count; ++i)
+            if (name != "_" && definition.parameters[i].name.text == name)
+                return i;
+        return {};
+    };
+    const auto omitted = [&](parser::ParsentRef ref) {
+        const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
+        return name && !name->builtin && name->text == "_";
+    };
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const auto ref = inputs[i];
+        if (omitted(ref))
+            continue;
+        if (constraint_kind(form.parameters[i], ctx) == Kind::name) {
+            auto name = elaborate_compent(ref, env, Access::direct);
+            if (!name)
+                return name.error();
+            slots[i] = EntRef{*name, parsent[ref].span};
+        } else {
+            auto value = resolve_compent(ref, env);
+            if (!value)
+                return value.error();
+            slots[i] = *value;
+        }
+    }
+    std::vector<bool> holes(count);
+    for (std::size_t i = 0; i < count; ++i)
+        holes[i] = inferred(i) && !slots[i];
+    const auto unify = [&](std::size_t i, EntRef evidence) -> Status {
+        if (!holes[i])
+            return std::monostate{};
+        if (slots[i] && slots[i]->id != evidence.id)
+            return Diag{DiagId::invalid_operation, evidence.span,
+                        "conflicting deductions for '" + definition.parameters[i].name.text + "'"};
+        slots[i] = evidence;
+        return std::monostate{};
+    };
+    const auto depend = [&](std::size_t i) -> Status {
+        if (!slots[i])
+            return std::monostate{};
+        if (const auto* ref = std::get_if<ParameterReference>(&ctx[form.parameters[i]]))
+            if (auto type = ctx.type_of_value(slots[i]->id))
+                return unify(ref->index, {*type, slots[i]->span});
+        return std::monostate{};
+    };
+    for (std::size_t i = 0; i < count; ++i)
+        if (auto status = depend(i); !status)
+            return status.error();
+
+    if (call && std::ranges::any_of(holes, [](bool missing) { return missing; })) {
+        auto result = std::get_if<parser::ParsentRef>(&definition.body)
+            ? std::optional{std::get<parser::ParsentRef>(definition.body)} : std::nullopt;
+        if (const auto* scope = std::get_if<parser::Scope>(&definition.body)) {
+            result = scope->tail;
+            if (!result && scope->statements.size() == 1) {
+                if (const auto* statement = std::get_if<parser::DoStmt>(&scope->statements.front())) {
+                    if (const auto* exit = std::get_if<parser::Exit>(&(*body.source)[statement->value].as);
+                        exit && exit->kind == ExitKind::done && !exit->label)
+                        result = exit->value;
+                }
+            }
+        }
+        while (result) {
+            const auto* group = std::get_if<parser::Group>(&(*body.source)[*result].as);
+            if (!group)
+                break;
+            result = group->inner;
+        }
+        const auto* fn = result ? std::get_if<parser::Fn>(&(*body.source)[*result].as) : nullptr;
+        if (fn) {
+            const auto deduce = [&](auto&& self, parser::ParsentRef ref, EntRef type) -> Status {
+                const auto& syntax = (*body.source)[ref].as;
+                if (const auto* name = std::get_if<parser::Name>(&syntax); name && !name->builtin) {
+                    if (const auto i = parameter(name->text))
+                        return unify(*i, type);
+                } else if (const auto* group = std::get_if<parser::Group>(&syntax); group && group->inner) {
+                    return self(self, *group->inner, type);
+                } else if (const auto* pointer = std::get_if<parser::Pointer>(&syntax)) {
+                    if (const auto* actual = type_if<Pointer>(&ctx[type.id]); actual && actual->writable == pointer->writable)
+                        return self(self, pointer->operand, {actual->target, type.span});
+                } else if (const auto* slice = std::get_if<parser::Slice>(&syntax); slice && !slice->range) {
+                    if (const auto* actual = type_if<Slice>(&ctx[type.id]))
+                        return self(self, slice->base, {actual->element, type.span});
+                } else if (const auto* array = std::get_if<parser::Subscript>(&syntax)) {
+                    if (const auto* actual = type_if<Array>(&ctx[type.id])) {
+                        const auto element = actual->element;
+                        const auto extent = actual->extent;
+                        const auto index_enum = actual->index_enum;
+                        if (auto status = self(self, array->base, {element, type.span}); !status)
+                            return status;
+                        auto index_type = index_enum.value_or(ctx.intern_literal(Number{ValueType::usize,
+                            static_cast<std::uint64_t>(extent)}));
+                        return self(self, array->index, {index_type, type.span});
+                    }
+                }
+                return std::monostate{};
+            };
+            const auto contains_hole = [&](auto&& self, parser::ParsentRef ref) -> bool {
+                const auto& syntax = (*body.source)[ref].as;
+                if (const auto* name = std::get_if<parser::Name>(&syntax); name && !name->builtin) {
+                    if (const auto i = parameter(name->text))
+                        return holes[*i];
+                } else if (const auto* group = std::get_if<parser::Group>(&syntax); group && group->inner) {
+                    return self(self, *group->inner);
+                } else if (const auto* pointer = std::get_if<parser::Pointer>(&syntax)) {
+                    return self(self, pointer->operand);
+                } else if (const auto* slice = std::get_if<parser::Slice>(&syntax); slice && !slice->range) {
+                    return self(self, slice->base);
+                } else if (const auto* array = std::get_if<parser::Subscript>(&syntax)) {
+                    return self(self, array->base) || self(self, array->index);
+                }
+                return false;
+            };
+            for (std::size_t i = 0; i < call->arguments.size() && i < fn->parameters.size(); ++i) {
+                const auto ref = call->arguments[i];
+                if (omitted(ref) || !contains_hole(contains_hole, fn->parameters[i].type))
+                    continue;
+                auto value = runtime_value(ref, env);
+                if (!value)
+                    return value.error();
+                if (auto type = ctx.type_of_value(value->id))
+                    if (auto status = deduce(deduce, fn->parameters[i].type, {*type, value->span}); !status)
+                        return status.error();
+            }
+        }
+    }
+    // Fill ordinary defaults first: their types can be evidence for an inferred slot.
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!inferred(i) && !slots[i] && i < form.defaults.size() && form.defaults[i])
+            slots[i] = EntRef{*form.defaults[i], span};
+        if (!inferred(i))
+            if (auto status = depend(i); !status)
+                return status.error();
+    }
+    // Inferred defaults are fallbacks, not competing evidence from the caller.
+    for (std::size_t i = 0; i < count; ++i) {
+        if (inferred(i) && !slots[i] && i < form.defaults.size() && form.defaults[i])
+            slots[i] = EntRef{*form.defaults[i], span};
+    }
+    std::vector<EntRef> arguments;
+    ConceptMembers evidence;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!slots[i])
+            return Diag{DiagId::invalid_operation, span,
+                        std::string(inferred(i) ? "cannot infer '" : "missing argument for '") +
+                        definition.parameters[i].name.text + "'"};
+        auto expected = form.parameters[i];
+        if (const auto* ref = std::get_if<ParameterReference>(&ctx[expected])) {
+            if (!slots[ref->index])
+                return Diag{DiagId::invalid_operation, span, "unresolved form parameter dependency"};
+            expected = slots[ref->index]->id;
+        }
+        const auto* pattern = std::get_if<Patt>(&ctx[expected]);
+        const auto matcher = pattern ? pattern->lexical : nullptr;
+        if (matcher) {
+            auto matched = apply_lexical(*matcher, *slots[i], env);
+            if (!matched)
+                return matched.error();
+            arguments.push_back({*matched, slots[i]->span});
+        } else {
+            auto matched = matches_constraint(*slots[i], expected, &evidence);
+            if (!matched)
+                return matched.error();
+            if (!*matched)
+                return Diag{DiagId::invalid_operation, slots[i]->span, "form argument does not fit its constraint"};
+            arguments.push_back(*slots[i]);
+        }
+    }
+    return check_only ? Result<CompentRef>{Compctx::unit}
+                      : invoke_form(form, arguments, span, &evidence, &env, expansion);
 }
 
 Result<CompentRef> Elaborator::invoke_form(const Form& form, const std::vector<EntRef>& arguments,

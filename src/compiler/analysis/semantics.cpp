@@ -189,7 +189,8 @@ class CompentDescriptions {
                                             std::span<const std::string_view>{}, depth);
     }
 
-    std::string callable_type(CompentRef ref, const std::vector<std::string>& names) const {
+    std::string callable_type(CompentRef ref, const std::vector<std::string>& names,
+                              const std::vector<std::optional<CompentRef>>& defaults) const {
         const auto& signature = type_as<FnType>(ctx[ref]);
         std::string result = "fn(";
         for (std::size_t i = 0; i < signature.parameters.size(); ++i) {
@@ -200,6 +201,12 @@ class CompentDescriptions {
             result += type(signature.parameters[i]);
             if (signature.repeated == i)
                 result += " ...";
+            if (i < defaults.size() && defaults[i]) {
+                if (const auto* literal = std::get_if<Literal>(&ctx[*defaults[i]]))
+                    result += " = " + value_spelling(literal->value);
+                else
+                    result += " = …";
+            }
         }
         if (signature.tail == parser::ParameterTail::rest)
             result += signature.parameters.empty() ? "..." : ", ...";
@@ -503,9 +510,10 @@ public:
             return result;
         }
         if (auto prototype = std::get_if<FnProto>(&compent))
-            return {"fnproto", callable_type(prototype->signature, prototype->names), {{"signature", prototype->signature}}};
+            return {"fnproto", callable_type(prototype->signature, prototype->names, prototype->defaults),
+                    {{"signature", prototype->signature}}};
         if (auto fn = std::get_if<Fn>(&compent)) {
-            CompentDescription result{"fn", callable_type(fn->signature, fn->names), {{"signature", fn->signature}}};
+            CompentDescription result{"fn", callable_type(fn->signature, fn->names, fn->defaults), {{"signature", fn->signature}}};
             append_positions(result, fn->parameters, "parameter");
             if (fn->body)
                 result.links.emplace_back("body", fn->body->id);
@@ -544,6 +552,12 @@ public:
             return {"token", "$" + token->token.spelling};
         if (const auto* tokens = std::get_if<LexicalTokens>(&compent))
             return {"tokens", std::to_string(tokens->tokens->size()) + " lexical tokens"};
+        if (const auto* symbol = std::get_if<Symbol>(&compent)) {
+            CompentDescription result{"symbol", std::to_string(symbol->candidates.size()) + " overloads"};
+            for (auto candidate : symbol->candidates)
+                result.links.emplace_back("candidate", candidate.id);
+            return result;
+        }
         const auto& form = std::get<Form>(compent);
         const auto* body = std::get_if<FormBody>(&form.body);
         const auto* syntax = body ? std::get_if<parser::Form>(&(*body->source)[body->definition].as)
@@ -571,12 +585,16 @@ public:
                 signature += syntax->parameters[i].name.text;
                 if (syntax->parameters[i].external)
                     signature += '!';
+                if (syntax->parameters[i].inferred)
+                    signature += '?';
                 signature += ": ";
             }
             signature += constraint(form.parameters[i],
                 syntax ? std::optional{syntax->parameters[i].constraint} : std::nullopt);
             if (form.repeated == i)
                 signature += " ...";
+            if (syntax && syntax->parameters[i].initial)
+                signature += " = " + std::string(source_text((*body->source)[*syntax->parameters[i].initial].span));
         }
         if (form.tail == parser::ParameterTail::rest)
             signature += form.parameters.empty() ? "..." : ", ...";
@@ -916,6 +934,9 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
             if (auto space = std::get_if<Space>(&value))
                 for (const auto& member : space->exports)
                     add(member.target);
+            if (auto symbol = std::get_if<Symbol>(&value))
+                for (auto candidate : symbol->candidates)
+                    add(candidate.id);
             if (auto enumeration = type_if<Enum>(&value))
                 for (const auto& member : enumeration->members)
                     add(member.target);

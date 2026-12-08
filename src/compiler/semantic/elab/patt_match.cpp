@@ -46,6 +46,13 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
     bool runtime, std::optional<CompentRef> assumed_variant,
     std::span<const PattCapture> captures, bool comptime) {
     const auto span = subject.span;
+    struct Site {
+        std::optional<Span>& current;
+        std::optional<Span> previous;
+        ~Site() { current = previous; }
+    } site{pattern_subject_site, pattern_subject_site};
+    if (!pattern_subject_site)
+        pattern_subject_site = span;
     auto pattern = std::get<Patt>(ctx[id]);
     const PattMatch unmatched{false, {}, {}};
     auto boolean = [](bool value, Span span) { return EntRef{Compctx::boolean(value), span}; };
@@ -211,7 +218,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                     std::vector<EntRef> rest;
                     for (std::size_t j = boundary; j < boundary + skipped; ++j) {
                         auto value = part_at(j);
-                        if (!value)
+                        if (!value || !ctx.capture_visible(value->id, *pattern_subject_site))
                             return unmatched;
                         rest.push_back(*value);
                     }
@@ -911,6 +918,8 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             return match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures, comptime);
         }
         case PattOp::capture: {
+            if (!ctx.capture_visible(subject.id, *pattern_subject_site))
+                return unmatched;
             auto result = match_patt(pattern.parts.front(), subject, runtime, assumed_variant, captures, comptime);
             if (!result || !result->possible)
                 return result;
@@ -1091,7 +1100,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             std::vector<std::size_t> visible;
             for (std::size_t i = 0; i < structure->fields.size(); ++i)
-                if (field_visible(structure->members, structure->fields[i], span))
+                if (field_visible(structure->members, structure->fields[i], *pattern_subject_site))
                     visible.push_back(i);
             const bool compact = std::holds_alternative<StructInit>(ctx[subject.id]);
             const auto* scoped = runtime ? nullptr : std::get_if<InstanceInit>(&ctx[subject.id]);
@@ -1205,13 +1214,13 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 else if (const auto* structure = std::get_if<StructInit>(&constructor)) {
                     const auto& type = type_as<Struct>(ctx[structure->type]);
                     for (std::size_t i = 0; i < structure->arguments.size(); ++i)
-                        if (field_visible(type.members, type.fields[i], span))
+                        if (field_visible(type.members, type.fields[i], *pattern_subject_site))
                             inputs.push_back(structure->arguments[i]);
                 } else if (const auto* structure = std::get_if<InstanceInit>(&constructor)) {
                     const auto& type = type_as<Struct>(ctx[structure->type]);
                     inputs.resize(structure->explicit_initializers.extent);
                     for (const auto& entry : structure->explicit_initializers.writes)
-                        if (field_visible(type.members, entry.field, span))
+                        if (field_visible(type.members, entry.field, *pattern_subject_site))
                             inputs[entry.position] = entry.source;
                 } else if (const auto* enumeration = std::get_if<EnumInit>(&constructor)) {
                     if (enumeration->payload)
@@ -1227,7 +1236,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
             const auto type = *pattern.operand;
             const auto& structure = type_as<Struct>(ctx[type]);
             if (std::ranges::any_of(pattern.fields, [&](const auto& field) {
-                    return !field_visible(structure.members, structure.fields[*field.position], span);
+                    return !field_visible(structure.members, structure.fields[*field.position], *pattern_subject_site);
                 }))
                 return unmatched;
             const auto count = pattern.parts.size();
@@ -1313,7 +1322,7 @@ Result<Elaborator::PattMatch> Elaborator::match_patt(CompentRef id, EntRef subje
                 return unmatched;
             Bindings members;
             for (const auto& binding : *bindings)
-                if (!binding.name.empty() && member_visible(binding, span))
+                if (!binding.name.empty() && member_visible(binding, *pattern_subject_site))
                     members.push_back(binding);
             std::vector<Position> pins;
             bool missing = false;
