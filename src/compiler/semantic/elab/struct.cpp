@@ -12,7 +12,9 @@ Result<CompentRef> Elaborator::elaborate_struct(const parser::Struct& syntax,
         return fields.error();
     structure.fields = std::move(fields).value();
     structure.members = std::move(local.bindings);
-    return ctx.intern_struct(std::move(structure));
+    const auto id = ctx.intern_struct(std::move(structure));
+    ctx.define_type_in(id, *local.composite_module);
+    return id;
 }
 
 Result<CompentRef> Elaborator::elaborate_struct_init(const parser::BracedInit& syntax,

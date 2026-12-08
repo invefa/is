@@ -39,7 +39,8 @@ class Elaborator {
         std::optional<parser::BindingConstraint> constraint;
         const parser::Name* retained_binding{};
         std::vector<EntRef>* regions{};
-        std::vector<parser::ParsentRef> overloads{};
+        std::vector<std::pair<parser::ParsentRef, Span>> overloads{};
+        bool starts_overload{};
         std::optional<Span> private_owner{};
         bool exported{};
     };
@@ -117,7 +118,7 @@ class Elaborator {
     Result<CompentRef> elaborate_bar_list(parser::ParsentRef ref, const parser::BarList& syntax,
                                             const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_or(std::span<const EntRef> operands, Span location);
-    Result<CompentRef> elaborate_type_expression(const parser::Type& syntax, const semantic::LexicalScope& env);
+    Result<CompentRef> elaborate_type_expression(const parser::Type& syntax, const semantic::LexicalScope& env, Span span);
     Result<CompentRef> elaborate_pointer(const parser::Pointer& syntax, const semantic::LexicalScope& env);
 
     EntRef read_value(EntRef use);
@@ -242,12 +243,30 @@ class Elaborator {
                                       Access access, bool* constructed_region);
 
     Result<CompentRef> call_fn(const parser::Call& call, const semantic::LexicalScope& env, Span span,
-                               std::optional<CompentRef> known_callee = {}, bool check_only = false);
+                               std::optional<CompentRef> known_callee = {}, bool check_only = false,
+                               std::span<const CompentRef> operator_parameters = {},
+                               std::optional<CompentRef>* implementation = nullptr);
     Result<CompentRef> apply_form_for_call(const parser::FormApplication& application, CompentRef callee,
         const parser::Call& call, const semantic::LexicalScope& env, Span span);
     Result<CompentRef> select_overload(const Symbol& symbol, const semantic::LexicalScope& env, Span span,
         const std::function<Result<CompentRef>(Elaborator&, EntRef, bool)>& attempt);
-    Status add_overload(CompentRef symbol, EntRef candidate);
+    Status add_overload(Symbol& symbol, EntRef candidate);
+    Result<CompentRef> extend_overload(std::optional<CompentRef> previous,
+        std::span<const EntRef> candidates, Span site);
+    Result<std::vector<EntRef>> overload_inputs(parser::ParsentRef target, const semantic::LexicalScope& env);
+    Status bind_overload(const parser::Declaration& decl, semantic::LexicalScope& env);
+    struct OperatorSignature {
+        std::string operation;
+        std::vector<parser::Parameter> parameters;
+    };
+    Result<OperatorSignature> operator_signature(parser::ParsentRef pattern) const;
+    bool has_callable_binding(const parser::Declaration& decl, const semantic::LexicalScope& env);
+    void record_overload(Span head, CompentRef symbol, CompentRef selected, bool function,
+                         std::optional<CompentRef> implementation = {});
+    Status register_operator(const parser::Declaration& decl, semantic::LexicalScope& env,
+                             Space* exports = nullptr);
+    Status import_operators(const Bindings& entries, semantic::LexicalScope& env, Span site,
+                            Bindings* exports = nullptr);
     Result<std::vector<parser::ParsentRef>> route_argument(std::vector<parser::ParsentRef> inputs,
         parser::ParsentRef inserted, Span span, std::span<const std::size_t> inferred,
         std::span<const std::size_t> external, std::span<const std::optional<CompentRef>> defaults);
@@ -301,7 +320,7 @@ class Elaborator {
     Result<CompentRef> elaborate_update(const parser::Update& syntax, const semantic::LexicalScope& env,
                                          Span span);
     Result<CompentRef> binary_expression(const parser::Binary& syntax, const semantic::LexicalScope& env,
-                                         bool fold_literals = false);
+                                         bool fold_literals = false, bool runtime_overloads = true);
 
     Result<CompentRef> region(const parser::Let& syntax, const semantic::LexicalScope& env, Span span,
                               bool* constructed_region);
@@ -414,7 +433,8 @@ class Elaborator {
                                                 const semantic::LexicalScope& env);
     Status establish_binding(const parser::Declaration& decl, CompentRef target,
                              semantic::LexicalScope& env, bool unbind = false,
-                             std::optional<Span> capture_origin = {}, bool implicit_capture = false);
+                             std::optional<Span> capture_origin = {}, bool implicit_capture = false,
+                             bool intentional_replacement = false);
     Result<std::optional<EntRef>> declaration(const parser::Declaration& decl, semantic::LexicalScope& env,
                                               Admission admission = Admission::unowned);
 

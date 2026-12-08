@@ -45,6 +45,18 @@ Result<SemTree> Elaborator::body(const parser::Scope& block, semantic::LexicalSc
         } else {
             const auto& expression = std::get<parser::DoStmt>(item);
             const auto ref = expression.value;
+            if (expression.deferred) {
+                semantic::LexicalScope deferred_scope{&env};
+                deferred_scope.defer_boundary = true;
+                auto operand = runtime_value(ref, deferred_scope);
+                if (!operand)
+                    return operand.error();
+                if (ctx.type_of_value(operand->id) == Compctx::never_type)
+                    return Diag{DiagId::invalid_operation, operand->span, "defer body must complete normally"};
+                if (falls_through)
+                    scope.statements.emplace_back(Defer{read_value(*operand)});
+                return std::monostate{};
+            }
             if (expression.expand_fields && expand) {
                 SemTree discarded;
                 return expand(ref, env, falls_through ? scope : discarded);

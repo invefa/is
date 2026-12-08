@@ -65,6 +65,7 @@ Result<CompentRef> Elaborator::elaborate_enum(const parser::Enum&    syntax,
         return Diag{DiagId::invalid_operation, parsent[*syntax.body.tail].span,
                     "enum requires named variant region declarations"};
     auto result = ctx.intern_enum(regions, local.bindings);
+    ctx.define_type_in(result, *local.composite_module);
     if (trace) {
         const auto& enumeration = type_as<Enum>(ctx[result]);
         for (auto i = first_occurrence; i < trace->occurrences.size(); ++i) {

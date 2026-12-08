@@ -20,7 +20,13 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
     if (!take("("))
         return expected("expected parameter list");
     std::vector<std::vector<Parameter>> groups(1);
-    if (token.text != ")") {
+    std::optional<ParsentRef> operation;
+    if (is_patt_keyword(token.text) && tokens[index + 1].text == ":") {
+        auto parsed = operator_pattern();
+        if (!parsed)
+            return parsed.error();
+        operation = *parsed;
+    } else if (token.text != ")") {
         for (;;) {
             if (take("...")) {
                 groups.back().push_back({{}, node(previous().begin, Group{}), ParameterTail::rest});
@@ -126,11 +132,13 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
             result = node(start, Group{signature});
         }
     }
-    return node(begin, Fn{std::move(groups.front()), result, next},
+    return node(begin, Fn{std::move(groups.front()), result, next, operation},
                 std::move(operators), body_start);
 }
 
 bool Parser::fn_has_names(const Fn& signature) const {
+    if (signature.operator_pattern)
+        return true;
     if (std::ranges::any_of(signature.parameters, [](const auto& parameter) {
             return parameter.name.has_value();
         }))

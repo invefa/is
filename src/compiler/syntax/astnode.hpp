@@ -129,6 +129,7 @@ struct Fn {
     std::vector<Parameter>    parameters;
     std::optional<ParsentRef> result;
     std::optional<ParsentRef> body;
+    std::optional<ParsentRef> operator_pattern{};
 };
 
 struct FnFromProto {
@@ -341,6 +342,8 @@ struct Declaration {
     std::optional<Span> unowned_region_warning{};
     bool injected{};
     bool overload{};
+    bool named_callable{};
+    std::optional<ParsentRef> operator_pattern{};
 };
 
 struct Import {
@@ -361,6 +364,7 @@ struct DoStmt {
     ParsentRef value;
     bool expand_fields{};
     bool injected{};
+    std::optional<Span> deferred{};
 };
 
 struct Export {

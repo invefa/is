@@ -280,7 +280,14 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
             auto forwarded = [&]() -> Result<CompentRef> {
                 if (const auto* symbol = std::get_if<Symbol>(&ctx[root->id]))
                     return select_overload(*symbol, env, span, [&](Elaborator& elab, EntRef candidate, bool checking) {
-                        return apply_groups(elab, candidate.id, checking);
+                        auto result = apply_groups(elab, candidate.id, checking);
+                        if (result && !checking && !check_only) {
+                            auto site = parsent[head].span;
+                            if (const auto* path = std::get_if<parser::Path>(&parsent[head].as))
+                                site = path->names.back().span;
+                            elab.record_overload(site, root->id, candidate.id, false);
+                        }
+                        return result;
                     });
                 return apply_groups(*this, root->id, false);
             }();
@@ -299,8 +306,15 @@ Result<CompentRef> Elaborator::apply_form(const parser::FormApplication& applica
         return select_overload(*symbol, env, span, [&](Elaborator& elab, EntRef candidate, bool checking) {
             if (!std::holds_alternative<Form>(elab.ctx[candidate.id]))
                 return Result<CompentRef>{Diag{DiagId::invalid_operation, candidate.span, "expected form candidate"}};
-            return elab.apply_form(application, env, span, checking ? nullptr : constructed_region,
-                                   candidate.id, nullptr, check_only || checking);
+            auto result = elab.apply_form(application, env, span, checking ? nullptr : constructed_region,
+                                          candidate.id, nullptr, check_only || checking);
+            if (result && !checking && !check_only) {
+                auto head = parsent[application.callee].span;
+                if (const auto* path = std::get_if<parser::Path>(&parsent[application.callee].as))
+                    head = path->names.back().span;
+                elab.record_overload(head, callee->id, candidate.id, false);
+            }
+            return result;
         });
     }
     auto target = std::get_if<Form>(&ctx[callee->id]);

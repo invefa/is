@@ -463,6 +463,8 @@ Result<Value> Function::consume(EntRef ref, Sink sink, Boundary boundary) {
         if (result->deferred && std::ranges::any_of(scopes, [](const auto& frame) { return !frame.cleanup.empty(); }))
             result = computed(result->type, result->text);
         cleanup(0);
+        if (cleanup_error)
+            return *cleanup_error;
         line("return " + result->text + ";");
     } else {
         program.runtime.require(Support::assertion);

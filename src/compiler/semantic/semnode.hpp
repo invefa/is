@@ -36,7 +36,11 @@ struct DoStmt {
     EntRef value;
 };
 
-using SemNode = std::variant<Declare, Assign, Default, Finish, DoStmt>;
+struct Defer {
+    EntRef value;
+};
+
+using SemNode = std::variant<Declare, Assign, Default, Finish, DoStmt, Defer>;
 
 struct SemTree {
     std::vector<SemNode>  statements;

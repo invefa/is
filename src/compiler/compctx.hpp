@@ -54,6 +54,7 @@ class Compctx {
     std::vector<CompentRef> created_regions;
     std::map<CompentRef, Span> private_entities;
     std::set<CompentRef> public_entities;
+    std::set<std::pair<CompentRef, std::size_t>> type_modules;
     std::size_t region_observers{};
     bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
                             const std::vector<CompentRef>& right_regions,
@@ -142,11 +143,12 @@ public:
         std::get<Name>(compents[static_cast<std::size_t>(id)]).target = target;
     }
 
-    void add_candidate(CompentRef id, EntRef candidate) {
-        std::get<Symbol>(compents[static_cast<std::size_t>(id)]).candidates.push_back(candidate);
-    }
-
     void expose_entity(CompentRef id) { public_entities.insert(id); }
+    bool binding_exposed(CompentRef id) const { return public_entities.contains(id); }
+    void define_type_in(CompentRef id, std::size_t module) { type_modules.emplace(id, module); }
+    bool type_defined_in(CompentRef id, std::size_t module) const {
+        return type_modules.contains({id, module});
+    }
     void protect_entity(CompentRef id, Span owner) { private_entities.try_emplace(id, owner); }
     bool capture_visible(CompentRef id, Span use) const;
 

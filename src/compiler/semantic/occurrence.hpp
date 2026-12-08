@@ -94,6 +94,16 @@ struct SemanticTrace {
     std::map<std::pair<std::size_t, std::size_t>, std::optional<ExternalCall>> external_calls;
     std::map<std::pair<std::size_t, std::size_t>, std::vector<parser::ParsentRef>> routed_arguments;
     std::map<std::pair<std::size_t, std::size_t>, std::optional<std::size_t>> implicit_form_arguments;
+    std::set<std::pair<std::size_t, std::size_t>> named_overloads;
+    struct OverloadCall {
+        CompentRef symbol;
+        CompentRef selected;
+        bool function;
+        std::optional<CompentRef> implementation{};
+        bool operator==(const OverloadCall&) const = default;
+    };
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<OverloadCall>> overload_calls;
+    std::set<std::pair<std::size_t, std::size_t>> fn_form_calls;
     struct ListExpansion {
         std::optional<CompentRef> runtime_type;
         std::vector<std::string> names;

@@ -338,3 +338,86 @@ use Captures = patt <as !pub secret, as visible> = <1, 2>;
 use Leaked = Captures::secret;
 ]=])
 check(capture_hidden.iss 1 "no member named 'secret'|unknown member 'secret'|has no member 'secret'")
+
+file(WRITE "${case_dir}/left.is" [=[
+pub struct Point { pub x:i32 }
+]=])
+file(WRITE "${case_dir}/right.is" [=[
+pub struct Offset { pub x:i32 }
+]=])
+file(WRITE "${case_dir}/left_ops.is" [=[
+use mod left;
+use mod right;
+pub struct Local { pub x:i32 }
+pub use patt: (as: Local) + (as: right::Offset)
+    => fn(a: Local, b: right::Offset) => a.x + b.x;
+pub fn imported_add() => Local{20} + right::Offset{22};
+use patt: (as: i32) + (as: i32) => fn(a: i32, b: i32) => a - b;
+pub fn private_add() => 44 + 2;
+]=])
+file(WRITE "${case_dir}/operator_import.iss" [=[
+use mod right;
+use mod left_ops;
+use left_ops::*;
+use left_ops::*;
+assert(left_ops::private_add() == 42);
+assert(left_ops::imported_add() == 42);
+assert(40 + 2 == 42);
+Local{20} + right::Offset{22}
+]=])
+check(operator_import.iss 0 "^42\n$")
+
+file(WRITE "${case_dir}/alias_operator.is" [=[
+use mod right;
+use Alias = right::Offset;
+pub use patt: (as: Alias) + (as: Alias) => fn(a: Alias, b: Alias) => a.x + b.x;
+]=])
+file(WRITE "${case_dir}/operator_alias.iss" "use mod alias_operator;\n")
+check(operator_alias.iss 1 "public operator overload requires an operand type defined in this module")
+
+# A local registration also conflicts with a different published candidate
+# already in scope, even when the local registration is private.
+file(WRITE "${case_dir}/left_conflict.is" [=[
+use mod left;
+pub struct Offset { pub x:i32 }
+pub use patt: (as: left::Point) + (as: Offset)
+    => fn(a: left::Point, b: Offset) => a.x + b.x;
+]=])
+file(WRITE "${case_dir}/operator_duplicate.iss" [=[
+use mod left;
+use mod left_conflict;
+use left_conflict::*;
+use patt: (as: left::Point) + (as: Offset)
+    => fn(a: left::Point, b: Offset) => a.x - b.x;
+]=])
+check(operator_duplicate.iss 1 "conflicting operator overload call signature")
+
+file(WRITE "${case_dir}/other_ops.is" [=[
+use mod right;
+struct Local { pub x:i32 }
+pub use patt: (as: Local) + (as: right::Offset)
+    => fn(a: Local, b: right::Offset) => a.x - b.x;
+]=])
+foreach(order IN ITEMS "left_ops;other_ops" "other_ops;left_ops")
+  list(GET order 0 first)
+  list(GET order 1 second)
+  file(WRITE "${case_dir}/operator_conflict.iss"
+    "use mod ${first};\nuse mod ${second};\nuse ${first}::*;\nuse ${second}::*;\n")
+  check(operator_conflict.iss 1 "conflicting operator overload call signature")
+endforeach()
+
+file(WRITE "${case_dir}/operator_symbol_rhs.iss" [=[
+struct Point { x:i32 }
+fn add(a: i32, b: i32) => a + b;
+use patt: (as: Point) + (as: Point)
+    => fn add(a: Point, b: Point) => Point{a.x + b.x};
+]=])
+check(operator_symbol_rhs.iss 1 "the named binding is a symbol")
+
+file(WRITE "${case_dir}/defer_escape.iss" [=[
+fn invalid():i32 {
+    defer { return 42; }
+    0
+}
+]=])
+check(defer_escape.iss 1 "control transfer has no enclosing target")

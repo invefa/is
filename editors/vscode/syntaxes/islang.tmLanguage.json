@@ -125,7 +125,7 @@
         },
         {
           "name": "keyword.control.islang",
-          "match": "\\b(if|else|match|while|loop|return|done|break|continue|in)\\b"
+          "match": "\\b(if|else|match|while|loop|return|done|break|continue|defer|in)\\b"
         },
         {
           "name": "storage.type.islang",

@@ -50,6 +50,10 @@ use forward => fn(x: bool, y: bool) => x && y;
 assert(forward(42i64) == 42i64);
 assert(forward(true, true));
 
+use late => form<X: i32> => form<Y: i32> => fn(n: i32) => n + X + Y;
+use late => form<X: i32> => form<Y: bool> => fn(n: bool) => n && Y;
+assert(late<20><2>(20) == 42 && late<20><true>(true));
+
 space Capture {
     fn secret(x: i32) => x + 1;
     pub fn visible(x: i32) => x + 1;
@@ -61,3 +65,37 @@ space Capture {
 use patt: ((as Visible)(...)) = Capture::ExposedCall;
 assert(Visible(41) == 42);
 assert(Capture::LocalCall == 42);
+
+fn numbered(x: i32): i32 => x + 1;
+use original = numbered;
+fn numbered(x: bool): bool => !x;
+assert(original(41) == 42);
+assert(numbered(41) == 42 && numbered(false));
+
+form Pick<X: i32> => 42;
+form Pick<X: bool> => 0;
+assert_const<Pick<1> == 42>;
+assert_const<Pick<false> == 0>;
+use Combined => Pick!;
+assert_const<Combined<1> == 42>;
+
+struct Point { x:i32, y:i32 }
+use patt: (as: Point) + (as: Point)
+    => fn point_add(a: Point, b: Point) => Point{a.x + b.x, a.y + b.y};
+fn point_sub(patt: _ as a: Point - _ as b: Point): Point => Point{a.x - b.x, a.y - b.y};
+use PointAddition = fn(patt: _ as a: Point + _ as b: Point): Point;
+assert_const<concept { PointAddition => patt fn(a: Point, b: Point): Point }!>;
+let p = Point{20, 30} + Point{22, 12};
+let q = p - Point{20, 22};
+assert(p.x == 42 && p.y == 42 && q.x == 22 && q.y == 20);
+
+use patt: (as: Point) * (as: Point)
+    => form<> => form<> => fn(a: Point, b: Point) => Point{a.x * b.x, a.y * b.y};
+let scaled = Point{6, 7} * Point{7, 6};
+assert(scaled.x == 42 && scaled.y == 42);
+
+{
+    use patt: (as: i32) + (as: i32) => fn(a: i32, b: i32) => a - b;
+    assert(44 + 2 == 42);
+};
+assert(40 + 2 == 42);

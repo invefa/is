@@ -62,8 +62,11 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         const auto& name = *declaration.label;
         if (auto previous = lookup(local.bindings, name.text)) {
             auto item = pending.find(*previous);
-            if (declaration.overload && item != pending.end() && !item->second.overloads.empty()) {
-                item->second.overloads.push_back(declaration.target);
+            if (item != pending.end() && (declaration.overload || declaration.named_callable)) {
+                item->second.overloads.emplace_back(declaration.target, name.span);
+                item->second.exported |= declaration.exported;
+                if (trace && declaration.named_callable)
+                    trace->named_overloads.emplace(name.span.begin, name.span.end);
                 return std::monostate{};
             }
             return Diag{DiagId::duplicate_binding, name.span, "duplicate binding '" + name.text + "'"};
@@ -75,8 +78,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
                                       retained_binding(declaration, local), &member.regions});
         pending.at(slot).private_owner = span;
         pending.at(slot).exported = declaration.exported;
-        if (declaration.overload)
-            pending.at(slot).overloads.push_back(declaration.target);
+        pending.at(slot).starts_overload = declaration.overload;
         return std::monostate{};
     };
     auto report = [&](const Status& status) {
@@ -93,12 +95,14 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         if (std::holds_alternative<parser::Import>(item) ||
             std::holds_alternative<parser::Export>(item))
             continue;
-        if (const auto* expr = std::get_if<parser::DoStmt>(&item)) {
+        if (const auto* expr = std::get_if<parser::DoStmt>(&item); expr && !expr->deferred) {
             expansions[i] = expanding_statement(expr->value);
             if (expansions[i])
                 continue;
         }
         auto decl = std::get_if<parser::Declaration>(&item);
+        if (decl && decl->operator_pattern)
+            continue;
         if (decl && decl->computed_name)
             continue;
         if (!decl || !decl->label) {
@@ -175,7 +179,13 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
             if (auto status = register_member(stored, i); !report(status))
                 return status.error();
         }
+        for (const auto& item : block.statements)
+            if (const auto* decl = std::get_if<parser::Declaration>(&item); decl && decl->operator_pattern)
+                if (auto status = register_operator(*decl, local, &result); !report(status))
+                    return status.error();
         for (auto& [decl, slot, position, created] : declarations) {
+            const bool exported = pending.contains(slot) ? pending.at(slot).exported || decl->exported :
+                ctx.binding_exposed(slot) || decl->exported;
             auto id = complete_binding(slot, decl->label->span);
             if (!id) {
                 if (!diagnostics)
@@ -198,7 +208,7 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
             if (const auto* nested = std::get_if<Space>(&ctx[*id]))
                 initialization[position].insert(initialization[position].end(),
                     nested->initialization.begin(), nested->initialization.end());
-            if (decl->exported) {
+            if (exported) {
                 const auto begin = result.exports.size();
                 result.exports.emplace_back(decl->label->text, *id, decl->label->span, slot);
                 exports[position] = {begin, begin + 1};
@@ -231,7 +241,17 @@ Result<CompentRef> Elaborator::space(const parser::Scope& block, semantic::Lexic
         for (const auto& member : declarations) {
             auto target = std::get<Name>(ctx[member.slot]).target;
             if (target) {
-                if (auto status = complete_fn(*target); !status) {
+                auto finish = [&]() -> Status {
+                    const auto* set = std::get_if<Symbol>(&ctx[*target]);
+                    if (!set)
+                        return complete_fn(*target);
+                    const auto candidates = set->candidates;
+                    for (auto candidate : candidates)
+                        if (auto status = complete_fn(candidate.id); !status)
+                            return status.error();
+                    return std::monostate{};
+                };
+                if (auto status = finish(); !status) {
                     if (!diagnostics)
                         return status.error();
                     diagnostics->push_back(status.error());
@@ -279,6 +299,7 @@ Result<CompentRef> Elaborator::select_space(const parser::SpaceSelection& select
 
     for (const auto& item : selection.items) {
         if (!item.name) {
+            selected.operators = source->operators;
             for (const auto& binding : source->exports) {
                 if (auto status = add(binding, item.span); !status)
                     return status.error();
@@ -336,6 +357,16 @@ Status Elaborator::import(const parser::Import& item, semantic::LexicalScope& lo
             (item.exported && exports && lookup(exports->exports, binding.name)))
             return Diag{DiagId::duplicate_binding, (*target).span,
                         "conflicting import '" + binding.name + "'"};
+    }
+    // Operator registration can grow the compent table. Ordinary imports do
+    // not need a copy of the imported space.
+    std::optional<Space> imported_space;
+    if (!space->operators.empty()) {
+        imported_space = *space;
+        space = &*imported_space;
+        if (auto status = import_operators(space->operators, local, target->span,
+                                          item.exported && exports ? &exports->operators : nullptr); !status)
+            return status;
     }
     for (const auto& binding : space->exports) {
         if (space->pattern_site && !exports) {

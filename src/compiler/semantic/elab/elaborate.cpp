@@ -215,7 +215,7 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
     if (auto list = std::get_if<parser::BarList>(&node.as))
         return elaborate_bar_list(ref, *list, env);
     if (auto type = std::get_if<parser::Type>(&node.as))
-        return elaborate_type_expression(*type, env);
+        return elaborate_type_expression(*type, env, node.span);
     if (std::holds_alternative<parser::MutableTarget>(node.as))
         return Diag{DiagId::invalid_operation, node.operators.front(),
                     "mut must qualify the target of a pointer; use 'let mut' for pointer storage"};
@@ -264,6 +264,12 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
             return force_constscope(*target, node.span);
         if (std::holds_alternative<Concept>(ctx[*target]))
             return evaluate_concept(*target, node.span);
+        if (const auto* symbol = std::get_if<Symbol>(&ctx[*target])) {
+            Pack candidates;
+            for (auto candidate : symbol->candidates)
+                candidates.parts.push_back(candidate.id);
+            return ctx.intern_pack(std::move(candidates));
+        }
         return eval_constant({*target, node.span});
     }
     if (auto token = std::get_if<parser::LexicalToken>(&node.as))

@@ -50,9 +50,20 @@ void Function::close_block() {
 void Function::enter() { scopes.emplace_back(); }
 
 void Function::cleanup(std::size_t depth) {
-    for (auto i = scopes.size(); i > depth; --i)
-        for (auto step = scopes[i - 1].cleanup.rbegin(); step != scopes[i - 1].cleanup.rend(); ++step)
-            line(step->code);
+    for (auto i = scopes.size(); i > depth && !cleanup_error; --i) {
+        const auto actions = scopes[i - 1].cleanup;
+        for (auto step = actions.rbegin(); step != actions.rend(); ++step) {
+            if (!step->deferred) {
+                line(step->code);
+                continue;
+            }
+            auto result = statement(DoStmt{*step->deferred});
+            if (!result) {
+                cleanup_error = result.error();
+                return;
+            }
+        }
+    }
 }
 
 void Function::leave(bool normal) {

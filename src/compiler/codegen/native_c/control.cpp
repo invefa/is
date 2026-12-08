@@ -13,6 +13,8 @@ Result<Value> Function::exit(const Exit& transfer, Span span) {
     if (!continuing)
         move(target.result, *result);
     cleanup(target.depth);
+    if (cleanup_error)
+        return *cleanup_error;
     if (continuing) {
         target.continued = true;
         line("goto " + target.repeat + ";");
@@ -167,6 +169,10 @@ Result<bool> Function::statement(const SemNode& node) {
     }
     if (std::holds_alternative<Finish>(node))
         return true;
+    if (const auto* action = std::get_if<Defer>(&node)) {
+        scopes.back().cleanup.push_back({{}, {}, action->value});
+        return true;
+    }
     const auto ref = std::get<DoStmt>(node).value;
     const auto* expr = std::get_if<Expr>(&ctx[ref.id]);
     const auto* op = expr ? std::get_if<Update>(&expr->as) : nullptr;
@@ -238,6 +244,8 @@ Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into, Bou
             assertion = *tail;
     }
     leave(reachable);
+    if (cleanup_error)
+        return *cleanup_error;
     if (assertion) {
         program.runtime.require(Support::assertion);
         line("isc_assert(" + assertion->text + ");");
@@ -325,6 +333,8 @@ Status Function::write(CompentRef id, std::ostream& out) {
     if (!natural)
         return natural.error();
     if (direct_result) {
+        if (cleanup_error)
+            return *cleanup_error;
         write_function(declaration, out);
         return std::monostate{};
     }
@@ -338,6 +348,8 @@ Status Function::write(CompentRef id, std::ostream& out) {
     }
     if (may_return) {
         cleanup(0);
+        if (cleanup_error)
+            return *cleanup_error;
         line(signature.result == Compctx::unit ? "return;" : "return " + result.text + ";");
     } else {
         program.runtime.require(Support::trap);
@@ -355,6 +367,8 @@ Status Function::entry(const SemTree& program_tree, std::ostream& out) {
         line(types.print_value(result->type, result->text));
         line("putchar('\\n');");
         cleanup(0);
+        if (cleanup_error)
+            return *cleanup_error;
         line("return 0;");
     } else {
         program.runtime.require(Support::trap);

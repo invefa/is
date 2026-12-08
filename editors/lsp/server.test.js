@@ -79,7 +79,10 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     const dependency = path.join(directory, "dep.is");
     const uri = pathToFileURL(entry).href;
     const depUri = pathToFileURL(dependency).href;
-    await fs.writeFile(dependency, "pub use value = 20;\n");
+    const dependencyCode = 'pub struct Offset { pub n:i32 }\n' +
+        'pub fn combine(patt: _ as a: Offset + _ as b: Offset): i32 { defer {}; a.n + b.n }\n' +
+        'pub fn defaulted(n: i32 = 42) => n;\n';
+    await fs.writeFile(dependency, "pub use value = 20;\n" + dependencyCode);
     const child = spawn(process.execPath, [path.join(__dirname, "server.js"), "--compiler", compiler],
         { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
     const closed = once(child, "close");
@@ -96,7 +99,14 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     lsp.send({ method: "initialized", params: {} });
 
     const text = 'use dep = mod "dep";\r\nlet 名 = "🙂"; assert(dep::value == 42);\r\n' +
-        'use pick => fn(x: i32 = 42) => x;\r\nuse pick => fn(x: bool) => x;\r\nassert(pick() == 42);\r\n';
+        'use pick => fn(x: i32 = 42) => x;\r\nuse pick => fn(x: bool) => x;\r\nassert(pick() == 42);\r\n' +
+        'struct Point { x:i32 }\r\n' +
+        'use patt: (as: Point) + (as: Point) => form<> => fn(a: Point, b: Point) => Point{a.x + b.x};\r\n' +
+        'let sum = Point{20} + Point{22};\r\n' +
+        'use dep::*; assert(Offset{20} + Offset{22} == defaulted());\r\n' +
+        'fn step<T?: type>(value: T) => value;\r\n' +
+        'assert(step(42) == step<i32>(42));\r\n' +
+        'form keep<x: i32> => x; assert(keep<42> == 42);\r\n';
     lsp.send({ method: "textDocument/didOpen", params: {
         textDocument: { uri, version: 1, languageId: "islang", text },
     } });
@@ -112,20 +122,42 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     assert.equal(hover.result.range.start.character, reference);
     const selected = await lsp.request("textDocument/hover", { textDocument: { uri },
         position: { line: 4, character: 8 } });
-    assert.match(selected.result.contents.value, /fn pick\(x: i32 = 42\): i32/);
+    assert.match(selected.result.contents.value, /Selected: fn pick\(x: i32 = 42\): i32/);
+    assert.match(selected.result.contents.value, /Candidate: fn pick\(x: bool\): bool/);
+    const plus = text.split("\r\n")[7].indexOf("+");
+    const operator = await lsp.request("textDocument/hover", { textDocument: { uri },
+        position: { line: 7, character: plus } });
+    assert.match(operator.result.contents.value, /Selected: form/);
+    assert.match(operator.result.contents.value, /Instantiated: fn \+\(a: Point, b: Point\): Point/);
+    assert.deepEqual(operator.result.range, { start: { line: 7, character: plus },
+        end: { line: 7, character: plus + 1 } });
     const definition = await requestAt("definition", reference + 1);
     assert.equal(definition.result[0].uri, depUri);
     assert.deepEqual(definition.result[0].range.start, { line: 0, character: 8 });
     const tokens = await requestAt("semanticTokens/full", 0);
     assert.ok(tokens.result.data.length > 0);
     assert.equal(tokens.result.data.length % 5, 0);
+    const legend = init.result.capabilities.semanticTokensProvider.legend.tokenTypes;
+    let tokenLine = 0, tokenColumn = 0;
+    const colored = new Map();
+    for (let i = 0; i < tokens.result.data.length; i += 5) {
+        const [deltaLine, deltaColumn, , type] = tokens.result.data.slice(i, i + 5);
+        tokenLine += deltaLine;
+        tokenColumn = deltaLine ? deltaColumn : tokenColumn + deltaColumn;
+        colored.set(`${tokenLine}:${tokenColumn}`, legend[type]);
+    }
+    assert.equal(colored.get(`7:${plus}`), "function");
+    assert.equal(colored.get(`6:${text.split("\r\n")[6].lastIndexOf("+")}`), "operator");
+    assert.equal(colored.get("10:7"), "function");
+    assert.equal(colored.get("10:19"), "function");
+    assert.equal(colored.get(`11:${text.split("\r\n")[11].lastIndexOf("keep")}`), "macro");
     const completions = await requestAt("completion", reference + 2);
     assert.ok(completions.result.some(item => item.label === "value"));
     const symbols = await requestAt("documentSymbol", 0);
     assert.ok(symbols.result.some(item => item.name === "名"));
 
     lsp.send({ method: "textDocument/didOpen", params: {
-        textDocument: { uri: depUri, version: 1, languageId: "islang", text: "pub use value = 42;\n" },
+        textDocument: { uri: depUri, version: 1, languageId: "islang", text: "pub use value = 42;\n" + dependencyCode },
     } });
     const published = lsp.received.length;
     await onceUntil(() => lsp.received.slice(published).some(message =>

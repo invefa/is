@@ -2,7 +2,7 @@
 
 const { pathToFileURL } = require("node:url");
 const { collectTokens, tokenType } = require("../vscode/src/semantic_tokens");
-const { isName, indexOperators } = require("../vscode/src/report_index");
+const { isName, indexOperators, overloadAtOffset, overloadLines, occurrencesAtOffset } = require("../vscode/src/report_index");
 const { candidates, matches } = require("../vscode/src/completion_core");
 const { signatureInfo, signatureText } = require("../vscode/src/signature");
 
@@ -65,36 +65,8 @@ function stateFor(document, job) {
 }
 
 function occurrencesAt(document, job, position) {
-    const offset = document.text.offset(position);
-    const state = stateFor(document, job);
-    if (!job.nameRanges) {
-        let latestEnd = 0;
-        job.nameRanges = state.sourceOccurrences.filter(isName).map(occurrence => {
-            const [start, end] = document.text.offsets(occurrence.range);
-            latestEnd = Math.max(latestEnd, end);
-            return { start, end, latestEnd, occurrence };
-        });
-    }
-    const ranges = job.nameRanges;
-    let first = 0;
-    let last = ranges.length;
-    while (first < last) {
-        const middle = (first + last) >>> 1;
-        if (ranges[middle].latestEnd <= offset) first = middle + 1;
-        else last = middle;
-    }
-    let width = Infinity;
-    const matches = [];
-    for (let i = first; i < ranges.length; ++i) {
-        const { start, end, occurrence } = ranges[i];
-        if (start > offset) break;
-        if (offset >= end || end - start > width)
-            continue;
-        if (end - start < width) matches.length = 0;
-        matches.push(occurrence);
-        width = end - start;
-    }
-    return matches;
+    const matches = occurrencesAtOffset(stateFor(document, job), document.text.offset(position)).filter(isName);
+    return matches.filter(item => item.length === matches[0].length);
 }
 
 function describe(entity, name) {
@@ -108,17 +80,34 @@ function describe(entity, name) {
 
 function hover(document, job, position) {
     const semantics = job.report.semantics;
+    if (!semantics) return null;
+    const state = stateFor(document, job);
+    const site = overloadAtOffset(state, document.text.offset(position));
     const matches = occurrencesAt(document, job, position);
-    const match = matches.find(item => semantics.entities[item.target]?.kind === "fn") ?? matches[0];
-    if (!match) return null;
+    const match = site ? { range: site.range, target: site.choices[0].symbol } :
+        matches.find(item => semantics.entities[item.target]?.kind === "symbol") ?? matches[0];
+    if (!match) {
+        const offset = document.text.offset(position);
+        const keyword = state.syntaxOperators.find(item => item.node.kind === "defer" &&
+            item.start <= offset && offset < item.end);
+        return keyword ? {
+            contents: { kind: "plaintext", value: "defer · Run an expression on exit from the current scope" },
+            range: document.text.range(keyword.span),
+        } : null;
+    }
     const [start, end] = document.text.offsets(match.range);
     const spelling = document.text.value.slice(start, end);
     const entity = semantics.entities[match.target];
     if (!entity) return null;
     const lines = [`${spelling} · ${entity.kind}`, describe(entity, spelling)];
-    for (const call of semantics.formApplications ?? []) {
-        if (call.callee[0] !== match.range[0] || call.callee[1] !== match.range[1])
-            continue;
+    if (entity.kind === "symbol") {
+        const choices = site?.choices ?? [];
+        lines.push(...overloadLines(semantics.entities, site ? choices.map(choice => choice.symbol) : [match.target],
+            choices.map(choice => choice.selected), candidate => describe(candidate, spelling)));
+        for (const id of new Set(choices.map(choice => choice.implementation).filter(id => id !== undefined)))
+            lines.push("Instantiated: " + describe(semantics.entities[id], spelling));
+    }
+    for (const call of state.formCallsByCallee.get(match.range.join(":")) ?? []) {
         const result = semantics.entities[call.result];
         const details = [call.nonHygienic ? "form! application" : "form application"];
         if (result) details.push(`Result: ${result.detail || result.kind}`);

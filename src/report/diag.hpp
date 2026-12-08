@@ -21,6 +21,7 @@ enum class DiagId {
     duplicate_binding,
     invalid_module,
     invalid_operation,
+    no_applicable_overload,
     runtime_dependency,
     closure_capture_cycle,
     vm_error

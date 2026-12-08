@@ -86,10 +86,11 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
     }
 
     const auto* binary = std::get_if<parser::Binary>(&node.as);
-    if (binary && !trace) {
-        auto result = binary_expression(*binary, env, true);
+    if (binary) {
+        auto result = binary_expression(*binary, env, !trace, false);
         if (!result || !ctx.type_of_value(*result))
             return result;
+        record(node.span, *result, OccurrenceRole::expression);
         return eval_constant(read_value({*result, node.span}));
     }
     auto operand = resolve_compent(ref, env);

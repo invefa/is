@@ -113,6 +113,7 @@ class Parser {
     Result<ParsentRef> pattern_type_suffix(ParsentRef base, bool match_arm,
                                           std::optional<Span>* writable = nullptr);
     Result<ParsentRef> pattern_expr(int minimum = 1);
+    Result<ParsentRef> operator_pattern();
     bool tuple_pattern_components() const;
     bool take_unordered_pattern();
     Result<ParsentRef> pattern_atom(bool match_arm, bool before_fn_body = false);

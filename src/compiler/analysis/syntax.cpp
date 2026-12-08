@@ -129,7 +129,14 @@ class SyntaxTree {
             std::visit([&](const auto& statement) {
                 using T = std::decay_t<decltype(statement)>;
                 if constexpr (std::is_same_v<T, Declaration>) {
-                    if (statement.label) {
+                    if (statement.operator_pattern) {
+                        Node node{{parsent[*statement.operator_pattern].span.begin,
+                                   parsent[statement.target].span.end}, "operator overload", {}, {},
+                                  {*statement.operator_pattern, statement.target}};
+                        if (statement.binding_operator)
+                            node.operators.push_back(*statement.binding_operator);
+                        parent.child(add(std::move(node)));
+                    } else if (statement.label) {
                         auto kind = std::holds_alternative<Mod>(parsent[statement.target].as)
                             ? "module" : statement.exported ? "export" : "binding";
                         named_child(parent, kind, *statement.label, statement.target,
@@ -153,7 +160,14 @@ class SyntaxTree {
                     parent.child(add({statement.span, "control", "export", {},
                                       {statement.target, statement.symbol}}));
                 } else {
-                    parent.child(statement.value);
+                    if (statement.deferred) {
+                        Node node{{statement.deferred->begin, parsent[statement.value].span.end},
+                                  "defer", {}, {}, {statement.value}};
+                        node.operators.push_back(*statement.deferred);
+                        parent.child(add(std::move(node)));
+                    } else {
+                        parent.child(statement.value);
+                    }
                 }
             }, statement);
         }
@@ -421,6 +435,7 @@ class SyntaxTree {
                 node.child(item.type);
             } else if constexpr (std::is_same_v<T, Fn>) {
                 node.kind = item.body ? "fn" : "fn signature";
+                node.child(item.operator_pattern);
                 for (const auto& parameter : item.parameters) {
                     if (parameter.name)
                         named_child(node, "parameter", *parameter.name, parameter.type);

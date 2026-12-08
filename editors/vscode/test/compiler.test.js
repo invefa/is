@@ -59,7 +59,10 @@ test("editing reports omit the entity graph details until inspection", async () 
             item.role !== "definition" && item.role !== "expression"));
         const details = await session.read(executable, source, signal, sourcePath, [], editor);
         assert.deepEqual(details, await report(source, sourcePath));
-        assert.ok(JSON.stringify(editor).length < JSON.stringify(details).length / 2);
+        // Both modes carry the same syntax tree. Measure the entity report
+        // that edit mode actually reduces, independent of the tree's size.
+        assert.deepEqual(editor.syntax, details.syntax);
+        assert.ok(JSON.stringify(editor.semantics).length < JSON.stringify(details.semantics).length / 2);
     } finally {
         await session.dispose();
     }

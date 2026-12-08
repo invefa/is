@@ -14,7 +14,7 @@ const basetypes = [
 const keywords = [
     "use", "let", "const", "space", "fn", "form", "struct", "union", "enum", "type", "mod",
     "if", "else", "while", "loop", "match", "patt", "concept",
-    "return", "done", "break", "continue", "true", "false",
+    "return", "done", "break", "continue", "defer", "true", "false",
 ];
 
 function namesAt(document, position, state) {

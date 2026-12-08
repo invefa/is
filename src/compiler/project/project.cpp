@@ -66,6 +66,17 @@ class Projection {
     using Locals = std::map<CompentRef, Local>;
     Locals locals;
     std::vector<std::vector<std::size_t>> block_slots;
+    std::vector<std::vector<EntRef>> deferred;
+
+    Status run_deferred(std::size_t depth) {
+        for (auto i = deferred.size(); i > depth; --i) {
+            const auto actions = deferred[i - 1];
+            for (auto action = actions.rbegin(); action != actions.rend(); ++action)
+                if (auto status = statement(DoStmt{*action}); !status)
+                    return status;
+        }
+        return std::monostate{};
+    }
 
     void close_blocks(std::size_t depth, Span span) {
         for (auto i = block_slots.size(); i > depth; --i)
@@ -88,6 +99,7 @@ class Projection {
         std::optional<lir::BlockId> destination;
         std::optional<Locals>    incoming;
         std::optional<Locals>    backedges;
+        std::size_t defer_depth{};
     };
 
     std::map<ExitId, ExitTarget> exits;
@@ -110,7 +122,7 @@ class Projection {
     void begin_target(ExitId id, Span span) {
         auto mark = routine.slots++;
         emit({lir::MarkStack{mark}, span});
-        exits.emplace(id, ExitTarget{mark, block_slots.size()});
+        exits.emplace(id, ExitTarget{mark, block_slots.size(), {}, {}, {}, {}, deferred.size()});
     }
 
     void end_target(ExitId id, bool normal_exit, Span span) {
@@ -143,6 +155,8 @@ class Projection {
 
         auto keep = isvm::value_representation(exit.value.id, ctx) != ValueType::unit;
         emit({lir::UnwindStack{target->second.mark, keep}, span});
+        if (auto status = run_deferred(target->second.defer_depth); !status)
+            return status;
         if (exit.kind != ExitKind::return_)
             close_blocks(target->second.depth, span);
         if (exit.kind == ExitKind::return_) {
@@ -913,6 +927,11 @@ class Projection {
         return std::monostate{};
     }
 
+    Status statement(const Defer& op) {
+        deferred.back().push_back(op.value);
+        return std::monostate{};
+    }
+
     Status statement(const DoStmt& op) {
         if (auto status = value(op.value); !status)
             return status;
@@ -926,6 +945,7 @@ class Projection {
             begin_target(*scope.done_target, span);
         if (nested)
             block_slots.emplace_back();
+        deferred.emplace_back();
         for (const auto& op : scope.statements) {
             auto status = std::visit([this](const auto& step) { return statement(step); }, op);
             if (!status)
@@ -940,6 +960,10 @@ class Projection {
             if (auto stmt = std::get_if<DoStmt>(&scope.statements.back()))
                 natural = completes(stmt->value);
         }
+        if (natural)
+            if (auto status = run_deferred(deferred.size() - 1); !status)
+                return status;
+        deferred.pop_back();
         if (nested) {
             if (natural)
                 close_blocks(block_slots.size() - 1, span);

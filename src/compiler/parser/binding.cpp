@@ -1,5 +1,4 @@
 #include "state.hpp"
-#include "compiler/syntax/operators.hpp"
 #include <iterator>
 #include <utility>
 
@@ -90,8 +89,64 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         binding.injected = injected;
         body.statements.emplace_back(std::move(binding));
     };
+    if (token.text == "defer") {
+        const auto keyword = token.span;
+        advance();
+        if (exported || injected || members || operand)
+            return expected("defer requires a runtime statement scope");
+        const bool block = token.text == "{";
+        auto value = block ? primary() : expression();
+        if (!value)
+            return value.error();
+        if (!take(";") && !block)
+            return expected("expected ';' after defer");
+        body.statements.emplace_back(DoStmt{*value, false, false, keyword});
+        return true;
+    }
     const bool destructure_region = token.text == "let";
     const bool mutable_pattern = destructure_region && tokens[index + 1].text == "mut";
+    if (token.text == "use" && is_patt_keyword(tokens[index + 1].text) &&
+        tokens[index + 2].text == ":") {
+        auto arrow = index + 3;
+        for (; arrow < tokens.size() && tokens[arrow].kind != TokenKind::end; ++arrow) {
+            if (group_closes[arrow] > arrow) {
+                arrow = group_closes[arrow];
+                continue;
+            }
+            const auto text = tokens[arrow].text;
+            if (text == "=>" || text == "=" || text == ";" || text == "}" || text == ")")
+                break;
+        }
+        if (arrow < tokens.size() && tokens[arrow].text == "=>") {
+            advance();
+            auto pattern = operator_pattern();
+            if (!pattern)
+                return pattern.error();
+            if (!take("=>"))
+                return expected("expected '=>' after operator pattern");
+            const auto implication = previous();
+            auto target = [&]() -> Result<ParsentRef> {
+                if ((token.text != "fn" && token.text != "form") || !is_name(tokens[index + 1]))
+                    return expression();
+                Scope definitions;
+                auto parsed = statement_contents(definitions, braced, members, true, {});
+                if (!parsed)
+                    return parsed.error();
+                auto label = *std::get<Declaration>(definitions.statements.front()).label;
+                for (auto& definition : definitions.statements)
+                    body.statements.push_back(std::move(definition));
+                return node(label.span.begin, std::move(label));
+            }();
+            if (!target)
+                return target.error();
+            auto registration = Declaration{{}, *target, exported, false, implication};
+            registration.operator_pattern = *pattern;
+            add_binding(std::move(registration));
+            if (auto status = finish_binding(body, first, start, exported || injected, operand); !status)
+                return status.error();
+            return true;
+        }
+    }
     if ((token.text == "use" || destructure_region) &&
         is_patt_keyword(tokens[index + (mutable_pattern ? 2 : 1)].text)) {
         if (members)
@@ -141,7 +196,18 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         auto value = parameters ? nest_form(begin, std::move(*parameters),
                                              kind_term(kind, label->span.end), *fn) : *fn;
         auto constraint = binding_kind(parameters ? "form" : kind, begin);
-        add_binding(Declaration{std::move(*label), value, exported, false, {}, constraint});
+        auto binding = Declaration{*label, value, exported, false, {}, constraint};
+        binding.named_callable = syntax.body.has_value();
+        const auto operation = syntax.operator_pattern;
+        add_binding(std::move(binding));
+        if (operation && syntax.body) {
+            if (parameters)
+                return expected("operator pattern in a generic fn requires a separate 'use patt:' registration");
+            auto target = node(label->span.begin, *label);
+            auto registration = Declaration{{}, target, exported};
+            registration.operator_pattern = operation;
+            add_binding(std::move(registration));
+        }
         if (take("in")) {
             auto status = single_statement_scope(body, first, start, exported || injected, operand);
             if (!status)
@@ -181,17 +247,12 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (token.kind == TokenKind::word && !is_name(token) &&
             token.text != "let" && tokens[index + 1].text == "=")
             return expected("expected identifier");
-        const auto operator_binding = [&](std::size_t i) {
-            return i + 3 < tokens.size() && tokens[i].text == "(" && binary_precedence(tokens[i + 1].text) > 0 &&
-                   tokens[i + 2].text == ")" && tokens[i + 3].text == "=>";
-        };
         const auto binding_head = [&](std::size_t i) {
             return i + 1 < tokens.size() && is_name(tokens[i]) && (tokens[i + 1].text == "=" ||
                 tokens[i + 1].text == ":" || tokens[i + 1].text == "=>");
         };
-        const auto grouped = token.text == "{" && (computed_binding(index + 1) ||
-            binding_head(index + 1) || operator_binding(index + 1));
-        if (!grouped && !computed_binding(index) && !binding_head(index) && !operator_binding(index)) {
+        const auto grouped = token.text == "{" && (computed_binding(index + 1) || binding_head(index + 1));
+        if (!grouped && !computed_binding(index) && !binding_head(index)) {
             auto target = expression();
             if (!target)
                 return target.error();
@@ -249,7 +310,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
         if (!form)
             return form.error();
         const auto constraint = binding_kind("form", begin);
-        add_binding(Declaration{std::move(*label), *form, exported, false, {}, constraint});
+        auto binding = Declaration{std::move(*label), *form, exported, false, {}, constraint};
+        binding.named_callable = true;
+        add_binding(std::move(binding));
         if (take("in")) {
             auto status = single_statement_scope(body, first, start, exported || injected, operand);
             if (!status)
@@ -605,13 +668,7 @@ Status Parser::declaration_list(Scope& body, bool regions, bool implicit_fields,
         bool mut   = regions && take("mut");
         std::optional<Name> label;
         std::optional<ParsentRef> computed;
-        if (!regions && index + 3 < tokens.size() && token.text == "(" && binary_precedence(tokens[index + 1].text) > 0 &&
-            tokens[index + 2].text == ")" && tokens[index + 3].text == "=>") {
-            advance();
-            label = Name{std::string(token.text), token.span};
-            advance();
-            advance();
-        } else if (computed_binding(index)) {
+        if (computed_binding(index)) {
             auto expression = postfix(false);
             if (!expression)
                 return expression.error();

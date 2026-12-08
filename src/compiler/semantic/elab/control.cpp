@@ -107,6 +107,8 @@ Result<semantic::ExitTarget*> Elaborator::find_exit_label(parser::ParsentRef lab
         return Diag{DiagId::invalid_operation, parsent[label].span, "ignored label cannot be an exit target"};
     bool different_stage = false;
     for (auto scope = &env; scope; scope = scope->parent) {
+        if (scope->defer_boundary)
+            break;
         auto target = scope->exit_target;
         if (target && target->kind == ExitKind::return_)
             break;
@@ -145,6 +147,8 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& syntax, const 
     }
     bool reachable = true;
     for (auto scope = &env; scope; scope = scope->parent) {
+        if (scope->defer_boundary && !scope->exit_target)
+            break;
         reachable &= !scope->unreachable;
         if (!scope->exit_target || scope->exit_target->comptime)
             continue;
@@ -153,6 +157,8 @@ Result<CompentRef> Elaborator::elaborate_exit(const parser::Exit& syntax, const 
             break;
         }
         if (scope->exit_target->kind == ExitKind::return_)
+            break;
+        if (scope->defer_boundary)
             break;
     }
     if (!target)

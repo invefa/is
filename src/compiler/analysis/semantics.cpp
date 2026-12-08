@@ -809,7 +809,38 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         out << '}';
     }
     out << ']';
-    out << ",\"probes\":[";
+    out << ",\"overloadCalls\":[";
+    first = true;
+    for (const auto& [range, calls] : trace.overload_calls) {
+        if (range.second > end)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        out << "{\"range\":";
+        write_span(out, {range.first, range.second});
+        out << ",\"choices\":";
+        write_array(out, calls, [&](const auto& call) {
+            out << "{\"symbol\":" << number(call.symbol) << ",\"selected\":" << number(call.selected)
+                << ",\"kind\":\"" << (call.function ? "function" : "macro") << '"';
+            if (call.implementation)
+                out << ",\"implementation\":" << number(*call.implementation);
+            out << '}';
+        });
+        out << '}';
+    }
+    out << ']';
+    out << ",\"fnFormCalls\":[";
+    first = true;
+    for (const auto& [begin, finish] : trace.fn_form_calls) {
+        if (finish > end)
+            continue;
+        if (!first)
+            out << ',';
+        first = false;
+        write_span(out, {begin, finish});
+    }
+    out << "],\"probes\":[";
     first = true;
     for (const auto& [span, flags] : trace.probes) {
         if (span.second > end)
@@ -929,6 +960,14 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         for (const auto& call : trace.form_calls)
             if (call.range.end <= end && call.result)
                 add(*call.result);
+        for (const auto& [range, calls] : trace.overload_calls)
+            if (range.second <= end)
+                for (const auto& call : calls) {
+                    add(call.symbol);
+                    add(call.selected);
+                    if (call.implementation)
+                        add(*call.implementation);
+                }
         for (std::size_t i = 0; i < pending.size(); ++i) {
             const auto& value = module.ctx[pending[i]];
             if (auto space = std::get_if<Space>(&value))

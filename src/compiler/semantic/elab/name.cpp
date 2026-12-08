@@ -43,21 +43,6 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
         else if (declared && item->second.private_owner)
             ctx.protect_entity(id, *item->second.private_owner);
     };
-    if (!item->second.overloads.empty()) {
-        const auto requests = item->second.overloads;
-        const auto symbol = ctx.add(Symbol{});
-        for (auto request : requests) {
-            auto candidate = resolve_compent(request, env);
-            if (!candidate)
-                return candidate.error();
-            if (auto status = add_overload(symbol, *candidate); !status)
-                return status.error();
-        }
-        ctx.bind_name(slot, symbol);
-        mark_visibility(symbol, true);
-        pending.erase(item);
-        return symbol;
-    }
     const auto* node       = &parsent[definition];
     while (auto group = std::get_if<parser::Group>(&node->as)) {
         if (!group->inner)
@@ -73,18 +58,44 @@ Result<CompentRef> Elaborator::complete_binding(CompentRef slot, Span where) {
             ctx.bind_name(slot, slot);
         record(self->span, slot, OccurrenceRole::reference, where);
     }
-    auto value = self ? Result<CompentRef>{slot}
+    auto value = item->second.starts_overload ? Result<CompentRef>{ctx.add(Symbol{})} :
+        self ? Result<CompentRef>{slot}
                     : fn ? elaborate_fn(*fn, env, node->span, true)
                     : elaborate_compent(definition, env, Access::normal, &constructed_region);
     if (!value)
         return value.error();
     mark_visibility(slot, true);
-    mark_visibility(*value, fn || constructed_region || std::holds_alternative<parser::Form>(node->as) ||
-                    std::holds_alternative<parser::Space>(node->as) || std::holds_alternative<parser::Type>(node->as) ||
-                    std::holds_alternative<parser::Struct>(node->as) || std::holds_alternative<parser::Enum>(node->as) ||
-                    std::holds_alternative<parser::Union>(node->as));
+    const bool declared = fn || constructed_region || std::holds_alternative<parser::Form>(node->as) ||
+        std::holds_alternative<parser::Space>(node->as) || std::holds_alternative<parser::Type>(node->as) ||
+        std::holds_alternative<parser::Struct>(node->as) || std::holds_alternative<parser::Enum>(node->as) ||
+        std::holds_alternative<parser::Union>(node->as);
+    mark_visibility(*value, declared);
     if (auto status = check_constraint(item->second.constraint, *value, env); !status)
         return status.error();
+    if (item->second.starts_overload || !item->second.overloads.empty()) {
+        const auto define = [&](parser::ParsentRef ref) -> Result<std::vector<EntRef>> {
+            if (const auto* syntax = std::get_if<parser::Fn>(&parsent[ref].as)) {
+                auto id = elaborate_fn(*syntax, env, parsent[ref].span, true);
+                if (!id)
+                    return id.error();
+                return std::vector{EntRef{*id, parsent[ref].span}};
+            }
+            return overload_inputs(ref, env);
+        };
+        auto requests = item->second.overloads;
+        if (item->second.starts_overload)
+            requests.insert(requests.begin(), {definition, where});
+        for (const auto& [request, location] : requests) {
+            auto candidates = define(request);
+            if (!candidates)
+                return candidates.error();
+            value = extend_overload(*value, *candidates, location);
+            if (!value)
+                return value.error();
+            record(location, *value, OccurrenceRole::binding);
+        }
+        mark_visibility(*value, true);
+    }
     if (item->second.regions && constructed_region && std::holds_alternative<Region>(ctx[*value])) {
         item->second.regions->push_back({*value, node->span});
         space_owned_regions.insert(*value);

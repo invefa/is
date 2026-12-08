@@ -46,11 +46,11 @@ struct Relocate {
     void operator()(Subscript& x) const { (*this)(x.base, x.index); }
     void operator()(ArrayInit::Entry& x) const { (*this)(x.value, x.key); }
     void operator()(ArrayInit& x) const { (*this)(x.elements); }
-    void operator()(Parameter& x) const { (*this)(x.name, x.type); }
-    void operator()(Fn& x) const { (*this)(x.parameters, x.result, x.body); }
+    void operator()(Parameter& x) const { (*this)(x.name, x.type, x.initial); }
+    void operator()(Fn& x) const { (*this)(x.parameters, x.result, x.body, x.operator_pattern); }
     void operator()(FnFromProto& x) const { (*this)(x.prototype, x.body); }
-    void operator()(Call& x) const { (*this)(x.callee, x.arguments); }
-    void operator()(FormApplication& x) const { (*this)(x.callee, x.arguments); }
+    void operator()(Call& x) const { (*this)(x.callee, x.arguments, x.inserted); }
+    void operator()(FormApplication& x) const { (*this)(x.callee, x.arguments, x.inserted); }
     void operator()(Lexeme& x) const { (*this)(x.span); }
     void operator()(ExternalApplication& x) const { (*this)(x.callee, x.input); }
     void operator()(LexicalToken& x) const { (*this)(x.token); }
@@ -90,15 +90,16 @@ struct Relocate {
     void operator()(Let& x) const { (*this)(x.type, x.initial); }
     void operator()(BindingConstraint& x) const { (*this)(x.term); }
     void operator()(Declaration& x) const {
-        (*this)(x.label, x.target, x.binding_operator, x.constraint, x.computed_name, x.unowned_region_warning);
+        (*this)(x.label, x.target, x.binding_operator, x.constraint, x.computed_name, x.unowned_region_warning,
+                x.operator_pattern);
     }
     void operator()(Import& x) const { (*this)(x.space, x.fallback_name); }
     void operator()(Assignment& x) const { (*this)(x.lhs, x.rhs, x.location); }
-    void operator()(DoStmt& x) const { (*this)(x.value); }
+    void operator()(DoStmt& x) const { (*this)(x.value, x.deferred); }
     void operator()(Export& x) const { (*this)(x.abi, x.target, x.symbol, x.span); }
     void operator()(Scope& x) const { (*this)(x.statements, x.tail, x.label); }
     void operator()(ConstScope& x) const { (*this)(x.body); }
-    void operator()(FormParameter& x) const { (*this)(x.name, x.constraint); }
+    void operator()(FormParameter& x) const { (*this)(x.name, x.constraint, x.initial); }
     void operator()(Form& x) const { (*this)(x.parameters, x.result, x.body); }
     void operator()(Space& x) const { (*this)(x.body); }
     void operator()(Struct& x) const { (*this)(x.body); }

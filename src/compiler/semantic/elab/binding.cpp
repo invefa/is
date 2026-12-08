@@ -1,20 +1,241 @@
 #include "elaborator.hpp"
+#include "compiler/source/sources.hpp"
+#include "compiler/syntax/operators.hpp"
 #include <algorithm>
 
 namespace islang {
-Status Elaborator::add_overload(CompentRef symbol, EntRef candidate) {
-    if (!std::holds_alternative<Fn>(ctx[candidate.id]) && !std::holds_alternative<Form>(ctx[candidate.id]))
-        return Diag{DiagId::invalid_operation, candidate.span, "symbol candidate must be a fn or form"};
-    if (std::ranges::find(std::get<Symbol>(ctx[symbol]).candidates, candidate.id, &EntRef::id) ==
-        std::get<Symbol>(ctx[symbol]).candidates.end())
-        ctx.add_candidate(symbol, candidate);
+Result<Elaborator::OperatorSignature> Elaborator::operator_signature(parser::ParsentRef ref) const {
+    const auto span = parsent[ref].span;
+    auto term = [&](parser::ParsentRef id) -> const parser::PattTerm* {
+        while (const auto* group = std::get_if<parser::Group>(&parsent[id].as)) {
+            if (!group->inner)
+                return nullptr;
+            id = *group->inner;
+        }
+        return std::get_if<parser::PattTerm>(&parsent[id].as);
+    };
+    const auto* root = term(ref);
+    const auto* operation = root && root->kind == parser::PattSyntax::expr && root->parts.size() == 1
+        ? term(root->parts.front()) : nullptr;
+    if (!operation || operation->kind != parser::PattSyntax::expr_operation ||
+        operation->parts.size() != 2 || !parser::binary_precedence(operation->operation) ||
+        operation->operation == "&&" || operation->operation == "||" ||
+        operation->operation == "|" || operation->operation == "&")
+        return Diag{DiagId::invalid_operation, span, "expected an overloadable binary operator pattern"};
+    OperatorSignature result{operation->operation, {}};
+    for (auto part : operation->parts) {
+        const auto* capture = term(part);
+        const auto* constraint = capture && capture->kind == parser::PattSyntax::capture && capture->parts.size() == 1
+            ? term(capture->parts.front()) : nullptr;
+        const auto* wildcard = constraint && constraint->kind == parser::PattSyntax::constraint && constraint->parts.size() == 1
+            ? term(constraint->parts.front()) : nullptr;
+        if (!wildcard || wildcard->kind != parser::PattSyntax::any || !constraint->operand ||
+            !capture->capture_exported)
+            return Diag{DiagId::invalid_operation, parsent[part].span,
+                        "operator operands require a type designation, not a runtime value test"};
+        result.parameters.push_back({capture->name, *constraint->operand});
+    }
+    return result;
+}
+
+Status Elaborator::import_operators(const Bindings& entries, semantic::LexicalScope& env, Span site,
+                                     Bindings* exports) {
+    if (entries.empty())
+        return std::monostate{};
+    auto merged = env.bindings;
+    auto published = exports ? *exports : Bindings{};
+    auto append = [&](Bindings& bindings, const Binding& entry, std::optional<CompentRef> previous) -> Status {
+        if (previous && !std::holds_alternative<Symbol>(ctx[*previous]))
+            return Diag{DiagId::invalid_operation, site, "operator name conflicts with an existing binding"};
+        auto combined = previous ? std::get<Symbol>(ctx[*previous]) : Symbol{};
+        const auto& incoming = std::get<Symbol>(ctx[entry.target]);
+        for (const auto& candidate : incoming.candidates) {
+            const auto& parameters = incoming.operator_parameters.at(candidate.id);
+            for (const auto& old : combined.candidates) {
+                if (combined.operator_parameters.at(old.id) == parameters && old.id != candidate.id)
+                    return Diag{DiagId::invalid_operation, site, "conflicting operator overload call signature",
+                                Severity::error, {{old.span, "previous operator candidate"},
+                                                  {candidate.span, "conflicting operator candidate"}}};
+            }
+            if (combined.operator_parameters.try_emplace(candidate.id, parameters).second)
+                combined.candidates.push_back(candidate);
+            else if (combined.operator_parameters.at(candidate.id) != parameters)
+                return Diag{DiagId::invalid_operation, site,
+                            "the same operator candidate is registered with different operand types"};
+        }
+        auto result = ctx.add(std::move(combined));
+        auto binding = std::ranges::find(bindings, entry.name, &Binding::name);
+        if (binding == bindings.end())
+            bindings.emplace_back(entry.name, result, site);
+        else
+            binding->target = result;
+        return std::monostate{};
+    };
+    for (const auto& entry : entries) {
+        auto previous = lookup(merged, entry.name);
+        if (!previous)
+            if (const auto* found = env.resolve(entry.name))
+                previous = found->target;
+        if (auto status = append(merged, entry, previous); !status)
+            return status;
+        if (exports)
+            if (auto status = append(published, entry, lookup(published, entry.name)); !status)
+                return status;
+    }
+    env.bindings = std::move(merged);
+    if (exports)
+        *exports = std::move(published);
     return std::monostate{};
+}
+
+Status Elaborator::register_operator(const parser::Declaration& decl, semantic::LexicalScope& env,
+                                       Space* exports) {
+    const auto site = parsent[*decl.operator_pattern].span;
+    auto shape = operator_signature(*decl.operator_pattern);
+    if (!shape)
+        return shape.error();
+    std::vector<CompentRef> types;
+    for (const auto& operand : shape->parameters) {
+        auto type = elaborate_type(operand.type, env);
+        if (!type)
+            return type.error();
+        types.push_back(*type);
+    }
+    if (decl.exported) {
+        const auto module = sources ? sources->containing(site).origin : 0;
+        if (!std::ranges::any_of(types, [&](auto type) { return ctx.type_defined_in(type, module); }))
+            return Diag{DiagId::invalid_operation, site,
+                        "public operator overload requires an operand type defined in this module"};
+    }
+    auto value = elaborate_compent(decl.target, env);
+    if (!value)
+        return value.error();
+    const EntRef target{*value, parsent[decl.target].span};
+    const auto* fn = std::get_if<Fn>(&ctx[target.id]);
+    if (!fn && !std::holds_alternative<Form>(ctx[target.id]))
+        return Diag{DiagId::invalid_operation, target.span, std::holds_alternative<Symbol>(ctx[target.id])
+            ? "operator registration requires one fn or fn-producing form; the named binding is a symbol"
+            : "operator registration requires one fn or fn-producing form"};
+    if (fn) {
+        const auto& signature = type_as<FnType>(ctx[fn->signature]);
+        if (signature.parameters != types || signature.tail != parser::ParameterTail::none)
+            return Diag{DiagId::invalid_operation, target.span, "operator function parameters do not match its pattern"};
+    }
+    const auto candidate = ctx.add(Symbol{{{target.id, site}}, {{target.id, std::move(types)}}});
+    const Bindings entries{{shape->operation, candidate, site}};
+    return import_operators(entries, env, site, decl.exported && exports ? &exports->operators : nullptr);
+}
+
+Status Elaborator::add_overload(Symbol& symbol, EntRef candidate) {
+    if (!std::holds_alternative<Fn>(ctx[candidate.id]) && !std::holds_alternative<Form>(ctx[candidate.id]))
+        return Diag{DiagId::invalid_operation, candidate.span, std::holds_alternative<Symbol>(ctx[candidate.id])
+            ? "symbol cannot be added as a candidate; use '!' to explicitly import its candidates"
+            : "symbol candidate must be a fn or form"};
+    for (auto previous : symbol.candidates) {
+        if (previous.id == candidate.id)
+            return std::monostate{};
+        const auto* lhs = std::get_if<Fn>(&ctx[previous.id]);
+        const auto* rhs = std::get_if<Fn>(&ctx[candidate.id]);
+        if (lhs && rhs) {
+            const auto& a = type_as<FnType>(ctx[lhs->signature]);
+            const auto& b = type_as<FnType>(ctx[rhs->signature]);
+            if (a.parameters == b.parameters && a.tail == b.tail && a.repeated == b.repeated)
+                return Diag{DiagId::invalid_operation, candidate.span, "conflicting overload call signature",
+                            Severity::error, {{previous.span, "previous candidate with the same parameter types"}}};
+        }
+    }
+    symbol.candidates.push_back(candidate);
+    return std::monostate{};
+}
+
+Result<CompentRef> Elaborator::extend_overload(std::optional<CompentRef> previous,
+    std::span<const EntRef> candidates, Span site) {
+    // Stage the entire batch in a new symbol. Existing aliases and imports keep
+    // their entities, and a conflict cannot leave a partly modified collection.
+    auto symbol = previous && std::holds_alternative<Symbol>(ctx[*previous])
+        ? std::get<Symbol>(ctx[*previous]) : Symbol{};
+    if (previous && !std::holds_alternative<Symbol>(ctx[*previous])) {
+        const auto* name = std::get_if<Name>(&ctx[*previous]);
+        if (!name || name->target)
+            if (auto status = add_overload(symbol, {*previous, site}); !status)
+                return status.error();
+    }
+    for (auto candidate : candidates)
+        if (auto status = add_overload(symbol, candidate); !status)
+            return status.error();
+    return ctx.add(std::move(symbol));
+}
+
+Result<std::vector<EntRef>> Elaborator::overload_inputs(parser::ParsentRef target,
+    const semantic::LexicalScope& env) {
+    auto ref = target;
+    while (const auto* group = std::get_if<parser::Group>(&parsent[ref].as)) {
+        if (!group->inner)
+            break;
+        ref = *group->inner;
+    }
+    if (const auto* solve = std::get_if<parser::Solve>(&parsent[ref].as)) {
+        auto source = elaborate_compent(solve->operand, env, Access::raw);
+        if (!source)
+            return source.error();
+        if (const auto* symbol = std::get_if<Symbol>(&ctx[*source]))
+            return symbol->candidates;
+    }
+    auto candidate = resolve_compent(target, env);
+    if (!candidate)
+        return candidate.error();
+    return std::vector{*candidate};
+}
+
+Status Elaborator::bind_overload(const parser::Declaration& decl, semantic::LexicalScope& env) {
+    const auto& name = *decl.label;
+    std::optional<CompentRef> previous;
+    if (const auto* binding = decl.overload ? env.resolve(name.text) : find_binding(env.bindings, name.text)) {
+        auto resolved = resolve_name(binding->target, name.span);
+        if (!resolved)
+            return resolved.error();
+        previous = *resolved;
+    }
+    auto candidates = overload_inputs(decl.target, env);
+    if (!candidates)
+        return candidates.error();
+    auto result = extend_overload(previous, *candidates, name.span);
+    if (!result)
+        return result.error();
+    auto binding = decl;
+    binding.constraint = parser::BindingConstraint{};
+    if (trace && decl.named_callable)
+        trace->named_overloads.emplace(name.span.begin, name.span.end);
+    return establish_binding(binding, *result, env, false, {}, false, true);
+}
+
+bool Elaborator::has_callable_binding(const parser::Declaration& decl, const semantic::LexicalScope& env) {
+    if (!decl.named_callable || !decl.label)
+        return false;
+    const auto* binding = find_binding(env.bindings, decl.label->text);
+    if (!binding)
+        return false;
+    auto id = resolve_name(binding->target, decl.label->span);
+    return id && (std::holds_alternative<Fn>(ctx[*id]) || std::holds_alternative<Form>(ctx[*id]) ||
+                  std::holds_alternative<Symbol>(ctx[*id]));
+}
+
+void Elaborator::record_overload(Span head, CompentRef symbol, CompentRef selected, bool function,
+                                std::optional<CompentRef> implementation) {
+    if (!trace)
+        return;
+    auto& calls = trace->overload_calls[{head.begin, head.end}];
+    const SemanticTrace::OverloadCall call{symbol, selected, function, implementation};
+    if (std::ranges::find(calls, call) == calls.end())
+        calls.push_back(call);
 }
 
 Result<CompentRef> Elaborator::select_overload(const Symbol& description,
     const semantic::LexicalScope& env, Span span,
     const std::function<Result<CompentRef>(Elaborator&, EntRef, bool)>& attempt) {
     const auto candidates = description.candidates;
+    if (candidates.empty())
+        return Diag{DiagId::no_applicable_overload, span, "no applicable overload"};
     std::vector<EntRef> matches;
     std::optional<Diag> failure;
 
@@ -117,7 +338,7 @@ Result<CompentRef> Elaborator::select_overload(const Symbol& description,
     if (matches.size() == 1)
         return attempt(*this, matches.front(), false);
     if (matches.empty()) {
-        Diag error{DiagId::invalid_operation, span, "no applicable overload"};
+        Diag error{DiagId::no_applicable_overload, span, "no applicable overload"};
         if (failure)
             error.notes.push_back({failure->span, failure->message});
         return error;
@@ -146,7 +367,8 @@ Result<parser::Declaration> Elaborator::resolve_binding(const parser::Declaratio
 
 Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef target,
                                      semantic::LexicalScope& env, bool unbind,
-                                     std::optional<Span> capture_origin, bool implicit_capture) {
+                                     std::optional<Span> capture_origin, bool implicit_capture,
+                                     bool intentional_replacement) {
     if (auto status = check_constraint(decl.constraint, target, env); !status)
         return status.error();
     if (!decl.label)
@@ -165,7 +387,7 @@ Status Elaborator::establish_binding(const parser::Declaration& decl, CompentRef
     if (previous == env.bindings.end()) {
         env.bindings.push_back(std::move(binding));
     } else {
-        if (warnings && (implicit_capture || (!decl.constraint && !unbind))) {
+        if (warnings && !intentional_replacement && (implicit_capture || (!decl.constraint && !unbind))) {
             Diag warning{DiagId::duplicate_binding, name.span, implicit_capture
                 ? "pattern capture replaces binding '" + name.text + "' in this scope"
                 : "replacing binding '" + name.text + "' in this scope (use ':=' to acknowledge)",
@@ -191,10 +413,20 @@ CompentRef Elaborator::make_retained_binding(const parser::Declaration& decl, co
 
 Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration& syntax,
                                                       semantic::LexicalScope& env, Admission admission) {
+    if (syntax.operator_pattern) {
+        if (auto status = register_operator(syntax, env); !status)
+            return status.error();
+        return std::optional<EntRef>{};
+    }
     auto resolved = resolve_binding(syntax, env);
     if (!resolved)
         return resolved.error();
     const auto& decl = *resolved;
+    if (decl.overload || has_callable_binding(decl, env)) {
+        if (auto status = bind_overload(decl, env); !status)
+            return status.error();
+        return std::optional<EntRef>{};
+    }
     bool constructed_region = false;
     const auto* self = retained_binding(decl, env);
     auto target = self ? Result<CompentRef>{make_retained_binding(decl, *self)}
@@ -202,26 +434,6 @@ Result<std::optional<EntRef>> Elaborator::declaration(const parser::Declaration&
     if (!target)
         return target.error();
     auto id = *target;
-    if (decl.overload) {
-        const auto& name = *decl.label;
-        if (const auto* binding = env.resolve(name.text)) {
-            auto resolved = resolve_name(binding->target, name.span);
-            if (!resolved)
-                return resolved.error();
-            if (!std::holds_alternative<Symbol>(ctx[*resolved]))
-                return Diag{DiagId::invalid_operation, name.span, "overload binding requires an unbound name or symbol"};
-            id = *resolved;
-        } else {
-            id = ctx.add(Symbol{});
-        }
-        if (auto status = add_overload(id, {*target, parsent[decl.target].span}); !status)
-            return status.error();
-        if (!lookup(env.bindings, name.text))
-            if (auto status = establish_binding(decl, id, env); !status)
-                return status.error();
-        record(name.span, id, OccurrenceRole::binding);
-        return std::optional<EntRef>{};
-    }
     if (auto status = establish_binding(decl, id, env, self != nullptr); !status)
         return status.error();
     // A struct collects newly constructed fields. A runtime declaration may also adopt

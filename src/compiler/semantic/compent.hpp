@@ -80,6 +80,7 @@ struct Space {
     std::map<std::string, Span, std::less<>> private_members{};
     std::vector<SpaceStep> initialization{};
     std::optional<Span> pattern_site{};
+    Bindings operators{};
 };
 
 struct Tuple {
@@ -269,6 +270,7 @@ struct LexicalTokens {
 
 struct Symbol {
     std::vector<EntRef> candidates;
+    std::map<CompentRef, std::vector<CompentRef>> operator_parameters{};
 };
 
 using Compent = std::variant<Type, Literal, Region, FieldPlace, Expr, StructInit, InstanceInit,

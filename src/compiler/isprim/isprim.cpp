@@ -284,7 +284,8 @@ std::string Isprim::constraint_spelling(ParsentRef ref) const {
 std::string Isprim::binding(const Declaration& declaration) const {
     std::string output = declaration.computed_name ? "(" + expression(*declaration.computed_name) + ")!"
                                                    : declaration.label->text;
-    if (declaration.overload) {
+    if (declaration.overload || (declaration.named_callable && trace &&
+        trace->named_overloads.contains(key(declaration.label->span)))) {
         if (binary_precedence(output))
             output = "(" + output + ")";
         return output + " => " + expression(declaration.target);
@@ -302,6 +303,9 @@ std::string Isprim::binding(const Declaration& declaration) const {
 
 std::string Isprim::statement(const Statement& statement) const {
     if (auto declaration = std::get_if<Declaration>(&statement)) {
+        if (declaration->operator_pattern)
+            return std::string(declaration->exported ? "pub use patt" : "use patt") +
+                expression(*declaration->operator_pattern) + " => " + expression(declaration->target) + ";";
         if (!declaration->label && !declaration->computed_name)
             return expression(declaration->target) + ";";
         if (declaration->expand_members &&
@@ -368,6 +372,8 @@ std::string Isprim::statement(const Statement& statement) const {
         return "#export(" + control->abi.text + ", " + expression(control->target) + ", " +
                expression(control->symbol) + ")";
     const auto& step = std::get<DoStmt>(statement);
+    if (step.deferred)
+        return "defer " + expression(step.value) + ";";
     const auto ref = step.value;
     if (step.expand_fields && trace && trace->expansions.contains(ref)) {
         const auto source = std::get<Solve>(parsent[ref].as).operand;
@@ -1208,6 +1214,8 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
                     (parameter.tail == ParameterTail::repeat ? " ..." : "") +
                     (parameter.initial ? " = " + expression(*parameter.initial) : "");
             });
+            if (item.operator_pattern)
+                parameters = "patt" + expression(*item.operator_pattern);
             auto output = "fn(" + parameters + ")";
             auto result = item.result ? expression(*item.result) : std::string{};
             if (result.empty()) {

@@ -15,19 +15,60 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
 }
 
 Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
-                                                 const semantic::LexicalScope& env, bool fold_literals) {
+                                                 const semantic::LexicalScope& env, bool fold_literals,
+                                                 bool runtime_overloads) {
     // Short circuit and entity composition retain their own evaluation rules.
-    if (syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
+    if (runtime_overloads && syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
         if (const auto* binding = env.resolve(syntax.op)) {
             auto id = resolve_name(binding->target, syntax.location);
             if (!id)
                 return id.error();
             if (std::holds_alternative<Symbol>(ctx[*id])) {
+                const auto resolved = *id;
                 const parser::Call call{syntax.lhs, {syntax.lhs, syntax.rhs}};
-                auto result = call_fn(call, env, syntax.location, *id);
+                auto set = std::get<Symbol>(ctx[resolved]);
+                // Ordinary value bindings already have a fixed type. Reject those
+                // mismatches before creating a speculative compiler context.
+                const auto known_type = [&](parser::ParsentRef ref) -> std::optional<CompentRef> {
+                    const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
+                    if (!name)
+                        return {};
+                    const auto* binding = (name->builtin ? builtins : env).resolve(name->text);
+                    if (!binding || !ctx.region_of(binding->target))
+                        return {};
+                    return ctx.type_of_value(binding->target);
+                };
+                const auto left = known_type(syntax.lhs), right = known_type(syntax.rhs);
+                std::erase_if(set.candidates, [&](EntRef candidate) {
+                    const auto& types = set.operator_parameters.at(candidate.id);
+                    return (left && *left != types[0] && !has_type<SumType>(ctx[types[0]])) ||
+                           (right && *right != types[1] && !has_type<SumType>(ctx[types[1]]));
+                });
+                if (left && right && set.candidates.size() == 1) {
+                    const auto candidate = set.candidates.front();
+                    const auto& types = set.operator_parameters.at(candidate.id);
+                    if (*left == types[0] && *right == types[1] && std::holds_alternative<Fn>(ctx[candidate.id])) {
+                        auto result = call_fn(call, env, syntax.location, candidate.id, false, types);
+                        if (result)
+                            record_overload(syntax.location, resolved, candidate.id, true);
+                        return result;
+                    }
+                }
+                bool selected = false;
+                auto result = select_overload(set, env, syntax.location,
+                    [&](Elaborator& elab, EntRef candidate, bool checking) {
+                        selected |= !checking;
+                        std::optional<CompentRef> fn;
+                        auto operation = elab.call_fn(call, env, syntax.location, candidate.id, checking,
+                                                      set.operator_parameters.at(candidate.id), &fn);
+                        if (operation && !checking)
+                            elab.record_overload(syntax.location, resolved, candidate.id, true,
+                                                 fn != candidate.id ? fn : std::nullopt);
+                        return operation;
+                    });
                 if (result)
                     return result;
-                if (result.error().message != "no applicable overload")
+                if (selected || result.error().code != DiagId::no_applicable_overload)
                     return result.error();
             }
         }

@@ -538,6 +538,17 @@ Result<ParsentRef> Parser::pattern_type_suffix(ParsentRef base, bool match_arm,
     return base;
 }
 
+Result<ParsentRef> Parser::operator_pattern() {
+    const auto begin = token.span.begin;
+    advance(); // patt
+    const auto marker = token.span;
+    advance(); // :
+    auto term = pattern_expr();
+    if (!term)
+        return term.error();
+    return node(begin, PattTerm{PattSyntax::expr, {*term}}, {marker});
+}
+
 Result<ParsentRef> Parser::pattern_expr(int minimum) {
     const auto begin = token.span.begin;
     Result<ParsentRef> left = [&]() -> Result<ParsentRef> {

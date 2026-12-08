@@ -3,7 +3,7 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 const { signatureInfo, signatureText } = require("./signature");
-const { isName, indexOperators, probeFlags } = require("./report_index");
+const { isName, indexOperators, probeFlags, overloadAtOffset, overloadLines, occurrencesAtOffset } = require("./report_index");
 
 const binaryOperators = new Map([
     ["==", "Equality comparison"], ["!=", "Inequality comparison"],
@@ -35,6 +35,7 @@ const operatorKinds = new Map([
     ["scoped binding", "Single-statement scope"],
     ["if", "Conditional expression"], ["match", "Pattern match"], ["while", "Conditional loop"], ["loop", "Loop"],
     ["return", "Return from a function"], ["done", "Finish the enclosing scope"],
+    ["defer", "Run an expression on exit from the current scope"],
     ["break", "Exit the loop"], ["continue", "Continue the loop"],
     ["fn", "Function body"], ["form", "Form body"], ["form body", "Form body"],
     ["scope", "Scope"], ["redirect scope", "Expand captured scope"],
@@ -57,18 +58,7 @@ function sourceLocation(document, state, item) {
 }
 
 function occurrencesAt(document, position, state) {
-    const offset = document.offsetAt(position);
-    const result = [];
-    for (const occurrence of state.sourceOccurrences) {
-        const [start, end] = documentOffsets(state.offsets, occurrence.range);
-        if (start > offset) {
-            break;
-        }
-        if (offset < end) {
-            result.push({ ...occurrence, length: end - start });
-        }
-    }
-    return result.sort((a, b) => a.length - b.length || Number(isName(b)) - Number(isName(a)));
+    return occurrencesAtOffset(state, document.offsetAt(position));
 }
 
 function operatorAt(document, position, state) {
@@ -263,8 +253,7 @@ function appendPrimitive(markdown, state, span, original) {
 }
 
 function formCalls(state, span) {
-    return (state.report.semantics?.formApplications ?? []).filter(call =>
-        call.range[0] === span[0] && call.range[1] === span[1]);
+    return state.formCallsByRange.get(span.join(":")) ?? [];
 }
 
 function formCallsAt(document, position, state) {
@@ -513,12 +502,35 @@ function entityShape(entity) {
 function hover(document, position, state) {
     const config = vscode.workspace.getConfiguration("islang.hover", document.uri);
     const detailed = config.get("detail", "detailed") === "detailed";
+    const entities = state.report.semantics?.entities ?? [];
+    const site = overloadAtOffset(state, document.offsetAt(position));
+    const describeOverloads = (span, symbols, selected, implementations = []) => {
+        const location = range(document, state, span);
+        const spelling = document.getText(location);
+        const markdown = new vscode.MarkdownString();
+        section(markdown, spelling + " · symbol");
+        const describeSignature = entity => {
+            const signature = signatureInfo(entity);
+            return signature ? signatureText(signature, spelling) : entity?.detail ?? "";
+        };
+        const lines = overloadLines(entities, symbols, selected, describeSignature);
+        for (const implementation of new Set(implementations.filter(id => id !== undefined)))
+            lines.push("Instantiated: " + describeSignature(entities[implementation]));
+        markdown.appendCodeblock(lines.join("\n"), "islang");
+        return new vscode.Hover(markdown, location);
+    };
+    if (site)
+        return describeOverloads(site.range, site.choices.map(choice => choice.symbol),
+            site.choices.map(choice => choice.selected), site.choices.map(choice => choice.implementation));
     const matching = occurrencesAt(document, position, state);
     const operator = operatorAt(document, position, state);
     if (operator && operator.node.kind !== "pattern") {
         return hoverOperator(document, state, operator, matching, config, detailed);
     }
     const first = matching[0];
+    const symbol = matching.find(item => item.length === first?.length && entities[item.target]?.kind === "symbol");
+    if (symbol)
+        return describeOverloads(symbol.range, [symbol.target], []);
     const hint = declaredAt(document, position, state);
     const context = { document, state, config, detailed };
     const applications = formCallsAt(document, position, state);
@@ -554,8 +566,10 @@ function hover(document, position, state) {
             ? new vscode.Hover(describeFormCalls(applications, context), range(document, state, applications[0].callee))
             : undefined;
     }
+    if (!isName(first) && /[\r\n]/u.test(document.getText(range(document, state, first.range))))
+        return undefined;
 
-    const { entities, bindingSources } = state.report.semantics;
+    const { bindingSources } = state.report.semantics;
     const targets = matching.filter(item =>
         item.length === first.length && isName(item) === isName(first));
     const instantiated = targets.every(item => item.instantiated);

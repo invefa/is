@@ -93,6 +93,7 @@ class Function {
         struct Cleanup {
             std::string code;
             std::string temporary;
+            std::optional<EntRef> deferred{};
         };
         std::vector<Cleanup> cleanup;
         std::vector<std::pair<CompentRef, std::optional<Local>>> replaced;
@@ -126,6 +127,7 @@ class Function {
     void close_block();
     void enter();
     void cleanup(std::size_t depth);
+    std::optional<Diag> cleanup_error;
     void leave(bool normal);
     void remember(CompentRef id, Local local);
     std::string variable(std::string_view type, std::string_view hint, std::string_view initial,

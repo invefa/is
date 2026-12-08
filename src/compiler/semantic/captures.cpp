@@ -40,6 +40,7 @@ class Collect {
     void visit(const Default& item) { add(item.target); add(item.source); }
     void visit(const Finish& item) { add(item.instance); }
     void visit(const DoStmt& item) { add(item.value); }
+    void visit(const Defer& item) { add(item.value); }
 
     void visit(const ExprAs& expr) {
         std::visit([this](const auto& item) { visit(item); }, expr);

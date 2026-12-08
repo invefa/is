@@ -3,7 +3,7 @@
 const { documentOffsets } = require("./positions");
 const { declaredKinds } = require("./declared_kinds");
 const { mergeTokens } = require("./coloring");
-const { isName, indexOperators, probeFlags } = require("./report_index");
+const { isName, indexOperators, probeFlags, overloadAt } = require("./report_index");
 
 const tokenTypes = [
     "type", "struct", "enum", "enumMember", "function", "namespace", "property",
@@ -59,6 +59,7 @@ function tokenType(entity, role) {
         case "enum": return "enum";
         case "enum variant": return "enumMember";
         case "fn": return "function";
+        case "symbol": return "function";
         case "concept": return "islangConcept";
         case "pattern": return "islangPattern";
         case "pack": return "islangConst";
@@ -140,13 +141,19 @@ function collectTokens(source, state, isSingleLine) {
     }
 
     const result = [];
+    const dispatchColor = span => {
+        const choices = overloadAt(state, span);
+        if (choices?.length) return choices.every(choice => choice.kind === choices[0].kind) ? choices[0].kind : undefined;
+        return state.fnFormCalls.has(span.join(":")) ? "function" : undefined;
+    };
     let lastEnd = 0;
     const byRange = [...names.values()].sort(([a], [b]) => a.range[0] - b.range[0]);
     for (const group of byRange) {
         const [begin, end] = group[0].range;
         const classify = item => tokenType(item.entity, item.role);
-        const type = classify(group[0]);
-        if (begin < lastEnd || begin === end || group.some(item => classify(item) !== type)) {
+        const dispatched = dispatchColor(group[0].range);
+        const type = dispatched ?? classify(group[0]);
+        if (begin < lastEnd || begin === end || (!dispatched && group.some(item => classify(item) !== type))) {
             continue;
         }
         const modifiers = group.some(item => item.role !== "reference") ? ["declaration"] : [];
@@ -173,7 +180,7 @@ function collectTokens(source, state, isSingleLine) {
             ? lexicalHighlights.get(node.highlight) : undefined;
         const marker = spelling === "$" && (node.kind === "lexical input" ||
             node.kind === "lexical token" || node.label === "Lexical pattern");
-        const type = style ?? (marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
+        const type = dispatchColor(span) ?? style ?? (marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
             patternKeyword || addressKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
                 builtinSpellings.has(spelling) || angleOperator ? "islangBuiltinOperator" : undefined);
         if (type && start >= (operators.at(-1)?.end ?? 0)) {

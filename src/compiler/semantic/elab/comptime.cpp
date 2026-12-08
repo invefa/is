@@ -151,7 +151,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
         }
         if (!trace && position == ConstructUse::condition)
             if (const auto* binary = std::get_if<parser::Binary>(&node.as))
-                return binary_expression(*binary, env, true);
+                return binary_expression(*binary, env, true, false);
         return elaborate_compent(ref, env);
     }();
     if (!resolved)
@@ -426,6 +426,8 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
             continue;
         }
         if (auto expr = std::get_if<parser::DoStmt>(&item)) {
+            if (expr->deferred)
+                return Diag{DiagId::invalid_operation, parsent[expr->value].span, "defer requires a runtime scope"};
             const auto& syntax = parsent[expr->value];
             if (expr->injected) {
                 if (!frame.expansion)
@@ -464,6 +466,19 @@ Result<Elaborator::Constructed> Elaborator::execute_construction_block(const par
         const auto* syntax = std::get_if<parser::Declaration>(&item);
         if (!syntax)
             return Diag{DiagId::invalid_operation, span, "unsupported compile-time statement"};
+        if (syntax->operator_pattern) {
+            if (auto status = register_operator(*syntax, local); !status)
+                return status.error();
+            continue;
+        }
+        if (syntax->overload || has_callable_binding(*syntax, local)) {
+            auto decl = resolve_binding(*syntax, local);
+            if (!decl)
+                return decl.error();
+            if (auto status = bind_overload(*decl, local); !status)
+                return status.error();
+            continue;
+        }
         if (syntax->is_static && !(syntax->injected && frame.expansion))
             return Diag{DiagId::invalid_operation, parsent[syntax->target].span,
                         "static declaration requires a runtime scope or form! injection"};

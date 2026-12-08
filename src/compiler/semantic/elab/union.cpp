@@ -10,7 +10,9 @@ Result<CompentRef> Elaborator::elaborate_union(const parser::Union& syntax,
     auto regions = elaborate_regions(syntax.body, local, span, nullptr);
     if (!regions)
         return regions.error();
-    return ctx.intern_union(Union{std::move(regions).value(), std::move(local.bindings)});
+    const auto id = ctx.intern_union(Union{std::move(regions).value(), std::move(local.bindings)});
+    ctx.define_type_in(id, *local.composite_module);
+    return id;
 }
 
 Result<CompentRef> Elaborator::elaborate_union_init(const parser::BracedInit& syntax, CompentRef type) {

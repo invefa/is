@@ -70,6 +70,7 @@ struct LexicalScope {
     bool                      name_boundary{};
     const LexicalScope*       form_caller{};
     std::optional<std::size_t> composite_module{};
+    bool defer_boundary{};
     ReferenceProbe* reference_probe() const;
     const Binding* guaranteed_member(CompentRef owner, std::string_view name) const;
     std::optional<CompentRef> construction_subject() const;

@@ -297,40 +297,53 @@ class Evaluator {
 
     EvaluationResult<Outcome> execute_block(const SemTree& scope, Frame& outer) {
         Frame local{{}, &outer};
-        for (const auto& stmt : scope.statements) {
-            if (auto decl = std::get_if<Declare>(&stmt)) {
-                auto& slot = local.slots[decl->region.id];
-                if (decl->components)
-                    local.split_structs.insert(decl->region.id);
-                if (decl->initial) {
-                    auto value = eval(*decl->initial, local);
+        std::vector<EntRef> deferred;
+        auto execute = [&]() -> EvaluationResult<Outcome> {
+            for (const auto& stmt : scope.statements) {
+                if (auto decl = std::get_if<Declare>(&stmt)) {
+                    auto& slot = local.slots[decl->region.id];
+                    if (decl->components)
+                        local.split_structs.insert(decl->region.id);
+                    if (decl->initial) {
+                        auto value = eval(*decl->initial, local);
+                        if (!value || value->target)
+                            return value;
+                        slot = value->value;
+                    }
+                } else if (auto assign = std::get_if<Assign>(&stmt)) {
+                    auto value = store(*assign, local);
                     if (!value || value->target)
                         return value;
-                    slot = value->value;
-                }
-            } else if (auto assign = std::get_if<Assign>(&stmt)) {
-                auto value = store(*assign, local);
-                if (!value || value->target)
-                    return value;
-            } else if (auto default_value = std::get_if<Default>(&stmt)) {
-                auto slot = local.slot(default_value->target.id);
-                if (!slot)
-                    return error(default_value->target.span, "default requires a stored field");
-                if (!*slot) {
-                    auto value = eval(default_value->source, local);
+                } else if (auto default_value = std::get_if<Default>(&stmt)) {
+                    auto slot = local.slot(default_value->target.id);
+                    if (!slot)
+                        return error(default_value->target.span, "default requires a stored field");
+                    if (!*slot) {
+                        auto value = eval(default_value->source, local);
+                        if (!value || value->target)
+                            return value;
+                        *slot = value->value;
+                    }
+                } else if (const auto* action = std::get_if<Defer>(&stmt)) {
+                    deferred.push_back(action->value);
+                } else if (auto effect = std::get_if<DoStmt>(&stmt)) {
+                    auto value = eval(effect->value, local);
                     if (!value || value->target)
                         return value;
-                    *slot = value->value;
                 }
-            } else if (auto effect = std::get_if<DoStmt>(&stmt)) {
-                auto value = eval(effect->value, local);
-                if (!value || value->target)
-                    return value;
             }
-        }
-        if (scope.tail)
-            return eval(*scope.tail, local);
-        return Outcome{};
+            if (scope.tail)
+                return eval(*scope.tail, local);
+            return Outcome{};
+        };
+        auto outcome = execute();
+        if (outcome)
+            for (auto action = deferred.rbegin(); action != deferred.rend(); ++action) {
+                auto result = eval(*action, local);
+                if (!result || result->target)
+                    return result;
+            }
+        return outcome;
     }
 
     EvaluationResult<Outcome> block(const SemTree& scope, Frame& outer) {
