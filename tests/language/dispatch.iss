@@ -97,5 +97,6 @@ assert(scaled.x == 42 && scaled.y == 42);
 {
     use patt: (as: i32) + (as: i32) => fn(a: i32, b: i32) => a - b;
     assert(44 + 2 == 42);
+    assert((const (20 + 22) == 42) && (const { 20 + 22 } == 42));
 };
 assert(40 + 2 == 42);

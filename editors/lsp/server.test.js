@@ -106,7 +106,9 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
         'use dep::*; assert(Offset{20} + Offset{22} == defaulted());\r\n' +
         'fn step<T?: type>(value: T) => value;\r\n' +
         'assert(step(42) == step<i32>(42));\r\n' +
-        'form keep<x: i32> => x; assert(keep<42> == 42);\r\n';
+        'form keep<x: i32> => x; assert(keep<42> == 42);\r\n' +
+        '{ use patt: (as: i32) < (as: i32) => fn(a: i32, b: i32) => a > b;\r\n' +
+        '  assert((const { if 1 < (2 + 0) { 42 } else { missing } }) == 42); };\r\n';
     lsp.send({ method: "textDocument/didOpen", params: {
         textDocument: { uri, version: 1, languageId: "islang", text },
     } });

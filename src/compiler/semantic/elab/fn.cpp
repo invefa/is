@@ -201,6 +201,7 @@ Status Elaborator::complete_fn(CompentRef id) {
 }
 
 Status Elaborator::elaborate_fn_body(CompentRef id, const FnBody& description) {
+    const OperatorStage stage{constexpr_operators, false};
     auto signature = type_as<FnType>(ctx[std::get<Fn>(ctx[id]).signature]);
     auto expected = description.infer_result ? std::nullopt : std::optional{signature.result};
     semantic::ExitTarget target{ExitKind::return_, ExitId{next_exit++}, expected};

@@ -45,6 +45,7 @@ Result<CompentRef> Elaborator::constexpr_comparison(const parser::Binary& binary
 
 Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
                                                    const semantic::LexicalScope& env) {
+    const OperatorStage stage{constexpr_operators, true};
     const auto& node = parsent[ref];
     if (auto group = std::get_if<parser::Group>(&node.as); group && group->inner) {
         auto result = elaborate_constexpr(*group->inner, env);
@@ -87,7 +88,7 @@ Result<CompentRef> Elaborator::elaborate_constexpr(parser::ParsentRef ref,
 
     const auto* binary = std::get_if<parser::Binary>(&node.as);
     if (binary) {
-        auto result = binary_expression(*binary, env, !trace, false);
+        auto result = binary_expression(*binary, env, !trace);
         if (!result || !ctx.type_of_value(*result))
             return result;
         record(node.span, *result, OccurrenceRole::expression);

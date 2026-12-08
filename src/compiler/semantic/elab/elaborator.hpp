@@ -27,6 +27,13 @@ class Elaborator {
 
     std::size_t next_exit{};
     std::size_t form_depth{};
+    bool constexpr_operators{};
+    struct OperatorStage {
+        bool& current;
+        bool saved;
+        OperatorStage(bool& stage, bool replacement) : current(stage), saved(stage) { current = replacement; }
+        ~OperatorStage() { current = saved; }
+    };
     std::vector<Span> form_definitions;
     std::vector<Span> redirected_scopes;
     std::optional<Span> pattern_subject_site;
@@ -320,7 +327,7 @@ class Elaborator {
     Result<CompentRef> elaborate_update(const parser::Update& syntax, const semantic::LexicalScope& env,
                                          Span span);
     Result<CompentRef> binary_expression(const parser::Binary& syntax, const semantic::LexicalScope& env,
-                                         bool fold_literals = false, bool runtime_overloads = true);
+                                             bool fold_literals = false);
 
     Result<CompentRef> region(const parser::Let& syntax, const semantic::LexicalScope& env, Span span,
                               bool* constructed_region);

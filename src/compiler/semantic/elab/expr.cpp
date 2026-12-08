@@ -15,10 +15,10 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
 }
 
 Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
-                                                 const semantic::LexicalScope& env, bool fold_literals,
-                                                 bool runtime_overloads) {
+                                                 const semantic::LexicalScope& env, bool fold_literals) {
     // Short circuit and entity composition retain their own evaluation rules.
-    if (runtime_overloads && syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
+    if (!constexpr_operators &&
+        syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
         if (const auto* binding = env.resolve(syntax.op)) {
             auto id = resolve_name(binding->target, syntax.location);
             if (!id)

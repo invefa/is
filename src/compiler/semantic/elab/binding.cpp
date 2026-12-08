@@ -283,6 +283,7 @@ Result<CompentRef> Elaborator::select_overload(const Symbol& description,
         trial.deferred_expressions = deferred_expressions;
         trial.next_exit = next_exit;
         trial.form_depth = form_depth;
+        trial.constexpr_operators = constexpr_operators;
         trial.form_definitions = form_definitions;
         trial.redirected_scopes = redirected_scopes;
         trial.pattern_subject_site = pattern_subject_site;

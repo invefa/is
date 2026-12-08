@@ -141,6 +141,7 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
     auto resolved = [&]() -> Result<CompentRef> {
         if (nested_result)
             return *nested_result;
+        const OperatorStage stage{constexpr_operators, true};
         if (auto binary = std::get_if<parser::Binary>(&node.as);
             binary && (binary->op == "==" || binary->op == "!="))
         {
@@ -149,9 +150,12 @@ Result<Elaborator::Constructed> Elaborator::construct_expression(
                 record(node.span, *comparison, OccurrenceRole::expression);
             return comparison;
         }
-        if (!trace && position == ConstructUse::condition)
-            if (const auto* binary = std::get_if<parser::Binary>(&node.as))
-                return binary_expression(*binary, env, true, false);
+        if (const auto* binary = std::get_if<parser::Binary>(&node.as)) {
+            auto value = binary_expression(*binary, env, !trace && position == ConstructUse::condition);
+            if (value)
+                record(node.span, *value, OccurrenceRole::expression);
+            return value;
+        }
         return elaborate_compent(ref, env);
     }();
     if (!resolved)
