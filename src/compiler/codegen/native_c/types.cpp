@@ -108,9 +108,12 @@ std::string scalar(Runtime& runtime, const Scalar& value) {
     if (auto signed_value = integer_value(number); signed_value && *signed_value < 0) {
         if (*signed_value == INT64_MIN)
             return "INT64_MIN";
-        return "((" + ctype + ")" + std::to_string(*signed_value) + ")";
+        return "(" + ctype + ")" + std::to_string(*signed_value);
     }
-    return "((" + ctype + ")UINT64_C(" + std::to_string(number.bits) + "))";
+    auto digits = std::to_string(number.bits);
+    if (number.bits > INT32_MAX)
+        digits = "UINT64_C(" + digits + ")";
+    return "(" + ctype + ")" + digits;
 }
 
 std::string arithmetic(Runtime& runtime, BinaryOp op, ValueType type, std::string_view left, std::string_view right) {
@@ -135,8 +138,8 @@ std::string comparison(Runtime& runtime, Relation op, ValueType type, std::strin
         return std::string(op == Relation::unequal ? "!" : "") +
                "isc_same_string(" + std::string(left) + ", " + std::string(right) + ")";
     }
-    return "(" + std::string(left) + " " + symbols[static_cast<std::size_t>(op)] +
-           " " + std::string(right) + ")";
+    return std::string(left) + " " + symbols[static_cast<std::size_t>(op)] +
+           " " + std::string(right);
 }
 
 Types::Types(const Compctx& ctx, const Bindings& bindings, Runtime& runtime)

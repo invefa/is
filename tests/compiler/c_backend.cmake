@@ -10,7 +10,10 @@ function(compare_backends label source)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "C emission failed: ${error}")
     endif()
-    execute_process(COMMAND "${CC}" -x c -std=c11 -O2 "${output}" -o "${binary}" -lm
+    if(NOT DEFINED opt_level)
+        set(opt_level -O2)
+    endif()
+    execute_process(COMMAND "${CC}" -x c -std=c11 "${opt_level}" "${output}" -o "${binary}" -lm
         RESULT_VARIABLE status ERROR_VARIABLE error)
     if(NOT status EQUAL 0)
         message(FATAL_ERROR "Generated C failed to compile: ${error}")
@@ -125,11 +128,26 @@ assert(items[1] == 42);
 compare_backends(scoped "${scoped}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-scoped.c" scoped_c)
 if(NOT scoped_c MATCHES "int main[(]void[)] [{]\n    isc_assert" OR
-   NOT scoped_c MATCHES "\n    if [(][^\n]+[)] [{]\n        int32_t isc_local[0-9]+" OR
+   NOT scoped_c MATCHES "\n    if [(]arg0_flag[)] [{]\n        int32_t isc_local[0-9]+" OR
    NOT scoped_c MATCHES "[}] else [{]\n        int32_t isc_local[0-9]+" OR
-   NOT scoped_c MATCHES "int32_t isc_scope_value[0-9]+;\n    isc_local[0-9]+_n =" OR
-   NOT scoped_c MATCHES "\n    [{]\n        int32_t isc_local[0-9]+ = [^\n]+\n        int32_t [*] isc_local[0-9]+ =")
-    message(FATAL_ERROR "Expected only standalone C blocks that bound local storage")
+   NOT scoped_c MATCHES "\n    [{]\n        int32_t isc_value[0-9]+ = isc_local[0-9]+_n;" OR
+   NOT scoped_c MATCHES "isc_assert[(][^\n]+ == [(]int32_t[)]12[)];\n    [}]" OR
+   NOT scoped_c MATCHES "\n        [{]\n            int32_t isc_local[0-9]+ = [^\n]+\n            int32_t [*] isc_local[0-9]+ =")
+    message(FATAL_ERROR "Expected arm-local storage and assertion temporaries in their own C blocks")
+endif()
+
+set(reuse "${CMAKE_CURRENT_BINARY_DIR}/c-backend-reuse.iss")
+file(WRITE "${reuse}" [=[
+let choices = (fn(x:i32) => x, fn(x:i32) => x + 1);
+assert(choices.0(41) == 41);
+assert(choices.1(41) == 42);
+]=])
+compare_backends(reuse "${reuse}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-reuse.c" reuse_c)
+if(NOT reuse_c MATCHES "isc_assert[(]isc_local[0-9]+_choices.field0.call[(]isc_local[0-9]+_choices.field0.env, [(]int32_t[)]41[)] == [(]int32_t[)]41[)]" OR
+   NOT reuse_c MATCHES "isc_assert[(]isc_local[0-9]+_choices.field1.call[(]isc_local[0-9]+_choices.field1.env, [(]int32_t[)]41[)] == [(]int32_t[)]42[)]" OR
+   reuse_c MATCHES "int32_t isc_value[0-9]+ = isc_local[0-9]+_choices[.]field")
+    message(FATAL_ERROR "Expected one-call closure temporaries to stay in the assertion block")
 endif()
 
 set(initializers "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.iss")
@@ -153,9 +171,55 @@ assert(dependent.second == 42);
 compare_backends(initializers "${initializers}")
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-initializers.c" initializers_c)
 if(NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_simple = [{]\n        [.]field0_first =[^\n]+,\n        [.]field1_second =[^\n]+,\n    [}]" OR
-   NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_saved = [(]isc_local[0-9]+_simple[)]" OR
+   NOT initializers_c MATCHES "IscStruct[0-9]+_Pair isc_local[0-9]+_saved = isc_local[0-9]+_simple;" OR
    NOT initializers_c MATCHES "[.]tag = [0-9]+,\n +[.]payload[.]value[0-9]+")
     message(FATAL_ERROR "Expected direct local initialization and aggregate literals")
+endif()
+
+set(branches "${CMAKE_CURRENT_BINARY_DIR}/c-backend-branches.iss")
+file(WRITE "${branches}" [=[
+struct Point { x: i32, y: i32 };
+fn classify(point: Point): i32 => match point {
+    Point { x: 0, y: 1 } => 1,
+    Point { x: 2, y: 3 } => 2,
+    _ => 0,
+};
+fn endpoints(items: i32[]): bool => match items {
+    [20, ..., 22] => true,
+    _ => false,
+};
+assert(classify(Point{0, 1}) == 1);
+assert(classify(Point{2, 3}) == 2);
+assert(classify(Point{0, 3}) == 0);
+let values = [20, 0, 22];
+assert(endpoints(values[..]));
+assert(!endpoints(values[..0]));
+assert(!endpoints(values[..1]));
+let mut calls = 0;
+fn probe(): bool { calls += 1; true }
+fn gate(pass: bool): bool => pass && probe();
+fn precedence(a: bool, b: bool, c: bool): bool => !(a || b) && c;
+assert(!gate(false));
+assert(calls == 0);
+assert(gate(true));
+assert(calls == 1);
+assert(!precedence(false, true, true));
+assert(precedence(false, false, true));
+assert(!precedence(false, false, false));
+let flag = true;
+use BranchedPoint = Point{ if flag { _.x = 20; } else { _.x = 0; }; _.y = 22; };
+assert(match BranchedPoint {
+    Point { x: 20, y: 22 } => true,
+    _ => false,
+});
+]=])
+compare_backends(branches "${branches}")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-branches.c" branches_c)
+if(branches_c MATCHES "bool isc_(branch|scope_value|result)[0-9]+" OR
+   NOT branches_c MATCHES "[}] else if [(][^\n]+field0_x[^\n]+&&[^\n]+field1_y" OR
+   NOT branches_c MATCHES "bool isc_value[0-9]+ = [^\n]+[.]length[^\n]+&&[^\n]+[.]data[^\n]+;\n +IscSlice[0-9]+_release[(][^\n]+\n +IscSlice[0-9]+_release[(][^\n]+\n +return isc_value[0-9]+;" OR
+   NOT branches_c MATCHES "isc_assert[(][^\n]+field0_x[^\n]+&&[^\n]+field1_y[^\n]+;\n    [}]")
+    message(FATAL_ERROR "Expected direct short-circuit tests and an else-if chain in generated C")
 endif()
 
 file(GLOB language_sources "${CMAKE_CURRENT_LIST_DIR}/../language/*.iss")
@@ -172,15 +236,21 @@ foreach(source IN LISTS example_sources)
     endif()
 endforeach()
 
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closure_storage.c" closure_storage_c)
+if(NOT closure_storage_c MATCHES "isc_fn[0-9]+(_next)?[(]int32_t [*]isc_capture[0-9]+[)]" OR
+   closure_storage_c MATCHES "IscOwner|IscCell|IscClosureEnv|isc_allocate|isc_retain|isc_release")
+    message(FATAL_ERROR "Expected a borrowed direct call without closure allocation or reference counts")
+endif()
+
 file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-example-closures.c" closures_c)
 if(closures_c MATCHES "isc_call[0-9]+|environment|isc_copy[0-9]+|isc_drop[0-9]+" OR
    NOT closures_c MATCHES "IscOwner [*]env;" OR
    NOT closures_c MATCHES "[(]IscClosure[0-9]+[)][{] isc_fn[0-9]+, &isc_env[0-9]+->owner" OR
-   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_a = [(]isc_fn[0-9]+_counter[(]" OR
-   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_same = [(]isc_local[0-9]+_a[)];\n +IscClosure[0-9]+_retain[(]isc_local[0-9]+_same[)];" OR
+   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_a = isc_fn[0-9]+_counter[(]" OR
+   NOT closures_c MATCHES "IscClosure[0-9]+ isc_local[0-9]+_same = isc_local[0-9]+_a;\n +IscClosure[0-9]+_retain[(]isc_local[0-9]+_same[)];" OR
    NOT closures_c MATCHES "IscTuple[0-9]+_release[(]isc_local[0-9]+_pair[)];" OR
-   NOT closures_c MATCHES "[(]isc_local[0-9]+_a[)][.]call[(][(]isc_local[0-9]+_a[)][.]env[)]" OR
-   NOT closures_c MATCHES "[(][(]isc_local[0-9]+_pair[)][.]field0[)][.]call[(]")
+   NOT closures_c MATCHES "isc_local[0-9]+_a[.]call[(]isc_local[0-9]+_a[.]env[)]" OR
+   NOT closures_c MATCHES "isc_local[0-9]+_pair[.]field0[.]call[(]")
     message(FATAL_ERROR "Expected direct closure calls and type-specific ownership helpers")
 endif()
 if(NOT closures_c MATCHES "static int32_t (isc_fn[0-9]+(_[a-zA-Z0-9_]+)?)[(]IscOwner [*]isc_owner, int32_t arg0_left[)] [{]")
@@ -223,11 +293,27 @@ let mut factories = 0;
 fn counted() { factories += 1; make(20) }
 assert(counted()(22) == 42);
 assert(factories == 1);
+let scoped_result = counted()(22);
+assert(scoped_result == 42);
+assert(factories == 2);
 let stop_early = true;
 assert(@stop { counted()({ if (stop_early) done:stop 42 else 22 }); 0 } == 42);
-assert(factories == 2);
+assert(factories == 3);
+
+fn bump(): i32 { factories += 1; factories }
+fn ordered_gate(pass: bool): bool => pass && (factories == bump());
+assert(!ordered_gate(false));
+assert(factories == 3);
+assert(!ordered_gate(true));
+assert(factories == 4);
 ]=])
+set(opt_level -O0)
 compare_backends(closure-calls "${closure_calls}")
+unset(opt_level)
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-closure-calls.c" closure_calls_c)
+if(NOT closure_calls_c MATCHES "int32_t isc_local[0-9]+_scoped_result;\n    [{]\n        IscClosure[0-9]+ isc_value[0-9]+ = [^\n]+\n        int32_t isc_value[0-9]+ = [^\n]+[.]call[^\n]+\n        IscClosure[0-9]+_release[(]isc_value[0-9]+[)];\n        isc_local[0-9]+_scoped_result = isc_value[0-9]+;\n    [}]\n    isc_assert[(]isc_local[0-9]+_scoped_result ==")
+    message(FATAL_ERROR "Expected closure evaluation and release inside the result region's initializer block")
+endif()
 
 set(cycle "${CMAKE_CURRENT_BINARY_DIR}/c-backend-closure-cycle.iss")
 file(WRITE "${cycle}" [=[

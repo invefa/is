@@ -23,27 +23,44 @@ Result<Value> Function::exit(const Exit& transfer, Span span) {
     return never;
 }
 
-Result<Value> Function::branch(const Conditional& branch, CompentRef type, std::optional<Value> into) {
+Result<Value> Function::branch(const Conditional& branch, CompentRef type, std::optional<Value> into,
+                               Sink sink) {
     auto condition = value(branch.condition, Use::immediate);
     if (!condition || !condition->reaches())
         return condition;
-    auto destination = into ? *into : temporary(type, "branch");
+    auto destination = sink != Sink::store ? Value{} : into ? *into : temporary(type, "branch");
+    bool reachable = false;
     auto arm = [&](EntRef ref) -> Status {
         enter();
-        auto result = value_into(ref, destination, Boundary::existing);
+        auto result = sink == Sink::store ? value_into(ref, destination, Boundary::existing) :
+                                            consume(ref, sink, Boundary::existing);
         if (!result)
             return result.error();
+        reachable |= result->reaches();
         leave(result->reaches());
         return std::monostate{};
     };
     open_block("if (" + condition->text + ") {");
-    if (auto status = arm(branch.consequent); !status)
-        return status.error();
+    const auto* current = &branch;
+    for (;;) {
+        if (auto status = arm(current->consequent); !status)
+            return status.error();
+        const auto* expr = std::get_if<Expr>(&ctx[current->alternative.id]);
+        const auto* next = expr && expr->type == type ? std::get_if<Conditional>(&expr->as) : nullptr;
+        if (!next || next->operation != LogicalOperator::none || boolean_result(*next) ||
+            !inline_condition(next->condition.id))
+            break;
+        auto test = value(next->condition, Use::immediate);
+        if (!test)
+            return test.error();
+        next_block("} else if (" + test->text + ") {");
+        current = next;
+    }
     next_block("} else {");
-    if (auto status = arm(branch.alternative); !status)
+    if (auto status = arm(current->alternative); !status)
         return status.error();
     close_block();
-    return destination;
+    return reachable ? destination : never;
 }
 
 Result<Value> Function::loop(const While& loop, CompentRef type) {
@@ -61,9 +78,11 @@ Result<Value> Function::loop(const While& loop, CompentRef type) {
         if (!condition)
             return condition.error();
         body_reachable = condition->reaches();
+        if (body_reachable && condition->deferred && !scopes.back().cleanup.empty())
+            condition = computed(condition->type, condition->text);
         leave(body_reachable);
         if (body_reachable) {
-            open_block("if (!" + condition->text + ") {");
+            open_block("if (!" + condition->at_least(Precedence::unary) + ") {");
             enter();
             auto alternative = value_into(loop.alternative, result, Boundary::existing);
             if (!alternative)
@@ -107,9 +126,13 @@ Result<bool> Function::statement(const SemNode& node) {
                ctx.type_of_value(declaration->initial->id) != Compctx::never_type;
     }
     if (const auto* assignment = std::get_if<Assign>(&node)) {
+        open_block("{", false);
+        enter();
         auto result = assign(*assignment, false);
         if (!result)
             return result.error();
+        leave(result->reaches());
+        close_block();
         return result->reaches();
     }
     if (const auto* initial = std::get_if<Default>(&node)) {
@@ -133,16 +156,42 @@ Result<bool> Function::statement(const SemNode& node) {
     }
     if (std::holds_alternative<Finish>(node))
         return true;
-    auto result = value(std::get<DoStmt>(node).value, Use::immediate);
+    const auto ref = std::get<DoStmt>(node).value;
+    const auto* expr = std::get_if<Expr>(&ctx[ref.id]);
+    const auto* op = expr ? std::get_if<Update>(&expr->as) : nullptr;
+    open_block("{", false);
+    enter();
+    auto result = op ? update(*op, ref.span, false) : value(ref, Use::immediate);
     if (!result)
         return result.error();
     if (result->reaches())
         discard(*result);
+    leave(result->reaches());
+    close_block();
     return result->reaches();
 }
 
-Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into, Boundary boundary) {
-    auto result = into ? *into : temporary(tree.result, "scope_value");
+bool Function::alias_match_subject(const SemNode& node) {
+    const auto* declaration = std::get_if<Declare>(&node);
+    if (!declaration || !declaration->initial || declaration->components ||
+        program.addressed.contains(declaration->region.id) || program.boxed.contains(declaration->region.id))
+        return false;
+    const auto source = read_source(*declaration->initial).id;
+    const auto* region = std::get_if<Region>(&ctx[source]);
+    const auto local = locals.find(source);
+    if (!region || region->access != RegionAccess::immutable || local == locals.end() ||
+        !stable_local(source) || types.managed(region->type))
+        return false;
+    remember(declaration->region.id, local->second);
+    return true;
+}
+
+Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into, Boundary boundary,
+                             Sink sink, bool match) {
+    const bool literal_tail = sink == Sink::store && !into && !tree.done_target && tree.tail &&
+        std::holds_alternative<Literal>(ctx[tree.tail->id]);
+    auto result = sink != Sink::store || literal_tail ? Value{} :
+        into ? *into : temporary(tree.result, "scope_value");
     if (tree.done_target)
         targets.emplace(*tree.done_target, Target{result, fresh("done"), {}, scopes.size()});
     const bool own_block = boundary == Boundary::automatic;
@@ -152,6 +201,8 @@ Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into, Bou
     enter();
     bool reachable = true;
     for (const auto& step : tree.statements) {
+        if (match && &step == &tree.statements.front() && alias_match_subject(step))
+            continue;
         auto state = statement(step);
         if (!state)
             return state.error();
@@ -159,13 +210,27 @@ Result<Value> Function::tree(const SemTree& tree, std::optional<Value> into, Bou
         if (!reachable)
             break;
     }
+    std::optional<Value> assertion;
     if (reachable && tree.tail) {
-        auto tail = value_into(*tree.tail, result);
+        // The assertion belongs after the scope's cleanup. Keep only its bool
+        // alive when it cannot be consumed directly at the tail.
+        const bool pending = sink == Sink::assertion && !scopes.back().cleanup.empty();
+        auto tail = literal_tail || pending ? value(*tree.tail, Use::stored) : sink == Sink::store ?
+            value_into(*tree.tail, result, Boundary::existing) :
+            consume(*tree.tail, sink, Boundary::existing);
         if (!tail)
             return tail.error();
         reachable = tail->reaches();
+        if (literal_tail)
+            result = std::move(*tail);
+        if (pending && reachable)
+            assertion = *tail;
     }
     leave(reachable);
+    if (assertion) {
+        program.runtime.require(Support::assertion);
+        line("isc_assert(" + assertion->text + ");");
+    }
     if (own_block)
         close_block();
     if (tree.done_target) {
@@ -209,7 +274,8 @@ Status Function::write(CompentRef id, std::ostream& out) {
     const auto& signature = type_as<FnType>(ctx[fn.signature]);
     const auto declaration = program.signature(id);
     const auto& captures = program.captures.at(id);
-    if (!captures.empty()) {
+    const bool borrowed = program.borrows_captures(id);
+    if (!captures.empty() && !borrowed) {
         const auto env_type = program.env_type(id);
         line(env_type + " *isc_env = (" + env_type + " *)isc_owner;");
     } else if (program.takes_env(id)) {
@@ -223,22 +289,34 @@ Status Function::write(CompentRef id, std::ostream& out) {
     }
     if (!fn.body)
         return Diag{DiagId::invalid_operation, {}, "cannot project an incomplete fn"};
-    auto result = temporary(signature.result, "result", false);
+    const bool direct_result = !fn.return_target && signature.result != Compctx::unit &&
+                               signature.result != Compctx::never_type && !types.managed(signature.result);
+    auto result = direct_result ? Value{} : temporary(signature.result, "result", false);
     if (fn.return_target)
         targets.emplace(*fn.return_target, Target{result, fresh("return"), {}, scopes.size()});
     for (auto capture : captures) {
-        auto cell = "isc_env->region" + number(capture);
         auto type = ctx.region_of(capture)->type;
-        remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner"}, cell});
+        if (borrowed && !program.boxed.contains(capture)) {
+            auto argument = program.capture_argument(capture);
+            remember(capture, Local{{type, "(*" + argument + ")", "NULL", {}, true}, {}});
+        } else {
+            auto cell = borrowed ? program.capture_argument(capture) : "isc_env->region" + number(capture);
+            remember(capture, Local{{type, cell + "->value", "&" + cell + "->owner"}, cell});
+        }
     }
     for (std::size_t i = 0; i < fn.parameters.size(); ++i) {
         if (auto status = declare({{fn.parameters[i], fn.body->span}, {}}, program.argument(fn, i));
             !status)
             return status;
     }
-    auto natural = value_into(*fn.body, result, Boundary::existing);
+    auto natural = direct_result ? consume(*fn.body, Sink::return_, Boundary::existing) :
+                                   value_into(*fn.body, result, Boundary::existing);
     if (!natural)
         return natural.error();
+    if (direct_result) {
+        write_function(declaration, out);
+        return std::monostate{};
+    }
     bool may_return = natural->reaches();
     if (fn.return_target) {
         const auto& target = targets.at(*fn.return_target);

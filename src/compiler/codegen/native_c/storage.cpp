@@ -106,14 +106,15 @@ Value Function::temporary(CompentRef type, std::string_view hint, bool clean) {
     return result;
 }
 
-Value Function::computed(CompentRef type, std::string expression, Use use, bool borrowed) {
+Value Function::computed(CompentRef type, std::string expression, Use use, bool borrowed,
+                         Precedence precedence) {
     if (type == Compctx::unit || type == Compctx::never_type) {
         line(expression + ";");
         return type == Compctx::unit ? Value{} : never;
     }
     const auto managed = types.managed(type);
     if (use == Use::initializer || (use == Use::immediate && !managed))
-        return {type, "(" + std::move(expression) + ")", false, true, {}, managed && !borrowed};
+        return {type, std::move(expression), false, true, {}, managed && !borrowed, precedence};
     Value value{type, variable(types.type(type), "value", expression), managed};
     if (borrowed && value.owned)
         line(types.ownership_name(type, Ownership::retain) + "(" + value.text + ");");
@@ -140,7 +141,7 @@ void Function::discard(Value value) {
         line(types.ownership_name(value.type, Ownership::release) + "(" + value.text + ");");
         clear(value);
     } else if (value.deferred) {
-        line("(void)" + value.text + ";");
+        line("(void)" + value.at_least(Precedence::unary) + ";");
     }
 }
 
@@ -173,6 +174,21 @@ void Function::assign_value(const Place& destination, Value value) {
     move(destination, std::move(value));
 }
 
+std::string Function::unsigned_offset(EntRef ref, const Value& value) const {
+    auto integer = ctx.integer_value(ref.id);
+    if (!integer) {
+        const auto* region = std::get_if<Region>(&ctx[read_source(ref).id]);
+        if (region && region->access == RegionAccess::immutable && region->initial)
+            integer = ctx.integer_value(region->initial->id);
+    }
+    if (integer)
+        return "UINT64_C(" + std::to_string(static_cast<std::uint64_t>(*integer)) + ")";
+    const auto kind = ctx.basetype_kind(types.underlying(value.type));
+    if (kind == ValueType::usize || kind == ValueType::u64)
+        return value.at_least(Precedence::unary);
+    return "(uint64_t)" + value.at_least(Precedence::unary);
+}
+
 Result<std::string> Function::index_access(CompentRef type, std::string_view base, EntRef index,
                                            bool bounds_proven) {
     type = types.underlying(type);
@@ -180,14 +196,14 @@ Result<std::string> Function::index_access(CompentRef type, std::string_view bas
         auto position = ctx.integer_value(index.id);
         if (!position || *position < 0)
             return invalid(index.span, "product requires a fixed component index");
-        return "(" + std::string(base) + ")." + types.field(type, static_cast<std::size_t>(*position));
+        return std::string(base) + "." + types.field(type, static_cast<std::size_t>(*position));
     }
     auto offset = value(index, Use::immediate);
     if (!offset)
         return offset.error();
     if (!offset->reaches())
         return std::string{};
-    auto result = "(" + std::string(base) + ")";
+    auto result = std::string(base);
     if (bounds_proven)
         return result + ".data[" + offset->text + "]";
     const auto* array = type_if<Array>(&ctx[type]);
@@ -199,7 +215,8 @@ Result<std::string> Function::index_access(CompentRef type, std::string_view bas
     }
     // Evaluate the index at the point where the location is selected.
     program.runtime.require(Support::index);
-    auto checked = variable("uint64_t", "index", "isc_index((uint64_t)" + offset->text + ", " + extent + ")");
+    auto checked = variable("uint64_t", "index", "isc_index(" +
+        unsigned_offset(index, *offset) + ", " + extent + ")");
     return result + ".data[" + checked + "]";
 }
 
@@ -218,7 +235,7 @@ Result<Place> Function::place(EntRef ref) {
             return base;
         auto projected = *base;
         const auto member = types.field(base->type, ctx.field_position(*field));
-        projected.text = "(" + base->text + ")." + member;
+        projected.text = base->text + "." + member;
         projected.type = ctx.region_of(ref.id)->type;
         projected.union_size.clear();
         return projected;
@@ -245,8 +262,8 @@ Result<Place> Function::place(EntRef ref) {
         auto projected = *base;
         const auto& storage = type_as<Union>(ctx[types.underlying(base->type)]);
         const auto index = std::ranges::find(storage.regions, member->member) - storage.regions.begin();
-        projected.union_size = address("(" + base->text + ").initialized");
-        projected.text = "(" + base->text + ").data." + types.field(base->type, index);
+        projected.union_size = address(base->text + ".initialized");
+        projected.text = base->text + ".data." + types.field(base->type, index);
         projected.type = ctx.region_of(member->member)->type;
         return projected;
     }
@@ -256,7 +273,7 @@ Result<Place> Function::place(EntRef ref) {
             return pointer.error();
         if (!pointer->reaches())
             return Place{Compctx::never_type, {}};
-        return Place{indirect->type, "(*(" + pointer->text + "))", "NULL", {}, true};
+        return Place{indirect->type, "(*" + pointer->at_least(Precedence::unary) + ")", "NULL", {}, true};
     }
     return invalid(ref.span, "place has no storage in this function");
 }
@@ -283,8 +300,10 @@ Result<Value> Function::read(Place place, Span, Use use) {
 }
 
 Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
-    if (simple_value(index.index.id) && ctx.place_of(index.base.id)) {
-        auto base = place(index.base);
+    const auto base_ref = read_source(index.base);
+    const bool inline_offset = fixed_subscript(index);
+    if ((simple_value(index.index.id) || inline_offset) && ctx.place_of(base_ref.id)) {
+        auto base = place(base_ref);
         if (!base)
             return base.error();
         if (base->type == Compctx::never_type)
@@ -296,16 +315,18 @@ Result<Value> Function::subscript(const ArrayIndex& index, Span span, Use use) {
             return never;
         return read({index.type, *selection, base->owner, {}, base->indirect}, span, use);
     }
-    auto base = value(index.base);
+    const bool borrow_base = inline_offset && simple_value(base_ref.id);
+    auto base = value(index.base, borrow_base ? Use::initializer : Use::stored);
     if (!base || !base->reaches())
         return base;
-    auto selection = index_access(base->type, base->text, index.index, index.bounds_proven);
+    auto selection = index_access(base->type, base->at_least(Precedence::postfix), index.index, index.bounds_proven);
     if (!selection)
         return selection.error();
     if (selection->empty())
         return never;
     auto result = read({index.type, *selection}, span, base->owned ? Use::stored : use);
-    discard(*base);
+    if (base->owned)
+        discard(*base);
     return result;
 }
 
@@ -332,22 +353,26 @@ Result<Value> Function::assign(const Assign& assignment, bool yields_value) {
     return Value{};
 }
 
-Result<Value> Function::update(const Update& op, Span span) {
+Result<Value> Function::update(const Update& op, Span span, bool yields_value) {
     auto target = place(op.target);
     if (!target)
         return target.error();
     if (target->type == Compctx::never_type)
         return never;
     const bool simple_operand = simple_value(op.operand.id);
-    auto before = read(*target, span, !op.old_value && simple_operand ? Use::immediate : Use::stored);
+    auto before = read(*target, span, !(yields_value && op.old_value) && simple_operand ?
+                                    Use::immediate : Use::stored);
     if (!before)
         return before.error();
     auto rhs = value(op.operand, simple_operand ? Use::immediate : Use::stored);
     if (!rhs || !rhs->reaches())
         return rhs;
-    auto after = computed(target->type, arithmetic(program.runtime, op.op, ctx.basetype_kind(target->type),
-                                                    before->text, rhs->text));
+    auto after = computed(target->type, arithmetic(program.runtime, op.op,
+        ctx.basetype_kind(target->type), before->at_least(Precedence::unary),
+        rhs->at_least(Precedence::unary)), yields_value ? Use::stored : Use::immediate);
     assign_value(*target, after);
+    if (!yields_value)
+        return Value{};
     return op.old_value ? *before : after;
 }
 
@@ -373,7 +398,7 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
     Local local{{type, {}}, {}, declaration.components};
     if (existing != locals.end() && existing->second.components) {
         const auto& parent = existing->second.place;
-        local.place.text = "(" + parent.text + ")." + types.field(parent.type, ctx.field_position(*field));
+        local.place.text = parent.text + "." + types.field(parent.type, ctx.field_position(*field));
         local.place.owner = parent.owner;
         if (program.conditional_fields.contains(id))
             local.default_flag = variable("bool", "field_written", "false");
@@ -402,19 +427,43 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
                 const auto& node = ctx[declaration.initial->id];
                 const auto* expr = std::get_if<Expr>(&node);
                 // Keep a shared destination for control flow written as C statements.
-                const bool uses_statements = value_tree(node) ||
-                    (expr && std::holds_alternative<Conditional>(expr->as));
+                const auto* conditional = expr ? std::get_if<Conditional>(&expr->as) : nullptr;
+                const bool uses_statements = value_tree(node) || (conditional && !boolean_result(*conditional) &&
+                    !inline_condition(declaration.initial->id));
                 if (!uses_statements) {
+                    const auto declaration_line = body.size();
+                    body.push_back({Line::omitted, {}});
+                    open_block("{", false);
+                    enter();
                     auto initial = value(*declaration.initial, Use::initializer);
                     if (!initial)
                         return initial.error();
-                    if (!initial->reaches())
+                    if (!initial->reaches()) {
+                        leave(false);
+                        close_block();
                         return std::monostate{};
-                    local.place.text = variable(types.type(type), "local",
-                        initial->initializer.empty() ? initial->text : initial->initializer, binding);
+                    }
+                    const bool staged = blocks.back().required;
+                    if (staged) {
+                        // The region outlives its initializer's intermediate values.
+                        local.place.text = fresh("local", binding);
+                        body[declaration_line] = {Line::text, types.type(type) + ' ' + local.place.text + ";"};
+                        if (blocks.size() > 1)
+                            blocks[blocks.size() - 2].required = true;
+                        line(local.place.text + " = " + initial->text + ";");
+                    } else {
+                        leave(true);
+                        close_block();
+                        local.place.text = variable(types.type(type), "local",
+                            initial->initializer.empty() ? initial->text : initial->initializer, binding);
+                    }
                     if (managed && !initial->owned && !initial->initializes_owned)
                         line(types.ownership_name(type, Ownership::retain) + "(" + local.place.text + ");");
                     clear(*initial);
+                    if (staged) {
+                        leave(true);
+                        close_block();
+                    }
                     track({type, local.place.text, managed});
                     remember(id, std::move(local));
                     return std::monostate{};
@@ -429,11 +478,15 @@ Status Function::declare(const Declare& declaration, std::optional<std::string> 
     if (parameter) {
         assign_value(destination, Value{type, std::move(*parameter), false});
     } else if (declaration.initial) {
+        open_block("{", false);
+        enter();
         auto initialized = !declaration.components && !field && destination.owner == "NULL"
-            ? value_into(*declaration.initial, Value{type, destination.text})
+            ? value_into(*declaration.initial, Value{type, destination.text}, Boundary::existing)
             : assign({declaration.region, *declaration.initial}, false);
         if (!initialized)
             return initialized.error();
+        leave(initialized->reaches());
+        close_block();
     }
     return std::monostate{};
 }

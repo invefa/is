@@ -7,6 +7,16 @@ namespace {
 Diag invalid(Span span, std::string message) {
     return {DiagId::invalid_operation, span, std::move(message)};
 }
+
+std::string_view short_circuit(LogicalOperator op) {
+    switch (op) {
+        case LogicalOperator::short_and:
+        case LogicalOperator::bit_and: return "&&";
+        case LogicalOperator::short_or:
+        case LogicalOperator::bit_or: return "||";
+        default: return {};
+    }
+}
 } // namespace
 
 Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
@@ -31,21 +41,107 @@ Result<Value> Function::fn_value(CompentRef id, Span span, Use use) {
         ", " + env_owner + " }", use);
 }
 
+EntRef Function::read_source(EntRef ref) const {
+    if (const auto* expr = std::get_if<Expr>(&ctx[ref.id]))
+        if (const auto* read = std::get_if<Read>(&expr->as))
+            return {read->region, ref.span};
+    return ref;
+}
+
+bool Function::inline_index(CompentRef id) const {
+    if (simple_value(id))
+        return true;
+    const auto* expr = std::get_if<Expr>(&ctx[id]);
+    const auto* binary = expr ? std::get_if<BinaryExpr>(&expr->as) : nullptr;
+    // Slice patterns compute suffix positions as length minus a constant.
+    return binary && binary->op == BinaryOp::subtract &&
+        simple_value(binary->lhs.id) && std::holds_alternative<Literal>(ctx[binary->rhs.id]);
+}
+
+bool Function::fixed_subscript(const ArrayIndex& index) const {
+    if (index.bounds_proven)
+        return inline_index(index.index.id);
+    const auto base = ctx.type_of_value(index.base.id);
+    const auto position = ctx.integer_value(index.index.id);
+    if (!base || !position || *position < 0)
+        return false;
+    const auto& type = ctx[types.underlying(*base)];
+    if (const auto* array = type_if<Array>(&type))
+        return static_cast<std::uint64_t>(*position) < array->extent;
+    return has_type<Tuple>(type) || has_type<Struct>(type);
+}
+
 bool Function::simple_value(CompentRef id) const {
     const auto& entity = ctx[id];
     if (std::holds_alternative<Literal>(entity) || std::holds_alternative<Region>(entity))
         return true;
     if (const auto* field = std::get_if<FieldPlace>(&entity))
         return ctx.region_of(id)->is_static || simple_value(field->base);
+    if (const auto* index = std::get_if<ArrayIndex>(&entity))
+        return simple_value(index->base.id) && fixed_subscript(*index);
     if (const auto* expr = std::get_if<Expr>(&entity)) {
         if (const auto* read = std::get_if<Read>(&expr->as))
             return simple_value(read->region);
         if (const auto* length = std::get_if<Length>(&expr->as)) {
             auto type = ctx.type_of_value(length->operand.id);
-            return type && has_type<Array>(ctx[types.underlying(*type)]) &&
+            return type && (has_type<Array>(ctx[types.underlying(*type)]) ||
+                            has_type<Slice>(ctx[types.underlying(*type)])) &&
                    simple_value(length->operand.id);
         }
+        if (const auto* component = std::get_if<EnumComponent>(&expr->as))
+            return simple_value(component->subject.id);
     }
+    return false;
+}
+
+bool Function::inline_call(const FnCall& call) const {
+    const auto target = call.callee.id;
+    return std::holds_alternative<Fn>(ctx[target]) &&
+        (program.borrows_captures(target) || current_function == target ||
+         program.captures.at(target).empty()) &&
+        std::ranges::all_of(call.arguments, [&](EntRef argument) {
+            const auto type = ctx.type_of_value(argument.id);
+            return type && !types.managed(*type) && simple_value(argument.id);
+        });
+}
+
+bool Function::inline_condition(CompentRef id) const {
+    const auto type = ctx.type_of_value(id);
+    if (!type || *type != Compctx::bool_type)
+        return false;
+    if (simple_value(id))
+        return true;
+    const auto* expr = std::get_if<Expr>(&ctx[id]);
+    if (!expr)
+        return false;
+    if (const auto* comparison = std::get_if<Comparison>(&expr->as)) {
+        const auto inline_operand = [&](EntRef operand) {
+            const auto operand_type = ctx.type_of_value(operand.id);
+            return operand_type && !types.managed(*operand_type) && simple_value(operand.id);
+        };
+        if (inline_operand(comparison->lhs) && inline_operand(comparison->rhs))
+            return true;
+        // A nonliteral read on the left of a call must be staged first.
+        const auto inline_result = [&](EntRef operand) {
+            const auto* result = std::get_if<Expr>(&ctx[operand.id]);
+            const auto* call = result ? std::get_if<FnCall>(&result->as) : nullptr;
+            return call && !types.managed(result->type) && inline_call(*call);
+        };
+        if (std::holds_alternative<Literal>(ctx[comparison->lhs.id]))
+            return inline_result(comparison->rhs);
+        if (std::holds_alternative<Literal>(ctx[comparison->rhs.id]))
+            return inline_result(comparison->lhs);
+        return false;
+    }
+    if (const auto* conditional = std::get_if<Conditional>(&expr->as)) {
+        if (boolean_result(*conditional))
+            return inline_condition(conditional->condition.id);
+        const auto op = short_circuit(conditional->operation);
+        const auto rhs = op == "&&" ? conditional->consequent : conditional->alternative;
+        return !op.empty() && inline_condition(conditional->condition.id) && inline_condition(rhs.id);
+    }
+    if (const auto* call = std::get_if<FnCall>(&expr->as))
+        return inline_call(*call);
     return false;
 }
 
@@ -69,11 +165,23 @@ Result<Value> Function::call(const FnCall& invocation, CompentRef type, Use use)
     std::string name;
     std::string arguments;
     const auto* concrete = std::get_if<Fn>(&ctx[invocation.callee.id]);
-    if (concrete && (current_function == invocation.callee.id ||
+    if (concrete && (program.borrows_captures(invocation.callee.id) ||
+                     current_function == invocation.callee.id ||
                      program.captures.at(invocation.callee.id).empty())) {
         name = program.fn_name(invocation.callee.id);
         if (program.takes_env(invocation.callee.id))
             arguments = program.captures.at(invocation.callee.id).empty() ? "NULL" : "isc_owner";
+        if (program.borrows_captures(invocation.callee.id)) {
+            for (auto region : program.captures.at(invocation.callee.id)) {
+                auto found = locals.find(region);
+                if (found == locals.end())
+                    return invalid(invocation.callee.span, "capture requires storage in the enclosing function");
+                if (!arguments.empty())
+                    arguments += ", ";
+                arguments += program.boxed.contains(region) ? found->second.cell :
+                    "&(" + found->second.place.text + ")";
+            }
+        }
     } else {
         // A local which cannot be reached by address or capture will still hold
         // the closure env on return. Only borrow it if argument evaluation is
@@ -132,13 +240,13 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
         auto bound = value(*range.lower);
         if (!bound || !bound->reaches())
             return bound;
-        lower = "(uint64_t)" + bound->text;
+        lower = unsigned_offset(*range.lower, *bound);
     }
     if (range.upper) {
         auto bound = value(*range.upper);
         if (!bound || !bound->reaches())
             return bound;
-        upper = "(uint64_t)" + bound->text;
+        upper = unsigned_offset(*range.upper, *bound);
     }
     if (!range.bounds_proven) {
         program.runtime.require(Support::slice_bounds);
@@ -161,8 +269,8 @@ Result<Value> Function::slice(const SliceRange& range, CompentRef type, Span) {
         owner = base->text + ".owner";
         line("isc_retain(" + owner + ");");
     }
-    auto result = computed(type, "(" + types.type(type) + "){ " + data + " + (" + lower +
-        "), (" + upper + ") - (" + lower + "), " + owner + " }");
+    auto result = computed(type, "(" + types.type(type) + "){ " + data + " + " + lower +
+        ", " + upper + " - " + lower + ", " + owner + " }");
     if (!array)
         discard(*base);
     return result;
@@ -179,7 +287,8 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         if (target->type == Compctx::never_type)
             return never;
         // Preserve the target qualification even when this expression is deferred.
-        return computed(expr.type, "(" + types.type(expr.type) + ")&(" + target->text + ")", use);
+        return computed(expr.type, "(" + types.type(expr.type) + ")&" + target->text,
+                        use, false, Precedence::unary);
     }
     if (const auto* binary = std::get_if<BinaryExpr>(&as)) {
         const bool inline_left = std::holds_alternative<Literal>(ctx[binary->rhs.id]) ||
@@ -191,10 +300,11 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         if (!rhs || !rhs->reaches())
             return rhs;
         return computed(expr.type, arithmetic(program.runtime, binary->op, ctx.basetype_kind(lhs->type),
-                                              lhs->text, rhs->text), use);
+            lhs->at_least(Precedence::unary), rhs->at_least(Precedence::unary)), use);
     }
     if (const auto* compare = std::get_if<Comparison>(&as)) {
-        const bool inline_left = std::holds_alternative<Literal>(ctx[compare->rhs.id]) ||
+        const bool inline_left = std::holds_alternative<Literal>(ctx[compare->lhs.id]) ||
+            std::holds_alternative<Literal>(ctx[compare->rhs.id]) ||
             (simple_value(compare->lhs.id) && simple_value(compare->rhs.id));
         auto lhs = value(compare->lhs, inline_left ? Use::immediate : Use::stored);
         if (!lhs || !lhs->reaches())
@@ -202,8 +312,29 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto rhs = value(compare->rhs, Use::immediate);
         if (!rhs || !rhs->reaches())
             return rhs;
-        return computed(expr.type, comparison(program.runtime, compare->relation, ctx.basetype_kind(lhs->type),
-                                               lhs->text, rhs->text), use);
+        const auto kind = ctx.basetype_kind(lhs->type);
+        const bool equality = compare->relation == Relation::equal || compare->relation == Relation::unequal;
+        if (kind == ValueType::boolean && equality) {
+            const auto constant = [](CompentRef id) {
+                return id == Compctx::boolean(true) || id == Compctx::boolean(false);
+            };
+            if (constant(compare->lhs.id) || constant(compare->rhs.id)) {
+                const bool rhs_constant = constant(compare->rhs.id);
+                const auto& operand = rhs_constant ? *lhs : *rhs;
+                const bool truth = (rhs_constant ? compare->rhs.id : compare->lhs.id) ==
+                    Compctx::boolean(true);
+                if (truth == (compare->relation == Relation::equal))
+                    return computed(expr.type, operand.text, use, false, operand.precedence);
+                return computed(expr.type, "!" + operand.at_least(Precedence::unary),
+                                use, false, Precedence::unary);
+            }
+        }
+        const auto precedence = kind == ValueType::str ? Precedence::unary :
+            equality ? Precedence::equality : Precedence::relational;
+        const auto operand = kind == ValueType::str ? Precedence::logical_or :
+            equality ? Precedence::relational : Precedence::additive;
+        return computed(expr.type, comparison(program.runtime, compare->relation, kind,
+             lhs->at_least(operand), rhs->at_least(operand)), use, false, precedence);
     }
     if (const auto* stride = std::get_if<SpanStride>(&as)) {
         auto high = value(stride->high);
@@ -212,15 +343,37 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         auto low = value(stride->low, Use::immediate);
         if (!low || !low->reaches())
             return low;
-        return computed(expr.type, "(((uint64_t)" + high->text + " - (uint64_t)" + low->text +
-                        ") % UINT64_C(" + number(stride->stride) + ") == 0)", use);
+        return computed(expr.type, "(((uint64_t)" + high->at_least(Precedence::unary) +
+                        " - (uint64_t)" + low->at_least(Precedence::unary) + ") % UINT64_C(" +
+                        number(stride->stride) + ")) == 0", use, false, Precedence::equality);
     }
     if (const auto* assignment = std::get_if<Assign>(&as))
         return assign(*assignment, true);
     if (const auto* op = std::get_if<Update>(&as))
         return update(*op, span);
-    if (const auto* conditional = std::get_if<Conditional>(&as))
+    if (const auto* conditional = std::get_if<Conditional>(&as)) {
+        const auto op = short_circuit(conditional->operation);
+        const auto operand = op == "&&" ? conditional->consequent : conditional->alternative;
+        const bool boolean = expr.type == Compctx::bool_type && boolean_result(*conditional);
+        if (boolean || (!op.empty() && inline_condition(operand.id))) {
+            auto lhs = value(conditional->condition, Use::immediate);
+            if (!lhs || !lhs->reaches())
+                return lhs;
+            if (boolean) {
+                if (conditional->consequent.id == Compctx::boolean(true))
+                    return computed(expr.type, lhs->text, use, false, lhs->precedence);
+                return computed(expr.type, "!" + lhs->at_least(Precedence::unary),
+                                use, false, Precedence::unary);
+            }
+            auto rhs = value(operand, Use::immediate);
+            if (!rhs || !rhs->reaches())
+                return rhs;
+            const auto precedence = op == "&&" ? Precedence::logical_and : Precedence::logical_or;
+            return computed(expr.type, lhs->at_least(precedence) + " " + std::string(op) +
+                            " " + rhs->at_least(precedence), use, false, precedence);
+        }
         return branch(*conditional, expr.type);
+    }
     if (const auto* repeated = std::get_if<While>(&as))
         return loop(*repeated, expr.type);
     if (const auto* transfer = std::get_if<Exit>(&as))
@@ -234,39 +387,90 @@ Result<Value> Function::expression(const Expr& expr, Span span, Use use) {
         const auto* array = type ? type_if<Array>(&ctx[types.underlying(*type)]) : nullptr;
         if (array && simple_value(length->operand.id))
             return Value{expr.type, "UINT64_C(" + number(array->extent) + ")"};
-        auto operand = value(length->operand, array ? Use::immediate : Use::stored);
+        const auto operand_use = simple_value(length->operand.id) ? Use::initializer :
+            array ? Use::immediate : Use::stored;
+        auto operand = value(length->operand, operand_use);
         if (!operand || !operand->reaches())
             return operand;
         if (array) {
             discard(*operand);
             return Value{expr.type, "UINT64_C(" + number(array->extent) + ")"};
         }
-        auto result = computed(expr.type, operand->text + ".length");
-        discard(*operand);
+        auto result = computed(expr.type, operand->at_least(Precedence::postfix) + ".length",
+                               operand->owned ? Use::stored : use);
+        if (operand->owned)
+            discard(*operand);
         return result;
     }
     if (const auto* component = std::get_if<EnumComponent>(&as)) {
-        auto subject = value(component->subject, Use::immediate);
+        auto subject = value(component->subject,
+                             simple_value(component->subject.id) ? Use::initializer : Use::immediate);
         if (!subject || !subject->reaches())
             return subject;
         auto selected = component->tag
-            ? (types.tag_only(subject->type) ? "(uint64_t)" + subject->text
-                                           : "((uint64_t)" + subject->text + ".tag - UINT64_C(1))")
-            : subject->text + ".payload." + types.payload(expr.type);
-        auto result = computed(expr.type, std::move(selected), subject->owned ? Use::stored : use, true);
+            ? (types.tag_only(subject->type) ? "(uint64_t)" + subject->at_least(Precedence::unary)
+               : "(uint64_t)" + subject->at_least(Precedence::postfix) + ".tag - UINT64_C(1)")
+            : subject->at_least(Precedence::postfix) + ".payload." + types.payload(expr.type);
+        const auto precedence = !component->tag ? Precedence::postfix : types.tag_only(subject->type) ?
+            Precedence::unary : Precedence::additive;
+        auto result = computed(expr.type, std::move(selected), subject->owned ? Use::stored : use, true, precedence);
         if (subject->owned)
             discard(*subject);
         return result;
     }
     if (const auto* assertion = std::get_if<Assert>(&as)) {
-        auto condition = value(assertion->condition, Use::immediate);
-        if (!condition || !condition->reaches())
-            return condition;
-        program.runtime.require(Support::assertion);
-        line("isc_assert(" + condition->text + ");");
-        return Value{};
+        // Any operand staging is private to the assertion, including storage
+        // needed by several subexpressions of the condition.
+        open_block("{", false);
+        enter();
+        auto result = consume(assertion->condition, Sink::assertion);
+        if (!result)
+            return result.error();
+        leave(result->reaches());
+        close_block();
+        return result;
     }
     return invalid(span, "C projection cannot lower this expression");
+}
+
+bool Function::boolean_result(const Conditional& branch) const {
+    return branch.operation == LogicalOperator::none &&
+        ((branch.consequent.id == Compctx::boolean(true) && branch.alternative.id == Compctx::boolean(false)) ||
+         (branch.consequent.id == Compctx::boolean(false) && branch.alternative.id == Compctx::boolean(true)));
+}
+
+Result<Value> Function::consume(EntRef ref, Sink sink, Boundary boundary) {
+    const auto& entity = ctx[ref.id];
+    const auto* expr = std::get_if<Expr>(&entity);
+    const bool match = expr && std::holds_alternative<Match>(expr->as);
+    if (const auto* steps = value_tree(entity); steps && !steps->done_target)
+        return tree(*steps, {}, boundary, sink, match);
+    if (const auto* conditional = expr ? std::get_if<Conditional>(&expr->as) : nullptr;
+        conditional && conditional->operation == LogicalOperator::none && !boolean_result(*conditional) &&
+        sink != Sink::store) {
+        return branch(*conditional, expr->type, {}, sink);
+    }
+    const bool own_block = value_tree(entity) && boundary == Boundary::automatic;
+    if (own_block)
+        open_block("{", false);
+    auto result = value(ref, Use::immediate, own_block ? Boundary::existing : boundary);
+    if (!result || !result->reaches()) {
+        if (own_block)
+            close_block();
+        return result;
+    }
+    if (sink == Sink::return_) {
+        if (result->deferred && std::ranges::any_of(scopes, [](const auto& frame) { return !frame.cleanup.empty(); }))
+            result = computed(result->type, result->text);
+        cleanup(0);
+        line("return " + result->text + ";");
+    } else {
+        program.runtime.require(Support::assertion);
+        line("isc_assert(" + result->text + ");");
+    }
+    if (own_block)
+        close_block();
+    return sink == Sink::return_ ? never : Value{};
 }
 
 Result<Value> Function::aggregate(CompentRef type, std::span<const Initializer> inputs, Use use,
@@ -344,7 +548,8 @@ Result<Value> Function::value(EntRef ref, Use use, Boundary boundary) {
     if (std::holds_alternative<Fn>(compent))
         return fn_value(ref.id, ref.span, use == Use::initializer ? use : Use::stored);
     if (const auto* steps = value_tree(compent))
-        return tree(*steps, {}, boundary);
+        return tree(*steps, {}, boundary, Sink::store,
+                    std::holds_alternative<Expr>(compent) && std::holds_alternative<Match>(std::get<Expr>(compent).as));
     if (const auto* expr = std::get_if<Expr>(&compent))
         return expression(*expr, ref.span, use);
     if (const auto* index = std::get_if<ArrayIndex>(&compent))
@@ -416,11 +621,12 @@ Result<Value> Function::value(EntRef ref, Use use, Boundary boundary) {
     }
     if (const auto* field = std::get_if<FieldPlace>(&compent);
         field && !ctx.region_of(ref.id)->is_static && !ctx.place_of(ref.id)) {
-        auto base = value({field->base, ref.span}, Use::immediate);
+        auto base = value({field->base, ref.span},
+                          simple_value(field->base) ? Use::initializer : Use::immediate);
         if (!base || !base->reaches())
             return base;
         auto result = computed(ctx.region_of(ref.id)->type,
-            "(" + base->text + ")." + types.field(base->type, ctx.field_position(*field)),
+            base->at_least(Precedence::postfix) + "." + types.field(base->type, ctx.field_position(*field)),
             base->owned ? Use::stored : use, true);
         if (base->owned)
             discard(*base);
@@ -436,9 +642,11 @@ Result<Value> Function::value_into(EntRef ref, const Value& destination, Boundar
     const auto& entity = ctx[ref.id];
     if (ctx.type_of_value(ref.id) == destination.type) {
         if (const auto* steps = value_tree(entity))
-            return tree(*steps, destination, boundary);
+            return tree(*steps, destination, boundary, Sink::store,
+                        std::holds_alternative<Expr>(entity) && std::holds_alternative<Match>(std::get<Expr>(entity).as));
         if (const auto* expr = std::get_if<Expr>(&entity)) {
-            if (const auto* conditional = std::get_if<Conditional>(&expr->as))
+            if (const auto* conditional = std::get_if<Conditional>(&expr->as);
+                conditional && conditional->operation == LogicalOperator::none && !boolean_result(*conditional))
                 return branch(*conditional, expr->type, destination);
         }
     }

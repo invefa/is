@@ -18,9 +18,14 @@ Program::Program(const Compctx& ctx, const Bindings& bindings, const SemTree& en
         names.try_emplace(binding.target, identifier(binding.name));
     for (auto id : checked.functions) {
         fn_ids.try_emplace(id, fn_ids.size());
-        const auto& regions = captures.at(id);
-        boxed.insert(regions.begin(), regions.end());
+        if (!borrows_captures(id)) {
+            const auto& regions = captures.at(id);
+            boxed.insert(regions.begin(), regions.end());
+        }
     }
+    for (auto id : fn_values)
+        if (std::get<Fn>(ctx[id]).builtin == BuiltinFn::assert_)
+            fn_ids.try_emplace(id, fn_ids.size());
     for (std::size_t i = 0; i < ctx.size(); ++i)
         if (const auto* expression = std::get_if<Expr>(&ctx[CompentRef{i}]))
             if (const auto* address = std::get_if<Address>(&expression->as))
@@ -41,8 +46,14 @@ std::string Program::argument(const Fn& fn, std::size_t index) {
 }
 
 bool Program::takes_env(CompentRef id) const {
-    return !captures.at(id).empty() || fn_values.contains(id);
+    return fn_values.contains(id);
 }
+
+bool Program::borrows_captures(CompentRef id) const {
+    return !fn_values.contains(id) && !captures.at(id).empty();
+}
+
+std::string Program::capture_argument(CompentRef region) { return "isc_capture" + number(region); }
 
 std::string Program::env_type(CompentRef id) const { return "IscClosureEnv" + number(id); }
 
@@ -62,6 +73,22 @@ std::string Program::signature(CompentRef id) {
         runtime.require(Support::owner);
         text += "IscOwner *isc_owner";
     }
+    if (borrows_captures(id)) {
+        for (auto region : captures.at(id)) {
+            if (separated)
+                text += ", ";
+            const auto& storage = *ctx.region_of(region);
+            if (boxed.contains(region)) {
+                text += types.cell(storage.type);
+            } else {
+                text += types.type(storage.type);
+                if (storage.access == RegionAccess::immutable)
+                    text += " const";
+            }
+            text += " *" + capture_argument(region);
+            separated = true;
+        }
+    }
     for (std::size_t i = 0; i < type.parameters.size(); ++i) {
         if (separated)
             text += ", ";
@@ -76,7 +103,7 @@ std::string Program::signature(CompentRef id) {
 void Program::write_env(CompentRef id, std::ostream& out) {
     const auto& regions = captures.at(id);
     const auto type = env_type(id);
-    if (regions.empty())
+    if (regions.empty() || borrows_captures(id))
         return;
     runtime.require(Support::owner);
     out << "typedef struct {\n    IscOwner owner;\n";
