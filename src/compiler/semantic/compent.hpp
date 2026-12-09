@@ -154,6 +154,7 @@ struct FnProto {
 };
 
 enum class BuiltinFn { assert_ };
+using ScalarIntrinsic = std::variant<BinaryOp, Relation>;
 
 struct Fn {
     CompentRef               signature;
@@ -164,6 +165,8 @@ struct Fn {
     std::vector<std::string> names{};
     std::vector<std::size_t> external{};
     std::vector<std::optional<CompentRef>> defaults{};
+    std::optional<ScalarIntrinsic> intrinsic{};
+    bool stub{};
 };
 
 struct Nominal {
@@ -256,6 +259,7 @@ using TypeAs = std::variant<BaseType, Unit, Struct, Tuple, Array, Slice, Pointer
 
 struct Type {
     TypeAs as;
+    bool stub{};
 };
 
 // Each type has one entity reference, shared by aliases and equal structural constructions.

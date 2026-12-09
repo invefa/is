@@ -430,6 +430,10 @@ class SyntaxTree {
                 node.append(item.arguments);
                 if (item.body)
                     scope(node, *item.body);
+            } else if constexpr (std::is_same_v<T, Stub>) {
+                node.kind = "stub";
+                if (item.implementation)
+                    node.operators.push_back(item.implementation->span);
             } else if constexpr (std::is_same_v<T, Type>) {
                 node.kind = "type";
                 node.child(item.type);

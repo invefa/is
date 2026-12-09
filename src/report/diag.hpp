@@ -27,7 +27,7 @@ enum class DiagId {
     vm_error
 };
 
-enum class Severity { error, warning };
+enum class Severity { error, warning, note };
 
 struct DiagNote {
     Span        span;

@@ -58,6 +58,23 @@ Result<bool> Parser::prefixed_statement(Scope& body, bool braced, bool members, 
 
 Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, bool operand,
                                          VisibilityPrefix visibility) {
+    if (starts_control("intrinsic")) {
+        auto implementation = parse_intrinsic();
+        if (!implementation)
+            return implementation.error();
+        const auto first = body.statements.size();
+        auto parsed = prefixed_statement(body, braced, members, operand, visibility);
+        if (!parsed)
+            return parsed.error();
+        const auto* binding = body.statements.size() > first
+            ? std::get_if<Declaration>(&body.statements[first]) : nullptr;
+        if (!*parsed || !binding || body.statements.size() > first + (binding->named_callable ? 2 : 1))
+            return Diag{DiagId::invalid_operation, implementation->span,
+                        "intrinsic control requires a single type or fn stub declaration"};
+        if (auto status = attach_intrinsic(binding->target, std::move(*implementation)); !status)
+            return status.error();
+        return true;
+    }
     if (token.text == "#") {
         if (visibility.exported || visibility.injected)
             return expected("visibility requires a statement");
@@ -114,6 +131,9 @@ Result<bool> Parser::statement_contents(Scope& body, bool braced, bool members, 
                 continue;
             }
             const auto text = tokens[arrow].text;
+            if (text == "=" && tokens[arrow - 1].text == ">" &&
+                tokens[arrow - 1].span.end == tokens[arrow].span.begin)
+                continue;
             if (text == "=>" || text == "=" || text == ";" || text == "}" || text == ")")
                 break;
         }

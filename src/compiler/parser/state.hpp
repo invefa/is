@@ -37,6 +37,8 @@ class Parser {
     bool                                  allow_unowned_region{};
     std::optional<LoopLimit> loop_limit;
     Result<LoopLimit> parse_loop_limit();
+    Result<Name> parse_intrinsic();
+    Status attach_intrinsic(ParsentRef target, Name implementation);
     bool                                  allow_external{true};
     std::optional<ParsentRef>             root_label;
     std::vector<Diag>                      sugar_errors;

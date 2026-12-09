@@ -187,7 +187,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return fn_from_proto(*proto, constructor->body, env, node.span);
     }
     if (auto invocation = std::get_if<parser::Call>(&node.as))
-        return call_fn(*invocation, env, node.span);
+        return call_fn(*invocation, env, node.span, {}, false, {}, nullptr, {},
+                       node.operators.empty() ? std::nullopt : std::optional{node.operators.front()});
     if (auto pattern = std::get_if<parser::PattExpression>(&node.as)) {
         auto result = elaborate_patt(pattern->term, env);
         if (!result)
@@ -225,8 +226,8 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
         return elaborate_indirect(*indirect, env, node.span);
     if (auto slice = std::get_if<parser::Slice>(&node.as))
         return elaborate_slice(*slice, env, node.span);
-    if (auto suffix = std::get_if<parser::Subscript>(&node.as))
-        return elaborate_array(*suffix, env);
+    if (std::holds_alternative<parser::Subscript>(node.as))
+        return elaborate_array(ref, env);
     if (auto init = std::get_if<parser::ArrayInit>(&node.as))
         return elaborate_array_init(*init, env, node.span);
     if (auto match = std::get_if<parser::Match>(&node.as))
@@ -293,37 +294,51 @@ Result<CompentRef> Elaborator::elaborate_node(parser::ParsentRef ref, const sema
 Result<Module> elaborate(const parser::Parsent& parsent, SemanticTrace* trace,
                          const Sources* sources, std::vector<Diag>* diagnostics,
                          std::vector<Diag>* warnings) {
-    Module          module;
-    semantic::LexicalScope builtins{nullptr, {{"bool", Compctx::bool_type}, {"str", Compctx::str_type}}};
-    builtins.bindings.emplace_back("char", module.ctx.basetype(ValueType::character));
-    for (auto type : numeric_types)
-        builtins.bindings.emplace_back(std::string(number_name(type)), module.ctx.basetype(type));
-    static const auto prelude = []() -> Result<std::shared_ptr<const parser::Parsent>> {
-        auto parsed = parse(kinds_source);
-        if (!parsed)
-            return parsed.error();
-        return std::make_shared<const parser::Parsent>(std::move(*parsed));
+    struct Prelude {
+        Compctx ctx;
+        semantic::LexicalScope builtins{nullptr};
+    };
+    static const auto bootstrap = []() -> Result<std::shared_ptr<const Prelude>> {
+        auto state = std::make_shared<Prelude>();
+        auto& ctx = state->ctx;
+        auto& builtins = state->builtins;
+        // The prelude uses type and fn constraints before Kinds is available.
+        for (auto kind : {Kind::type, Kind::fn})
+            ctx.register_kind(kind, Patt{.op = PattOp::shape, .shapes = aggregate_shape(kind)});
+        std::vector<FnExport> exports;
+        auto load = [&](std::string_view text, bool defaults) -> Status {
+            auto parsed = parse(text);
+            if (!parsed)
+                return parsed.error();
+            auto input = std::make_shared<const parser::Parsent>(std::move(*parsed));
+            semantic::LexicalScope scope{&builtins};
+            Elaborator elab(input, ctx, nullptr, nullptr, builtins, nullptr, exports, nullptr, defaults);
+            auto result = elab.space(input->root, scope, {});
+            if (!result)
+                return result.error();
+            if (!defaults)
+                return bind_kinds(ctx, builtins, *result);
+            for (const auto& item : std::get<Space>(ctx[*result]).exports)
+                builtins.bindings.emplace_back(item.name, item.target);
+            return std::monostate{};
+        };
+        if (auto status = load(prelude_source, true); !status)
+            return status.error();
+        if (auto status = load(kinds_source, false); !status)
+            return status.error();
+        auto signature = ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
+        auto assert_fn = ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
+        auto assert_form = ctx.add(Form{{builtin_kind(ctx, builtins, Kind::expr)},
+                                        builtin_kind(ctx, builtins, Kind::literal), BuiltinForm::assert_});
+        builtins.bindings.emplace_back("assert", assert_fn);
+        builtins.bindings.emplace_back("assert_const", assert_form);
+        return std::shared_ptr<const Prelude>{std::move(state)};
     }();
-    if (!prelude)
-        return prelude.error();
-    // The prelude uses the type keyword in patterns before Kinds is available.
-    module.ctx.register_kind(Kind::type, Patt{.op = PattOp::shape, .shapes = aggregate_shape(Kind::type)});
-    semantic::LexicalScope prelude_scope{&builtins};
-    Elaborator prelude_elab(*prelude, module.ctx, nullptr, nullptr, builtins, nullptr,
-                            module.native_exports);
-    auto categories = prelude_elab.space((*prelude)->root, prelude_scope, {});
-    if (!categories)
-        return categories.error();
-    if (auto status = bind_kinds(module.ctx, builtins, *categories); !status)
-        return status.error();
-    auto            signature = module.ctx.intern_type(FnType{{Compctx::bool_type}, Compctx::unit});
-    auto            assert_fn = module.ctx.add(Fn{signature, {}, {}, BuiltinFn::assert_});
-    auto            assert_form = module.ctx.add(Form{{builtin_kind(module.ctx, builtins, Kind::expr)},
-                                                      builtin_kind(module.ctx, builtins, Kind::literal),
-                                                      BuiltinForm::assert_});
-    builtins.bindings.emplace_back("assert", assert_fn);
-    builtins.bindings.emplace_back("assert_const", assert_form);
-
+    if (!bootstrap)
+        return bootstrap.error();
+    Module module;
+    module.ctx = (*bootstrap)->ctx;
+    const auto& builtins = (*bootstrap)->builtins;
     semantic::LexicalScope root{&builtins};
     auto source = sources ? sources->syntax_for_elaboration() : std::make_shared<parser::Parsent>(parsent);
     Elaborator elaborator(source, module.ctx, trace, sources, builtins, warnings,

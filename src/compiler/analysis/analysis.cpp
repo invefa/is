@@ -23,6 +23,8 @@ void write_diagnostic(std::ostream& out, analysis::SourceLocations& locations,
     analysis::write_string(out, diagnostic.message);
     if (diagnostic.severity == Severity::warning)
         out << ",\"severity\":\"warning\"";
+    if (diagnostic.severity == Severity::note)
+        out << ",\"severity\":\"note\"";
     if (!diagnostic.notes.empty()) {
         out << ",\"notes\":[";
         bool first = true;

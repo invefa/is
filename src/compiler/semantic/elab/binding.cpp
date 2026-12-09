@@ -17,13 +17,23 @@ Result<Elaborator::OperatorSignature> Elaborator::operator_signature(parser::Par
     const auto* root = term(ref);
     const auto* operation = root && root->kind == parser::PattSyntax::expr && root->parts.size() == 1
         ? term(root->parts.front()) : nullptr;
-    if (!operation || operation->kind != parser::PattSyntax::expr_operation ||
-        operation->parts.size() != 2 || !parser::binary_precedence(operation->operation) ||
-        operation->operation == "&&" || operation->operation == "||" ||
-        operation->operation == "|" || operation->operation == "&")
-        return Diag{DiagId::invalid_operation, span, "expected an overloadable binary operator pattern"};
-    OperatorSignature result{operation->operation, {}};
-    for (auto part : operation->parts) {
+    if (!operation || operation->kind != parser::PattSyntax::expr_operation || operation->parts.size() != 2)
+        return Diag{DiagId::invalid_operation, span, "expected an overloadable operator pattern"};
+    const auto& op = operation->operation;
+    auto operands = operation->parts;
+    if (op == "(") {
+        const auto* arguments = term(operands.back());
+        if (!arguments || arguments->operation != "arguments" || !arguments->gaps.empty() ||
+            arguments->unordered || !arguments->fields.empty())
+            return Diag{DiagId::invalid_operation, span, "call overload requires fixed positional operands"};
+        operands.pop_back();
+        operands.insert(operands.end(), arguments->parts.begin(), arguments->parts.end());
+    } else if (op != "[" && (!parser::binary_precedence(op) ||
+               op == "&&" || op == "||")) {
+        return Diag{DiagId::invalid_operation, span, "expected an overloadable operator pattern"};
+    }
+    OperatorSignature result{op, {}};
+    for (auto part : operands) {
         const auto* capture = term(part);
         const auto* constraint = capture && capture->kind == parser::PattSyntax::capture && capture->parts.size() == 1
             ? term(capture->parts.front()) : nullptr;
@@ -94,6 +104,8 @@ Status Elaborator::register_operator(const parser::Declaration& decl, semantic::
     auto shape = operator_signature(*decl.operator_pattern);
     if (!shape)
         return shape.error();
+    if (!loading_prelude && (shape->operation == "&" || shape->operation == "|"))
+        return Diag{DiagId::invalid_operation, site, "'&' and '|' have separate composition rules"};
     std::vector<CompentRef> types;
     for (const auto& operand : shape->parameters) {
         auto type = elaborate_type(operand.type, env);
@@ -120,6 +132,13 @@ Status Elaborator::register_operator(const parser::Declaration& decl, semantic::
         const auto& signature = type_as<FnType>(ctx[fn->signature]);
         if (signature.parameters != types || signature.tail != parser::ParameterTail::none)
             return Diag{DiagId::invalid_operation, target.span, "operator function parameters do not match its pattern"};
+    }
+    if (loading_prelude) {
+        if (!fn || fn->stub || types.size() != 2)
+            return Diag{DiagId::invalid_operation, site, "default scalar overload requires a defined binary fn"};
+        if (!ctx.register_scalar_operator(shape->operation, types[0], types[1], target.id))
+            return Diag{DiagId::duplicate_binding, site, "duplicate default scalar operator signature"};
+        return std::monostate{};
     }
     const auto candidate = ctx.add(Symbol{{{target.id, site}}, {{target.id, std::move(types)}}});
     const Bindings entries{{shape->operation, candidate, site}};

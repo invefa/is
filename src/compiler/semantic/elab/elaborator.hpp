@@ -28,6 +28,7 @@ class Elaborator {
     std::size_t next_exit{};
     std::size_t form_depth{};
     bool constexpr_operators{};
+    bool loading_prelude{};
     struct OperatorStage {
         bool& current;
         bool saved;
@@ -68,6 +69,9 @@ class Elaborator {
     std::set<CompentRef> inferring_fns;
 
     Status complete_fn(CompentRef id);
+    CompentRef scalar_expression(ScalarIntrinsic op, CompentRef result, EntRef lhs, EntRef rhs, Span span);
+    Result<CompentRef> scalar_operator(std::string_view op, EntRef lhs, EntRef rhs, Span span,
+                                      ScalarIntrinsic comptime, CompentRef result);
     Result<CompentRef> fn_from_proto(const FnProto& proto, FnDefinition definition,
                                     const semantic::LexicalScope& env, Span span);
     Status elaborate_fn_body(CompentRef id, const FnBody& body);
@@ -252,7 +256,10 @@ class Elaborator {
     Result<CompentRef> call_fn(const parser::Call& call, const semantic::LexicalScope& env, Span span,
                                std::optional<CompentRef> known_callee = {}, bool check_only = false,
                                std::span<const CompentRef> operator_parameters = {},
-                               std::optional<CompentRef>* implementation = nullptr);
+                               std::optional<CompentRef>* implementation = nullptr,
+                               std::optional<EntRef> receiver = {}, std::optional<Span> operator_site = {});
+    Result<std::optional<CompentRef>> dispatch_operator(std::string_view op, const parser::Call& call,
+        const semantic::LexicalScope& env, Span site, std::optional<EntRef> receiver = {});
     Result<CompentRef> apply_form_for_call(const parser::FormApplication& application, CompentRef callee,
         const parser::Call& call, const semantic::LexicalScope& env, Span span);
     Result<CompentRef> select_overload(const Symbol& symbol, const semantic::LexicalScope& env, Span span,
@@ -285,7 +292,8 @@ class Elaborator {
         FormExpansion* expansion = nullptr, bool check_only = false);
     Result<CompentRef> apply_inferred_form(const Form& form,
         std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
-        FormExpansion* expansion, const parser::Call* call = nullptr, bool check_only = false);
+        FormExpansion* expansion, const parser::Call* call = nullptr, bool check_only = false,
+        std::span<const CompentRef> operator_parameters = {});
     Result<CompentRef> apply_form(const parser::FormApplication& application,
                                  const semantic::LexicalScope& env, Span span,
                                  bool* constructed_region, std::optional<CompentRef> known_callee = {},
@@ -332,7 +340,7 @@ class Elaborator {
     Result<CompentRef> region(const parser::Let& syntax, const semantic::LexicalScope& env, Span span,
                               bool* constructed_region);
 
-    Result<CompentRef> elaborate_array(const parser::Subscript& syntax, const semantic::LexicalScope& env);
+    Result<CompentRef> elaborate_array(parser::ParsentRef ref, const semantic::LexicalScope& env);
     Result<CompentRef> elaborate_array_init(const parser::ArrayInit& syntax,
                                             const semantic::LexicalScope& env, Span span,
                                             std::optional<CompentRef> expected = {});
@@ -451,9 +459,10 @@ public:
 
     Elaborator(std::shared_ptr<const parser::Parsent> input, Compctx& ctx, SemanticTrace* trace,
                const Sources* sources, const semantic::LexicalScope& builtins, std::vector<Diag>* warnings,
-               std::vector<FnExport>& native_exports, parser::Parsent* fragments = nullptr)
+               std::vector<FnExport>& native_exports, parser::Parsent* fragments = nullptr, bool loading_prelude = false)
         : parsent(*input), source(std::move(input)), fragments(fragments), ctx(ctx), trace(trace),
-          sources(sources), builtins(builtins), warnings(warnings), native_exports(native_exports) {}
+          sources(sources), builtins(builtins), warnings(warnings), native_exports(native_exports),
+          loading_prelude(loading_prelude) {}
 
     Result<SemTree> body(const parser::Scope& block, semantic::LexicalScope& env,
                          std::vector<Diag>* diagnostics = nullptr,

@@ -39,6 +39,7 @@ ctest --preset gcc -R '^examples$'
 - [递归](functions/recursive_fn.iss) 通过 space 中的别名递归调用。
 - [闭包与柯里化](functions/closures.iss) 验证部分应用、共享捕获和独立的 region 实例。
 - [闭包环境与存储](functions/closure_storage.iss) 对照直接借用捕获、按值传递环境和调用方持有的共享存储。
+- [可调用值](functions/callable_values.iss) 用 [`BindLeft`](../lib/callable.is) 固定函数的第一个参数，并展示下标与调用的组合。
 - [外部导出](functions/exports.iss) 使用显式导出、同名导出和由泛式生成的函数。切换到 `--emit-vm` 可以查看导出记录。
 - [constscope](comptime/constscope.iss) 保留并求取编译期实体，切换开放条件的分支阶段，并交付运行时赋值。
 - [编译期循环](comptime/loops.iss) 演示编译期重绑、局部迭代上限和 `break` 交付实体。

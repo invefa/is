@@ -215,3 +215,27 @@ file(WRITE "${case_dir}/grouped_number.isp" "${result}")
 check(0 "^1000\n$" --run "${case_dir}/grouped_number.isp")
 file(WRITE "${case_dir}/grouped_number.isp" "#isprim(scope)\n1_000i32\n")
 check(1 "numeric_separator requires #sugar" --run "${case_dir}/grouped_number.isp")
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/missing-stub.iss" [=[
+type Opaque = ...;
+fn future(): i32 => ...;
+]=])
+execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_BINARY_DIR}/missing-stub.iss"
+  RESULT_VARIABLE status OUTPUT_VARIABLE value ERROR_VARIABLE notes)
+if(NOT status EQUAL 0 OR NOT value STREQUAL "()\n" OR
+   NOT notes MATCHES "note: type stub has no implementation" OR
+   NOT notes MATCHES "note: fn stub has no implementation")
+  message(FATAL_ERROR "Unused stubs must issue notes without rejecting the script: ${value}${notes}")
+endif()
+file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/missing-stub.iss" "future()\n")
+execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_BINARY_DIR}/missing-stub.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(status EQUAL 0 OR NOT error MATCHES "cannot call a fn stub without an implementation")
+  message(FATAL_ERROR "A call must reject an unimplemented fn stub: ${error}")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/missing-stub.iss" "type Opaque = ...; let x: Opaque;\n")
+execute_process(COMMAND "${PROGRAM}" --run "${CMAKE_CURRENT_BINARY_DIR}/missing-stub.iss"
+  RESULT_VARIABLE status ERROR_VARIABLE error)
+if(status EQUAL 0 OR NOT error MATCHES "type stub has no implementation")
+  message(FATAL_ERROR "A region must reject an unimplemented type stub: ${error}")
+endif()

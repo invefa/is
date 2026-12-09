@@ -9,6 +9,8 @@ void render_diag(const Diag& diagnostic, std::string_view path, std::string_view
     output << path << ':' << line << ':' << column << ": ";
     if (diagnostic.severity == Severity::warning)
         output << "warning: ";
+    if (diagnostic.severity == Severity::note)
+        output << "note: ";
     output << diagnostic.message << '\n';
 }
 } // namespace islang

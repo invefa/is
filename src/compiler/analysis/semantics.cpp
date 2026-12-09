@@ -82,6 +82,7 @@ class CompentDescriptions {
     std::vector<bool> named;
     std::set<std::pair<std::size_t, std::size_t>> name_spans;
     std::vector<std::string_view>   type_names;
+    std::map<CompentRef, std::string_view> callable_names;
     std::vector<std::optional<CompentRef>> owners;
 
     std::string_view source_text(Span span) const {
@@ -292,8 +293,12 @@ public:
                 definitions[number(item.compent)] = item.range;
 
         for (const auto& item : occurrences) {
-            if (item.role == OccurrenceRole::binding)
+            if (item.role == OccurrenceRole::binding) {
                 named[number(item.compent)] = true;
+                if (item.range.begin < item.range.end &&
+                    (std::holds_alternative<Fn>(ctx[item.compent]) || std::holds_alternative<Form>(ctx[item.compent])))
+                    callable_names.try_emplace(item.compent, source_text(item.range));
+            }
             if (item.role != OccurrenceRole::expression || item.range.begin >= item.range.end ||
                 !std::holds_alternative<Expr>(ctx[item.compent]))
                 continue;
@@ -678,6 +683,10 @@ public:
             write_links(out, description.links);
             auto id = CompentRef{i};
             const auto& compent = ctx[id];
+            if (auto name = callable_names.find(id); name != callable_names.end()) {
+                out << ",\"bindingName\":";
+                write_string(out, name->second);
+            }
             if (auto expr = std::get_if<Expr>(&compent)) {
                 if (!editor)
                     write_expression_preview(out, id, *expr);
@@ -822,7 +831,9 @@ void write_semantics(std::ostream& out, const Module& module, SemanticTrace& tra
         out << ",\"choices\":";
         write_array(out, calls, [&](const auto& call) {
             out << "{\"symbol\":" << number(call.symbol) << ",\"selected\":" << number(call.selected)
-                << ",\"kind\":\"" << (call.function ? "function" : "macro") << '"';
+                << ",\"kind\":\"";
+            const auto* fn = std::get_if<Fn>(&module.ctx[call.implementation.value_or(call.selected)]);
+            out << (fn && fn->intrinsic ? "islangBuiltinOperator" : call.function ? "function" : "macro") << '"';
             if (call.implementation)
                 out << ",\"implementation\":" << number(*call.implementation);
             out << '}';

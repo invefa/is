@@ -48,6 +48,7 @@ struct Relocate {
     void operator()(ArrayInit& x) const { (*this)(x.elements); }
     void operator()(Parameter& x) const { (*this)(x.name, x.type, x.initial); }
     void operator()(Fn& x) const { (*this)(x.parameters, x.result, x.body, x.operator_pattern); }
+    void operator()(Stub& x) const { (*this)(x.implementation); }
     void operator()(FnFromProto& x) const { (*this)(x.prototype, x.body); }
     void operator()(Call& x) const { (*this)(x.callee, x.arguments, x.inserted); }
     void operator()(FormApplication& x) const { (*this)(x.callee, x.arguments, x.inserted); }

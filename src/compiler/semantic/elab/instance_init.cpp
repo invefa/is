@@ -247,6 +247,8 @@ Result<CompentRef> Elaborator::elaborate_braced_init(const parser::BracedInit& s
     }
     if (!ctx.is_type(*type))
         return Diag{DiagId::expected_type, parsent[syntax.type].span, "expected type"};
+    if (std::get<Type>(ctx[*type]).stub)
+        return Diag{DiagId::expected_type, parsent[syntax.type].span, "type stub has no implementation"};
     if (has_type<Enum>(ctx[*type]))
         return elaborate_enum_init(syntax, env, *type);
     if (trace && !syntax.arguments.empty() && has_type<Struct>(ctx[*type])) {

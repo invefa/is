@@ -97,6 +97,8 @@ Result<EntRef> Elaborator::runtime_value(parser::ParsentRef ref, const semantic:
     auto value = resolve_compent(ref, env);
     if (!value)
         return value.error();
+    if (const auto* fn = std::get_if<Fn>(&ctx[value->id]); fn && fn->stub)
+        return Diag{DiagId::invalid_operation, value->span, "cannot use a fn stub as a runtime value without an implementation"};
     if (isvm::value_representation((*value).id, ctx) == ValueType::unavailable)
         return Diag{DiagId::invalid_operation, parsent[ref].span,
                     "expected runtime value, found " + ctx.describe_compent(value->id)};

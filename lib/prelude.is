@@ -1,0 +1,240 @@
+// The type and default operator bindings installed before lib/kinds.is.
+// Grammar, precedence and short circuit evaluation belong to the language.
+#[intrinsic(i8)] pub type i8 = ...;
+#[intrinsic(i16)] pub type i16 = ...;
+#[intrinsic(i32)] pub type i32 = ...;
+#[intrinsic(i64)] pub type i64 = ...;
+#[intrinsic(u8)] pub type u8 = ...;
+#[intrinsic(u16)] pub type u16 = ...;
+#[intrinsic(u32)] pub type u32 = ...;
+#[intrinsic(u64)] pub type u64 = ...;
+#[intrinsic(isize)] pub type isize = ...;
+#[intrinsic(usize)] pub type usize = ...;
+#[intrinsic(f32)] pub type f32 = ...;
+#[intrinsic(f64)] pub type f64 = ...;
+#[intrinsic(bool)] pub type bool = ...;
+#[intrinsic(char)] pub type char = ...;
+#[intrinsic(str)] pub type str = ...;
+
+// i8
+use patt: (as: i8) == (as: i8) => #[intrinsic(equal)] fn(i8, i8): bool { ... };
+use patt: (as: i8) != (as: i8) => #[intrinsic(unequal)] fn(i8, i8): bool { ... };
+use patt: (as: i8) < (as: i8) => #[intrinsic(less)] fn(i8, i8): bool { ... };
+use patt: (as: i8) <= (as: i8) => #[intrinsic(less_equal)] fn(i8, i8): bool { ... };
+use patt: (as: i8) > (as: i8) => #[intrinsic(greater)] fn(i8, i8): bool { ... };
+use patt: (as: i8) >= (as: i8) => #[intrinsic(greater_equal)] fn(i8, i8): bool { ... };
+use patt: (as: i8) + (as: i8) => #[intrinsic(add)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) - (as: i8) => #[intrinsic(subtract)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) * (as: i8) => #[intrinsic(multiply)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) / (as: i8) => #[intrinsic(divide)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) % (as: i8) => #[intrinsic(remainder)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) & (as: i8) => #[intrinsic(bit_and)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) | (as: i8) => #[intrinsic(bit_or)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) xor (as: i8) => #[intrinsic(bit_xor)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) << (as: i8) => #[intrinsic(shift_left)] fn(i8, i8): i8 { ... };
+use patt: (as: i8) >> (as: i8) => #[intrinsic(shift_right)] fn(i8, i8): i8 { ... };
+
+// i16
+use patt: (as: i16) == (as: i16) => #[intrinsic(equal)] fn(i16, i16): bool { ... };
+use patt: (as: i16) != (as: i16) => #[intrinsic(unequal)] fn(i16, i16): bool { ... };
+use patt: (as: i16) < (as: i16) => #[intrinsic(less)] fn(i16, i16): bool { ... };
+use patt: (as: i16) <= (as: i16) => #[intrinsic(less_equal)] fn(i16, i16): bool { ... };
+use patt: (as: i16) > (as: i16) => #[intrinsic(greater)] fn(i16, i16): bool { ... };
+use patt: (as: i16) >= (as: i16) => #[intrinsic(greater_equal)] fn(i16, i16): bool { ... };
+use patt: (as: i16) + (as: i16) => #[intrinsic(add)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) - (as: i16) => #[intrinsic(subtract)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) * (as: i16) => #[intrinsic(multiply)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) / (as: i16) => #[intrinsic(divide)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) % (as: i16) => #[intrinsic(remainder)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) & (as: i16) => #[intrinsic(bit_and)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) | (as: i16) => #[intrinsic(bit_or)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) xor (as: i16) => #[intrinsic(bit_xor)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) << (as: i16) => #[intrinsic(shift_left)] fn(i16, i16): i16 { ... };
+use patt: (as: i16) >> (as: i16) => #[intrinsic(shift_right)] fn(i16, i16): i16 { ... };
+
+// i32
+use patt: (as: i32) == (as: i32) => #[intrinsic(equal)] fn(i32, i32): bool { ... };
+use patt: (as: i32) != (as: i32) => #[intrinsic(unequal)] fn(i32, i32): bool { ... };
+use patt: (as: i32) < (as: i32) => #[intrinsic(less)] fn(i32, i32): bool { ... };
+use patt: (as: i32) <= (as: i32) => #[intrinsic(less_equal)] fn(i32, i32): bool { ... };
+use patt: (as: i32) > (as: i32) => #[intrinsic(greater)] fn(i32, i32): bool { ... };
+use patt: (as: i32) >= (as: i32) => #[intrinsic(greater_equal)] fn(i32, i32): bool { ... };
+use patt: (as: i32) + (as: i32) => #[intrinsic(add)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) - (as: i32) => #[intrinsic(subtract)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) * (as: i32) => #[intrinsic(multiply)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) / (as: i32) => #[intrinsic(divide)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) % (as: i32) => #[intrinsic(remainder)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) & (as: i32) => #[intrinsic(bit_and)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) | (as: i32) => #[intrinsic(bit_or)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) xor (as: i32) => #[intrinsic(bit_xor)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) << (as: i32) => #[intrinsic(shift_left)] fn(i32, i32): i32 { ... };
+use patt: (as: i32) >> (as: i32) => #[intrinsic(shift_right)] fn(i32, i32): i32 { ... };
+
+// i64
+use patt: (as: i64) == (as: i64) => #[intrinsic(equal)] fn(i64, i64): bool { ... };
+use patt: (as: i64) != (as: i64) => #[intrinsic(unequal)] fn(i64, i64): bool { ... };
+use patt: (as: i64) < (as: i64) => #[intrinsic(less)] fn(i64, i64): bool { ... };
+use patt: (as: i64) <= (as: i64) => #[intrinsic(less_equal)] fn(i64, i64): bool { ... };
+use patt: (as: i64) > (as: i64) => #[intrinsic(greater)] fn(i64, i64): bool { ... };
+use patt: (as: i64) >= (as: i64) => #[intrinsic(greater_equal)] fn(i64, i64): bool { ... };
+use patt: (as: i64) + (as: i64) => #[intrinsic(add)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) - (as: i64) => #[intrinsic(subtract)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) * (as: i64) => #[intrinsic(multiply)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) / (as: i64) => #[intrinsic(divide)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) % (as: i64) => #[intrinsic(remainder)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) & (as: i64) => #[intrinsic(bit_and)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) | (as: i64) => #[intrinsic(bit_or)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) xor (as: i64) => #[intrinsic(bit_xor)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) << (as: i64) => #[intrinsic(shift_left)] fn(i64, i64): i64 { ... };
+use patt: (as: i64) >> (as: i64) => #[intrinsic(shift_right)] fn(i64, i64): i64 { ... };
+
+// u8
+use patt: (as: u8) == (as: u8) => #[intrinsic(equal)] fn(u8, u8): bool { ... };
+use patt: (as: u8) != (as: u8) => #[intrinsic(unequal)] fn(u8, u8): bool { ... };
+use patt: (as: u8) < (as: u8) => #[intrinsic(less)] fn(u8, u8): bool { ... };
+use patt: (as: u8) <= (as: u8) => #[intrinsic(less_equal)] fn(u8, u8): bool { ... };
+use patt: (as: u8) > (as: u8) => #[intrinsic(greater)] fn(u8, u8): bool { ... };
+use patt: (as: u8) >= (as: u8) => #[intrinsic(greater_equal)] fn(u8, u8): bool { ... };
+use patt: (as: u8) + (as: u8) => #[intrinsic(add)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) - (as: u8) => #[intrinsic(subtract)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) * (as: u8) => #[intrinsic(multiply)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) / (as: u8) => #[intrinsic(divide)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) % (as: u8) => #[intrinsic(remainder)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) & (as: u8) => #[intrinsic(bit_and)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) | (as: u8) => #[intrinsic(bit_or)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) xor (as: u8) => #[intrinsic(bit_xor)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) << (as: u8) => #[intrinsic(shift_left)] fn(u8, u8): u8 { ... };
+use patt: (as: u8) >> (as: u8) => #[intrinsic(shift_right)] fn(u8, u8): u8 { ... };
+
+// u16
+use patt: (as: u16) == (as: u16) => #[intrinsic(equal)] fn(u16, u16): bool { ... };
+use patt: (as: u16) != (as: u16) => #[intrinsic(unequal)] fn(u16, u16): bool { ... };
+use patt: (as: u16) < (as: u16) => #[intrinsic(less)] fn(u16, u16): bool { ... };
+use patt: (as: u16) <= (as: u16) => #[intrinsic(less_equal)] fn(u16, u16): bool { ... };
+use patt: (as: u16) > (as: u16) => #[intrinsic(greater)] fn(u16, u16): bool { ... };
+use patt: (as: u16) >= (as: u16) => #[intrinsic(greater_equal)] fn(u16, u16): bool { ... };
+use patt: (as: u16) + (as: u16) => #[intrinsic(add)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) - (as: u16) => #[intrinsic(subtract)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) * (as: u16) => #[intrinsic(multiply)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) / (as: u16) => #[intrinsic(divide)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) % (as: u16) => #[intrinsic(remainder)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) & (as: u16) => #[intrinsic(bit_and)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) | (as: u16) => #[intrinsic(bit_or)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) xor (as: u16) => #[intrinsic(bit_xor)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) << (as: u16) => #[intrinsic(shift_left)] fn(u16, u16): u16 { ... };
+use patt: (as: u16) >> (as: u16) => #[intrinsic(shift_right)] fn(u16, u16): u16 { ... };
+
+// u32
+use patt: (as: u32) == (as: u32) => #[intrinsic(equal)] fn(u32, u32): bool { ... };
+use patt: (as: u32) != (as: u32) => #[intrinsic(unequal)] fn(u32, u32): bool { ... };
+use patt: (as: u32) < (as: u32) => #[intrinsic(less)] fn(u32, u32): bool { ... };
+use patt: (as: u32) <= (as: u32) => #[intrinsic(less_equal)] fn(u32, u32): bool { ... };
+use patt: (as: u32) > (as: u32) => #[intrinsic(greater)] fn(u32, u32): bool { ... };
+use patt: (as: u32) >= (as: u32) => #[intrinsic(greater_equal)] fn(u32, u32): bool { ... };
+use patt: (as: u32) + (as: u32) => #[intrinsic(add)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) - (as: u32) => #[intrinsic(subtract)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) * (as: u32) => #[intrinsic(multiply)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) / (as: u32) => #[intrinsic(divide)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) % (as: u32) => #[intrinsic(remainder)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) & (as: u32) => #[intrinsic(bit_and)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) | (as: u32) => #[intrinsic(bit_or)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) xor (as: u32) => #[intrinsic(bit_xor)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) << (as: u32) => #[intrinsic(shift_left)] fn(u32, u32): u32 { ... };
+use patt: (as: u32) >> (as: u32) => #[intrinsic(shift_right)] fn(u32, u32): u32 { ... };
+
+// u64
+use patt: (as: u64) == (as: u64) => #[intrinsic(equal)] fn(u64, u64): bool { ... };
+use patt: (as: u64) != (as: u64) => #[intrinsic(unequal)] fn(u64, u64): bool { ... };
+use patt: (as: u64) < (as: u64) => #[intrinsic(less)] fn(u64, u64): bool { ... };
+use patt: (as: u64) <= (as: u64) => #[intrinsic(less_equal)] fn(u64, u64): bool { ... };
+use patt: (as: u64) > (as: u64) => #[intrinsic(greater)] fn(u64, u64): bool { ... };
+use patt: (as: u64) >= (as: u64) => #[intrinsic(greater_equal)] fn(u64, u64): bool { ... };
+use patt: (as: u64) + (as: u64) => #[intrinsic(add)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) - (as: u64) => #[intrinsic(subtract)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) * (as: u64) => #[intrinsic(multiply)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) / (as: u64) => #[intrinsic(divide)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) % (as: u64) => #[intrinsic(remainder)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) & (as: u64) => #[intrinsic(bit_and)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) | (as: u64) => #[intrinsic(bit_or)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) xor (as: u64) => #[intrinsic(bit_xor)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) << (as: u64) => #[intrinsic(shift_left)] fn(u64, u64): u64 { ... };
+use patt: (as: u64) >> (as: u64) => #[intrinsic(shift_right)] fn(u64, u64): u64 { ... };
+
+// isize
+use patt: (as: isize) == (as: isize) => #[intrinsic(equal)] fn(isize, isize): bool { ... };
+use patt: (as: isize) != (as: isize) => #[intrinsic(unequal)] fn(isize, isize): bool { ... };
+use patt: (as: isize) < (as: isize) => #[intrinsic(less)] fn(isize, isize): bool { ... };
+use patt: (as: isize) <= (as: isize) => #[intrinsic(less_equal)] fn(isize, isize): bool { ... };
+use patt: (as: isize) > (as: isize) => #[intrinsic(greater)] fn(isize, isize): bool { ... };
+use patt: (as: isize) >= (as: isize) => #[intrinsic(greater_equal)] fn(isize, isize): bool { ... };
+use patt: (as: isize) + (as: isize) => #[intrinsic(add)] fn(isize, isize): isize { ... };
+use patt: (as: isize) - (as: isize) => #[intrinsic(subtract)] fn(isize, isize): isize { ... };
+use patt: (as: isize) * (as: isize) => #[intrinsic(multiply)] fn(isize, isize): isize { ... };
+use patt: (as: isize) / (as: isize) => #[intrinsic(divide)] fn(isize, isize): isize { ... };
+use patt: (as: isize) % (as: isize) => #[intrinsic(remainder)] fn(isize, isize): isize { ... };
+use patt: (as: isize) & (as: isize) => #[intrinsic(bit_and)] fn(isize, isize): isize { ... };
+use patt: (as: isize) | (as: isize) => #[intrinsic(bit_or)] fn(isize, isize): isize { ... };
+use patt: (as: isize) xor (as: isize) => #[intrinsic(bit_xor)] fn(isize, isize): isize { ... };
+use patt: (as: isize) << (as: isize) => #[intrinsic(shift_left)] fn(isize, isize): isize { ... };
+use patt: (as: isize) >> (as: isize) => #[intrinsic(shift_right)] fn(isize, isize): isize { ... };
+
+// usize
+use patt: (as: usize) == (as: usize) => #[intrinsic(equal)] fn(usize, usize): bool { ... };
+use patt: (as: usize) != (as: usize) => #[intrinsic(unequal)] fn(usize, usize): bool { ... };
+use patt: (as: usize) < (as: usize) => #[intrinsic(less)] fn(usize, usize): bool { ... };
+use patt: (as: usize) <= (as: usize) => #[intrinsic(less_equal)] fn(usize, usize): bool { ... };
+use patt: (as: usize) > (as: usize) => #[intrinsic(greater)] fn(usize, usize): bool { ... };
+use patt: (as: usize) >= (as: usize) => #[intrinsic(greater_equal)] fn(usize, usize): bool { ... };
+use patt: (as: usize) + (as: usize) => #[intrinsic(add)] fn(usize, usize): usize { ... };
+use patt: (as: usize) - (as: usize) => #[intrinsic(subtract)] fn(usize, usize): usize { ... };
+use patt: (as: usize) * (as: usize) => #[intrinsic(multiply)] fn(usize, usize): usize { ... };
+use patt: (as: usize) / (as: usize) => #[intrinsic(divide)] fn(usize, usize): usize { ... };
+use patt: (as: usize) % (as: usize) => #[intrinsic(remainder)] fn(usize, usize): usize { ... };
+use patt: (as: usize) & (as: usize) => #[intrinsic(bit_and)] fn(usize, usize): usize { ... };
+use patt: (as: usize) | (as: usize) => #[intrinsic(bit_or)] fn(usize, usize): usize { ... };
+use patt: (as: usize) xor (as: usize) => #[intrinsic(bit_xor)] fn(usize, usize): usize { ... };
+use patt: (as: usize) << (as: usize) => #[intrinsic(shift_left)] fn(usize, usize): usize { ... };
+use patt: (as: usize) >> (as: usize) => #[intrinsic(shift_right)] fn(usize, usize): usize { ... };
+
+// f32
+use patt: (as: f32) == (as: f32) => #[intrinsic(equal)] fn(f32, f32): bool { ... };
+use patt: (as: f32) != (as: f32) => #[intrinsic(unequal)] fn(f32, f32): bool { ... };
+use patt: (as: f32) < (as: f32) => #[intrinsic(less)] fn(f32, f32): bool { ... };
+use patt: (as: f32) <= (as: f32) => #[intrinsic(less_equal)] fn(f32, f32): bool { ... };
+use patt: (as: f32) > (as: f32) => #[intrinsic(greater)] fn(f32, f32): bool { ... };
+use patt: (as: f32) >= (as: f32) => #[intrinsic(greater_equal)] fn(f32, f32): bool { ... };
+use patt: (as: f32) + (as: f32) => #[intrinsic(add)] fn(f32, f32): f32 { ... };
+use patt: (as: f32) - (as: f32) => #[intrinsic(subtract)] fn(f32, f32): f32 { ... };
+use patt: (as: f32) * (as: f32) => #[intrinsic(multiply)] fn(f32, f32): f32 { ... };
+use patt: (as: f32) / (as: f32) => #[intrinsic(divide)] fn(f32, f32): f32 { ... };
+use patt: (as: f32) % (as: f32) => #[intrinsic(remainder)] fn(f32, f32): f32 { ... };
+
+// f64
+use patt: (as: f64) == (as: f64) => #[intrinsic(equal)] fn(f64, f64): bool { ... };
+use patt: (as: f64) != (as: f64) => #[intrinsic(unequal)] fn(f64, f64): bool { ... };
+use patt: (as: f64) < (as: f64) => #[intrinsic(less)] fn(f64, f64): bool { ... };
+use patt: (as: f64) <= (as: f64) => #[intrinsic(less_equal)] fn(f64, f64): bool { ... };
+use patt: (as: f64) > (as: f64) => #[intrinsic(greater)] fn(f64, f64): bool { ... };
+use patt: (as: f64) >= (as: f64) => #[intrinsic(greater_equal)] fn(f64, f64): bool { ... };
+use patt: (as: f64) + (as: f64) => #[intrinsic(add)] fn(f64, f64): f64 { ... };
+use patt: (as: f64) - (as: f64) => #[intrinsic(subtract)] fn(f64, f64): f64 { ... };
+use patt: (as: f64) * (as: f64) => #[intrinsic(multiply)] fn(f64, f64): f64 { ... };
+use patt: (as: f64) / (as: f64) => #[intrinsic(divide)] fn(f64, f64): f64 { ... };
+use patt: (as: f64) % (as: f64) => #[intrinsic(remainder)] fn(f64, f64): f64 { ... };
+
+// bool
+use patt: (as: bool) == (as: bool) => #[intrinsic(equal)] fn(bool, bool): bool { ... };
+use patt: (as: bool) != (as: bool) => #[intrinsic(unequal)] fn(bool, bool): bool { ... };
+use patt: (as: bool) xor (as: bool) => #[intrinsic(bit_xor)] fn(bool, bool): bool { ... };
+
+// char
+use patt: (as: char) == (as: char) => #[intrinsic(equal)] fn(char, char): bool { ... };
+use patt: (as: char) != (as: char) => #[intrinsic(unequal)] fn(char, char): bool { ... };
+use patt: (as: char) < (as: char) => #[intrinsic(less)] fn(char, char): bool { ... };
+use patt: (as: char) <= (as: char) => #[intrinsic(less_equal)] fn(char, char): bool { ... };
+use patt: (as: char) > (as: char) => #[intrinsic(greater)] fn(char, char): bool { ... };
+use patt: (as: char) >= (as: char) => #[intrinsic(greater_equal)] fn(char, char): bool { ... };
+
+// str
+use patt: (as: str) == (as: str) => #[intrinsic(equal)] fn(str, str): bool { ... };
+use patt: (as: str) != (as: str) => #[intrinsic(unequal)] fn(str, str): bool { ... };

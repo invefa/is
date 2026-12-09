@@ -7,6 +7,17 @@
 namespace islang::parser {
 Result<ParsentRef> Parser::primary(bool allow_struct_init) {
     auto begin = token.span.begin;
+    if (starts_control("intrinsic")) {
+        auto implementation = parse_intrinsic();
+        if (!implementation)
+            return implementation.error();
+        auto target = primary(allow_struct_init);
+        if (!target)
+            return target.error();
+        if (auto status = attach_intrinsic(*target, std::move(*implementation)); !status)
+            return status.error();
+        return target;
+    }
     if (starts_control("comptime_loop_limit")) {
         auto limit = parse_loop_limit();
         if (!limit)

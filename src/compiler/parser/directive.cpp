@@ -16,6 +16,36 @@ Status Parser::close_control(bool closed, bool assignment) {
     return std::monostate{};
 }
 
+Result<Name> Parser::parse_intrinsic() {
+    const auto start = index;
+    advance();
+    const bool closed = take("[");
+    advance(); // intrinsic
+    if (!take("("))
+        return expected("expected '(' after intrinsic");
+    auto implementation = name();
+    if (!implementation)
+        return implementation.error();
+    if (auto status = close_control(closed, false); !status)
+        return status.error();
+    if (auto status = control_line(closed, start); !status)
+        return status.error();
+    return implementation;
+}
+
+Status Parser::attach_intrinsic(ParsentRef target, Name implementation) {
+    const auto& syntax = parsent[target].as;
+    const auto* type = std::get_if<Type>(&syntax);
+    const auto* fn = std::get_if<Fn>(&syntax);
+    const auto operand = type ? std::optional{type->type} : fn ? fn->body : std::nullopt;
+    auto* stub = operand ? std::get_if<Stub>(&parsent.nodes[static_cast<std::size_t>(*operand)].as) : nullptr;
+    if (!stub || stub->implementation)
+        return Diag{DiagId::invalid_operation, implementation.span,
+                    "intrinsic control requires an unbound type or fn stub"};
+    stub->implementation = std::move(implementation);
+    return std::monostate{};
+}
+
 Status Parser::file_control(bool& has_sugars) {
     const auto start = index;
     advance();

@@ -1,6 +1,9 @@
 set(kinds_module "${CMAKE_CURRENT_SOURCE_DIR}/../lib/kinds.is")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${kinds_module}")
 file(READ "${kinds_module}" ISLANG_KINDS_SOURCE)
+set(prelude_module "${CMAKE_CURRENT_SOURCE_DIR}/../lib/prelude.is")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${prelude_module}")
+file(READ "${prelude_module}" ISLANG_PRELUDE_SOURCE)
 configure_file(compiler/semantic/kinds_source.hpp.in kinds_source.hpp @ONLY)
 
 add_library(islang_compiler STATIC

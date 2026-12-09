@@ -181,7 +181,7 @@ function collectTokens(source, state, isSingleLine) {
         const marker = spelling === "$" && (node.kind === "lexical input" ||
             node.kind === "lexical token" || node.label === "Lexical pattern");
         const type = dispatchColor(span) ?? style ?? (marker ? "islangLexicalMarker" : node.kind === "lexical token" ? "islangLexicalToken" :
-            patternKeyword || addressKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
+            (node.kind === "defer" && spelling === "defer") || patternKeyword || addressKeyword || (expressionPattern && spelling === "expr") ? "keyword" :
                 builtinSpellings.has(spelling) || angleOperator ? "islangBuiltinOperator" : undefined);
         if (type && start >= (operators.at(-1)?.end ?? 0)) {
             operators.push({ start, end, type, modifiers: [] });

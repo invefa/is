@@ -88,6 +88,10 @@ function occurrencesAtOffset(state, offset) {
     return matches.sort((a, b) => a.length - b.length || Number(isName(b)) - Number(isName(a)));
 }
 
+function overloadName(entity, spelling) {
+    return entity?.bindingName ?? (/^[\p{XID_Start}_][\p{XID_Continue}_]*$/u.test(spelling) ? spelling : "");
+}
+
 function overloadLines(entities, symbolIds, selectedIds, signature) {
     const selected = new Set(selectedIds);
     const candidates = new Set(symbolIds.flatMap(id => (entities[id]?.links ?? [])
@@ -96,4 +100,4 @@ function overloadLines(entities, symbolIds, selectedIds, signature) {
         .map(id => (selected.has(id) ? "Selected: " : "Candidate: ") + signature(entities[id]));
 }
 
-module.exports = { isName, indexOperators, probeFlags, overloadAt, overloadAtOffset, overloadLines, occurrencesAtOffset };
+module.exports = { isName, indexOperators, probeFlags, overloadAt, overloadAtOffset, overloadName, overloadLines, occurrencesAtOffset };

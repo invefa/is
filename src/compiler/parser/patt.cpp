@@ -589,18 +589,16 @@ Result<ParsentRef> Parser::pattern_expr(int minimum) {
         left = node(begin, std::move(term), {op.span});
     }
     for (;;) {
-        auto op = token;
-        if (op.text == ">" && tokens[index + 1].text == ">" &&
+        auto op = statement_operator();
+        if (op.text == ">" && tokens[index + 1].text == "=" &&
             op.span.end == tokens[index + 1].span.begin) {
-            op.text = ">>";
+            op.text = ">=";
             op.span.end = tokens[index + 1].span.end;
         }
         const auto precedence = op.text == "=" ? 1 : 1 + binary_precedence(op.text);
         if ((op.text != "=" && !binary_precedence(op.text)) || precedence < minimum)
             break;
-        advance();
-        if (op.text == ">>")
-            advance();
+        consume(op);
         auto right = pattern_expr(precedence + (op.text == "=" ? 0 : 1));
         if (!right)
             return right.error();

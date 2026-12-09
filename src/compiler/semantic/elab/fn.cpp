@@ -3,6 +3,41 @@
 #include <algorithm>
 
 namespace islang {
+namespace {
+Result<ScalarIntrinsic> fn_intrinsic(const parser::Name& name, const FnType& signature, const Compctx& ctx) {
+    static const std::map<std::string_view, ScalarIntrinsic> implementations{
+        {"add", BinaryOp::add}, {"subtract", BinaryOp::subtract}, {"multiply", BinaryOp::multiply},
+        {"divide", BinaryOp::divide}, {"remainder", BinaryOp::remainder}, {"bit_and", BinaryOp::bit_and},
+        {"bit_or", BinaryOp::bit_or}, {"bit_xor", BinaryOp::bit_xor}, {"shift_left", BinaryOp::shift_left},
+        {"shift_right", BinaryOp::shift_right}, {"equal", Relation::equal}, {"unequal", Relation::unequal},
+        {"less", Relation::less}, {"greater", Relation::greater}, {"less_equal", Relation::less_equal},
+        {"greater_equal", Relation::greater_equal},
+    };
+    const auto found = implementations.find(name.text);
+    if (found == implementations.end())
+        return Diag{DiagId::invalid_operation, name.span, "unknown compiler fn implementation '" + name.text + "'"};
+    if (signature.parameters.size() == 2 && signature.tail == parser::ParameterTail::none) {
+        const auto left = ctx.basetype_kind(signature.parameters[0]);
+        const auto right = ctx.basetype_kind(signature.parameters[1]);
+        if (const auto* op = std::get_if<BinaryOp>(&found->second)) {
+            if (left == ValueType::boolean && right == left && *op == BinaryOp::bit_xor &&
+                signature.result == Compctx::bool_type)
+                return found->second;
+            if (signature.result == signature.parameters[0] && (bitwise(*op)
+                ? is_integer(left) && is_integer(right) && (left == right || shifting(*op))
+                : is_number(left) && left == right))
+                return found->second;
+        } else {
+            const auto relation = std::get<Relation>(found->second);
+            const bool equality = relation == Relation::equal || relation == Relation::unequal;
+            if (signature.result == Compctx::bool_type && left == right &&
+                (equality ? is_scalar(left) : is_number(left) || left == ValueType::character))
+                return found->second;
+        }
+    }
+    return Diag{DiagId::invalid_operation, name.span, "fn signature does not match compiler implementation '" + name.text + "'"};
+}
+} // namespace
 Result<std::vector<parser::ParsentRef>> Elaborator::route_argument(std::vector<parser::ParsentRef> inputs,
     parser::ParsentRef inserted, Span span, std::span<const std::size_t> inferred,
     std::span<const std::size_t> external, std::span<const std::optional<CompentRef>> defaults) {
@@ -122,6 +157,8 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
                     result_proto = *result;
             }
         } else if (ctx.is_type(*result)) {
+            if (std::get<Type>(ctx[*result]).stub)
+                return Diag{DiagId::expected_type, parsent[*declaration_syntax.result].span, "type stub has no implementation"};
             signature.result = *result;
         } else {
             return Diag{DiagId::expected_type, parsent[*declaration_syntax.result].span, "expected type"};
@@ -136,8 +173,28 @@ Result<CompentRef> Elaborator::elaborate_fn(const parser::Fn& declaration_syntax
         record(span, id, OccurrenceRole::definition);
         return id;
     }
-    auto   id = ctx.add(Fn{type, std::move(parameters), {}, {}, {}, std::move(names), external,
-                           std::move(defaults)});
+    Fn definition{type, std::move(parameters), {}, {}, {}, std::move(names), external, std::move(defaults)};
+    if (const auto* stub = std::get_if<parser::Stub>(&parsent[*declaration_syntax.body].as)) {
+        if (!stub->implementation) {
+            if (warnings)
+                warnings->push_back({DiagId::invalid_operation, span, "fn stub has no implementation", Severity::note});
+            definition.stub = true;
+        } else {
+            const auto& signature = type_as<FnType>(ctx[type]);
+            const auto result = signature.result;
+            auto intrinsic = fn_intrinsic(*stub->implementation, signature, ctx);
+            if (!intrinsic)
+                return intrinsic.error();
+            definition.intrinsic = *intrinsic;
+            auto left = read_value({definition.parameters[0], span});
+            auto right = read_value({definition.parameters[1], span});
+            definition.body = EntRef{scalar_expression(*intrinsic, result, left, right, span), span};
+        }
+        const auto id = ctx.add(std::move(definition));
+        record(span, id, OccurrenceRole::definition);
+        return id;
+    }
+    auto id = ctx.add(std::move(definition));
     record(span, id, OccurrenceRole::definition);
     FnBody body{*declaration_syntax.body, std::move(local), !declaration_syntax.result, span};
     if (defer_body) {
@@ -282,7 +339,8 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
                                        const semantic::LexicalScope& env, Span span,
                                        std::optional<CompentRef> known_callee, bool check_only,
                                        std::span<const CompentRef> operator_parameters,
-                                       std::optional<CompentRef>* implementation) {
+                                       std::optional<CompentRef>* implementation, std::optional<EntRef> receiver,
+                                       std::optional<Span> operator_site) {
     std::vector<std::pair<const parser::FormApplication*, Span>> groups;
     auto head_ref = syntax.callee;
     if (!known_callee) {
@@ -350,7 +408,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
             (form.parameters.size() != form.defaults.size() ||
              std::ranges::any_of(form.defaults, [](const auto& value) { return !value; })))
             return Diag{DiagId::invalid_operation, span, "form application requires '<...>'"};
-        auto output = apply_inferred_form(form, {}, env, span, nullptr, &syntax);
+        auto output = apply_inferred_form(form, {}, env, span, nullptr, &syntax, false, operator_parameters);
         if (!output)
             return output.error();
         if (trace && depth == 0 && !std::holds_alternative<parser::FormApplication>(parsent[syntax.callee].as)) {
@@ -407,20 +465,36 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
     auto fn = std::get_if<Fn>(&target);
     auto type = ctx.type_of_value(callee->id);
     auto callable = type ? type_if<FnType>(&ctx[*type]) : nullptr;
-    if (!callable)
+    if (!callable) {
+        if (!known_callee && type && operator_site) {
+            auto overload = dispatch_operator("(", syntax, env, *operator_site, *callee);
+            if (!overload)
+                return overload.error();
+            if (*overload)
+                return **overload;
+        }
         return Diag{DiagId::invalid_operation, callee->span,
                     "expected callable fn, found " + ctx.describe_compent(callee->id)};
+    }
     auto signature = *callable;
     if (!operator_parameters.empty() && (signature.tail != parser::ParameterTail::none ||
         !std::ranges::equal(signature.parameters, operator_parameters)))
         return Diag{DiagId::invalid_operation, span,
                     "operator form must produce a fn with the parameter types in its registration pattern"};
     auto builtin = fn ? fn->builtin : std::nullopt;
+    auto intrinsic = fn ? fn->intrinsic : std::nullopt;
+    if (fn && fn->stub && !check_only)
+        return Diag{DiagId::invalid_operation, span, "cannot call a fn stub without an implementation"};
     const auto defaults = fn ? fn->defaults : std::vector<std::optional<CompentRef>>{};
     auto arguments = syntax.arguments;
     if (syntax.inserted) {
-        auto routed = route_argument(std::move(arguments), *syntax.inserted, span, {},
-            fn ? std::span<const std::size_t>{fn->external} : std::span<const std::size_t>{}, defaults);
+        std::vector<std::size_t> external;
+        if (fn)
+            for (auto position : fn->external)
+                if (!receiver || position != 0)
+                    external.push_back(position - (receiver ? 1 : 0));
+        auto routed = route_argument(std::move(arguments), *syntax.inserted, span, {}, external,
+            std::span<const std::optional<CompentRef>>{defaults}.subspan(receiver && !defaults.empty() ? 1 : 0));
         if (!routed)
             return routed.error();
         arguments = std::move(routed).value();
@@ -436,7 +510,9 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
     };
 
     std::vector<std::variant<parser::ParsentRef, EntRef, SemTree>> inputs;
-    std::size_t arity = 0;
+    std::size_t arity = receiver ? 1 : 0;
+    if (receiver)
+        inputs.emplace_back(*receiver);
     for (auto argument : arguments) {
         SemTree preparation;
         auto expanded = expand_tuple(argument, env, preparation);
@@ -484,7 +560,7 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
     for (const auto& input : inputs) {
         if (const auto* preparation = std::get_if<SemTree>(&input)) {
             if (program.statements.empty()) {
-                if (!builtin)
+                if (!builtin && !intrinsic)
                     invocation.callee = stage_value(invocation.callee, program);
                 for (auto& part : invocation.arguments)
                     part = stage_value(part, program);
@@ -541,7 +617,8 @@ Result<CompentRef> Elaborator::call_fn(const parser::Call& syntax,
         trace->fn_form_calls.emplace(head.begin, head.end);
     auto result = builtin == BuiltinFn::assert_
         ? ctx.add(Expr{Compctx::unit, Assert{invocation.arguments.front()}})
-        : ctx.add(Expr{signature.result, std::move(invocation)});
+        : intrinsic ? scalar_expression(*intrinsic, signature.result, invocation.arguments[0], invocation.arguments[1], span)
+                    : ctx.add(Expr{signature.result, std::move(invocation)});
     if (program.statements.empty())
         return result;
     program.tail = EntRef{result, span};

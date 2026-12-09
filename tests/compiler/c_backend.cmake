@@ -527,3 +527,12 @@ execute_process(COMMAND "${executable}" RESULT_VARIABLE status ERROR_VARIABLE er
 if(NOT status EQUAL 0)
     message(FATAL_ERROR "C caller and generated library disagree: ${status} ${error}")
 endif()
+
+compare_backends(callable_values "${CMAKE_CURRENT_LIST_DIR}/../../examples/functions/callable_values.iss")
+file(READ "${CMAKE_CURRENT_BINARY_DIR}/c-backend-callable_values.c" callable_values)
+if(callable_values MATCHES "IscOwner|IscClosure|isc_(allocate|retain|release)[(]" OR
+   NOT callable_values MATCHES "isc_fn[0-9]+_call[(]")
+    message(FATAL_ERROR "Expected explicit callable storage and a direct call")
+endif()
+compare_backends(intrinsics "${CMAKE_CURRENT_LIST_DIR}/../language/intrinsics.iss")
+compare_backends(callable_dispatch "${CMAKE_CURRENT_LIST_DIR}/../language/callable_dispatch.iss")

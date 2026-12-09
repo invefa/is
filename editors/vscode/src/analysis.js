@@ -155,7 +155,7 @@ class Analysis {
         }
         const state = { status: "ready", version: job.version, report, offsets: utf8Offsets(source) };
         const tokens = collectTokens(document, state);
-        const partial = report.diagnostics.some(item => item.stage !== "project" && item.severity !== "warning");
+        const partial = report.diagnostics.some(item => item.stage !== "project" && (item.severity === undefined || item.severity === "error"));
         this.coloring.set(key, {
             version: job.version, source,
             tokens: partial ? mergeTokens(tokens, this.tokens(document)) : tokens,

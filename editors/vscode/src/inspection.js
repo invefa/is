@@ -3,7 +3,7 @@
 const vscode = require("vscode");
 const { documentOffsets } = require("./positions");
 const { signatureInfo, signatureText } = require("./signature");
-const { isName, indexOperators, probeFlags, overloadAtOffset, overloadLines, occurrencesAtOffset } = require("./report_index");
+const { isName, indexOperators, probeFlags, overloadAtOffset, overloadName, overloadLines, occurrencesAtOffset } = require("./report_index");
 
 const binaryOperators = new Map([
     ["==", "Equality comparison"], ["!=", "Inequality comparison"],
@@ -511,7 +511,7 @@ function hover(document, position, state) {
         section(markdown, spelling + " · symbol");
         const describeSignature = entity => {
             const signature = signatureInfo(entity);
-            return signature ? signatureText(signature, spelling) : entity?.detail ?? "";
+            return signature ? signatureText(signature, overloadName(entity, spelling)) : entity?.detail ?? "";
         };
         const lines = overloadLines(entities, symbols, selected, describeSignature);
         for (const implementation of new Set(implementations.filter(id => id !== undefined)))

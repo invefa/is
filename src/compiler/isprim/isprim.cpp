@@ -1101,7 +1101,12 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
         } else if constexpr (std::is_same_v<T, Tuple>) {
             return list(item.parts, item.pack);
         } else if constexpr (std::is_same_v<T, Type>) {
+            if (const auto* stub = std::get_if<Stub>(&parsent[item.type].as))
+                return (stub->implementation ? "#[intrinsic(" + stub->implementation->text + ")] " : "") +
+                    std::string("type ...");
             return "type " + operand(item.type);
+        } else if constexpr (std::is_same_v<T, Stub>) {
+            return "...";
         } else if constexpr (std::is_same_v<T, Pointer>) {
             return item.writable ? "mut (" + expression(item.operand) + ")*"
                                  : operand(item.operand) + "*";
@@ -1226,6 +1231,9 @@ std::string Isprim::expression(ParsentRef ref, std::string_view receiver) const 
             if (!result.empty())
                 output += (result.starts_with("::") ? ": " : ":") + result;
             if (item.body) {
+                if (const auto* stub = std::get_if<Stub>(&parsent[*item.body].as))
+                    return (stub->implementation ? "#[intrinsic(" + stub->implementation->text + ")] " : "") +
+                        output + " { ... }";
                 const auto* scope = std::get_if<Scope>(&parsent[*item.body].as);
                 if (scope && scope->introduces_done && !scope->label)
                     output += " " + block(*scope);

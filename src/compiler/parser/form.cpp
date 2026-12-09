@@ -171,6 +171,10 @@ Result<ParsentRef> Parser::parse_constructor(Token keyword, bool* block_body,
     if (keyword.text == "concept")
         return parse_concept(begin, keyword.span);
     if (keyword.text == "type") {
+        if (take("...")) {
+            const auto dot = previous();
+            return node(begin, Type{node(dot.begin, Stub{}, {dot})}, {keyword.span});
+        }
         auto underlying = expression(1, allow_struct_init, false);
         if (!underlying)
             return underlying.error();

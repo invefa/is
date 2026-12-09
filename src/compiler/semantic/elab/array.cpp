@@ -6,12 +6,11 @@
 #include <unordered_map>
 
 namespace islang {
-Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
+Result<CompentRef> Elaborator::elaborate_array(parser::ParsentRef root,
                                                const semantic::LexicalScope& env) {
-    std::vector<parser::ParsentRef> indices{syntax.index};
-    auto root = syntax.base;
+    std::vector<parser::ParsentRef> suffixes;
     while (auto inner = std::get_if<parser::Subscript>(&parsent[root].as)) {
-        indices.push_back(inner->index);
+        suffixes.push_back(root);
         root = inner->base;
     }
     auto base = resolve_compent(root, env);
@@ -21,9 +20,11 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
     if (auto proto = std::get_if<FnProto>(&ctx[candidate]))
         candidate = proto->signature;
     if (ctx.is_type(candidate)) {
+        if (std::get<Type>(ctx[candidate]).stub)
+            return Diag{DiagId::expected_type, base->span, "type stub has no implementation"};
         std::vector<Array> dimensions;
-        for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
-            auto extent = resolve_compent(*it, env);
+        for (auto it = suffixes.rbegin(); it != suffixes.rend(); ++it) {
+            auto extent = resolve_compent(std::get<parser::Subscript>(parsent[*it].as).index, env);
             if (!extent)
                 return extent.error();
             if (const auto* enumeration = type_if<Enum>(&ctx[extent->id])) {
@@ -48,7 +49,19 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
     }
 
     auto current = *base;
-    for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
+    for (auto it = suffixes.rbegin(); it != suffixes.rend(); ++it) {
+        const auto& node = parsent[*it];
+        const auto& suffix = std::get<parser::Subscript>(node.as);
+        if (!node.operators.empty() && ctx.type_of_value(current.id)) {
+            auto overload = dispatch_operator("[", {suffix.base, {suffix.index}}, env,
+                                              node.operators.front(), current);
+            if (!overload)
+                return overload.error();
+            if (*overload) {
+                current = {**overload, node.span};
+                continue;
+            }
+        }
         auto type = ctx.type_of_value(current.id);
         auto array = type ? type_if<Array>(&ctx[*type]) : nullptr;
         auto slice = type ? type_if<Slice>(&ctx[*type]) : nullptr;
@@ -56,7 +69,7 @@ Result<CompentRef> Elaborator::elaborate_array(const parser::Subscript& syntax,
             return Diag{DiagId::invalid_operation, current.span, "subscript requires a type or array value"};
         const auto element = array ? array->element : slice->element;
         const auto domain = array ? array->index_enum : std::nullopt;
-        auto resolved = domain ? resolve_compent(*it, env) : runtime_value(*it, env);
+        auto resolved = domain ? resolve_compent(suffix.index, env) : runtime_value(suffix.index, env);
         if (!resolved)
             return resolved.error();
         auto index = *resolved;

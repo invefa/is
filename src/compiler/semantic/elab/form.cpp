@@ -469,7 +469,8 @@ Result<CompentRef> Elaborator::apply_form_arguments(const Form& description,
 
 Result<CompentRef> Elaborator::apply_inferred_form(const Form& form,
     std::span<const parser::ParsentRef> inputs, const semantic::LexicalScope& env, Span span,
-    FormExpansion* expansion, const parser::Call* call, bool check_only) {
+    FormExpansion* expansion, const parser::Call* call, bool check_only,
+    std::span<const CompentRef> operator_parameters) {
     const auto& body = std::get<FormBody>(form.body);
     const auto& definition = std::get<parser::Form>((*body.source)[body.definition].as);
     const auto count = form.parameters.size();
@@ -592,7 +593,11 @@ Result<CompentRef> Elaborator::apply_inferred_form(const Form& form,
                 }
                 return false;
             };
-            for (std::size_t i = 0; i < call->arguments.size() && i < fn->parameters.size(); ++i) {
+            for (std::size_t i = 0; i < operator_parameters.size() && i < fn->parameters.size(); ++i)
+                if (auto status = deduce(deduce, fn->parameters[i].type, {operator_parameters[i], span}); !status)
+                    return status.error();
+            for (std::size_t i = 0; operator_parameters.empty() &&
+                    i < call->arguments.size() && i < fn->parameters.size(); ++i) {
                 const auto ref = call->arguments[i];
                 if (omitted(ref) || !contains_hole(contains_hole, fn->parameters[i].type))
                     continue;

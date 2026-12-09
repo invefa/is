@@ -92,10 +92,24 @@ Result<ParsentRef> Parser::parse_fn(std::size_t begin, bool* block_body) {
             advance();
             operators.push_back(previous());
         }
-        auto value = block ? primary() : function_operand();
-        if (!value)
-            return value.error();
-        body = *value;
+        if (block && token.text == "{" && tokens[index + 1].text == "..." &&
+            tokens[index + 2].text == "}") {
+            advance();
+            const auto dots = token.span;
+            advance();
+            body = node(dots.begin, Stub{}, {dots});
+            advance();
+        } else if (!block && take("...")) {
+            const auto dots = previous();
+            body = node(dots.begin, Stub{}, {dots});
+        } else {
+            auto value = block ? primary() : function_operand();
+            if (!value)
+                return value.error();
+            body = *value;
+        }
+        if (std::holds_alternative<Stub>(parsent[*body].as) && (!result || groups.size() != 1))
+            return expected("fn stub requires one parameter group and an explicit result type");
     }
 
     // A written result belongs to the last group. For a definition, also

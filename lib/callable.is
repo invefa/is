@@ -1,0 +1,6 @@
+// Bind the first argument of a binary function in a plain struct.
+pub form BindLeft<F: fn(i32, i32):i32> => space {
+    pub struct Bound { value: i32 }
+    pub fn call(patt: (as self: Bound)(as n: i32)): i32 => F(self.value, n);
+    pub fn bind(value: i32): Bound => Bound{value};
+};

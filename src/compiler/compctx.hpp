@@ -54,6 +54,7 @@ class Compctx {
     std::vector<CompentRef> created_regions;
     std::map<CompentRef, Span> private_entities;
     std::set<CompentRef> public_entities;
+    std::map<std::string, std::map<std::pair<CompentRef, CompentRef>, CompentRef>, std::less<>> scalar_operators;
     std::set<std::pair<CompentRef, std::size_t>> type_modules;
     std::size_t region_observers{};
     bool equivalent_regions(const std::vector<CompentRef>& left_regions, const Bindings& left_names,
@@ -69,6 +70,17 @@ public:
     static constexpr CompentRef str_type{7};
 
     Compctx();
+
+    bool register_scalar_operator(std::string_view spelling, CompentRef left, CompentRef right, CompentRef fn) {
+        return scalar_operators[std::string(spelling)].try_emplace(std::pair{left, right}, fn).second;
+    }
+    std::optional<CompentRef> scalar_operator(std::string_view spelling, CompentRef left, CompentRef right) const {
+        const auto group = scalar_operators.find(spelling);
+        if (group != scalar_operators.end())
+            if (const auto candidate = group->second.find({left, right}); candidate != group->second.end())
+                return candidate->second;
+        return {};
+    }
 
     CompentRef basetype(ValueType type) const {
         return basetypes.at(type);

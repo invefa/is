@@ -52,6 +52,8 @@ ValueType type_representation(CompentRef id, const Compctx& ctx) {
 }
 
 ValueType value_representation(CompentRef value, const Compctx& ctx) {
+    if (const auto* fn = std::get_if<Fn>(&ctx[value]); fn && fn->stub)
+        return ValueType::unavailable;
     const auto type = ctx.type_of_value(value);
     return type ? type_representation(*type, ctx) : ValueType::unavailable;
 }

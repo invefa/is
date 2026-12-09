@@ -2,7 +2,7 @@
 
 const { pathToFileURL } = require("node:url");
 const { collectTokens, tokenType } = require("../vscode/src/semantic_tokens");
-const { isName, indexOperators, overloadAtOffset, overloadLines, occurrencesAtOffset } = require("../vscode/src/report_index");
+const { isName, indexOperators, overloadAtOffset, overloadName, overloadLines, occurrencesAtOffset } = require("../vscode/src/report_index");
 const { candidates, matches } = require("../vscode/src/completion_core");
 const { signatureInfo, signatureText } = require("../vscode/src/signature");
 
@@ -48,7 +48,7 @@ function diagnostics(document, report) {
         if (origin.uri !== document.uri)
             relatedInformation.unshift({ location: origin, message: item.message });
         return {
-            range, message, source: "isc", severity: item.severity === "warning" ? 2 : 1,
+            range, message, source: "isc", severity: item.severity === "warning" ? 2 : item.severity === "note" ? 3 : 1,
             ...(relatedInformation.length ? { relatedInformation } : {}),
         };
     });
@@ -103,9 +103,9 @@ function hover(document, job, position) {
     if (entity.kind === "symbol") {
         const choices = site?.choices ?? [];
         lines.push(...overloadLines(semantics.entities, site ? choices.map(choice => choice.symbol) : [match.target],
-            choices.map(choice => choice.selected), candidate => describe(candidate, spelling)));
+            choices.map(choice => choice.selected), candidate => describe(candidate, overloadName(candidate, spelling))));
         for (const id of new Set(choices.map(choice => choice.implementation).filter(id => id !== undefined)))
-            lines.push("Instantiated: " + describe(semantics.entities[id], spelling));
+            lines.push("Instantiated: " + describe(semantics.entities[id], overloadName(semantics.entities[id], spelling)));
     }
     for (const call of state.formCallsByCallee.get(match.range.join(":")) ?? []) {
         const result = semantics.entities[call.result];

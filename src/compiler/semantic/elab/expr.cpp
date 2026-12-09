@@ -14,64 +14,129 @@ Result<CompentRef> Elaborator::logical_not(const parser::LogicalNot& syntax,
     return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::equal, *operand, falsity}});
 }
 
-Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
+Result<std::optional<CompentRef>> Elaborator::dispatch_operator(std::string_view op,
+    const parser::Call& call, const semantic::LexicalScope& env, Span site,
+    std::optional<EntRef> receiver) {
+    if (constexpr_operators)
+        return std::optional<CompentRef>{};
+    const auto* binding = env.resolve(op);
+    if (!binding)
+        return std::optional<CompentRef>{};
+    auto id = resolve_name(binding->target, site);
+    if (!id)
+        return id.error();
+    const auto* symbol = std::get_if<Symbol>(&ctx[*id]);
+    if (!symbol)
+        return std::optional<CompentRef>{};
+    auto set = *symbol;
+    const auto known_type = [&](parser::ParsentRef ref) -> std::optional<CompentRef> {
+        const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
+        if (!name)
+            return {};
+        const auto* binding = (name->builtin ? builtins : env).resolve(name->text);
+        if (!binding || !ctx.region_of(binding->target))
+            return {};
+        return ctx.type_of_value(binding->target);
+    };
+    std::vector<std::optional<CompentRef>> known;
+    if (receiver)
+        known.push_back(ctx.type_of_value(receiver->id));
+    for (auto input : call.arguments)
+        known.push_back(known_type(input));
+    const bool variable_arguments = call.inserted || std::ranges::any_of(call.arguments, [&](auto input) {
+        return std::holds_alternative<parser::Solve>(parsent[input].as);
+    });
+    std::erase_if(set.candidates, [&](EntRef candidate) {
+        const auto& types = set.operator_parameters.at(candidate.id);
+        if (receiver && known.front() && *known.front() != types.front())
+            return true;
+        if (variable_arguments)
+            return false;
+        if (known.size() > types.size())
+            return true;
+        for (std::size_t i = receiver ? 1 : 0; i < known.size(); ++i) {
+            if (known[i] && *known[i] != types[i] && !has_type<SumType>(ctx[types[i]]))
+                return true;
+        }
+        return false;
+    });
+    auto attempt = [&](Elaborator& elab, EntRef candidate, bool checking) {
+        std::optional<CompentRef> fn;
+        auto result = elab.call_fn(call, env, site, candidate.id, checking,
+                                  set.operator_parameters.at(candidate.id), &fn, receiver);
+        if (result && !checking)
+            elab.record_overload(site, *id, candidate.id, true, fn != candidate.id ? fn : std::nullopt);
+        return result;
+    };
+    if (!variable_arguments && set.candidates.size() == 1) {
+        const auto candidate = set.candidates.front();
+        const auto& types = set.operator_parameters.at(candidate.id);
+        if (std::holds_alternative<Fn>(ctx[candidate.id]) && std::ranges::equal(known, types)) {
+            auto result = attempt(*this, candidate, false);
+            if (!result)
+                return result.error();
+            return std::optional{*result};
+        }
+    }
+    bool selected = false;
+    auto result = select_overload(set, env, site,
+        [&](Elaborator& elab, EntRef candidate, bool checking) {
+            selected |= !checking;
+            return attempt(elab, candidate, checking);
+        });
+    if (result)
+        return std::optional{*result};
+    if (selected || result.error().code != DiagId::no_applicable_overload)
+        return result.error();
+    return std::optional<CompentRef>{};
+}
+
+CompentRef Elaborator::scalar_expression(ScalarIntrinsic op, CompentRef result,
+                                        EntRef lhs, EntRef rhs, Span span) {
+    if (const auto* relation = std::get_if<Relation>(&op))
+        return ctx.add(Expr{result, Comparison{*relation, lhs, rhs}});
+    const auto operation = std::get<BinaryOp>(op);
+    if (operation == BinaryOp::bit_xor && result == Compctx::bool_type)
+        return ctx.add(Expr{result, Comparison{Relation::unequal, lhs, rhs, true}});
+    return ctx.add(Expr{result, BinaryExpr{operation, span, lhs, rhs}});
+}
+
+Result<CompentRef> Elaborator::scalar_operator(std::string_view op, EntRef lhs, EntRef rhs, Span span,
+                                              ScalarIntrinsic comptime, CompentRef result) {
+    if (constexpr_operators)
+        return scalar_expression(comptime, result, lhs, rhs, span);
+    const auto left = *ctx.type_of_value(lhs.id);
+    const auto right = *ctx.type_of_value(rhs.id);
+    auto selected = ctx.scalar_operator(op, left, right);
+    // A shift count keeps its own integer type. Only the intrinsic shift can
+    // share the homogeneous declaration with mixed integer counts.
+    if (!selected && left != right && (op == "<<" || op == ">>")) {
+        auto homogeneous = ctx.scalar_operator(op, left, left);
+        if (homogeneous) {
+            const auto& fn = std::get<Fn>(ctx[*homogeneous]);
+            if (fn.intrinsic && *fn.intrinsic == comptime)
+                selected = homogeneous;
+        }
+    }
+    if (!selected)
+        return Diag{DiagId::no_applicable_overload, span,
+                    "no prelude overload of '" + std::string(op) + "' for these operand types"};
+    const auto& fn = std::get<Fn>(ctx[*selected]);
+    const auto output = type_as<FnType>(ctx[fn.signature]).result;
+    if (fn.intrinsic)
+        return scalar_expression(*fn.intrinsic, output, lhs, rhs, span);
+    return ctx.add(Expr{output, FnCall{{*selected, span}, {lhs, rhs}}});
+}
+
+Result<CompentRef> Elaborator::binary_expression(const parser::Binary& syntax,
                                                  const semantic::LexicalScope& env, bool fold_literals) {
     // Short circuit and entity composition retain their own evaluation rules.
-    if (!constexpr_operators &&
-        syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
-        if (const auto* binding = env.resolve(syntax.op)) {
-            auto id = resolve_name(binding->target, syntax.location);
-            if (!id)
-                return id.error();
-            if (std::holds_alternative<Symbol>(ctx[*id])) {
-                const auto resolved = *id;
-                const parser::Call call{syntax.lhs, {syntax.lhs, syntax.rhs}};
-                auto set = std::get<Symbol>(ctx[resolved]);
-                // Ordinary value bindings already have a fixed type. Reject those
-                // mismatches before creating a speculative compiler context.
-                const auto known_type = [&](parser::ParsentRef ref) -> std::optional<CompentRef> {
-                    const auto* name = std::get_if<parser::Name>(&parsent[ref].as);
-                    if (!name)
-                        return {};
-                    const auto* binding = (name->builtin ? builtins : env).resolve(name->text);
-                    if (!binding || !ctx.region_of(binding->target))
-                        return {};
-                    return ctx.type_of_value(binding->target);
-                };
-                const auto left = known_type(syntax.lhs), right = known_type(syntax.rhs);
-                std::erase_if(set.candidates, [&](EntRef candidate) {
-                    const auto& types = set.operator_parameters.at(candidate.id);
-                    return (left && *left != types[0] && !has_type<SumType>(ctx[types[0]])) ||
-                           (right && *right != types[1] && !has_type<SumType>(ctx[types[1]]));
-                });
-                if (left && right && set.candidates.size() == 1) {
-                    const auto candidate = set.candidates.front();
-                    const auto& types = set.operator_parameters.at(candidate.id);
-                    if (*left == types[0] && *right == types[1] && std::holds_alternative<Fn>(ctx[candidate.id])) {
-                        auto result = call_fn(call, env, syntax.location, candidate.id, false, types);
-                        if (result)
-                            record_overload(syntax.location, resolved, candidate.id, true);
-                        return result;
-                    }
-                }
-                bool selected = false;
-                auto result = select_overload(set, env, syntax.location,
-                    [&](Elaborator& elab, EntRef candidate, bool checking) {
-                        selected |= !checking;
-                        std::optional<CompentRef> fn;
-                        auto operation = elab.call_fn(call, env, syntax.location, candidate.id, checking,
-                                                      set.operator_parameters.at(candidate.id), &fn);
-                        if (operation && !checking)
-                            elab.record_overload(syntax.location, resolved, candidate.id, true,
-                                                 fn != candidate.id ? fn : std::nullopt);
-                        return operation;
-                    });
-                if (result)
-                    return result;
-                if (selected || result.error().code != DiagId::no_applicable_overload)
-                    return result.error();
-            }
-        }
+    if (syntax.op != "&&" && syntax.op != "||" && syntax.op != "&" && syntax.op != "|") {
+        auto overload = dispatch_operator(syntax.op, {syntax.lhs, {syntax.lhs, syntax.rhs}}, env, syntax.location);
+        if (!overload)
+            return overload.error();
+        if (*overload)
+            return **overload;
     }
     static const std::map<std::string, Relation> relations{
         {"==", Relation::equal},  {"!=", Relation::unequal},    {"<", Relation::less},
@@ -96,7 +161,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
                 return Compctx::boolean(compare(it->second, std::get<Number>(left->value),
                                                std::get<Number>(right->value)));
         }
-        return ctx.add(Expr{Compctx::bool_type, Comparison{it->second, *lhs, *rhs}});
+        return scalar_operator(syntax.op, *lhs, *rhs, syntax.location, it->second, Compctx::bool_type);
     }
 
     const bool may_construct_sum = syntax.op == "|";
@@ -138,7 +203,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
         if (kind != ValueType::boolean || rhs_kind != ValueType::boolean)
             return Diag{DiagId::invalid_operation, syntax.location, "logical operation requires bool"};
         if (syntax.op == "xor")
-            return ctx.add(Expr{Compctx::bool_type, Comparison{Relation::unequal, left, right, true}});
+            return scalar_operator(syntax.op, left, right, syntax.location, BinaryOp::bit_xor, Compctx::bool_type);
         bool conjunction = syntax.op == "&&" || syntax.op == "&";
         EntRef skipped{Compctx::boolean(!conjunction), syntax.location};
         return ctx.add(Expr{Compctx::bool_type, Conditional{
@@ -167,7 +232,7 @@ Result<CompentRef> Elaborator::binary_expression(const parser::Binary&  syntax,
             return ctx.intern_literal(std::get<Number>(calculated));
         }
     }
-    return ctx.add(Expr{*ctx.type_of_value(left.id), BinaryExpr{*op, syntax.location, left, right}});
+    return scalar_operator(syntax.op, left, right, syntax.location, *op, *ctx.type_of_value(left.id));
 }
 
 Result<CompentRef> Elaborator::elaborate_bar_list(parser::ParsentRef ref,
@@ -240,8 +305,10 @@ Result<CompentRef> Elaborator::elaborate_or(std::span<const EntRef> operands, Sp
                 return Diag{DiagId::invalid_operation, location, "bit operation requires integers"};
             if (rhs_kind != kind)
                 return Diag{DiagId::invalid_operation, rhs.span, "arithmetic operand types differ"};
-            value.id = ctx.add(Expr{ctx.basetype(kind),
-                                    BinaryExpr{BinaryOp::bit_or, location, value, rhs}});
+            auto result = scalar_operator("|", value, rhs, location, BinaryOp::bit_or, ctx.basetype(kind));
+            if (!result)
+                return result.error();
+            value.id = *result;
         }
         value.span.end = rhs.span.end;
     }

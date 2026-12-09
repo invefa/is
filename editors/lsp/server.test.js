@@ -108,7 +108,11 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
         'assert(step(42) == step<i32>(42));\r\n' +
         'form keep<x: i32> => x; assert(keep<42> == 42);\r\n' +
         '{ use patt: (as: i32) < (as: i32) => fn(a: i32, b: i32) => a > b;\r\n' +
-        '  assert((const { if 1 < (2 + 0) { 42 } else { missing } }) == 42); };\r\n';
+        '  assert((const { if 1 < (2 + 0) { 42 } else { missing } }) == 42); };\r\n' +
+        'use patt: (as: Point) * (as: Point) => fn point_mul(a: Point, b: Point) => Point{a.x * b.x};\r\n' +
+        'use patt: (as: Point)((as: i32)) => fn apply_point(p: Point, n: i32) => p.x + n;\r\n' +
+        'use patt: (as: Point)[(as: i32)] => fn read_point(p: Point, i: i32) => p.x + i;\r\n' +
+        '{ defer assert(true); let p = Point{6} * Point{7}; assert(p(0) == p[0]); };\r\n';
     lsp.send({ method: "textDocument/didOpen", params: {
         textDocument: { uri, version: 1, languageId: "islang", text },
     } });
@@ -130,7 +134,7 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     const operator = await lsp.request("textDocument/hover", { textDocument: { uri },
         position: { line: 7, character: plus } });
     assert.match(operator.result.contents.value, /Selected: form/);
-    assert.match(operator.result.contents.value, /Instantiated: fn \+\(a: Point, b: Point\): Point/);
+    assert.match(operator.result.contents.value, /Instantiated: fn\(a: Point, b: Point\): Point/);
     assert.deepEqual(operator.result.range, { start: { line: 7, character: plus },
         end: { line: 7, character: plus + 1 } });
     const definition = await requestAt("definition", reference + 1);
@@ -153,6 +157,21 @@ test("standalone LSP handles compiler reports, UTF-16 edits and unsaved modules"
     assert.equal(colored.get("10:7"), "function");
     assert.equal(colored.get("10:19"), "function");
     assert.equal(colored.get(`11:${text.split("\r\n")[11].lastIndexOf("keep")}`), "macro");
+    const sourceLines = text.split("\r\n");
+    const addedLine = sourceLines.findIndex(line => line.includes("defer assert"));
+    for (const [token, name, prototype] of [
+        ["*", "point_mul", "a: Point, b: Point"],
+        ["p(", "apply_point", "p: Point, n: i32"],
+        ["p[", "read_point", "p: Point, i: i32"],
+    ]) {
+        const character = sourceLines[addedLine].indexOf(token) + token.length - 1;
+        const selected = await lsp.request("textDocument/hover", { textDocument: { uri },
+            position: { line: addedLine, character } });
+        assert.ok(selected.result.contents.value.includes(`Selected: fn ${name}(${prototype})`));
+        assert.equal(selected.result.range.end.character, character + 1);
+        assert.equal(colored.get(`${addedLine}:${character}`), "function");
+    }
+    assert.equal(colored.get(`${addedLine}:${sourceLines[addedLine].indexOf("defer")}`), "keyword");
     const completions = await requestAt("completion", reference + 2);
     assert.ok(completions.result.some(item => item.label === "value"));
     const symbols = await requestAt("documentSymbol", 0);

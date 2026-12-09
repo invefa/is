@@ -9,6 +9,8 @@ Result<CompentRef> Elaborator::elaborate_slice(const parser::Slice& syntax,
     if (!syntax.range) {
         if (!ctx.is_type(base->id))
             return Diag{DiagId::expected_type, base->span, "empty brackets require an element type"};
+        if (std::get<Type>(ctx[base->id]).stub)
+            return Diag{DiagId::expected_type, base->span, "type stub has no implementation"};
         return ctx.intern_type(Slice{base->id});
     }
 

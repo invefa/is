@@ -136,6 +136,10 @@ struct FnFromProto {
     ParsentRef prototype, body;
 };
 
+struct Stub {
+    std::optional<Name> implementation;
+};
+
 struct Call {
     ParsentRef              callee;
     std::vector<ParsentRef> arguments;
@@ -436,7 +440,7 @@ struct Enum {
 using AstNodeAs =
     std::variant<Name, KindKeyword, Path, SpaceSelection, Dot, Literal, StringLiteral, CharacterLiteral, Group, Binary, Conditional, Match, While, Exit,
                  Let, Assignment, Scope, Struct, BracedInit, Union, Enum, Space, Tuple, Subscript, Slice, Pointer, MutableTarget, Indirect, ArrayInit, Type, BarList, Fn,
-                 FnFromProto, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
+                 FnFromProto, Stub, Call, FormApplication, Unary, Update, LogicalNot, ConstExpr, Solve,
                  Retain, ConstScope, Form, Mod, PattTerm, PattExpression, PattApplication, Concept,
                  ExternalApplication, LexicalToken, LexicalInput, LexicalPattern, RedirectScope>;
 
